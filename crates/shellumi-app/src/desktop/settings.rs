@@ -105,6 +105,13 @@ impl Shellumi {
                         "Local data",
                         self.database.clone().unwrap_or_default(),
                         muted("Local only").into_any_element(),
+                    ))
+                    .child(row(
+                        "Setup Wizard",
+                        "Re-open the Setup Wizard to configure Google Drive sync or add vaults without modifying existing vaults.".into(),
+                        button("run-setup-wizard-settings", "Run Setup Wizard Again")
+                            .on_click(cx.listener(|app, _, _, cx| app.open_setup_wizard(cx)))
+                            .into_any_element(),
                     ));
             }
             "Appearance" => {
@@ -351,7 +358,24 @@ impl Shellumi {
                     ))
                     .child(heading("Direct Google Drive Synchronization"))
                     .child(muted(
-                        "Direct client-side synchronization using system curl to your private Google Drive appDataFolder. Compatible with local and offline vaults.",
+                        "Direct client-side synchronization to your private Google Drive appDataFolder. Compatible with local and offline vaults.",
+                    ))
+                    .child(row(
+                        "Google Drive OAuth",
+                        {
+                            let cred_store = shellumi_core::default_credential_store();
+                            match shellumi_core::sync::resolve_google_oauth_config(
+                                cred_store.as_ref(),
+                                None,
+                            ) {
+                                Ok(Some(cfg)) => format!("Configured ({:?}).", cfg.source),
+                                Ok(None) => "Not configured in this build. Use Setup Wizard → Advanced OAuth Configuration or build with Google OAuth.".to_string(),
+                                Err(e) => format!("Configuration error: {e}"),
+                            }
+                        },
+                        button("open-wizard-drive-settings", "Configure in Setup Wizard")
+                            .on_click(cx.listener(|app, _, _, cx| app.open_setup_wizard(cx)))
+                            .into_any_element(),
                     ));
                 if !is_remote {
                     content = content.child(row(

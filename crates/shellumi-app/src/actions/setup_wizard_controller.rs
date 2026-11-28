@@ -1131,6 +1131,7 @@ impl SetupWizardView {
                             this.cloud_vaults = discovered;
                             if this.controller.mode
                                 == shellumi_core::setup::SetupWizardMode::RestoreSetup
+                                && !this.inventory.has_valid_default_vault()
                             {
                                 this.controller.current_page = WizardPage::CloudRestore;
                             }

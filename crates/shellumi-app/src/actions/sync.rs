@@ -62,10 +62,11 @@ impl Shellumi {
         };
 
         let cred_store = shellumi_core::default_credential_store();
-        let client_id = match shellumi_core::sync::OAuthTokenBundle::load_client_id(
+        let oauth_cfg = match shellumi_core::sync::resolve_google_oauth_config(
             cred_store.as_ref(),
+            None,
         ) {
-            Ok(Some(cid)) => cid,
+            Ok(Some(cfg)) => cfg,
             _ => {
                 self.sync_status = AppSyncStatus::Error(
                     "Google Drive OAuth Client ID is not configured. Please connect Google Drive in the Setup Wizard or Settings.".into(),
@@ -76,8 +77,9 @@ impl Shellumi {
         };
         let client = shellumi_core::GoogleDriveSyncClient::new(
             shellumi_core::SystemHttpTransport::new(),
-            &client_id,
-        );
+            &oauth_cfg.client_id,
+        )
+        .with_client_secret(oauth_cfg.client_secret.clone());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -120,7 +122,8 @@ impl Shellumi {
         self.sync_status = AppSyncStatus::Syncing;
         cx.notify();
 
-        let client_id_async = client_id.clone();
+        let client_id_async = oauth_cfg.client_id.clone();
+        let client_secret_async = oauth_cfg.client_secret.clone();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
@@ -164,7 +167,8 @@ impl Shellumi {
                     .await
                     .map_err(|e| e.to_string())?;
                 let client =
-                    GoogleDriveSyncClient::new(SystemHttpTransport::default(), &client_id_async);
+                    GoogleDriveSyncClient::new(SystemHttpTransport::default(), &client_id_async)
+                        .with_client_secret(client_secret_async);
                 let cycle_result = shellumi_core::execute_cloud_vault_sync_bound(
                     &client,
                     &token,
@@ -290,10 +294,11 @@ impl Shellumi {
         };
 
         let cred_store = shellumi_core::default_credential_store();
-        let client_id = match shellumi_core::sync::OAuthTokenBundle::load_client_id(
+        let oauth_cfg = match shellumi_core::sync::resolve_google_oauth_config(
             cred_store.as_ref(),
+            None,
         ) {
-            Ok(Some(cid)) => cid,
+            Ok(Some(cfg)) => cfg,
             _ => {
                 self.sync_status = AppSyncStatus::Error(
                     "Google Drive OAuth Client ID is not configured. Please connect Google Drive in the Setup Wizard or Settings.".into(),
@@ -304,8 +309,9 @@ impl Shellumi {
         };
         let client = shellumi_core::GoogleDriveSyncClient::new(
             shellumi_core::SystemHttpTransport::new(),
-            &client_id,
-        );
+            &oauth_cfg.client_id,
+        )
+        .with_client_secret(oauth_cfg.client_secret.clone());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -354,7 +360,8 @@ impl Shellumi {
         self.sync_status = AppSyncStatus::Syncing;
         cx.notify();
 
-        let client_id_async = client_id.clone();
+        let client_id_async = oauth_cfg.client_id.clone();
+        let client_secret_async = oauth_cfg.client_secret.clone();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
@@ -386,7 +393,8 @@ impl Shellumi {
                     .await
                     .map_err(|e| e.to_string())?;
                 let client =
-                    GoogleDriveSyncClient::new(SystemHttpTransport::default(), &client_id_async);
+                    GoogleDriveSyncClient::new(SystemHttpTransport::default(), &client_id_async)
+                        .with_client_secret(client_secret_async);
                 let cycle_result = execute_cloud_vault_sync(
                     &client,
                     &token,

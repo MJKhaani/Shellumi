@@ -2,6 +2,8 @@ fn main() {
     println!("cargo:rerun-if-changed=../../resources/shellumi.ico");
     println!("cargo:rerun-if-changed=../../resources/icon_pack/manifest.json");
     println!("cargo:rerun-if-changed=../../.git/HEAD");
+    println!("cargo:rerun-if-env-changed=SHELLUMI_GOOGLE_OAUTH_CLIENT_ID");
+    println!("cargo:rerun-if-env-changed=SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET");
     if let Ok(output) = std::process::Command::new("git")
         .args(["rev-parse", "--short=12", "HEAD"])
         .output()

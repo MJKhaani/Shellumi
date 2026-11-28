@@ -60,7 +60,6 @@ impl Shellumi {
         let active_vault_id = self.active_vault_id.clone();
         let active_vault_id_task = active_vault_id.clone();
         let in_memory_key = self.active_vault_key();
-        let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
         self.hosts = HostState::Loading;
         cx.notify();
         let task = cx.background_executor().spawn(async move {
@@ -77,21 +76,13 @@ impl Shellumi {
                 std::path::Path::new(".")
             };
 
-            // Run migration from legacy shellumi.db if needed
+            // Legacy migration must run in the isolated migration worker via Setup Wizard,
+            // never in-process during normal storage initialization.
             let cred_store = shellumi_core::default_credential_store();
             if shellumi_storage::MigrationEngine::is_migration_needed(base_dir) {
-                if default_key.is_none() {
-                    return Err(
-                        "MigrationRequired: Legacy data detected. Migration requires vault credentials.".to_string(),
-                    );
-                }
-                shellumi_storage::MigrationEngine::migrate_legacy_database_if_needed(
-                    base_dir,
-                    default_key.as_ref(),
-                    &*cred_store,
-                )
-                .await
-                .map_err(|e| format!("MigrationRequired: {e}"))?;
+                return Err(
+                    "MigrationRequired: Legacy data detected. Complete migration in the Setup Wizard before opening storage.".to_string(),
+                );
             }
 
             if create_parent {

@@ -63,3 +63,21 @@ sequenceDiagram
 - **No Automatic Cloud Pruning:** Immutable snapshots accumulate on Drive; no automatic pruning is implemented.
 - **Device ID Fallback (`SYNC-006`):** When `SHELLUMI_DEVICE_ID` is unset, desktop Drive sync currently falls back to `"desktop-app"`.
 - **Verification Scope:** Automated tests verify create-only concurrency, HTTP 409 read-back, tampered DAG rejection, and second-device restoration against a controlled HTTP fixture; live Google Drive account acceptance remains separate (`NOT TESTED`).
+
+---
+
+## Developer & Release OAuth Credential Configuration and Rotation
+
+- **Local Developer Builds (`build-local-app.sh`):**
+  - Store the Google Cloud Desktop OAuth JSON outside the repository at `~/.config/shellumi/google-oauth.json` with `0700` directory permissions and `0600` file permissions (`{"installed":{"client_id":"...","client_secret":"..."}}`).
+  - `./build-local-app.sh` automatically discovers and validates `~/.config/shellumi/google-oauth.json` (or `$SHELLUMI_GOOGLE_OAUTH_CONFIG`), exports `SHELLUMI_GOOGLE_OAUTH_CLIENT_ID` and `SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET` at build time, and logs configuration status without printing credential values.
+  - Pass `./build-local-app.sh --local-only` to build explicitly without Google OAuth.
+- **Official Releases (`.github/workflows/release.yml`):**
+  - Configure repository variable `SHELLUMI_GOOGLE_OAUTH_CLIENT_ID` and repository secret `SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET` on `MJKhaani/Shellumi`.
+  - Release builds fail validation if either value is missing or if `SHELLUMI_GOOGLE_OAUTH_CLIENT_ID` is not a valid `.apps.googleusercontent.com` client ID.
+  - Regular PR/push CI (`.github/workflows/ci.yml`) does not require OAuth secrets.
+- **Credential Rotation Procedure:**
+  1. Generate a new Desktop OAuth client or client secret in Google Cloud Console (`shellumi` project).
+  2. Update `~/.config/shellumi/google-oauth.json` (`chmod 600`) for local builds.
+  3. Update `SHELLUMI_GOOGLE_OAUTH_CLIENT_ID` (via `gh variable set`) and `SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET` (via `gh secret set`) in GitHub Actions.
+  4. Rebuild/release so `crates/shellumi-app/build.rs` (`rerun-if-env-changed`) recompiles with the updated `option_env!` values, then revoke the retired secret in Google Cloud Console after rollout.

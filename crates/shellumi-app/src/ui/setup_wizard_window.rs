@@ -1356,20 +1356,44 @@ impl SetupWizardView {
                     .items_center()
                     .gap_2()
                     .when(!connected, |d| {
-                        d.child(if self.controller.operation.is_running() {
-                            AppButton::disabled("Sign in with Google", ButtonSize::Md)
-                                .into_any_element()
-                        } else {
-                            AppButton::new(
-                                "google-signin-btn",
-                                "Sign in with Google",
-                                ButtonVariant::Primary,
+                        let is_waiting = matches!(
+                            self.controller.operation,
+                            OperationState::Running {
+                                phase: shellumi_core::onboarding::OperationPhase::WaitingForGoogleSignIn,
+                                ..
+                            }
+                        );
+                        if is_waiting {
+                            d.child(inline_notice(
+                                None,
+                                "Waiting for Google authorization in your browser…",
+                                false,
+                            ))
+                            .child(
+                                AppButton::sized(
+                                    "google-signin-cancel-btn",
+                                    "Cancel Sign-In",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_active_operation(cx);
+                                })),
                             )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.start_google_sign_in(cx);
-                            }))
-                            .into_any_element()
-                        })
+                        } else if self.controller.operation.is_running() {
+                            d.child(AppButton::disabled("Sign in with Google", ButtonSize::Md))
+                        } else {
+                            d.child(
+                                AppButton::new(
+                                    "google-signin-btn",
+                                    "Sign in with Google",
+                                    ButtonVariant::Primary,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_google_sign_in(cx);
+                                })),
+                            )
+                        }
                     })
                     .when(connected, |d| {
                         d.child(inline_notice(

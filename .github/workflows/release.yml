@@ -82,6 +82,21 @@ jobs:
             crate_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$manifest")"
             [[ "$crate_version" == "$SHELLUMI_VERSION" ]] || { echo "Version mismatch in $manifest: $crate_version != $SHELLUMI_VERSION"; exit 1; }
           done
+      - name: Validate release Google OAuth configuration
+        shell: bash
+        env:
+          SHELLUMI_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.SHELLUMI_GOOGLE_OAUTH_CLIENT_ID }}
+          SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: |
+          if [[ -z "${SHELLUMI_GOOGLE_OAUTH_CLIENT_ID}" || ! "${SHELLUMI_GOOGLE_OAUTH_CLIENT_ID}" == *.apps.googleusercontent.com ]]; then
+            echo "::error::SHELLUMI_GOOGLE_OAUTH_CLIENT_ID repository variable is missing or invalid for official release."
+            exit 1
+          fi
+          if [[ -z "${SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET}" ]]; then
+            echo "::error::SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET repository secret is missing for official release."
+            exit 1
+          fi
+          echo "Google OAuth release configuration validated."
       - name: Build release binaries
         env:
           SHELLUMI_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.SHELLUMI_GOOGLE_OAUTH_CLIENT_ID }}
