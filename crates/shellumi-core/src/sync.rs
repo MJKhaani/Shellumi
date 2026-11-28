@@ -1038,6 +1038,19 @@ impl OAuthTokenBundle {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(bundle) = Self::load_from_store(store)? {
+            if let Some(origin_client_id) = bundle.client_id.as_deref() {
+                if origin_client_id != client.client_id {
+                    tracing::warn!(
+                        origin_client_id,
+                        active_client_id = %client.client_id,
+                        "Stored OAuth token belongs to a different OAuth client; refusing to use or refresh with mismatched client"
+                    );
+                    return Err(SyncError::Api(format!(
+                        "Stored Google Drive token belongs to OAuth client '{origin_client_id}', which does not match the active client '{}'. Please sign in again.",
+                        client.client_id
+                    )));
+                }
+            }
             if bundle.is_expired(current_time) {
                 if let Some(ref _refresh) = bundle.refresh_token {
                     match client.refresh_token(&bundle, current_time) {
@@ -1152,13 +1165,105 @@ pub fn validate_google_client_id(raw: &str) -> Result<String, SyncError> {
     Ok(trimmed.to_string())
 }
 
+/// Account identifier used when storing custom OAuth client configuration in the OS credential store.
+pub const OAUTH_CUSTOM_CONFIG_ACCOUNT: &str = "oauth_custom_config";
+
+#[derive(Serialize, Deserialize)]
+struct StoredCustomOAuthConfig {
+    client_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    client_secret: Option<String>,
+}
+
+/// Parses a Google Cloud Desktop OAuth JSON export (`{"installed": {"client_id": ..., "client_secret": ...}}`).
+pub fn parse_google_desktop_oauth_json(
+    raw_json: &str,
+) -> Result<(String, Option<String>), SyncError> {
+    let val: serde_json::Value = serde_json::from_str(raw_json)
+        .map_err(|e| SyncError::Api(format!("Invalid Google OAuth JSON: {e}")))?;
+    let installed = val.get("installed").ok_or_else(|| {
+        SyncError::Api("Google OAuth JSON must contain an 'installed' object.".into())
+    })?;
+    let raw_id = installed
+        .get("client_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            SyncError::Api("Google OAuth JSON 'installed' object is missing 'client_id'.".into())
+        })?;
+    let client_id = validate_google_client_id(raw_id)?;
+    let client_secret = installed
+        .get("client_secret")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Ok((client_id, client_secret))
+}
+
+/// Persists custom Google OAuth client configuration (including optional client secret)
+/// into the OS credential store without logging secrets.
+pub fn save_custom_google_oauth_config(
+    store: &dyn crate::credential::CredentialStore,
+    client_id: &str,
+    client_secret: Option<&str>,
+) -> Result<GoogleOAuthConfig, SyncError> {
+    let validated_id = validate_google_client_id(client_id)?;
+    let validated_secret = client_secret
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let payload = serde_json::to_string(&StoredCustomOAuthConfig {
+        client_id: validated_id.clone(),
+        client_secret: validated_secret.clone(),
+    })
+    .map_err(|e| SyncError::Api(format!("Failed to serialize custom OAuth config: {e}")))?;
+    store
+        .set_secret(OAUTH_TOKEN_SERVICE, OAUTH_CUSTOM_CONFIG_ACCOUNT, &payload)
+        .map_err(|e| SyncError::Api(format!("Failed to save custom OAuth config: {e}")))?;
+    OAuthTokenBundle::save_client_id(store, &validated_id)?;
+    Ok(GoogleOAuthConfig {
+        client_id: validated_id,
+        client_secret: validated_secret,
+        source: GoogleOAuthConfigSource::CredentialStore,
+    })
+}
+
+/// Loads persisted custom Google OAuth client configuration from the OS credential store.
+pub fn load_custom_google_oauth_config(
+    store: &dyn crate::credential::CredentialStore,
+) -> Result<Option<GoogleOAuthConfig>, SyncError> {
+    let Some(secret) = store
+        .get_secret(OAUTH_TOKEN_SERVICE, OAUTH_CUSTOM_CONFIG_ACCOUNT)
+        .map_err(|e| SyncError::Api(format!("Failed to load custom OAuth config: {e}")))?
+    else {
+        return Ok(None);
+    };
+    let parsed: StoredCustomOAuthConfig =
+        serde_json::from_str(secret.expose_secret()).map_err(|e| {
+            SyncError::Api(format!(
+                "Corrupt custom OAuth config in credential store: {e}"
+            ))
+        })?;
+    let client_id = validate_google_client_id(&parsed.client_id)?;
+    let client_secret = parsed
+        .client_secret
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Ok(Some(GoogleOAuthConfig {
+        client_id,
+        client_secret,
+        source: GoogleOAuthConfigSource::CredentialStore,
+    }))
+}
+
 /// Canonical Google OAuth configuration resolver shared by wizard, Settings, restore, sync, and refresh.
 ///
 /// Precedence:
 /// 1. Explicit advanced developer/self-build override (`advanced_override`)
-/// 2. Packaged application configuration (`SHELLUMI_GOOGLE_OAUTH_CLIENT_ID` at build time)
-/// 3. Documented development environment variable (`SHELLUMI_GOOGLE_CLIENT_ID`)
-/// 4. Account-scoped client ID saved in the OS credential store
+/// 2. Persisted custom OAuth client configuration in OS credential store (including optional secret)
+/// 3. Packaged application configuration (`SHELLUMI_GOOGLE_OAUTH_CLIENT_ID` at build time)
+/// 4. Documented development environment variable (`SHELLUMI_GOOGLE_CLIENT_ID`)
+/// 5. Legacy client ID saved in the OS credential store
 pub fn resolve_google_oauth_config(
     store: &dyn crate::credential::CredentialStore,
     advanced_override: Option<(&str, Option<&str>)>,
@@ -1177,6 +1282,10 @@ pub fn resolve_google_oauth_config(
                 source: GoogleOAuthConfigSource::AdvancedOverride,
             }));
         }
+    }
+
+    if let Ok(Some(custom)) = load_custom_google_oauth_config(store) {
+        return Ok(Some(custom));
     }
 
     if let Some(pkg_id) = option_env!("SHELLUMI_GOOGLE_OAUTH_CLIENT_ID") {

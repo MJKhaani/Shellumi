@@ -157,8 +157,17 @@ impl LoggingConfig {
             }
         }
 
-        // 4. Fallback default level (ERROR)
-        EnvFilter::default().add_directive(self.default_level.into())
+        // 4. Fallback default level with quiet Turso page/WAL/SQL diagnostics
+        // when default_level is more verbose than WARN (explicit SHELLUMI_LOG or RUST_LOG overrides).
+        let mut filter = EnvFilter::default().add_directive(self.default_level.into());
+        if self.default_level > tracing::Level::WARN {
+            for target in ["turso=warn", "turso_core=warn", "limbo_core=warn"] {
+                if let Ok(directive) = target.parse() {
+                    filter = filter.add_directive(directive);
+                }
+            }
+        }
+        filter
     }
 }
 

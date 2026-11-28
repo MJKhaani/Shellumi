@@ -1128,6 +1128,7 @@ impl SetupWizardView {
                                 discovered.len()
                             ),
                         ) {
+                            this.refresh_oauth_cache();
                             this.cloud_vaults = discovered;
                             if this.controller.mode
                                 == shellumi_core::setup::SetupWizardMode::RestoreSetup
@@ -1461,6 +1462,7 @@ impl SetupWizardView {
             self.set_local_validation_error(&e, cx);
             return;
         }
+        self.refresh_oauth_cache();
         cx.notify();
     }
 
@@ -1977,10 +1979,108 @@ impl SetupWizardView {
     }
 
     pub(crate) fn checkpoint_google_connected(&self) -> bool {
-        matches!(
-            SetupState::load(&self.base_dir),
-            Ok(Some(s)) if s.google_drive_connected
-        )
+        self.cached_google_connected
+    }
+
+    pub fn has_completion_callback(&self) -> bool {
+        self.on_complete.is_some()
+    }
+
+    pub fn refresh_oauth_cache(&mut self) {
+        let cred_store = shellumi_core::default_credential_store();
+        self.cached_oauth_config = resolve_google_oauth_config(cred_store.as_ref(), None)
+            .ok()
+            .flatten();
+        self.cached_google_connected = SetupState::load(&self.base_dir)
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.google_drive_connected);
+    }
+
+    pub(crate) fn save_custom_google_oauth(&mut self, cx: &mut Context<Self>) {
+        let client_id = self.google_client_id_input.read(cx).value().to_string();
+        let client_secret = self.google_client_secret_input.read(cx).value().to_string();
+        let cred_store = shellumi_core::default_credential_store();
+        let secret_opt = if client_secret.trim().is_empty() {
+            None
+        } else {
+            Some(client_secret.as_str())
+        };
+        match shellumi_core::sync::save_custom_google_oauth_config(
+            cred_store.as_ref(),
+            &client_id,
+            secret_opt,
+        ) {
+            Ok(cfg) => {
+                self.cached_oauth_config = Some(cfg);
+                self.controller.clear_feedback();
+                cx.notify();
+            }
+            Err(e) => {
+                self.set_local_validation_error(&e.to_string(), cx);
+            }
+        }
+    }
+
+    pub(crate) fn import_google_oauth_json(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(gpui::SharedString::from("Select Google Desktop OAuth JSON")),
+        });
+        cx.spawn(async move |view, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = view.update(cx, |this, cx| {
+                        this.set_local_validation_error(
+                            &format!("Failed to read OAuth JSON: {e}"),
+                            cx,
+                        );
+                    });
+                    return;
+                }
+            };
+            let parsed = shellumi_core::sync::parse_google_desktop_oauth_json(&raw);
+            let _ = view.update(cx, |this, cx| match parsed {
+                Ok((cid, csec)) => {
+                    this.google_client_id_input.update(cx, |inp, cx| {
+                        inp.set_value(&cid, cx);
+                    });
+                    if let Some(sec) = csec.as_deref() {
+                        this.google_client_secret_input.update(cx, |inp, cx| {
+                            inp.set_value(sec, cx);
+                        });
+                    }
+                    let cred_store = shellumi_core::default_credential_store();
+                    match shellumi_core::sync::save_custom_google_oauth_config(
+                        cred_store.as_ref(),
+                        &cid,
+                        csec.as_deref(),
+                    ) {
+                        Ok(cfg) => {
+                            this.cached_oauth_config = Some(cfg);
+                            this.controller.clear_feedback();
+                        }
+                        Err(e) => {
+                            this.set_local_validation_error(&e.to_string(), cx);
+                        }
+                    }
+                    cx.notify();
+                }
+                Err(e) => {
+                    this.set_local_validation_error(&e.to_string(), cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn build_sanitized_diagnostics(&self) -> String {

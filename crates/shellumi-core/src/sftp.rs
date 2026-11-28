@@ -1528,9 +1528,31 @@ impl SftpClient {
             let mut write_offset: u64 = 0;
             let mut acked_bytes: u64 = 0;
             let mut eof_local = false;
+            let mut cancel_err: Option<SftpError> = None;
 
             loop {
-                control.check()?;
+                if cancel_err.is_none() {
+                    if let Err(err) = control.check() {
+                        cancel_err = Some(err);
+                    }
+                }
+                if let Some(err) = cancel_err.take() {
+                    // Drain any pipelined WRITE responses before closing/removing staging
+                    // so the SFTP channel remains synchronized for cleanup.
+                    self.active_control = None;
+                    while !in_flight.is_empty() {
+                        match self.read_packet() {
+                            Ok(SftpPacket::Status { id: response, .. }) => {
+                                in_flight.remove(&response);
+                            }
+                            Ok(_) | Err(_) => {
+                                self.invalidate_channel();
+                                break;
+                            }
+                        }
+                    }
+                    return Err(err);
+                }
                 while !eof_local && in_flight.len() < pipeline_depth {
                     let count = source.read(&mut buffer)?;
                     if count == 0 {

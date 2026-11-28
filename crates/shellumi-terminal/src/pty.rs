@@ -149,6 +149,11 @@ pub struct PtySession {
 }
 
 impl PtySession {
+    /// Non-blocking check for whether the child process has exited.
+    pub fn try_wait(&mut self) -> io::Result<Option<portable_pty::ExitStatus>> {
+        self.child.try_wait()
+    }
+
     /// Spawns a child process in a newly allocated pseudo-terminal.
     pub fn spawn(cmd: &TerminalCommand, rows: u16, cols: u16) -> Result<Self, io::Error> {
         tracing::debug!(

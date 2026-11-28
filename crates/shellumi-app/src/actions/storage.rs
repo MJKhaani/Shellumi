@@ -166,8 +166,16 @@ impl Shellumi {
                         app.desktop_command(shellumi_storage::desktop::Command::Refresh, cx);
                         app.load_vault_list(cx);
                         app.load_team_members(cx);
+                        if let Some(tx) = app.startup_ready_tx.take() {
+                            tracing::info!(vault_id = %active_vault_id, "Startup storage initialized successfully");
+                            let _ = tx.try_send(Ok(()));
+                        }
                     }
                     Err(error) => {
+                        if let Some(tx) = app.startup_ready_tx.take() {
+                            tracing::error!(vault_id = %active_vault_id, error = %error, "Startup storage initialization failed");
+                            let _ = tx.try_send(Err(error.clone()));
+                        }
                         if error.starts_with("MigrationRequired:") {
                             app.hosts = HostState::MigrationRequired(error.clone());
                         } else {

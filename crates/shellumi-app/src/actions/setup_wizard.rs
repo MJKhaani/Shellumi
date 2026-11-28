@@ -206,20 +206,44 @@ impl Shellumi {
             base_dir,
             true,
             Some(Box::new(move |keys, cx| {
-                app_handle.update(cx, |app, cx| {
-                    for (k, v) in keys {
-                        app.active_vault_keys.insert(k, v);
-                    }
-                    app.load_vault_list(cx);
-                    app.start_storage(false, cx);
-                });
-                if let Ok(mut guard) = wizard_handle_cb.lock() {
-                    if let Some(wh) = guard.take() {
-                        let _: Result<(), _> = wh.update(cx, |_, window, _| {
-                            window.remove_window();
+                let app_handle = app_handle.clone();
+                let wizard_handle_cb = wizard_handle_cb.clone();
+                cx.defer(move |cx| {
+                    let (ready_tx, ready_rx) = async_channel::bounded::<Result<(), String>>(1);
+                    app_handle.update(cx, |app, cx| {
+                        for (k, v) in keys {
+                            app.active_vault_keys.insert(k, v);
+                        }
+                        app.startup_ready_tx = Some(ready_tx);
+                        app.load_vault_list(cx);
+                        app.start_storage(false, cx);
+                    });
+                    cx.spawn(async move |cx| {
+                        let outcome = ready_rx.recv().await;
+                        let _ = cx.update(|cx| match outcome {
+                            Ok(Ok(())) => {
+                                if let Ok(mut guard) = wizard_handle_cb.lock() {
+                                    if let Some(wh) = guard.take() {
+                                        let _: Result<(), _> = wh.update(cx, |_, window, _| {
+                                            window.remove_window();
+                                        });
+                                    }
+                                }
+                            }
+                            Ok(Err(err)) => {
+                                if let Ok(guard) = wizard_handle_cb.lock() {
+                                    if let Some(wh) = guard.as_ref() {
+                                        let _: Result<(), _> = wh.update(cx, |view, _, cx| {
+                                            view.set_local_validation_error(&err, cx);
+                                        });
+                                    }
+                                }
+                            }
+                            Err(_) => {}
                         });
-                    }
-                }
+                    })
+                    .detach();
+                });
             })),
             cx,
         );

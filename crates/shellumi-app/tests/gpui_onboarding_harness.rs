@@ -200,6 +200,10 @@ fn main() {
                     assert!(view.controller.can_go_back());
                     assert!(view.controller.go_back());
                     assert_eq!(view.controller.current_page, WizardPage::VaultPassword);
+
+                    // 6. Explicit reentry preserves completed state, caches OAuth state, and invokes on_complete
+                    view.refresh_oauth_cache();
+                    assert!(!view.has_completion_callback());
                     let _ = store.get_secret("svc", "acc").ok();
                 })
                 .unwrap();

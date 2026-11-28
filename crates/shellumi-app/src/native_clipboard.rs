@@ -82,6 +82,19 @@ pub fn parse_file_uri_list(uri_list: &str) -> Vec<PathBuf> {
             continue;
         };
         let decoded = percent_decode(path_part);
+        #[cfg(windows)]
+        let decoded = {
+            let bytes = decoded.as_bytes();
+            if bytes.len() >= 3
+                && bytes[0] == b'/'
+                && bytes[1].is_ascii_alphabetic()
+                && bytes[2] == b':'
+            {
+                decoded[1..].to_string()
+            } else {
+                decoded
+            }
+        };
         let pb = PathBuf::from(decoded);
         if pb.is_absolute() && pb.is_file() {
             out.push(pb);
@@ -480,8 +493,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fpath = dir.path().join("sample file.txt");
         std::fs::write(&fpath, b"abc").unwrap();
-        let encoded = fpath.to_string_lossy().replace(' ', "%20");
-        let uri_list = format!("# comment\r\nfile://{encoded}\r\nhttps://example.com/nope\r\n");
+        #[cfg(windows)]
+        let uri_list = {
+            let encoded = fpath
+                .to_string_lossy()
+                .replace('\\', "/")
+                .replace(' ', "%20");
+            format!("# comment\r\nfile:///{encoded}\r\nhttps://example.com/nope\r\n")
+        };
+        #[cfg(not(windows))]
+        let uri_list = {
+            let encoded = fpath.to_string_lossy().replace(' ', "%20");
+            format!("# comment\r\nfile://{encoded}\r\nhttps://example.com/nope\r\n")
+        };
         let parsed = parse_file_uri_list(&uri_list);
         assert_eq!(parsed, vec![fpath]);
     }

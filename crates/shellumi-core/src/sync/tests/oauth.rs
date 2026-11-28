@@ -270,3 +270,36 @@ fn oauth_listener_cancellation_exits_promptly() {
         .unwrap_err();
     assert!(err.to_string().contains("cancelled"));
 }
+
+#[test]
+fn custom_oauth_json_import_persistence_and_token_client_binding() {
+    let store = crate::credential::EphemeralCredentialStore::new();
+    let json = r#"{
+        "installed": {
+            "client_id": "imported-789.apps.googleusercontent.com",
+            "client_secret": "secret-value-123"
+        }
+    }"#;
+    let (cid, csec) = parse_google_desktop_oauth_json(json).unwrap();
+    assert_eq!(cid, "imported-789.apps.googleusercontent.com");
+    assert_eq!(csec.as_deref(), Some("secret-value-123"));
+
+    let saved = save_custom_google_oauth_config(&store, &cid, csec.as_deref()).unwrap();
+    assert_eq!(saved.source, GoogleOAuthConfigSource::CredentialStore);
+    let resolved = resolve_google_oauth_config(&store, None).unwrap().unwrap();
+    assert_eq!(
+        resolved.client_id,
+        "imported-789.apps.googleusercontent.com"
+    );
+    assert_eq!(resolved.client_secret.as_deref(), Some("secret-value-123"));
+
+    // Token bound to client A must be rejected when active client is client B
+    let mut bundle = OAuthTokenBundle::new("ya29.tok", Some("1//ref".into()), Some(10), None, 1000);
+    bundle.client_id = Some("other-client.apps.googleusercontent.com".into());
+    bundle.save_to_store(&store).unwrap();
+    let client = GoogleDriveSyncClient::new(SystemHttpTransport::new(), &cid);
+    let err = OAuthTokenBundle::resolve_valid_token(&store, &client, 1005)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("does not match"), "got: {err}");
+}

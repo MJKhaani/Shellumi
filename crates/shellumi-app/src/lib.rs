@@ -972,6 +972,7 @@ struct Shellumi {
     pub(crate) vault_trigger_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub(crate) tab_overflow_trigger_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub(crate) pending_rotation_recoveries: Vec<vault_rotation::PendingRotationRecovery>,
+    pub(crate) startup_ready_tx: Option<async_channel::Sender<Result<(), String>>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2491,6 +2492,7 @@ impl Shellumi {
             vault_trigger_bounds: None,
             tab_overflow_trigger_bounds: None,
             pending_rotation_recoveries: Vec::new(),
+            startup_ready_tx: None,
             rd_display_menu_open: false,
             rd_keyboard_menu_open: false,
             rd_more_menu_open: false,
@@ -4652,7 +4654,15 @@ pub fn run_app() {
                 >,
                       create_parent: bool,
                       vault_keys: std::collections::HashMap<String, shellumi_core::VaultKey>,
-                      cx: &mut App| {
+                      startup_ready_tx: Option<async_channel::Sender<Result<(), String>>>,
+                      cx: &mut App|
+                      -> Result<gpui::WindowHandle<Shellumi>, String> {
+                    tracing::info!(
+                        has_database = database.is_some(),
+                        has_startup_error = startup_error.is_some(),
+                        in_memory_vault_keys = vault_keys.len(),
+                        "Opening main Shellumi window"
+                    );
                     let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
                     cx.open_window(
                         ui::window_chrome::shellumi_window_options("Shellumi — Personal", bounds),
@@ -4665,16 +4675,21 @@ pub fn run_app() {
                                     app.active_vault_keys.insert(k, v);
                                 }
                                 if let Some(error) = startup_error {
-                                    app.hosts = HostState::Error(error);
+                                    tracing::error!(error = %error, "Main window opened with startup error");
+                                    app.hosts = HostState::Error(error.clone());
+                                    if let Some(tx) = startup_ready_tx {
+                                        let _ = tx.try_send(Err(error));
+                                    }
                                     cx.notify();
                                 } else {
+                                    app.startup_ready_tx = startup_ready_tx;
                                     app.start_storage(create_parent, cx);
                                 }
                             });
                             view
                         },
                     )
-                    .expect("failed to open Shellumi window");
+                    .map_err(|err| format!("Failed to open main Shellumi window: {err}"))
                 };
 
             if should_run_wizard && startup_error.is_none() {
@@ -4696,36 +4711,89 @@ pub fn run_app() {
                     wizard_base_dir,
                     force_wizard,
                     Some(Box::new(move |keys, cx| {
-                        open_main_window(
-                            db_for_main,
-                            err_for_main,
-                            rot_for_main,
-                            create_parent,
-                            keys,
-                            cx,
-                        );
-                        if let Ok(mut guard) = wizard_handle_for_cb.lock() {
-                            if let Some(wh) = guard.take() {
-                                let _: Result<(), _> = wh.update(cx, |_, window, _| {
-                                    window.remove_window();
-                                });
+                        let db_for_main = db_for_main.clone();
+                        let err_for_main = err_for_main.clone();
+                        let rot_for_main = rot_for_main.clone();
+                        let wizard_handle_for_cb = wizard_handle_for_cb.clone();
+                        cx.defer(move |cx| {
+                            let (ready_tx, ready_rx) =
+                                async_channel::bounded::<Result<(), String>>(1);
+                            match open_main_window(
+                                db_for_main,
+                                err_for_main,
+                                rot_for_main,
+                                create_parent,
+                                keys,
+                                Some(ready_tx),
+                                cx,
+                            ) {
+                                Ok(_main_handle) => {
+                                    cx.spawn(async move |cx| {
+                                        let outcome = ready_rx.recv().await;
+                                        let _ = cx.update(|cx| {
+                                            match outcome {
+                                                Ok(Ok(())) => {
+                                                    tracing::info!("Main window and storage ready; closing setup wizard");
+                                                    if let Ok(mut guard) =
+                                                        wizard_handle_for_cb.lock()
+                                                    {
+                                                        if let Some(wh) = guard.take() {
+                                                            let _: Result<(), _> =
+                                                                wh.update(cx, |_, window, _| {
+                                                                    window.remove_window();
+                                                                });
+                                                        }
+                                                    }
+                                                }
+                                                Ok(Err(err)) => {
+                                                    tracing::error!(error = %err, "Main storage initialization failed after wizard completion");
+                                                    if let Ok(guard) = wizard_handle_for_cb.lock() {
+                                                        if let Some(wh) = guard.as_ref() {
+                                                            let _: Result<(), _> = wh.update(
+                                                                cx,
+                                                                |view, _, cx| {
+                                                                    view.set_local_validation_error(&err, cx);
+                                                                },
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                                Err(_) => {
+                                                    tracing::error!("Main window readiness channel dropped before completion");
+                                                }
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                }
+                                Err(err) => {
+                                    tracing::error!(error = %err, "Failed to open main window after wizard completion");
+                                    if let Ok(guard) = wizard_handle_for_cb.lock() {
+                                        if let Some(wh) = guard.as_ref() {
+                                            let _: Result<(), _> = wh.update(cx, |view, _, cx| {
+                                                view.set_local_validation_error(&err, cx);
+                                            });
+                                        }
+                                    }
+                                }
                             }
-                        }
+                        });
                     })),
                     cx,
                 );
                 if let Ok(mut guard) = wizard_handle_cell.lock() {
                     *guard = handle;
                 };
-            } else {
-                open_main_window(
-                    database,
-                    startup_error,
-                    pending_rotation_recoveries,
-                    create_parent,
-                    Default::default(),
-                    cx,
-                );
+            } else if let Err(err) = open_main_window(
+                database,
+                startup_error,
+                pending_rotation_recoveries,
+                create_parent,
+                Default::default(),
+                None,
+                cx,
+            ) {
+                tracing::error!(error = %err, "Failed to open main Shellumi window on startup");
             }
             cx.activate(true);
         });

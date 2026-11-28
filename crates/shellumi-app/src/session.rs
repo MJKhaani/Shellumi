@@ -89,25 +89,36 @@ impl Session {
                 }
                 let _ = reader_events.send_blocking(SessionEvent::Closed);
             });
-            while let Ok(command) = incoming.recv() {
-                match command {
-                    SessionCommand::Input(bytes) => {
-                        let len = bytes.len();
-                        worker_queued_bytes.fetch_sub(
-                            len.min(worker_queued_bytes.load(Ordering::Relaxed)),
-                            Ordering::Relaxed,
-                        );
-                        if let Err(error) = pty.write_all(&bytes) {
-                            let _ = outgoing.send_blocking(SessionEvent::Error(error.to_string()));
+            loop {
+                match incoming.recv_timeout(std::time::Duration::from_millis(50)) {
+                    Ok(command) => match command {
+                        SessionCommand::Input(bytes) => {
+                            let len = bytes.len();
+                            worker_queued_bytes.fetch_sub(
+                                len.min(worker_queued_bytes.load(Ordering::Relaxed)),
+                                Ordering::Relaxed,
+                            );
+                            if let Err(error) = pty.write_all(&bytes) {
+                                let _ =
+                                    outgoing.send_blocking(SessionEvent::Error(error.to_string()));
+                                break;
+                            }
+                        }
+                        SessionCommand::Resize(rows, cols) => {
+                            if let Err(error) = pty.resize(rows, cols) {
+                                let _ =
+                                    outgoing.send_blocking(SessionEvent::Error(error.to_string()));
+                            }
+                        }
+                        SessionCommand::Close => break,
+                    },
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if matches!(pty.try_wait(), Ok(Some(_))) {
+                            // Dropping `pty` after child exit closes ConPTY/master pipes cleanly on Windows.
                             break;
                         }
                     }
-                    SessionCommand::Resize(rows, cols) => {
-                        if let Err(error) = pty.resize(rows, cols) {
-                            let _ = outgoing.send_blocking(SessionEvent::Error(error.to_string()));
-                        }
-                    }
-                    SessionCommand::Close => break,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
         });

@@ -62,6 +62,8 @@ pub struct SetupWizardView {
     // Google Drive OAuth & restore
     pub(crate) google_client_id_input: Entity<TextInput>,
     pub(crate) google_client_secret_input: Entity<TextInput>,
+    pub(crate) cached_oauth_config: Option<shellumi_core::sync::GoogleOAuthConfig>,
+    pub(crate) cached_google_connected: bool,
     pub(crate) show_advanced_oauth: bool,
     pub(crate) google_auth_url: Option<String>,
     pub(crate) browser_launch_warning: Option<String>,
@@ -139,6 +141,15 @@ impl SetupWizardView {
         })
         .detach();
 
+        let cred_store = shellumi_core::default_credential_store();
+        let cached_oauth_config = resolve_google_oauth_config(cred_store.as_ref(), None)
+            .ok()
+            .flatten();
+        let cached_google_connected = matches!(
+            shellumi_core::setup::SetupState::load(&base_dir),
+            Ok(Some(s)) if s.google_drive_connected
+        );
+
         Self {
             base_dir,
             explicit_reentry,
@@ -161,6 +172,8 @@ impl SetupWizardView {
             discard_expected_fingerprints: None,
             google_client_id_input,
             google_client_secret_input,
+            cached_oauth_config,
+            cached_google_connected,
             show_advanced_oauth: false,
             google_auth_url: None,
             browser_launch_warning: None,
@@ -1264,12 +1277,15 @@ impl SetupWizardView {
     }
 
     fn render_google_drive(&self, cx: &mut Context<Self>) -> Div {
-        let cred_store = shellumi_core::default_credential_store();
-        let configured = resolve_google_oauth_config(cred_store.as_ref(), None)
-            .ok()
-            .flatten()
-            .is_some();
-        let connected = self.checkpoint_google_connected();
+        let configured = self.cached_oauth_config.is_some();
+        let connected = self.cached_google_connected;
+        let has_inline_override = !self
+            .google_client_id_input
+            .read(cx)
+            .value()
+            .trim()
+            .is_empty();
+        let can_sign_in = configured || has_inline_override;
 
         div()
             .w_full()
@@ -1380,7 +1396,7 @@ impl SetupWizardView {
                                     this.cancel_active_operation(cx);
                                 })),
                             )
-                        } else if self.controller.operation.is_running() {
+                        } else if self.controller.operation.is_running() || !can_sign_in {
                             d.child(AppButton::disabled("Sign in with Google", ButtonSize::Md))
                         } else {
                             d.child(
@@ -1476,6 +1492,34 @@ impl SetupWizardView {
                             "Google OAuth Client Secret (optional)",
                             self.google_client_secret_input.clone(),
                         ))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    AppButton::sized(
+                                        "oauth-import-json-btn",
+                                        "Import OAuth JSON…",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.import_google_oauth_json(cx);
+                                    })),
+                                )
+                                .child(
+                                    AppButton::sized(
+                                        "oauth-save-custom-btn",
+                                        "Save Custom OAuth",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_custom_google_oauth(cx);
+                                    })),
+                                ),
+                        )
                     }),
             )
     }
