@@ -23,6 +23,7 @@ fn run_child(mode: ReproMode) {
     let cb_entered = callback_entered.clone();
     let q_requested = quit_requested.clone();
     let l_dispatched = loop_dispatched.clone();
+    let _ = (&callback_entered, &quit_requested, &loop_dispatched);
 
     eprintln!("REPRO_CHILD_START mode={:?}", mode);
 

@@ -53,6 +53,7 @@ pub struct CaseResult {
     pub status: CaseStatus,
 }
 
+#[allow(dead_code)]
 pub struct TestLedger {
     pub harness_name: &'static str,
     pub mode: HarnessMode,
