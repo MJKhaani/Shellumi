@@ -1043,7 +1043,8 @@ fn test_google_drive_token_persistence_auto_refresh_and_sync() {
     assert_eq!(persisted.expires_in, Some(3600));
     assert_eq!(persisted.client_id.as_deref(), Some(custom_client_id));
 
-    // 6. Legacy token migration fallback
+    // 6. Legacy token safety: raw legacy tokens without proven client ID provenance
+    // MUST require re-authentication (P1-03) rather than being blindly promoted.
     let cred_store2 = EphemeralCredentialStore::new();
     cred_store2
         .set_secret(
@@ -1053,16 +1054,18 @@ fn test_google_drive_token_persistence_auto_refresh_and_sync() {
         )
         .unwrap();
 
-    let resolved_legacy =
-        shellumi_core::sync::OAuthTokenBundle::resolve_valid_token(&cred_store2, &client, now)
-            .unwrap();
-    assert_eq!(resolved_legacy, "ya29.legacy_token");
-
-    // Verify migrated into OAuthTokenBundle
-    let migrated = shellumi_core::sync::OAuthTokenBundle::load_from_store(&cred_store2)
-        .unwrap()
-        .unwrap();
-    assert_eq!(migrated.access_token, "ya29.legacy_token");
+    let legacy_res =
+        shellumi_core::sync::OAuthTokenBundle::resolve_valid_token(&cred_store2, &client, now);
+    assert!(
+        legacy_res.is_err(),
+        "Legacy token without provenance must require re-authentication"
+    );
+    let legacy_err = legacy_res.unwrap_err().to_string();
+    assert!(
+        legacy_err.contains("Legacy Google Drive token detected with unverified provenance")
+            || legacy_err.contains("re-authenticate"),
+        "Unexpected error: {legacy_err}"
+    );
 }
 
 #[test]
