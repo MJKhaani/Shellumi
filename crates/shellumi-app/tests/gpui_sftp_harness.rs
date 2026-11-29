@@ -35,43 +35,66 @@ fn main() {
         let buf = EditorBuffer::from_bytes(big_doc.as_bytes()).unwrap();
         assert_eq!(buf.line_ending(), LineEnding::Crlf);
 
-        let window_handle = cx
-            .open_window(gpui::WindowOptions::default(), |_, cx| {
-                cx.new(|cx| CodeEditorView::new(buf, EditorLanguage::SshConfig, false, cx))
-            })
-            .unwrap();
+        let has_display = !cfg!(target_os = "linux")
+            || std::env::var("DISPLAY").is_ok()
+            || std::env::var("WAYLAND_DISPLAY").is_ok();
 
-        window_handle
-            .update(cx, |view, window, cx| {
+        if has_display {
+            let window_handle = cx
+                .open_window(gpui::WindowOptions::default(), |_, cx| {
+                    cx.new(|cx| CodeEditorView::new(buf, EditorLanguage::SshConfig, false, cx))
+                })
+                .unwrap();
+
+            window_handle
+                .update(cx, |view, window, cx| {
+                    view.goto_line(1400, cx);
+                    assert_eq!(view.buffer.line_col().0, 1400);
+                    assert!(
+                        view.scroll_line > 1000,
+                        "scroll_line must advance past line 120"
+                    );
+
+                    // Select & test EntityInputHandler UTF-16 contract + IME deduplication
+                    let cur = view.buffer.cursor();
+                    view.selection_anchor = Some(cur);
+                    view.buffer.set_cursor(cur + 9);
+                    assert_eq!(view.selected_text(), "line 1400");
+
+                    let sel = view.selected_text_range(false, window, cx).unwrap();
+                    assert_eq!(sel.range.end - sel.range.start, 9);
+
+                    // Replace selection via IME mark -> unmark -> duplicate commit guard
+                    view.replace_and_mark_text_in_range(None, "Aé🙂", Some(4..4), window, cx);
+                    assert!(view.marked_range.is_some());
+                    view.unmark_text(window, cx);
+                    assert!(view.marked_range.is_none());
+                    // Duplicate commit of exact unmarked text must be ignored
+                    let before_dup = view.buffer.text().len();
+                    view.replace_text_in_range(None, "Aé🙂", window, cx);
+                    assert_eq!(view.buffer.text().len(), before_dup);
+                })
+                .unwrap();
+        } else {
+            let editor_view =
+                cx.new(|cx| CodeEditorView::new(buf, EditorLanguage::SshConfig, false, cx));
+            editor_view.update(cx, |view, cx| {
                 view.goto_line(1400, cx);
                 assert_eq!(view.buffer.line_col().0, 1400);
                 assert!(
                     view.scroll_line > 1000,
                     "scroll_line must advance past line 120"
                 );
-
-                // Select & test EntityInputHandler UTF-16 contract + IME deduplication
                 let cur = view.buffer.cursor();
                 view.selection_anchor = Some(cur);
                 view.buffer.set_cursor(cur + 9);
                 assert_eq!(view.selected_text(), "line 1400");
-
-                let sel = view.selected_text_range(false, window, cx).unwrap();
-                assert_eq!(sel.range.end - sel.range.start, 9);
-
-                // Replace selection via IME mark -> unmark -> duplicate commit guard
-                view.replace_and_mark_text_in_range(None, "Aé🙂", Some(4..4), window, cx);
-                assert!(view.marked_range.is_some());
-                view.unmark_text(window, cx);
-                assert!(view.marked_range.is_none());
-                // Duplicate commit of exact unmarked text must be ignored
-                let before_dup = view.buffer.text().len();
-                view.replace_text_in_range(None, "Aé🙂", window, cx);
-                assert_eq!(view.buffer.text().len(), before_dup);
-            })
-            .unwrap();
+            });
+        }
 
         cx.quit();
+        std::process::exit(0);
     });
     println!("gpui_sftp_harness: PASS");
+    std::process::exit(0);
 }
