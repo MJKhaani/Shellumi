@@ -858,6 +858,34 @@ pub fn resolve_onboarding_route(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OnboardingOperationId(pub u64);
 
+/// Monotonically increasing attempt identifier for main application handoff and launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LaunchAttemptId(pub u64);
+
+/// Discrete stages of main application handoff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LaunchStage {
+    Verification,
+    CheckpointCommit,
+    WindowCreation,
+    StorageInitialization,
+    ViewReadiness,
+    Timeout,
+}
+
+impl LaunchStage {
+    pub fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::Verification => "E_LAUNCH_VERIFICATION",
+            Self::CheckpointCommit => "E_LAUNCH_CHECKPOINT",
+            Self::WindowCreation => "E_LAUNCH_WINDOW",
+            Self::StorageInitialization => "E_LAUNCH_STORAGE",
+            Self::ViewReadiness => "E_LAUNCH_VIEW",
+            Self::Timeout => "E_LAUNCH_TIMEOUT",
+        }
+    }
+}
+
 /// Human-readable phase of an active operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OperationPhase {

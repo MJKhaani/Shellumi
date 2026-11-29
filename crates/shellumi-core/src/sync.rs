@@ -940,15 +940,9 @@ impl OAuthTokenBundle {
     ) -> Result<Option<Self>, SyncError> {
         match store.get_secret(OAUTH_TOKEN_SERVICE, OAUTH_TOKEN_ACCOUNT) {
             Ok(Some(secret)) => {
-                let mut bundle: Self =
-                    serde_json::from_str(secret.expose_secret()).map_err(|e| {
-                        SyncError::Deserialization(format!("corrupted OAuth token: {e}"))
-                    })?;
-                if bundle.client_id.is_none() {
-                    if let Ok(Some(cid)) = Self::load_client_id(store) {
-                        bundle.client_id = Some(cid);
-                    }
-                }
+                let bundle: Self = serde_json::from_str(secret.expose_secret()).map_err(|e| {
+                    SyncError::Deserialization(format!("corrupted OAuth token: {e}"))
+                })?;
                 Ok(Some(bundle))
             }
             Ok(None) => Ok(None),
@@ -1038,18 +1032,26 @@ impl OAuthTokenBundle {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(bundle) = Self::load_from_store(store)? {
-            if let Some(origin_client_id) = bundle.client_id.as_deref() {
-                if origin_client_id != client.client_id {
-                    tracing::warn!(
-                        origin_client_id,
-                        active_client_id = %client.client_id,
-                        "Stored OAuth token belongs to a different OAuth client; refusing to use or refresh with mismatched client"
-                    );
-                    return Err(SyncError::Api(format!(
-                        "Stored Google Drive token belongs to OAuth client '{origin_client_id}', which does not match the active client '{}'. Please sign in again.",
-                        client.client_id
-                    )));
-                }
+            let Some(origin_client_id) = bundle.client_id.as_deref() else {
+                tracing::warn!(
+                    active_client_id = %client.client_id,
+                    "Stored OAuth token has unbound client provenance; refusing to use unverified token"
+                );
+                return Err(SyncError::Api(format!(
+                    "Stored Google Drive token has unverified client provenance. Please sign in again with active OAuth client '{}'.",
+                    client.client_id
+                )));
+            };
+            if origin_client_id != client.client_id {
+                tracing::warn!(
+                    origin_client_id,
+                    active_client_id = %client.client_id,
+                    "Stored OAuth token belongs to a different OAuth client; refusing to use or refresh with mismatched client"
+                );
+                return Err(SyncError::Api(format!(
+                    "Stored Google Drive token belongs to OAuth client '{origin_client_id}', which does not match the active client '{}'. Please sign in again.",
+                    client.client_id
+                )));
             }
             if bundle.is_expired(current_time) {
                 if let Some(ref _refresh) = bundle.refresh_token {
@@ -1058,7 +1060,12 @@ impl OAuthTokenBundle {
                             if refreshed.client_id.is_none() {
                                 refreshed.client_id = bundle.client_id.clone();
                             }
-                            let _ = refreshed.save_to_store(store);
+                            refreshed.save_to_store(store).map_err(|e| {
+                                tracing::error!(error = %e, "Failed to persist refreshed OAuth token");
+                                SyncError::Api(format!(
+                                    "Failed to persist refreshed Google Drive token: {e}"
+                                ))
+                            })?;
                             tracing::info!(
                                 "Google Drive OAuth access token was expired and refreshed successfully"
                             );
@@ -1086,23 +1093,17 @@ impl OAuthTokenBundle {
             return Ok(bundle.access_token);
         }
 
-        // Backward compatibility fallback: check legacy store key
+        // Backward compatibility: detect legacy store key with unproven provenance
         if let Ok(Some(secret)) = store.get_secret("org.shellumi.sync", "gdrive_oauth_token") {
-            let token = secret.expose_secret().to_string();
-            if !token.trim().is_empty() {
-                let bundle = Self::new(
-                    token.clone(),
-                    None,
-                    Some(3600),
-                    Some("https://www.googleapis.com/auth/drive.appdata".into()),
-                    current_time,
-                );
-                let _ = bundle.save_to_store(store);
-                return Ok(token);
+            let token = secret.expose_secret().trim().to_string();
+            if !token.is_empty() {
+                return Err(SyncError::Api(
+                    "Legacy Google Drive token detected with unverified provenance. Please re-authenticate in the Setup Wizard or Settings.".into(),
+                ));
             }
         }
 
-        // Optional environment variable fallback (not required)
+        // Optional environment variable fallback (only if no stored token)
         if let Ok(token) =
             std::env::var("SHELLUMI_GDRIVE_TOKEN").or_else(|_| std::env::var("GOOGLE_DRIVE_TOKEN"))
         {
@@ -1114,6 +1115,49 @@ impl OAuthTokenBundle {
         Err(SyncError::Api(
             "Google Drive OAuth token not found. Please authenticate with Google Drive in the Setup Wizard or Settings.".into(),
         ))
+    }
+}
+
+/// Typed authorization status of Google Drive OAuth integration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AuthorizationStatus {
+    Unconfigured,
+    Disconnected,
+    Checking,
+    WaitingForBrowser,
+    ExchangingCode,
+    Refreshing,
+    Authorized,
+    ReauthenticationRequired,
+    Failed,
+}
+
+impl AuthorizationStatus {
+    pub fn is_authorized(&self) -> bool {
+        matches!(self, Self::Authorized)
+    }
+}
+
+/// Typed health status of Google Drive AppData backup storage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DriveHealth {
+    Unknown,
+    Checking,
+    Available { backup_count: usize },
+    Offline { retryable: bool },
+    DiscoveryFailed { reason: String },
+}
+
+impl DriveHealth {
+    pub fn is_available(&self) -> bool {
+        matches!(self, Self::Available { .. })
+    }
+
+    pub fn backup_count(&self) -> Option<usize> {
+        match self {
+            Self::Available { backup_count } => Some(*backup_count),
+            _ => None,
+        }
     }
 }
 

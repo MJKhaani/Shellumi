@@ -47,9 +47,9 @@ jobs:
           cargo test --locked -p shellumi-core sftp
           cargo test --locked -p shellumi-app sftp
           cargo test --locked -p shellumi-app --test gpui_sftp_harness
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            cargo test --locked -p shellumi-app --test ssh_sftp_acceptance -- --ignored --nocapture
-          fi
+
+      - name: Run native macOS SSH/SFTP acceptance tests
+        run: cargo test --locked -p shellumi-app --test ssh_sftp_acceptance -- --ignored --nocapture
 
       - name: Build release binaries
         run: |
@@ -107,9 +107,6 @@ jobs:
           cargo test --locked -p shellumi-core sftp
           cargo test --locked -p shellumi-app sftp
           cargo test --locked -p shellumi-app --test gpui_sftp_harness
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            cargo test --locked -p shellumi-app --test ssh_sftp_acceptance -- --ignored --nocapture
-          fi
 
       - name: Build release binaries
         run: |
@@ -150,13 +147,11 @@ jobs:
         run: cargo test --locked --workspace
 
       - name: Run SFTP unit, protocol, and GPUI harness tests
+        shell: bash
         run: |
           cargo test --locked -p shellumi-core sftp
           cargo test --locked -p shellumi-app sftp
           cargo test --locked -p shellumi-app --test gpui_sftp_harness
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            cargo test --locked -p shellumi-app --test ssh_sftp_acceptance -- --ignored --nocapture
-          fi
 
       - name: Build release binaries and verify PE subsystems
         shell: pwsh

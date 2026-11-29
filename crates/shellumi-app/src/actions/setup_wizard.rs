@@ -205,7 +205,7 @@ impl Shellumi {
         let handle = crate::ui::setup_wizard_window::SetupWizardView::open_window(
             base_dir,
             true,
-            Some(Box::new(move |keys, cx| {
+            Some(std::sync::Arc::new(move |keys, attempt_id, cx| {
                 let app_handle = app_handle.clone();
                 let wizard_handle_cb = wizard_handle_cb.clone();
                 cx.defer(move |cx| {
@@ -222,6 +222,10 @@ impl Shellumi {
                         let outcome = ready_rx.recv().await;
                         let _ = cx.update(|cx| match outcome {
                             Ok(Ok(())) => {
+                                tracing::info!(
+                                    attempt_id,
+                                    "Settings wizard re-entry storage ready; closing wizard"
+                                );
                                 if let Ok(mut guard) = wizard_handle_cb.lock() {
                                     if let Some(wh) = guard.take() {
                                         let _: Result<(), _> = wh.update(cx, |_, window, _| {
@@ -231,15 +235,40 @@ impl Shellumi {
                                 }
                             }
                             Ok(Err(err)) => {
+                                tracing::error!(
+                                    attempt_id,
+                                    error = %err,
+                                    "Settings wizard re-entry storage failed"
+                                );
                                 if let Ok(guard) = wizard_handle_cb.lock() {
                                     if let Some(wh) = guard.as_ref() {
                                         let _: Result<(), _> = wh.update(cx, |view, _, cx| {
-                                            view.set_local_validation_error(&err, cx);
+                                            view.set_launch_error(
+                                                shellumi_core::onboarding::LaunchStage::StorageInitialization,
+                                                &err,
+                                                cx,
+                                            );
                                         });
                                     }
                                 }
                             }
-                            Err(_) => {}
+                            Err(_) => {
+                                tracing::error!(
+                                    attempt_id,
+                                    "Settings wizard re-entry readiness channel dropped"
+                                );
+                                if let Ok(guard) = wizard_handle_cb.lock() {
+                                    if let Some(wh) = guard.as_ref() {
+                                        let _: Result<(), _> = wh.update(cx, |view, _, cx| {
+                                            view.set_launch_error(
+                                                shellumi_core::onboarding::LaunchStage::StorageInitialization,
+                                                "Storage readiness channel dropped unexpectedly",
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                }
+                            }
                         });
                     })
                     .detach();

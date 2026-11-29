@@ -1270,15 +1270,46 @@ impl SftpClient {
             let mut next_offset: u64 = 0;
             let mut bytes_received: u64 = 0;
             let mut eof_seen = false;
+            let mut cancel_err: Option<SftpError> = None;
 
             loop {
-                control.check()?;
+                if cancel_err.is_none() {
+                    if let Err(err) = control.check() {
+                        cancel_err = Some(err);
+                    }
+                }
+                if let Some(err) = cancel_err.take() {
+                    // Drain any pipelined READ responses before closing handle
+                    // so the SFTP channel remains synchronized for subsequent operations.
+                    self.active_control = None;
+                    let drain_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
+                    while !in_flight.is_empty() {
+                        if std::time::Instant::now() > drain_deadline {
+                            self.invalidate_channel();
+                            break;
+                        }
+                        match self.read_packet() {
+                            Ok(SftpPacket::Data { id: response, .. })
+                            | Ok(SftpPacket::Status { id: response, .. }) => {
+                                if in_flight.remove(&response).is_none() {
+                                    self.invalidate_channel();
+                                    break;
+                                }
+                            }
+                            Ok(_) | Err(_) => {
+                                self.invalidate_channel();
+                                break;
+                            }
+                        }
+                    }
+                    return Err(err);
+                }
+
                 // Fill pipeline window
-                while in_flight.len() < pipeline_depth {
+                while !eof_seen && in_flight.len() < pipeline_depth {
                     let (req_off, req_len) = if let Some(pair) = retry_queue.pop_front() {
                         pair
-                    } else if eof_seen {
-                        break;
                     } else if let Some(expected) = size {
                         if next_offset >= expected
                             && !(expected == 0
@@ -1325,7 +1356,6 @@ impl SftpClient {
                 }
 
                 let reply = self.read_packet()?;
-                control.check()?;
                 match reply {
                     SftpPacket::Data { id: response, data } => {
                         let Some((req_off, req_len)) = in_flight.remove(&response) else {
@@ -1336,33 +1366,33 @@ impl SftpClient {
                         };
                         if data.is_empty() {
                             eof_seen = true;
-                            continue;
-                        }
-                        if data.len() > req_len as usize {
-                            self.invalidate_channel();
-                            return Err(SftpError::UnexpectedResponse(format!(
-                                "Server returned {} bytes for {}-byte READ",
-                                data.len(),
-                                req_len
-                            )));
-                        }
-                        let file = staging
-                            .file
-                            .as_mut()
-                            .expect("staging file is open until publication");
-                        file.seek(SeekFrom::Start(req_off))?;
-                        file.write_all(&data)?;
-                        bytes_received = bytes_received.saturating_add(data.len() as u64);
-                        if (data.len() as u32) < req_len && !eof_seen {
-                            // Short read: re-issue remaining sub-range if before known EOF.
-                            let rem_off = req_off + data.len() as u64;
-                            let rem_len = req_len - data.len() as u32;
-                            if size.is_none_or(|exp| rem_off < exp) {
-                                retry_queue.push_back((rem_off, rem_len));
+                        } else {
+                            if data.len() > req_len as usize {
+                                self.invalidate_channel();
+                                return Err(SftpError::UnexpectedResponse(format!(
+                                    "Server returned {} bytes for {}-byte READ",
+                                    data.len(),
+                                    req_len
+                                )));
                             }
-                        }
-                        if let Some(callback) = &callback {
-                            callback(bytes_received, size.unwrap_or(bytes_received));
+                            let file = staging
+                                .file
+                                .as_mut()
+                                .expect("staging file is open until publication");
+                            file.seek(SeekFrom::Start(req_off))?;
+                            file.write_all(&data)?;
+                            bytes_received = bytes_received.saturating_add(data.len() as u64);
+                            if (data.len() as u32) < req_len && !eof_seen {
+                                // Short read: re-issue remaining sub-range if before known EOF.
+                                let rem_off = req_off + data.len() as u64;
+                                let rem_len = req_len - data.len() as u32;
+                                if size.is_none_or(|exp| rem_off < exp) {
+                                    retry_queue.push_back((rem_off, rem_len));
+                                }
+                            }
+                            if let Some(callback) = &callback {
+                                callback(bytes_received, size.unwrap_or(bytes_received));
+                            }
                         }
                     }
                     SftpPacket::Status {
@@ -1392,6 +1422,11 @@ impl SftpClient {
                     other => {
                         self.invalidate_channel();
                         return Err(SftpError::UnexpectedResponse(format!("{other:?}")));
+                    }
+                }
+                if cancel_err.is_none() {
+                    if let Err(err) = control.check() {
+                        cancel_err = Some(err);
                     }
                 }
             }
@@ -1540,10 +1575,19 @@ impl SftpClient {
                     // Drain any pipelined WRITE responses before closing/removing staging
                     // so the SFTP channel remains synchronized for cleanup.
                     self.active_control = None;
+                    let drain_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     while !in_flight.is_empty() {
+                        if std::time::Instant::now() > drain_deadline {
+                            self.invalidate_channel();
+                            break;
+                        }
                         match self.read_packet() {
                             Ok(SftpPacket::Status { id: response, .. }) => {
-                                in_flight.remove(&response);
+                                if in_flight.remove(&response).is_none() {
+                                    self.invalidate_channel();
+                                    break;
+                                }
                             }
                             Ok(_) | Err(_) => {
                                 self.invalidate_channel();
@@ -1578,7 +1622,6 @@ impl SftpClient {
                 }
 
                 let reply = self.read_packet()?;
-                control.check()?;
                 match reply {
                     SftpPacket::Status {
                         id: response,
@@ -1610,6 +1653,11 @@ impl SftpClient {
                     other => {
                         self.invalidate_channel();
                         return Err(SftpError::UnexpectedResponse(format!("{other:?}")));
+                    }
+                }
+                if cancel_err.is_none() {
+                    if let Err(err) = control.check() {
+                        cancel_err = Some(err);
                     }
                 }
             }

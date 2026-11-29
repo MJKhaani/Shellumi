@@ -1,4 +1,5 @@
 use super::*;
+use crate::credential::CredentialStore;
 
 #[test]
 fn generates_valid_pkce_challenge_and_google_url() {
@@ -302,4 +303,51 @@ fn custom_oauth_json_import_persistence_and_token_client_binding() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("does not match"), "got: {err}");
+
+    // Token with unbound client_id (None) must be rejected with unverified provenance
+    let unbound_bundle = OAuthTokenBundle::new(
+        "ya29.unbound",
+        Some("1//ref".into()),
+        Some(3600),
+        None,
+        1000,
+    );
+    unbound_bundle.save_to_store(&store).unwrap();
+    let err = OAuthTokenBundle::resolve_valid_token(&store, &client, 1005)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("unverified client provenance"),
+        "expected unverified provenance, got: {err}"
+    );
+
+    // Matching bound token succeeds
+    let bound_matching = OAuthTokenBundle::new(
+        "ya29.matching",
+        Some("1//ref".into()),
+        Some(3600),
+        None,
+        1000,
+    )
+    .with_client_id(&cid);
+    bound_matching.save_to_store(&store).unwrap();
+    let token = OAuthTokenBundle::resolve_valid_token(&store, &client, 1005).unwrap();
+    assert_eq!(token, "ya29.matching");
+
+    // Raw legacy key requires reauthentication
+    let store_legacy = crate::credential::EphemeralCredentialStore::new();
+    store_legacy
+        .set_secret(
+            "org.shellumi.sync",
+            "gdrive_oauth_token",
+            "legacy_token_123",
+        )
+        .unwrap();
+    let err = OAuthTokenBundle::resolve_valid_token(&store_legacy, &client, 1005)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("unverified provenance"),
+        "expected legacy unverified provenance, got: {err}"
+    );
 }

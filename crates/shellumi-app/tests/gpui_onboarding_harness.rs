@@ -205,6 +205,79 @@ fn main() {
                     view.refresh_oauth_cache();
                     assert!(!view.has_completion_callback());
                     let _ = store.get_secret("svc", "acc").ok();
+
+                    // 7. Handoff coordinator: reusable callback, attempt_id tracking & retryable launch failure
+                    let attempts = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+                    let attempts_cb = attempts.clone();
+                    view.on_complete = Some(std::sync::Arc::new(move |_keys, attempt_id, _cx| {
+                        attempts_cb.store(attempt_id, std::sync::atomic::Ordering::SeqCst);
+                    }));
+                    assert!(view.has_completion_callback());
+
+                    // Simulated storage initialization launch failure
+                    view.set_launch_error(
+                        shellumi_core::onboarding::LaunchStage::StorageInitialization,
+                        "Storage simulated error",
+                        cx,
+                    );
+                    assert!(matches!(
+                        view.controller.operation,
+                        OperationState::Failed {
+                            retryable: true,
+                            ..
+                        }
+                    ));
+                    if let Some(err) = view.controller.operation.error() {
+                        assert_eq!(err.diagnostic_code, "E_LAUNCH_STORAGE");
+                        assert_eq!(err.title, "Storage initialization failed");
+                    }
+
+                    // Simulated window creation failure
+                    view.set_launch_error(
+                        shellumi_core::onboarding::LaunchStage::WindowCreation,
+                        "GPU context failure",
+                        cx,
+                    );
+                    if let Some(err) = view.controller.operation.error() {
+                        assert_eq!(err.diagnostic_code, "E_LAUNCH_WINDOW");
+                        assert_eq!(err.title, "Window creation failed");
+                    }
+
+                    // Simulated timeout failure
+                    view.set_launch_error(
+                        shellumi_core::onboarding::LaunchStage::Timeout,
+                        "Readiness timed out",
+                        cx,
+                    );
+                    if let Some(err) = view.controller.operation.error() {
+                        assert_eq!(err.diagnostic_code, "E_LAUNCH_TIMEOUT");
+                        assert_eq!(err.title, "Launch timed out");
+                    }
+
+                    // Callback remains available after multiple failures (reusable, never dropped prematurely)
+                    assert!(view.has_completion_callback());
+
+                    // 8. OAuth status model & discovery failure reconciliation
+                    view.google_discovery_error = Some("Network offline".to_string());
+                    view.refresh_oauth_cache();
+                    assert!(matches!(
+                        view.drive_health,
+                        shellumi_core::sync::DriveHealth::DiscoveryFailed { .. }
+                    ));
+                    view.cloud_vaults = vec![shellumi_core::CloudVaultSummary {
+                        id: "test-vault".into(),
+                        name: "test-vault".into(),
+                        updated_at: 1000,
+                        record_count: 5,
+                        has_key_envelope: true,
+                        is_default: false,
+                    }];
+                    view.google_discovery_error = None;
+                    view.refresh_oauth_cache();
+                    assert!(matches!(
+                        view.drive_health,
+                        shellumi_core::sync::DriveHealth::Available { backup_count: 1 }
+                    ));
                 })
                 .unwrap();
 

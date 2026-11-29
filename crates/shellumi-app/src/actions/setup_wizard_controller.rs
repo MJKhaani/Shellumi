@@ -1140,11 +1140,25 @@ impl SetupWizardView {
                     }
                     Ok(Err(disc_err)) => {
                         // Signed in, but discovery failed — allow explicit retry without re-auth
-                        let _ = this.persist_checkpoint(|s| {
+                        if let Err(cp_err) = this.persist_checkpoint(|s| {
                             s.google_drive_connected = true;
                             s.google_drive_skipped = false;
-                        });
+                        }) {
+                            this.controller.finish_operation_err(
+                                gen,
+                                op_id,
+                                UserFacingError::new(
+                                    "Checkpoint write failed",
+                                    cp_err,
+                                    "E_CHECKPOINT",
+                                ),
+                                true,
+                            );
+                            cx.notify();
+                            return;
+                        }
                         this.google_discovery_error = Some(disc_err.clone());
+                        this.refresh_oauth_cache();
                         this.controller.finish_operation_err(
                             gen,
                             op_id,
@@ -1224,16 +1238,20 @@ impl SetupWizardView {
                 match result {
                     Ok(vaults) => {
                         this.google_discovery_error = None;
-                        if this.controller.finish_operation_ok(
+                        this.cloud_vaults = vaults;
+                        this.refresh_oauth_cache();
+                        let _ = this.controller.finish_operation_ok(
                             gen,
                             op_id,
-                            format!("Found {} encrypted cloud backup(s).", vaults.len()),
-                        ) {
-                            this.cloud_vaults = vaults;
-                        }
+                            format!(
+                                "Found {} encrypted cloud backup(s).",
+                                this.cloud_vaults.len()
+                            ),
+                        );
                     }
                     Err(e) => {
                         this.google_discovery_error = Some(e.clone());
+                        this.refresh_oauth_cache();
                         this.controller.finish_operation_err(
                             gen,
                             op_id,
@@ -1823,6 +1841,9 @@ impl SetupWizardView {
             return;
         }
 
+        self.launch_attempt = self.launch_attempt.saturating_add(1);
+        let attempt_id = self.launch_attempt;
+
         let Some((gen, op_id)) = self
             .controller
             .try_start_operation(OperationPhase::Finalizing, false)
@@ -1830,6 +1851,13 @@ impl SetupWizardView {
             return;
         };
         cx.notify();
+
+        tracing::info!(
+            attempt_id,
+            pid = std::process::id(),
+            git_sha = env!("CARGO_PKG_VERSION"),
+            "ONBOARDING_FINALIZATION_STARTED"
+        );
 
         let base_dir = self.base_dir.clone();
         let in_mem_key = self.active_vault_keys.get(LEGACY_LOCAL_VAULT_ID).cloned();
@@ -1888,6 +1916,7 @@ impl SetupWizardView {
                 match result {
                     Ok((report, sync_val)) => {
                         this.verification_report = Some(report);
+                        tracing::info!(attempt_id, "ONBOARDING_DATABASE_VERIFIED");
                         let confirmed_flag = this.controller.recovery_confirmed;
                         let persist_res = this.persist_checkpoint(|s| {
                             s.google_drive_sync_enabled = sync_val;
@@ -1910,38 +1939,53 @@ impl SetupWizardView {
                             );
                         });
                         if let Err(e) = persist_res {
+                            tracing::error!(
+                                attempt_id,
+                                error = %e,
+                                "MAIN_LAUNCH_FAILED: checkpoint commit failed"
+                            );
                             this.controller.finish_operation_err(
                                 gen,
                                 op_id,
                                 UserFacingError::new(
                                     "Failed to save completion state",
                                     e,
-                                    "E_CHECKPOINT",
+                                    "E_LAUNCH_CHECKPOINT",
                                 ),
                                 true,
                             );
                             cx.notify();
                             return;
                         }
-                        this.controller.finish_operation_ok(
-                            gen,
-                            op_id,
-                            "Setup verified. Launching Shellumi…",
-                        );
+                        tracing::info!(attempt_id, "ONBOARDING_CHECKPOINT_COMMITTED");
                         let keys = this.active_vault_keys.clone();
-                        let on_complete = this.on_complete.take();
-                        if let Some(cb) = on_complete {
-                            cb(keys, cx);
+                        if let Some(ref cb) = this.on_complete {
+                            cb(keys, attempt_id, cx);
+                        } else {
+                            this.controller.finish_operation_ok(
+                                gen,
+                                op_id,
+                                "Setup verified. Ready to launch.",
+                            );
                         }
                     }
                     Err((maybe_report, err_msg)) => {
                         if let Some(r) = maybe_report {
                             this.verification_report = Some(r);
                         }
+                        tracing::error!(
+                            attempt_id,
+                            error = %err_msg,
+                            "MAIN_LAUNCH_FAILED: database verification failed"
+                        );
                         this.controller.finish_operation_err(
                             gen,
                             op_id,
-                            UserFacingError::new("Final verification failed", err_msg, "E_FINISH"),
+                            UserFacingError::new(
+                                "Final verification failed",
+                                err_msg,
+                                "E_LAUNCH_VERIFICATION",
+                            ),
                             true,
                         );
                     }
@@ -1950,6 +1994,30 @@ impl SetupWizardView {
             });
         })
         .detach();
+    }
+
+    pub fn set_launch_error(
+        &mut self,
+        stage: shellumi_core::onboarding::LaunchStage,
+        msg: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let id = OnboardingOperationId(self.controller.next_operation_seq);
+        self.controller.next_operation_seq += 1;
+        let title = match stage {
+            shellumi_core::onboarding::LaunchStage::WindowCreation => "Window creation failed",
+            shellumi_core::onboarding::LaunchStage::StorageInitialization => {
+                "Storage initialization failed"
+            }
+            shellumi_core::onboarding::LaunchStage::Timeout => "Launch timed out",
+            _ => "Launch failed",
+        };
+        self.controller.operation = shellumi_core::onboarding::OperationState::Failed {
+            id,
+            error: UserFacingError::new(title, msg.to_string(), stage.diagnostic_code()),
+            retryable: true,
+        };
+        cx.notify();
     }
 
     pub(crate) fn set_local_validation_error(&mut self, msg: &str, cx: &mut Context<Self>) {
@@ -1991,10 +2059,44 @@ impl SetupWizardView {
         self.cached_oauth_config = resolve_google_oauth_config(cred_store.as_ref(), None)
             .ok()
             .flatten();
-        self.cached_google_connected = SetupState::load(&self.base_dir)
-            .ok()
-            .flatten()
-            .is_some_and(|s| s.google_drive_connected);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+
+        if let Some(ref cfg) = self.cached_oauth_config {
+            match OAuthTokenBundle::load_from_store(cred_store.as_ref()) {
+                Ok(Some(bundle)) => {
+                    if bundle.client_id.as_deref() != Some(&cfg.client_id)
+                        || (bundle.is_expired(now) && bundle.refresh_token.is_none())
+                    {
+                        self.auth_status =
+                            shellumi_core::sync::AuthorizationStatus::ReauthenticationRequired;
+                        self.cached_google_connected = false;
+                    } else {
+                        self.auth_status = shellumi_core::sync::AuthorizationStatus::Authorized;
+                        self.cached_google_connected = true;
+                    }
+                }
+                _ => {
+                    self.auth_status = shellumi_core::sync::AuthorizationStatus::Disconnected;
+                    self.cached_google_connected = false;
+                }
+            }
+        } else {
+            self.auth_status = shellumi_core::sync::AuthorizationStatus::Unconfigured;
+            self.cached_google_connected = false;
+        }
+
+        if !self.cloud_vaults.is_empty() {
+            self.drive_health = shellumi_core::sync::DriveHealth::Available {
+                backup_count: self.cloud_vaults.len(),
+            };
+        } else if let Some(ref err) = self.google_discovery_error {
+            self.drive_health = shellumi_core::sync::DriveHealth::DiscoveryFailed {
+                reason: err.clone(),
+            };
+        }
     }
 
     pub(crate) fn save_custom_google_oauth(&mut self, cx: &mut Context<Self>) {

@@ -29,7 +29,8 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-type CompletionCallback = Box<dyn FnOnce(HashMap<String, VaultKey>, &mut App) + Send>;
+pub(crate) type CompletionCallback =
+    Arc<dyn Fn(HashMap<String, VaultKey>, u64, &mut App) + Send + Sync + 'static>;
 type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static>;
 
 pub struct SetupWizardView {
@@ -39,7 +40,10 @@ pub struct SetupWizardView {
     pub resolution: RouteResolution,
     pub controller: OnboardingController,
     pub(crate) active_vault_keys: HashMap<String, VaultKey>,
-    pub(crate) on_complete: Option<CompletionCallback>,
+    pub on_complete: Option<CompletionCallback>,
+    pub launch_attempt: u64,
+    pub auth_status: shellumi_core::sync::AuthorizationStatus,
+    pub drive_health: shellumi_core::sync::DriveHealth,
 
     // Vault creation / migration inputs
     pub(crate) default_password_input: Entity<TextInput>,
@@ -67,9 +71,9 @@ pub struct SetupWizardView {
     pub(crate) show_advanced_oauth: bool,
     pub(crate) google_auth_url: Option<String>,
     pub(crate) browser_launch_warning: Option<String>,
-    pub(crate) google_discovery_error: Option<String>,
+    pub google_discovery_error: Option<String>,
     pub(crate) oauth_cancel_flag: Option<Arc<AtomicBool>>,
-    pub(crate) cloud_vaults: Vec<CloudVaultSummary>,
+    pub cloud_vaults: Vec<CloudVaultSummary>,
     pub(crate) selected_cloud_vault_id: Option<String>,
     pub(crate) cloud_vault_password_input: Entity<TextInput>,
     pub(crate) sync_default_opt_in: bool,
@@ -158,6 +162,15 @@ impl SetupWizardView {
             controller,
             active_vault_keys: HashMap::new(),
             on_complete,
+            launch_attempt: 0,
+            auth_status: if cached_oauth_config.is_none() {
+                shellumi_core::sync::AuthorizationStatus::Unconfigured
+            } else if cached_google_connected {
+                shellumi_core::sync::AuthorizationStatus::Authorized
+            } else {
+                shellumi_core::sync::AuthorizationStatus::Disconnected
+            },
+            drive_health: shellumi_core::sync::DriveHealth::Unknown,
             default_password_input,
             default_password_confirm_input,
             legacy_password_input,
@@ -2043,9 +2056,16 @@ impl SetupWizardView {
                 ));
             }
             WizardPage::ReviewAndFinish => {
+                let is_launch_failed =
+                    matches!(self.controller.operation, OperationState::Failed { .. });
+                let label = if is_launch_failed {
+                    "Retry Launch"
+                } else {
+                    "Launch Shellumi"
+                };
                 right = right.child(btn_or_disabled(
                     "wizard-launch-btn",
-                    "Launch Shellumi",
+                    label,
                     ButtonVariant::Primary,
                     !is_busy && self.inventory.has_valid_default_vault(),
                     Box::new(cx.listener(|this, _, _, cx| {

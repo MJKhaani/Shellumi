@@ -52,9 +52,15 @@ impl Shellumi {
         self.vault_load_generation += 1;
         let gen = self.vault_load_generation;
         let Some(path) = self.active_vault_db_path() else {
+            if let Some(tx) = self.startup_ready_tx.take() {
+                let _ = tx.try_send(Err("No active vault database path configured".into()));
+            }
             return;
         };
         let Some(base_db) = self.database.clone() else {
+            if let Some(tx) = self.startup_ready_tx.take() {
+                let _ = tx.try_send(Err("No base database path configured".into()));
+            }
             return;
         };
         let active_vault_id = self.active_vault_id.clone();
@@ -140,6 +146,9 @@ impl Shellumi {
                         current_gen = app.vault_load_generation,
                         "Discarded stale start_storage result from previous vault or operation"
                     );
+                    if let Some(tx) = app.startup_ready_tx.take() {
+                        let _ = tx.try_send(Err("Discarded stale start_storage result".into()));
+                    }
                     return;
                 }
                 match result {

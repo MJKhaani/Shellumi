@@ -4707,17 +4707,49 @@ pub fn run_app() {
                     None::<gpui::WindowHandle<ui::setup_wizard_window::SetupWizardView>>,
                 ));
                 let wizard_handle_for_cb = wizard_handle_cell.clone();
+                let active_attempt_id = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+                let pending_main_window = std::sync::Arc::new(std::sync::Mutex::new(
+                    None::<gpui::WindowHandle<Shellumi>>,
+                ));
+
                 let handle = ui::setup_wizard_window::SetupWizardView::open_window(
                     wizard_base_dir,
                     force_wizard,
-                    Some(Box::new(move |keys, cx| {
+                    Some(std::sync::Arc::new(move |keys, attempt_id, cx| {
                         let db_for_main = db_for_main.clone();
                         let err_for_main = err_for_main.clone();
                         let rot_for_main = rot_for_main.clone();
                         let wizard_handle_for_cb = wizard_handle_for_cb.clone();
+                        let active_attempt_id = active_attempt_id.clone();
+                        let pending_main_window = pending_main_window.clone();
+
+                        active_attempt_id.store(attempt_id, std::sync::atomic::Ordering::SeqCst);
+
                         cx.defer(move |cx| {
+                            // Close any existing pending main window from an earlier failed attempt
+                            if let Ok(mut guard) = pending_main_window.lock() {
+                                if let Some(old_wh) = guard.take() {
+                                    let _: Result<(), _> = old_wh.update(cx, |_, window, _| {
+                                        window.remove_window();
+                                    });
+                                }
+                            }
+
+                            tracing::info!(attempt_id, "MAIN_WINDOW_CREATION_STARTED");
                             let (ready_tx, ready_rx) =
                                 async_channel::bounded::<Result<(), String>>(1);
+
+                            // Schedule timeout watchdog for readiness channel (15s deadline)
+                            let timeout_tx = ready_tx.clone();
+                            let _ = std::thread::Builder::new()
+                                .name("launch-timeout-watchdog".into())
+                                .spawn(move || {
+                                    std::thread::sleep(std::time::Duration::from_secs(15));
+                                    let _ = timeout_tx.try_send(Err(
+                                        "Storage initialization timed out (15s)".to_string(),
+                                    ));
+                                });
+
                             match open_main_window(
                                 db_for_main,
                                 err_for_main,
@@ -4727,13 +4759,39 @@ pub fn run_app() {
                                 Some(ready_tx),
                                 cx,
                             ) {
-                                Ok(_main_handle) => {
+                                Ok(main_handle) => {
+                                    tracing::info!(attempt_id, "MAIN_WINDOW_CREATED");
+                                    if let Ok(mut guard) = pending_main_window.lock() {
+                                        *guard = Some(main_handle);
+                                    }
+                                    let active_attempt_id = active_attempt_id.clone();
+                                    let pending_main_window = pending_main_window.clone();
+                                    let wizard_handle_for_cb = wizard_handle_for_cb.clone();
+
                                     cx.spawn(async move |cx| {
                                         let outcome = ready_rx.recv().await;
                                         let _ = cx.update(|cx| {
+                                            if active_attempt_id
+                                                .load(std::sync::atomic::Ordering::SeqCst)
+                                                != attempt_id
+                                            {
+                                                tracing::warn!(
+                                                    attempt_id,
+                                                    "Discarded outcome from stale launch attempt"
+                                                );
+                                                return;
+                                            }
                                             match outcome {
                                                 Ok(Ok(())) => {
-                                                    tracing::info!("Main window and storage ready; closing setup wizard");
+                                                    tracing::info!(
+                                                        attempt_id,
+                                                        "MAIN_STORAGE_INITIALIZATION_COMPLETED"
+                                                    );
+                                                    tracing::info!(attempt_id, "MAIN_VIEW_READY");
+                                                    let _: Result<(), _> =
+                                                        main_handle.update(cx, |_, window, _| {
+                                                            window.activate_window();
+                                                        });
                                                     if let Ok(mut guard) =
                                                         wizard_handle_for_cb.lock()
                                                     {
@@ -4744,22 +4802,75 @@ pub fn run_app() {
                                                                 });
                                                         }
                                                     }
+                                                    tracing::info!(
+                                                        attempt_id,
+                                                        "WIZARD_WINDOW_CLOSED"
+                                                    );
                                                 }
                                                 Ok(Err(err)) => {
-                                                    tracing::error!(error = %err, "Main storage initialization failed after wizard completion");
+                                                    let stage = if err.contains("timed out") {
+                                                        shellumi_core::onboarding::LaunchStage::Timeout
+                                                    } else {
+                                                        shellumi_core::onboarding::LaunchStage::StorageInitialization
+                                                    };
+                                                    tracing::error!(
+                                                        attempt_id,
+                                                        stage = ?stage,
+                                                        error = %err,
+                                                        "MAIN_LAUNCH_FAILED"
+                                                    );
+                                                    if let Ok(mut guard) =
+                                                        pending_main_window.lock()
+                                                    {
+                                                        if let Some(wh) = guard.take() {
+                                                            let _: Result<(), _> =
+                                                                wh.update(cx, |_, window, _| {
+                                                                    window.remove_window();
+                                                                });
+                                                        }
+                                                    }
                                                     if let Ok(guard) = wizard_handle_for_cb.lock() {
                                                         if let Some(wh) = guard.as_ref() {
                                                             let _: Result<(), _> = wh.update(
                                                                 cx,
                                                                 |view, _, cx| {
-                                                                    view.set_local_validation_error(&err, cx);
+                                                                    view.set_launch_error(
+                                                                        stage, &err, cx,
+                                                                    );
                                                                 },
                                                             );
                                                         }
                                                     }
                                                 }
                                                 Err(_) => {
-                                                    tracing::error!("Main window readiness channel dropped before completion");
+                                                    tracing::error!(
+                                                        attempt_id,
+                                                        "MAIN_LAUNCH_FAILED: readiness channel dropped"
+                                                    );
+                                                    if let Ok(mut guard) =
+                                                        pending_main_window.lock()
+                                                    {
+                                                        if let Some(wh) = guard.take() {
+                                                            let _: Result<(), _> =
+                                                                wh.update(cx, |_, window, _| {
+                                                                    window.remove_window();
+                                                                });
+                                                        }
+                                                    }
+                                                    if let Ok(guard) = wizard_handle_for_cb.lock() {
+                                                        if let Some(wh) = guard.as_ref() {
+                                                            let _: Result<(), _> = wh.update(
+                                                                cx,
+                                                                |view, _, cx| {
+                                                                    view.set_launch_error(
+                                                                        shellumi_core::onboarding::LaunchStage::StorageInitialization,
+                                                                        "Main window readiness channel dropped unexpectedly",
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            );
+                                                        }
+                                                    }
                                                 }
                                             }
                                         });
@@ -4767,11 +4878,19 @@ pub fn run_app() {
                                     .detach();
                                 }
                                 Err(err) => {
-                                    tracing::error!(error = %err, "Failed to open main window after wizard completion");
+                                    tracing::error!(
+                                        attempt_id,
+                                        error = %err,
+                                        "MAIN_LAUNCH_FAILED: window creation failed"
+                                    );
                                     if let Ok(guard) = wizard_handle_for_cb.lock() {
                                         if let Some(wh) = guard.as_ref() {
                                             let _: Result<(), _> = wh.update(cx, |view, _, cx| {
-                                                view.set_local_validation_error(&err, cx);
+                                                view.set_launch_error(
+                                                    shellumi_core::onboarding::LaunchStage::WindowCreation,
+                                                    &err,
+                                                    cx,
+                                                );
                                             });
                                         }
                                     }
