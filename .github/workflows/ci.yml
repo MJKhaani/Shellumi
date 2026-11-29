@@ -85,7 +85,8 @@ jobs:
             pkg-config libssl-dev libfontconfig1-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libasound2-dev desktop-file-utils xvfb xauth
+            libasound2-dev desktop-file-utils xvfb xauth \
+            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri vulkan-tools
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -130,11 +131,19 @@ jobs:
           python3 scripts/gpui-supervisor.py --test gpui_sftp_harness --mode headless --timeout 60
           python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode headless --timeout 60
 
-      - name: Run GPUI harnesses (Graphical under Xvfb)
+      - name: Verify Vulkan software rasterizer (Lavapipe)
         run: |
-          xvfb-run -a -s '-screen 0 1440x900x24' python3 scripts/gpui-supervisor.py --test gpui_onboarding_harness --mode graphical --timeout 60
-          xvfb-run -a -s '-screen 0 1440x900x24' python3 scripts/gpui-supervisor.py --test gpui_sftp_harness --mode graphical --timeout 60
-          xvfb-run -a -s '-screen 0 1440x900x24' python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode graphical --timeout 60
+          vulkaninfo --summary || true
+
+      - name: Run GPUI harnesses (Graphical under Xvfb)
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          xvfb-run -a -s '-screen 0 1440x900x24 +extension GLX +render -noreset' python3 scripts/gpui-supervisor.py --test gpui_onboarding_harness --mode graphical --timeout 60
+          xvfb-run -a -s '-screen 0 1440x900x24 +extension GLX +render -noreset' python3 scripts/gpui-supervisor.py --test gpui_sftp_harness --mode graphical --timeout 60
+          xvfb-run -a -s '-screen 0 1440x900x24 +extension GLX +render -noreset' python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode graphical --timeout 60
 
       - name: Build release binaries
         run: |
