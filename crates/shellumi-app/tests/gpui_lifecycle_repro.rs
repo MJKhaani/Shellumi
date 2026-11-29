@@ -118,6 +118,7 @@ fn main() {
     let exe = std::env::current_exe().expect("Failed to get current executable path");
     let exe_str = exe.to_string_lossy().to_string();
 
+    eprintln!("HARNESS_START name=gpui_lifecycle_repro");
     eprintln!("=== GPUI Lifecycle Reproduction Supervisor ===");
 
     // G02: Verify corrected async pattern terminates naturally
@@ -174,4 +175,5 @@ fn main() {
     }
 
     eprintln!("=== GPUI Lifecycle Reproduction Supervisor: ALL PASSED ===");
+    eprintln!("HARNESS_PASS name=gpui_lifecycle_repro");
 }
