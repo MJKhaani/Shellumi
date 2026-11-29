@@ -93,9 +93,11 @@ impl Shellumi {
             let vid =
                 VaultId::new(&vault_id_task).map_err(|_| "Invalid vault identifier".to_string())?;
 
+            let unlock_start = std::time::Instant::now();
             let manifest_path =
                 VaultManifest::manifest_path_for_vault(std::path::Path::new(&path), &vid);
 
+            let kdf_start = std::time::Instant::now();
             let recovered_key = if has_pending_recovery {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .build()
@@ -117,6 +119,12 @@ impl Shellumi {
                     "Incorrect vault password, invalid recovery code, or corrupted envelope."
                         .to_string()
                 })?;
+                let kdf_elapsed = kdf_start.elapsed();
+                tracing::debug!(
+                    vault_id = %vault_id_task,
+                    kdf_ms = kdf_elapsed.as_millis(),
+                    "Vault key unwrapped and KDF completed"
+                );
 
                 let cred_store = default_credential_store();
                 if remember_in_keychain {
@@ -179,6 +187,7 @@ impl Shellumi {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;
+            let db_open_start = std::time::Instant::now();
             runtime.block_on(async {
                 let _verified_store = HostStore::open_with_key(
                     target_vault_path.to_str().unwrap(),
@@ -202,6 +211,13 @@ impl Shellumi {
                 {
                     let _ = reg_store.set_vault_locked(&vault_id_task, false).await;
                 }
+                let db_open_elapsed = db_open_start.elapsed();
+                tracing::debug!(
+                    vault_id = %vault_id_task,
+                    db_open_ms = db_open_elapsed.as_millis(),
+                    total_unlock_ms = unlock_start.elapsed().as_millis(),
+                    "Vault unlocked and verified successfully"
+                );
                 Ok::<_, String>(())
             })?;
 

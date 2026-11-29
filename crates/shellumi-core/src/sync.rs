@@ -1138,14 +1138,138 @@ impl AuthorizationStatus {
     }
 }
 
+/// Typed classification of Google Drive API errors.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GoogleDriveFailureKind {
+    ServiceDisabled {
+        project_id: Option<String>,
+        help_url: Option<String>,
+    },
+    QuotaExceeded,
+    InsufficientScope,
+    PermissionDenied,
+    RateLimited,
+    NetworkUnavailable,
+    Timeout,
+    InvalidResponse,
+    Other(String),
+}
+
+impl GoogleDriveFailureKind {
+    pub fn parse_from_error(status_code: u16, body: &str) -> Self {
+        #[derive(Deserialize)]
+        struct GoogleErrorRoot {
+            error: Option<GoogleErrorBody>,
+        }
+        #[derive(Deserialize)]
+        struct GoogleErrorBody {
+            #[allow(dead_code)]
+            code: Option<u16>,
+            status: Option<String>,
+            errors: Option<Vec<GoogleSubError>>,
+            details: Option<Vec<GoogleErrorDetail>>,
+        }
+        #[derive(Deserialize)]
+        struct GoogleSubError {
+            reason: Option<String>,
+            #[allow(dead_code)]
+            domain: Option<String>,
+            #[serde(rename = "extendedHelp")]
+            extended_help: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct GoogleErrorDetail {
+            #[allow(dead_code)]
+            #[serde(rename = "@type")]
+            type_url: Option<String>,
+            reason: Option<String>,
+            metadata: Option<std::collections::HashMap<String, String>>,
+            links: Option<Vec<GoogleHelpLink>>,
+        }
+        #[derive(Deserialize)]
+        struct GoogleHelpLink {
+            url: Option<String>,
+        }
+
+        if let Ok(parsed) = serde_json::from_str::<GoogleErrorRoot>(body) {
+            if let Some(err) = parsed.error {
+                // Check details or sub-errors for SERVICE_DISABLED or accessNotConfigured
+                let is_service_disabled = err.status.as_deref() == Some("PERMISSION_DENIED")
+                    || err.errors.as_ref().is_some_and(|sub| {
+                        sub.iter()
+                            .any(|s| s.reason.as_deref() == Some("accessNotConfigured"))
+                    })
+                    || err.details.as_ref().is_some_and(|det| {
+                        det.iter()
+                            .any(|d| d.reason.as_deref() == Some("SERVICE_DISABLED"))
+                    });
+
+                if is_service_disabled {
+                    let mut project_id = None;
+                    let mut help_url = None;
+
+                    if let Some(details) = err.details {
+                        for d in details {
+                            if let Some(meta) = d.metadata {
+                                if let Some(consumer) = meta.get("consumer") {
+                                    project_id =
+                                        consumer.strip_prefix("projects/").map(|s| s.to_string());
+                                }
+                            }
+                            if let Some(links) = d.links {
+                                if let Some(link) = links.into_iter().next() {
+                                    help_url = link.url;
+                                }
+                            }
+                        }
+                    }
+                    if help_url.is_none() {
+                        if let Some(subs) = err.errors {
+                            for s in subs {
+                                if s.extended_help.is_some() {
+                                    help_url = s.extended_help;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    return Self::ServiceDisabled {
+                        project_id,
+                        help_url,
+                    };
+                }
+
+                if err.status.as_deref() == Some("RESOURCE_EXHAUSTED") || status_code == 429 {
+                    return Self::RateLimited;
+                }
+            }
+        }
+
+        match status_code {
+            401 => Self::PermissionDenied,
+            403 => Self::PermissionDenied,
+            429 => Self::RateLimited,
+            500..=599 => Self::InvalidResponse,
+            _ => Self::Other(body.chars().take(200).collect()),
+        }
+    }
+}
+
 /// Typed health status of Google Drive AppData backup storage.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DriveHealth {
     Unknown,
     Checking,
-    Available { backup_count: usize },
-    Offline { retryable: bool },
-    DiscoveryFailed { reason: String },
+    Available {
+        backup_count: usize,
+    },
+    Offline {
+        retryable: bool,
+    },
+    DiscoveryFailed {
+        reason: String,
+        kind: Option<GoogleDriveFailureKind>,
+    },
 }
 
 impl DriveHealth {

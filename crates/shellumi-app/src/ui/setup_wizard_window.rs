@@ -1425,15 +1425,25 @@ impl SetupWizardView {
                         }
                     })
                     .when(connected, |d| {
-                        d.child(inline_notice(
-                            None,
+                        let is_disc_err = self.google_discovery_error.is_some();
+                        let notice_text = if let Some(ref err) = self.google_discovery_error {
+                            if err.contains("SERVICE_DISABLED") || err.contains("accessNotConfigured") {
+                                "Google account authorized. Google Drive API is disabled for the configured project. Enable the API in Google Cloud and retry the scan.".to_string()
+                            } else {
+                                format!("Google Drive connected, but backup scan failed: {}", err.chars().take(120).collect::<String>())
+                            }
+                        } else {
                             format!(
                                 "Google Drive connected ({} backup(s) discovered).",
                                 self.cloud_vaults.len()
-                            ),
-                            false,
+                            )
+                        };
+                        d.child(inline_notice(
+                            None,
+                            notice_text,
+                            is_disc_err,
                         ))
-                        .when(self.google_discovery_error.is_some(), |d2| {
+                        .when(is_disc_err, |d2| {
                             d2.child(
                                 AppButton::sized(
                                     "google-retry-scan",
@@ -1459,7 +1469,7 @@ impl SetupWizardView {
                         )
                     }),
             )
-            .when(connected, |d| {
+            .when(connected && self.google_discovery_error.is_none(), |d| {
                 d.child(
                     div().w_full().min_w_0().child(
                         toggle_switch(

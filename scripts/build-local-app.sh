@@ -50,6 +50,12 @@ PY
     fi
 fi
 
+GIT_SHA="$(git rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")"
+if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then
+    GIT_SHA="${GIT_SHA}-dirty"
+fi
+echo "==> Git commit: ${GIT_SHA}"
+
 BIN_PATH="target/${PROFILE}/shellumi-app"
 APP_BUNDLE="dist/Shellumi.app"
 

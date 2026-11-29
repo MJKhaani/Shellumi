@@ -2088,13 +2088,21 @@ impl SetupWizardView {
             self.cached_google_connected = false;
         }
 
-        if !self.cloud_vaults.is_empty() {
-            self.drive_health = shellumi_core::sync::DriveHealth::Available {
-                backup_count: self.cloud_vaults.len(),
+        if let Some(ref err) = self.google_discovery_error {
+            let kind = if let Some(stripped) = err.strip_prefix("403: ") {
+                Some(shellumi_core::sync::GoogleDriveFailureKind::parse_from_error(403, stripped))
+            } else if err.contains("SERVICE_DISABLED") || err.contains("accessNotConfigured") {
+                Some(shellumi_core::sync::GoogleDriveFailureKind::parse_from_error(403, err))
+            } else {
+                None
             };
-        } else if let Some(ref err) = self.google_discovery_error {
             self.drive_health = shellumi_core::sync::DriveHealth::DiscoveryFailed {
                 reason: err.clone(),
+                kind,
+            };
+        } else if !self.cloud_vaults.is_empty() || self.cached_google_connected {
+            self.drive_health = shellumi_core::sync::DriveHealth::Available {
+                backup_count: self.cloud_vaults.len(),
             };
         }
     }

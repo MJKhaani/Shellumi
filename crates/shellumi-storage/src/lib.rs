@@ -101,12 +101,41 @@ pub enum StorageError {
     MissingSchemaVersion,
     CrossVault(shellumi_core::CrossVaultError),
     ItemNotFound(String),
+    DatabaseBusy(String),
+    VaultLocked(String),
+}
+
+impl StorageError {
+    /// Returns true if this error represents database concurrency contention or lock timeout.
+    pub fn is_busy(&self) -> bool {
+        match self {
+            Self::DatabaseBusy(_) => true,
+            Self::Database(err) => {
+                let s = err.to_string().to_lowercase();
+                s.contains("busy") || s.contains("locked")
+            }
+            _ => false,
+        }
+    }
+
+    /// Returns true if this error represents an encrypted vault requiring key/unlock.
+    pub fn is_locked(&self) -> bool {
+        match self {
+            Self::VaultLocked(_) => true,
+            Self::ItemNotFound(msg) => {
+                msg.contains("encrypted") || msg.contains("DEK") || msg.contains("locked")
+            }
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for StorageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Database(error) => write!(f, "database error: {error}"),
+            Self::DatabaseBusy(msg) => write!(f, "database busy: {msg}"),
+            Self::VaultLocked(msg) => write!(f, "vault locked: {msg}"),
             Self::UnsupportedSchema(version) => {
                 write!(f, "unsupported database schema version {version}")
             }
@@ -1438,16 +1467,16 @@ impl HostStore {
         let database = builder.build().await?;
         let mut connection = database.connect()?;
         connection.execute("PRAGMA foreign_keys = ON", ()).await?;
-        let tx = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .await?;
-        let mut rows = tx.query("PRAGMA user_version", ()).await?;
+
+        // Read schema version without holding a write transaction lock
+        let mut rows = connection.query("PRAGMA user_version", ()).await?;
         let version: i64 = rows
             .next()
             .await?
             .ok_or(StorageError::MissingSchemaVersion)?
             .get(0)?;
         drop(rows);
+
         if !(0..=SCHEMA_VERSION).contains(&version) {
             tracing::error!(
                 version,
@@ -1456,16 +1485,19 @@ impl HostStore {
             );
             return Err(StorageError::UnsupportedSchema(version));
         }
+
         if version < SCHEMA_VERSION {
             tracing::info!(
                 from_version = version,
                 to_version = SCHEMA_VERSION,
                 "Applying database schema migrations"
             );
-        }
-        if version == 0 {
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS identities (
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await?;
+            if version == 0 {
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS identities (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL UNIQUE CHECK(length(trim(name)) > 0),
                     username TEXT NOT NULL CHECK(length(trim(username)) > 0),
@@ -1479,11 +1511,11 @@ impl HostStore {
                     created_at TEXT NOT NULL DEFAULT (datetime('now')),
                     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE snippets (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE snippets (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL CHECK(length(name) > 0),
                     command TEXT NOT NULL CHECK(length(command) > 0),
@@ -1494,16 +1526,16 @@ impl HostStore {
                     created_at TEXT NOT NULL DEFAULT (datetime('now')),
                     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE INDEX IF NOT EXISTS snippets_vault_id_idx ON snippets(vault_id)",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE hosts (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE INDEX IF NOT EXISTS snippets_vault_id_idx ON snippets(vault_id)",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE hosts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL CHECK(length(name) > 0),
                     hostname TEXT NOT NULL CHECK(length(hostname) > 0),
@@ -1517,10 +1549,10 @@ impl HostStore {
                     protocol_config TEXT,
                     identity_id INTEGER REFERENCES identities(id) ON DELETE SET NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
+                    (),
+                )
+                .await?;
+                tx.execute(
                 "CREATE TABLE groups (
                     name TEXT NOT NULL CHECK(length(name) > 0),
                     default_username TEXT,
@@ -1533,12 +1565,12 @@ impl HostStore {
                 (),
             )
             .await?;
-            tx.execute(
-                "CREATE INDEX IF NOT EXISTS groups_vault_id_idx ON groups(vault_id)",
-                (),
-            )
-            .await?;
-            tx.execute(
+                tx.execute(
+                    "CREATE INDEX IF NOT EXISTS groups_vault_id_idx ON groups(vault_id)",
+                    (),
+                )
+                .await?;
+                tx.execute(
                 "CREATE TABLE tunnels (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     host_id INTEGER,
@@ -1555,13 +1587,13 @@ impl HostStore {
                 (),
             )
             .await?;
-            tx.execute(
-                "CREATE INDEX IF NOT EXISTS tunnels_vault_id_idx ON tunnels(vault_id)",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE transfer_history (
+                tx.execute(
+                    "CREATE INDEX IF NOT EXISTS tunnels_vault_id_idx ON tunnels(vault_id)",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE transfer_history (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     host_id INTEGER,
                     direction TEXT NOT NULL CHECK(direction IN ('upload', 'download')),
@@ -1575,22 +1607,22 @@ impl HostStore {
                     completed_at TEXT,
                     FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE SET NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE sync_snapshots (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE sync_snapshots (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
                     vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
                     record_count INTEGER NOT NULL CHECK(record_count >= 0),
                     created_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE workspaces (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE workspaces (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL CHECK(length(trim(name)) > 0),
                     description TEXT,
@@ -1601,16 +1633,16 @@ impl HostStore {
                     created_at TEXT NOT NULL DEFAULT (datetime('now')),
                     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE INDEX IF NOT EXISTS workspaces_vault_id_idx ON workspaces(vault_id)",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE shared_vaults (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE INDEX IF NOT EXISTS workspaces_vault_id_idx ON workspaces(vault_id)",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE shared_vaults (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL CHECK(length(trim(name)) > 0),
                     description TEXT,
@@ -1619,11 +1651,11 @@ impl HostStore {
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE team_members (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE team_members (
                     id TEXT PRIMARY KEY,
                     vault_id TEXT NOT NULL REFERENCES shared_vaults(id) ON DELETE CASCADE,
                     user_id TEXT NOT NULL CHECK(length(trim(user_id)) > 0),
@@ -1637,11 +1669,11 @@ impl HostStore {
                     revoked INTEGER NOT NULL DEFAULT 0,
                     revoked_at TEXT
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS enrolled_devices (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS enrolled_devices (
                     device_id TEXT PRIMARY KEY,
                     vault_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -1655,11 +1687,11 @@ impl HostStore {
                     revoked_at TEXT,
                     verified INTEGER NOT NULL DEFAULT 0
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS vault_device_authorizations (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_device_authorizations (
                     vault_id TEXT NOT NULL,
                     device_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -1668,11 +1700,11 @@ impl HostStore {
                     revoked_at TEXT,
                     PRIMARY KEY (vault_id, device_id)
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS enrollment_operations (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS enrollment_operations (
                     operation_id TEXT PRIMARY KEY,
                     vault_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -1682,11 +1714,11 @@ impl HostStore {
                     error_message TEXT,
                     updated_at TEXT NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE sharing_audit_log (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE sharing_audit_log (
                     id TEXT PRIMARY KEY,
                     vault_id TEXT NOT NULL REFERENCES shared_vaults(id) ON DELETE CASCADE,
                     action TEXT NOT NULL,
@@ -1695,11 +1727,11 @@ impl HostStore {
                     details TEXT,
                     timestamp_utc TEXT NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE shared_session_logs (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE shared_session_logs (
                     id TEXT PRIMARY KEY,
                     vault_id TEXT NOT NULL REFERENCES shared_vaults(id) ON DELETE CASCADE,
                     host_name TEXT NOT NULL,
@@ -1710,11 +1742,11 @@ impl HostStore {
                     comments_json TEXT NOT NULL DEFAULT '[]',
                     bookmarks_json TEXT NOT NULL DEFAULT '[]'
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE cloud_providers (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE cloud_providers (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL CHECK(length(trim(name)) > 0),
                     provider_kind TEXT NOT NULL,
@@ -1725,11 +1757,11 @@ impl HostStore {
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE discovered_hosts (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE discovered_hosts (
                     id TEXT PRIMARY KEY,
                     provider_id TEXT NOT NULL REFERENCES cloud_providers(id) ON DELETE CASCADE,
                     external_id TEXT NOT NULL,
@@ -1745,11 +1777,11 @@ impl HostStore {
                     imported_host_id INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
                     last_seen_at INTEGER NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE session_recordings (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE session_recordings (
                     id TEXT PRIMARY KEY,
                     session_id TEXT NOT NULL,
                     host_id INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
@@ -1761,543 +1793,543 @@ impl HostStore {
                     recorded_at TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )",
-                (),
-            )
-            .await?;
-            tx.execute("PRAGMA user_version = 14", ()).await?;
-        } else if version == 1 {
-            // Migrate schema version 1 to 8
-            tx.execute("ALTER TABLE hosts ADD COLUMN group_name TEXT", ())
+                    (),
+                )
                 .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN tags TEXT NOT NULL DEFAULT ''",
-                (),
-            )
-            .await?;
-            tx.execute("ALTER TABLE hosts ADD COLUMN jump_host TEXT", ())
-                .await?;
-            tx.execute(
-                "CREATE TABLE groups (
-                    name TEXT PRIMARY KEY NOT NULL CHECK(length(name) > 0),
-                    default_username TEXT,
-                    default_port INTEGER CHECK(default_port IS NULL OR (default_port BETWEEN 1 AND 65535)),
-                    tags TEXT NOT NULL DEFAULT ''
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE tunnels (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    host_id INTEGER,
-                    name TEXT NOT NULL CHECK(length(name) > 0),
-                    forwarding_type TEXT NOT NULL,
-                    bind_address TEXT,
-                    bind_port INTEGER NOT NULL CHECK(bind_port BETWEEN 1 AND 65535),
-                    target_host TEXT,
-                    target_port INTEGER CHECK(target_port IS NULL OR (target_port BETWEEN 1 AND 65535)),
-                    auto_start INTEGER NOT NULL DEFAULT 0,
-                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE transfer_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    host_id INTEGER,
-                    direction TEXT NOT NULL CHECK(direction IN ('upload', 'download')),
-                    local_path TEXT NOT NULL CHECK(length(local_path) > 0),
-                    remote_path TEXT NOT NULL CHECK(length(remote_path) > 0),
-                    bytes_transferred INTEGER NOT NULL CHECK(bytes_transferred >= 0),
-                    total_bytes INTEGER NOT NULL CHECK(total_bytes >= 0),
-                    status TEXT NOT NULL CHECK(length(status) > 0),
-                    error_message TEXT,
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    completed_at TEXT,
-                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE SET NULL
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE snippets (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(name) > 0),
-                    command TEXT NOT NULL CHECK(length(command) > 0),
-                    description TEXT,
-                    tags TEXT NOT NULL DEFAULT '',
-                    variables TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE sync_snapshots (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
-                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
-                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
-                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE workspaces (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
-                    description TEXT,
-                    layout TEXT NOT NULL DEFAULT 'single',
-                    sessions_json TEXT NOT NULL DEFAULT '[]',
-                    tags TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
-                (),
-            )
-            .await?;
-            tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
-                .await?;
-            tx.execute("PRAGMA user_version = 10", ()).await?;
-        } else if version == 2 {
-            // Migrate schema version 2 to 8
-            tx.execute("ALTER TABLE hosts ADD COLUMN jump_host TEXT", ())
-                .await?;
-            tx.execute(
-                "CREATE TABLE groups (
-                    name TEXT PRIMARY KEY NOT NULL CHECK(length(name) > 0),
-                    default_username TEXT,
-                    default_port INTEGER CHECK(default_port IS NULL OR (default_port BETWEEN 1 AND 65535)),
-                    tags TEXT NOT NULL DEFAULT ''
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE tunnels (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    host_id INTEGER,
-                    name TEXT NOT NULL CHECK(length(name) > 0),
-                    forwarding_type TEXT NOT NULL,
-                    bind_address TEXT,
-                    bind_port INTEGER NOT NULL CHECK(bind_port BETWEEN 1 AND 65535),
-                    target_host TEXT,
-                    target_port INTEGER CHECK(target_port IS NULL OR (target_port BETWEEN 1 AND 65535)),
-                    auto_start INTEGER NOT NULL DEFAULT 0,
-                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE transfer_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    host_id INTEGER,
-                    direction TEXT NOT NULL CHECK(direction IN ('upload', 'download')),
-                    local_path TEXT NOT NULL CHECK(length(local_path) > 0),
-                    remote_path TEXT NOT NULL CHECK(length(remote_path) > 0),
-                    bytes_transferred INTEGER NOT NULL CHECK(bytes_transferred >= 0),
-                    total_bytes INTEGER NOT NULL CHECK(total_bytes >= 0),
-                    status TEXT NOT NULL CHECK(length(status) > 0),
-                    error_message TEXT,
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    completed_at TEXT,
-                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE SET NULL
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE snippets (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(name) > 0),
-                    command TEXT NOT NULL CHECK(length(command) > 0),
-                    description TEXT,
-                    tags TEXT NOT NULL DEFAULT '',
-                    variables TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE sync_snapshots (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
-                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
-                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
-                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE workspaces (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
-                    description TEXT,
-                    layout TEXT NOT NULL DEFAULT 'single',
-                    sessions_json TEXT NOT NULL DEFAULT '[]',
-                    tags TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
-                (),
-            )
-            .await?;
-            tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
-                .await?;
-            tx.execute("PRAGMA user_version = 10", ()).await?;
-        } else if version == 3 {
-            // Migrate schema version 3 to 8
-            tx.execute("ALTER TABLE hosts ADD COLUMN jump_host TEXT", ())
-                .await?;
-            tx.execute(
-                "CREATE TABLE tunnels (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    host_id INTEGER,
-                    name TEXT NOT NULL CHECK(length(name) > 0),
-                    forwarding_type TEXT NOT NULL,
-                    bind_address TEXT,
-                    bind_port INTEGER NOT NULL CHECK(bind_port BETWEEN 1 AND 65535),
-                    target_host TEXT,
-                    target_port INTEGER CHECK(target_port IS NULL OR (target_port BETWEEN 1 AND 65535)),
-                    auto_start INTEGER NOT NULL DEFAULT 0,
-                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE transfer_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    host_id INTEGER,
-                    direction TEXT NOT NULL CHECK(direction IN ('upload', 'download')),
-                    local_path TEXT NOT NULL CHECK(length(local_path) > 0),
-                    remote_path TEXT NOT NULL CHECK(length(remote_path) > 0),
-                    bytes_transferred INTEGER NOT NULL CHECK(bytes_transferred >= 0),
-                    total_bytes INTEGER NOT NULL CHECK(total_bytes >= 0),
-                    status TEXT NOT NULL CHECK(length(status) > 0),
-                    error_message TEXT,
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    completed_at TEXT,
-                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE SET NULL
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE snippets (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(name) > 0),
-                    command TEXT NOT NULL CHECK(length(command) > 0),
-                    description TEXT,
-                    tags TEXT NOT NULL DEFAULT '',
-                    variables TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE sync_snapshots (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
-                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
-                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
-                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE workspaces (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
-                    description TEXT,
-                    layout TEXT NOT NULL DEFAULT 'single',
-                    sessions_json TEXT NOT NULL DEFAULT '[]',
-                    tags TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
-                (),
-            )
-            .await?;
-            tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
-                .await?;
-            tx.execute("PRAGMA user_version = 10", ()).await?;
-        } else if version == 4 {
-            // Migrate schema version 4 to 8
-            tx.execute(
-                "CREATE TABLE transfer_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    host_id INTEGER,
-                    direction TEXT NOT NULL CHECK(direction IN ('upload', 'download')),
-                    local_path TEXT NOT NULL CHECK(length(local_path) > 0),
-                    remote_path TEXT NOT NULL CHECK(length(remote_path) > 0),
-                    bytes_transferred INTEGER NOT NULL CHECK(bytes_transferred >= 0),
-                    total_bytes INTEGER NOT NULL CHECK(total_bytes >= 0),
-                    status TEXT NOT NULL CHECK(length(status) > 0),
-                    error_message TEXT,
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    completed_at TEXT,
-                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE SET NULL
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE snippets (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(name) > 0),
-                    command TEXT NOT NULL CHECK(length(command) > 0),
-                    description TEXT,
-                    tags TEXT NOT NULL DEFAULT '',
-                    variables TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE sync_snapshots (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
-                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
-                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
-                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE workspaces (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
-                    description TEXT,
-                    layout TEXT NOT NULL DEFAULT 'single',
-                    sessions_json TEXT NOT NULL DEFAULT '[]',
-                    tags TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
-                (),
-            )
-            .await?;
-            tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
-                .await?;
-            tx.execute("PRAGMA user_version = 10", ()).await?;
-        } else if version == 5 {
-            // Migrate schema version 5 to 8
-            tx.execute(
-                "CREATE TABLE snippets (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(name) > 0),
-                    command TEXT NOT NULL CHECK(length(command) > 0),
-                    description TEXT,
-                    tags TEXT NOT NULL DEFAULT '',
-                    variables TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE sync_snapshots (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
-                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
-                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
-                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE workspaces (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
-                    description TEXT,
-                    layout TEXT NOT NULL DEFAULT 'single',
-                    sessions_json TEXT NOT NULL DEFAULT '[]',
-                    tags TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
-                (),
-            )
-            .await?;
-            tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
-                .await?;
-            tx.execute("PRAGMA user_version = 10", ()).await?;
-        } else if version == 6 {
-            // Migrate schema version 6 to 8
-            tx.execute(
-                "CREATE TABLE sync_snapshots (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
-                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
-                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
-                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE workspaces (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
-                    description TEXT,
-                    layout TEXT NOT NULL DEFAULT 'single',
-                    sessions_json TEXT NOT NULL DEFAULT '[]',
-                    tags TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
-                (),
-            )
-            .await?;
-            tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
-                .await?;
-            tx.execute("PRAGMA user_version = 10", ()).await?;
-        } else if version == 7 {
-            // Migrate schema version 7 to 9
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE workspaces (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
-                    description TEXT,
-                    layout TEXT NOT NULL DEFAULT 'single',
-                    sessions_json TEXT NOT NULL DEFAULT '[]',
-                    tags TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
-                (),
-            )
-            .await?;
-            tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
-                .await?;
-            tx.execute("PRAGMA user_version = 10", ()).await?;
-        } else if version == 8 {
-            // Migrate schema version 8 to 9
-            tx.execute(
-                "CREATE TABLE workspaces (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
-                    description TEXT,
-                    layout TEXT NOT NULL DEFAULT 'single',
-                    sessions_json TEXT NOT NULL DEFAULT '[]',
-                    tags TEXT NOT NULL DEFAULT '[]',
-                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-                )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
-                (),
-            )
-            .await?;
-            tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
-                .await?;
-            tx.execute("PRAGMA user_version = 10", ()).await?;
-        } else if version == 9 {
-            // Migrate schema version 9 to 10
-            tx.execute(
-                "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
-                (),
-            )
-            .await?;
-            tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
-                .await?;
-            tx.execute("PRAGMA user_version = 10", ()).await?;
-        }
-
-        if version > 0 && version < 14 {
-            if version < 12 {
-                // Migrate schema to version 11: Shared Vaults & Team Collaboration
+                tx.execute("PRAGMA user_version = 14", ()).await?;
+            } else if version == 1 {
+                // Migrate schema version 1 to 8
+                tx.execute("ALTER TABLE hosts ADD COLUMN group_name TEXT", ())
+                    .await?;
                 tx.execute(
-                    "CREATE TABLE IF NOT EXISTS shared_vaults (
+                    "ALTER TABLE hosts ADD COLUMN tags TEXT NOT NULL DEFAULT ''",
+                    (),
+                )
+                .await?;
+                tx.execute("ALTER TABLE hosts ADD COLUMN jump_host TEXT", ())
+                    .await?;
+                tx.execute(
+                "CREATE TABLE groups (
+                    name TEXT PRIMARY KEY NOT NULL CHECK(length(name) > 0),
+                    default_username TEXT,
+                    default_port INTEGER CHECK(default_port IS NULL OR (default_port BETWEEN 1 AND 65535)),
+                    tags TEXT NOT NULL DEFAULT ''
+                )",
+                (),
+            )
+            .await?;
+                tx.execute(
+                "CREATE TABLE tunnels (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    host_id INTEGER,
+                    name TEXT NOT NULL CHECK(length(name) > 0),
+                    forwarding_type TEXT NOT NULL,
+                    bind_address TEXT,
+                    bind_port INTEGER NOT NULL CHECK(bind_port BETWEEN 1 AND 65535),
+                    target_host TEXT,
+                    target_port INTEGER CHECK(target_port IS NULL OR (target_port BETWEEN 1 AND 65535)),
+                    auto_start INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE
+                )",
+                (),
+            )
+            .await?;
+                tx.execute(
+                    "CREATE TABLE transfer_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    host_id INTEGER,
+                    direction TEXT NOT NULL CHECK(direction IN ('upload', 'download')),
+                    local_path TEXT NOT NULL CHECK(length(local_path) > 0),
+                    remote_path TEXT NOT NULL CHECK(length(remote_path) > 0),
+                    bytes_transferred INTEGER NOT NULL CHECK(bytes_transferred >= 0),
+                    total_bytes INTEGER NOT NULL CHECK(total_bytes >= 0),
+                    status TEXT NOT NULL CHECK(length(status) > 0),
+                    error_message TEXT,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    completed_at TEXT,
+                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE SET NULL
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE snippets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(name) > 0),
+                    command TEXT NOT NULL CHECK(length(command) > 0),
+                    description TEXT,
+                    tags TEXT NOT NULL DEFAULT '',
+                    variables TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE sync_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
+                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
+                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
+                (),
+            )
+            .await?;
+                tx.execute(
+                    "CREATE TABLE workspaces (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                    description TEXT,
+                    layout TEXT NOT NULL DEFAULT 'single',
+                    sessions_json TEXT NOT NULL DEFAULT '[]',
+                    tags TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
+                    (),
+                )
+                .await?;
+                tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
+                    .await?;
+                tx.execute("PRAGMA user_version = 10", ()).await?;
+            } else if version == 2 {
+                // Migrate schema version 2 to 8
+                tx.execute("ALTER TABLE hosts ADD COLUMN jump_host TEXT", ())
+                    .await?;
+                tx.execute(
+                "CREATE TABLE groups (
+                    name TEXT PRIMARY KEY NOT NULL CHECK(length(name) > 0),
+                    default_username TEXT,
+                    default_port INTEGER CHECK(default_port IS NULL OR (default_port BETWEEN 1 AND 65535)),
+                    tags TEXT NOT NULL DEFAULT ''
+                )",
+                (),
+            )
+            .await?;
+                tx.execute(
+                "CREATE TABLE tunnels (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    host_id INTEGER,
+                    name TEXT NOT NULL CHECK(length(name) > 0),
+                    forwarding_type TEXT NOT NULL,
+                    bind_address TEXT,
+                    bind_port INTEGER NOT NULL CHECK(bind_port BETWEEN 1 AND 65535),
+                    target_host TEXT,
+                    target_port INTEGER CHECK(target_port IS NULL OR (target_port BETWEEN 1 AND 65535)),
+                    auto_start INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE
+                )",
+                (),
+            )
+            .await?;
+                tx.execute(
+                    "CREATE TABLE transfer_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    host_id INTEGER,
+                    direction TEXT NOT NULL CHECK(direction IN ('upload', 'download')),
+                    local_path TEXT NOT NULL CHECK(length(local_path) > 0),
+                    remote_path TEXT NOT NULL CHECK(length(remote_path) > 0),
+                    bytes_transferred INTEGER NOT NULL CHECK(bytes_transferred >= 0),
+                    total_bytes INTEGER NOT NULL CHECK(total_bytes >= 0),
+                    status TEXT NOT NULL CHECK(length(status) > 0),
+                    error_message TEXT,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    completed_at TEXT,
+                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE SET NULL
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE snippets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(name) > 0),
+                    command TEXT NOT NULL CHECK(length(command) > 0),
+                    description TEXT,
+                    tags TEXT NOT NULL DEFAULT '',
+                    variables TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE sync_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
+                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
+                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
+                (),
+            )
+            .await?;
+                tx.execute(
+                    "CREATE TABLE workspaces (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                    description TEXT,
+                    layout TEXT NOT NULL DEFAULT 'single',
+                    sessions_json TEXT NOT NULL DEFAULT '[]',
+                    tags TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
+                    (),
+                )
+                .await?;
+                tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
+                    .await?;
+                tx.execute("PRAGMA user_version = 10", ()).await?;
+            } else if version == 3 {
+                // Migrate schema version 3 to 8
+                tx.execute("ALTER TABLE hosts ADD COLUMN jump_host TEXT", ())
+                    .await?;
+                tx.execute(
+                "CREATE TABLE tunnels (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    host_id INTEGER,
+                    name TEXT NOT NULL CHECK(length(name) > 0),
+                    forwarding_type TEXT NOT NULL,
+                    bind_address TEXT,
+                    bind_port INTEGER NOT NULL CHECK(bind_port BETWEEN 1 AND 65535),
+                    target_host TEXT,
+                    target_port INTEGER CHECK(target_port IS NULL OR (target_port BETWEEN 1 AND 65535)),
+                    auto_start INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE CASCADE
+                )",
+                (),
+            )
+            .await?;
+                tx.execute(
+                    "CREATE TABLE transfer_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    host_id INTEGER,
+                    direction TEXT NOT NULL CHECK(direction IN ('upload', 'download')),
+                    local_path TEXT NOT NULL CHECK(length(local_path) > 0),
+                    remote_path TEXT NOT NULL CHECK(length(remote_path) > 0),
+                    bytes_transferred INTEGER NOT NULL CHECK(bytes_transferred >= 0),
+                    total_bytes INTEGER NOT NULL CHECK(total_bytes >= 0),
+                    status TEXT NOT NULL CHECK(length(status) > 0),
+                    error_message TEXT,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    completed_at TEXT,
+                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE SET NULL
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE snippets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(name) > 0),
+                    command TEXT NOT NULL CHECK(length(command) > 0),
+                    description TEXT,
+                    tags TEXT NOT NULL DEFAULT '',
+                    variables TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE sync_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
+                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
+                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
+                (),
+            )
+            .await?;
+                tx.execute(
+                    "CREATE TABLE workspaces (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                    description TEXT,
+                    layout TEXT NOT NULL DEFAULT 'single',
+                    sessions_json TEXT NOT NULL DEFAULT '[]',
+                    tags TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
+                    (),
+                )
+                .await?;
+                tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
+                    .await?;
+                tx.execute("PRAGMA user_version = 10", ()).await?;
+            } else if version == 4 {
+                // Migrate schema version 4 to 8
+                tx.execute(
+                    "CREATE TABLE transfer_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    host_id INTEGER,
+                    direction TEXT NOT NULL CHECK(direction IN ('upload', 'download')),
+                    local_path TEXT NOT NULL CHECK(length(local_path) > 0),
+                    remote_path TEXT NOT NULL CHECK(length(remote_path) > 0),
+                    bytes_transferred INTEGER NOT NULL CHECK(bytes_transferred >= 0),
+                    total_bytes INTEGER NOT NULL CHECK(total_bytes >= 0),
+                    status TEXT NOT NULL CHECK(length(status) > 0),
+                    error_message TEXT,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    completed_at TEXT,
+                    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE SET NULL
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE snippets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(name) > 0),
+                    command TEXT NOT NULL CHECK(length(command) > 0),
+                    description TEXT,
+                    tags TEXT NOT NULL DEFAULT '',
+                    variables TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE sync_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
+                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
+                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
+                (),
+            )
+            .await?;
+                tx.execute(
+                    "CREATE TABLE workspaces (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                    description TEXT,
+                    layout TEXT NOT NULL DEFAULT 'single',
+                    sessions_json TEXT NOT NULL DEFAULT '[]',
+                    tags TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
+                    (),
+                )
+                .await?;
+                tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
+                    .await?;
+                tx.execute("PRAGMA user_version = 10", ()).await?;
+            } else if version == 5 {
+                // Migrate schema version 5 to 8
+                tx.execute(
+                    "CREATE TABLE snippets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(name) > 0),
+                    command TEXT NOT NULL CHECK(length(command) > 0),
+                    description TEXT,
+                    tags TEXT NOT NULL DEFAULT '',
+                    variables TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE sync_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
+                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
+                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
+                (),
+            )
+            .await?;
+                tx.execute(
+                    "CREATE TABLE workspaces (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                    description TEXT,
+                    layout TEXT NOT NULL DEFAULT 'single',
+                    sessions_json TEXT NOT NULL DEFAULT '[]',
+                    tags TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
+                    (),
+                )
+                .await?;
+                tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
+                    .await?;
+                tx.execute("PRAGMA user_version = 10", ()).await?;
+            } else if version == 6 {
+                // Migrate schema version 6 to 8
+                tx.execute(
+                    "CREATE TABLE sync_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    snapshot_id TEXT NOT NULL CHECK(length(snapshot_id) > 0),
+                    vault_json TEXT NOT NULL CHECK(length(vault_json) > 0),
+                    record_count INTEGER NOT NULL CHECK(record_count >= 0),
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
+                (),
+            )
+            .await?;
+                tx.execute(
+                    "CREATE TABLE workspaces (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                    description TEXT,
+                    layout TEXT NOT NULL DEFAULT 'single',
+                    sessions_json TEXT NOT NULL DEFAULT '[]',
+                    tags TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
+                    (),
+                )
+                .await?;
+                tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
+                    .await?;
+                tx.execute("PRAGMA user_version = 10", ()).await?;
+            } else if version == 7 {
+                // Migrate schema version 7 to 9
+                tx.execute(
+                "ALTER TABLE hosts ADD COLUMN startup_snippet_id INTEGER REFERENCES snippets(id) ON DELETE SET NULL",
+                (),
+            )
+            .await?;
+                tx.execute(
+                    "CREATE TABLE workspaces (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                    description TEXT,
+                    layout TEXT NOT NULL DEFAULT 'single',
+                    sessions_json TEXT NOT NULL DEFAULT '[]',
+                    tags TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
+                    (),
+                )
+                .await?;
+                tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
+                    .await?;
+                tx.execute("PRAGMA user_version = 10", ()).await?;
+            } else if version == 8 {
+                // Migrate schema version 8 to 9
+                tx.execute(
+                    "CREATE TABLE workspaces (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                    description TEXT,
+                    layout TEXT NOT NULL DEFAULT 'single',
+                    sessions_json TEXT NOT NULL DEFAULT '[]',
+                    tags TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )",
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
+                    (),
+                )
+                .await?;
+                tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
+                    .await?;
+                tx.execute("PRAGMA user_version = 10", ()).await?;
+            } else if version == 9 {
+                // Migrate schema version 9 to 10
+                tx.execute(
+                    "ALTER TABLE hosts ADD COLUMN protocol TEXT NOT NULL DEFAULT 'ssh'",
+                    (),
+                )
+                .await?;
+                tx.execute("ALTER TABLE hosts ADD COLUMN protocol_config TEXT", ())
+                    .await?;
+                tx.execute("PRAGMA user_version = 10", ()).await?;
+            }
+
+            if version > 0 && version < 14 {
+                if version < 12 {
+                    // Migrate schema to version 11: Shared Vaults & Team Collaboration
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS shared_vaults (
                         id TEXT PRIMARY KEY,
                         name TEXT NOT NULL CHECK(length(trim(name)) > 0),
                         description TEXT,
@@ -2306,11 +2338,11 @@ impl HostStore {
                         created_at TEXT NOT NULL,
                         updated_at TEXT NOT NULL
                     )",
-                    (),
-                )
-                .await?;
-                tx.execute(
-                    "CREATE TABLE IF NOT EXISTS team_members (
+                        (),
+                    )
+                    .await?;
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS team_members (
                         id TEXT PRIMARY KEY,
                         vault_id TEXT NOT NULL REFERENCES shared_vaults(id) ON DELETE CASCADE,
                         user_id TEXT NOT NULL CHECK(length(trim(user_id)) > 0),
@@ -2324,11 +2356,11 @@ impl HostStore {
                         revoked INTEGER NOT NULL DEFAULT 0,
                         revoked_at TEXT
                     )",
-                    (),
-                )
-                .await?;
-                tx.execute(
-                    "CREATE TABLE IF NOT EXISTS enrolled_devices (
+                        (),
+                    )
+                    .await?;
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS enrolled_devices (
                         device_id TEXT PRIMARY KEY,
                         vault_id TEXT NOT NULL,
                         user_id TEXT NOT NULL,
@@ -2342,11 +2374,11 @@ impl HostStore {
                         revoked_at TEXT,
                         verified INTEGER NOT NULL DEFAULT 0
                     )",
-                    (),
-                )
-                .await?;
-                tx.execute(
-                    "CREATE TABLE IF NOT EXISTS vault_device_authorizations (
+                        (),
+                    )
+                    .await?;
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS vault_device_authorizations (
                         vault_id TEXT NOT NULL,
                         device_id TEXT NOT NULL,
                         user_id TEXT NOT NULL,
@@ -2355,11 +2387,11 @@ impl HostStore {
                         revoked_at TEXT,
                         PRIMARY KEY (vault_id, device_id)
                     )",
-                    (),
-                )
-                .await?;
-                tx.execute(
-                    "CREATE TABLE IF NOT EXISTS enrollment_operations (
+                        (),
+                    )
+                    .await?;
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS enrollment_operations (
                         operation_id TEXT PRIMARY KEY,
                         vault_id TEXT NOT NULL,
                         user_id TEXT NOT NULL,
@@ -2369,11 +2401,11 @@ impl HostStore {
                         error_message TEXT,
                         updated_at TEXT NOT NULL
                     )",
-                    (),
-                )
-                .await?;
-                tx.execute(
-                    "CREATE TABLE IF NOT EXISTS sharing_audit_log (
+                        (),
+                    )
+                    .await?;
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS sharing_audit_log (
                         id TEXT PRIMARY KEY,
                         vault_id TEXT NOT NULL REFERENCES shared_vaults(id) ON DELETE CASCADE,
                         action TEXT NOT NULL,
@@ -2382,11 +2414,11 @@ impl HostStore {
                         details TEXT,
                         timestamp_utc TEXT NOT NULL
                     )",
-                    (),
-                )
-                .await?;
-                tx.execute(
-                    "CREATE TABLE IF NOT EXISTS shared_session_logs (
+                        (),
+                    )
+                    .await?;
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS shared_session_logs (
                         id TEXT PRIMARY KEY,
                         vault_id TEXT NOT NULL REFERENCES shared_vaults(id) ON DELETE CASCADE,
                         host_name TEXT NOT NULL,
@@ -2397,13 +2429,13 @@ impl HostStore {
                         comments_json TEXT NOT NULL DEFAULT '[]',
                         bookmarks_json TEXT NOT NULL DEFAULT '[]'
                     )",
-                    (),
-                )
-                .await?;
+                        (),
+                    )
+                    .await?;
 
-                // Migrate schema to version 12: Cloud Providers & Infrastructure Discovery
-                tx.execute(
-                    "CREATE TABLE IF NOT EXISTS cloud_providers (
+                    // Migrate schema to version 12: Cloud Providers & Infrastructure Discovery
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS cloud_providers (
                         id TEXT PRIMARY KEY,
                         name TEXT NOT NULL CHECK(length(trim(name)) > 0),
                         provider_kind TEXT NOT NULL,
@@ -2414,11 +2446,11 @@ impl HostStore {
                         created_at INTEGER NOT NULL,
                         updated_at INTEGER NOT NULL
                     )",
-                    (),
-                )
-                .await?;
-                tx.execute(
-                    "CREATE TABLE IF NOT EXISTS discovered_hosts (
+                        (),
+                    )
+                    .await?;
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS discovered_hosts (
                         id TEXT PRIMARY KEY,
                         provider_id TEXT NOT NULL REFERENCES cloud_providers(id) ON DELETE CASCADE,
                         external_id TEXT NOT NULL,
@@ -2434,15 +2466,15 @@ impl HostStore {
                         imported_host_id INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
                         last_seen_at INTEGER NOT NULL
                     )",
-                    (),
-                )
-                .await?;
-            }
+                        (),
+                    )
+                    .await?;
+                }
 
-            if version < 13 {
-                // Migrate schema to version 13: Terminal Session Recordings
-                tx.execute(
-                    "CREATE TABLE IF NOT EXISTS session_recordings (
+                if version < 13 {
+                    // Migrate schema to version 13: Terminal Session Recordings
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS session_recordings (
                         id TEXT PRIMARY KEY,
                         session_id TEXT NOT NULL,
                         host_id INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
@@ -2454,15 +2486,15 @@ impl HostStore {
                         recorded_at TEXT NOT NULL,
                         created_at TEXT NOT NULL DEFAULT (datetime('now'))
                     )",
-                    (),
-                )
-                .await?;
-            }
+                        (),
+                    )
+                    .await?;
+                }
 
-            if version < 14 {
-                // Migrate schema to version 14: Reusable Identities & OpenSSH Certificates
-                tx.execute(
-                    "CREATE TABLE IF NOT EXISTS identities (
+                if version < 14 {
+                    // Migrate schema to version 14: Reusable Identities & OpenSSH Certificates
+                    tx.execute(
+                        "CREATE TABLE IF NOT EXISTS identities (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         name TEXT NOT NULL UNIQUE CHECK(length(trim(name)) > 0),
                         username TEXT NOT NULL CHECK(length(trim(username)) > 0),
@@ -2476,57 +2508,57 @@ impl HostStore {
                         created_at TEXT NOT NULL DEFAULT (datetime('now')),
                         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
                     )",
-                    (),
-                )
-                .await?;
+                        (),
+                    )
+                    .await?;
 
-                let mut has_host_identity_id = false;
-                let mut h_rows = tx.query("PRAGMA table_info(hosts)", ()).await?;
-                while let Some(row) = h_rows.next().await? {
-                    let col: String = row.get(1)?;
-                    if col == "identity_id" {
-                        has_host_identity_id = true;
-                        break;
+                    let mut has_host_identity_id = false;
+                    let mut h_rows = tx.query("PRAGMA table_info(hosts)", ()).await?;
+                    while let Some(row) = h_rows.next().await? {
+                        let col: String = row.get(1)?;
+                        if col == "identity_id" {
+                            has_host_identity_id = true;
+                            break;
+                        }
                     }
-                }
-                if !has_host_identity_id {
-                    tx.execute(
+                    if !has_host_identity_id {
+                        tx.execute(
                         "ALTER TABLE hosts ADD COLUMN identity_id INTEGER REFERENCES identities(id) ON DELETE SET NULL",
                         (),
                     )
                     .await?;
-                }
-
-                let mut has_groups_table = false;
-                let mut g_table_rows = tx
-                    .query(
-                        "SELECT name FROM sqlite_master WHERE type='table' AND name='groups'",
-                        (),
-                    )
-                    .await?;
-                if g_table_rows.next().await?.is_some() {
-                    has_groups_table = true;
-                }
-
-                if has_groups_table {
-                    let mut has_group_identity_id = false;
-                    let mut g_rows = tx.query("PRAGMA table_info(groups)", ()).await?;
-                    while let Some(row) = g_rows.next().await? {
-                        let col: String = row.get(1)?;
-                        if col == "identity_id" {
-                            has_group_identity_id = true;
-                            break;
-                        }
                     }
-                    if !has_group_identity_id {
-                        tx.execute(
+
+                    let mut has_groups_table = false;
+                    let mut g_table_rows = tx
+                        .query(
+                            "SELECT name FROM sqlite_master WHERE type='table' AND name='groups'",
+                            (),
+                        )
+                        .await?;
+                    if g_table_rows.next().await?.is_some() {
+                        has_groups_table = true;
+                    }
+
+                    if has_groups_table {
+                        let mut has_group_identity_id = false;
+                        let mut g_rows = tx.query("PRAGMA table_info(groups)", ()).await?;
+                        while let Some(row) = g_rows.next().await? {
+                            let col: String = row.get(1)?;
+                            if col == "identity_id" {
+                                has_group_identity_id = true;
+                                break;
+                            }
+                        }
+                        if !has_group_identity_id {
+                            tx.execute(
                             "ALTER TABLE groups ADD COLUMN identity_id INTEGER REFERENCES identities(id) ON DELETE SET NULL",
                             (),
                         )
                         .await?;
-                    }
-                } else {
-                    tx.execute(
+                        }
+                    } else {
+                        tx.execute(
                         "CREATE TABLE IF NOT EXISTS groups (
                             name TEXT PRIMARY KEY NOT NULL CHECK(length(name) > 0),
                             default_username TEXT,
@@ -2537,20 +2569,20 @@ impl HostStore {
                         (),
                     )
                     .await?;
+                    }
                 }
+                tx.execute("PRAGMA user_version = 14", ()).await?;
             }
-            tx.execute("PRAGMA user_version = 14", ()).await?;
-        }
-        if version < 15 {
-            tx.execute(
-                "CREATE TABLE vault_server_connections (
+            if version < 15 {
+                tx.execute(
+                    "CREATE TABLE vault_server_connections (
                     id TEXT PRIMARY KEY NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE vault_contexts (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE vault_contexts (
                     id TEXT PRIMARY KEY NOT NULL,
                     name TEXT NOT NULL CHECK(length(trim(name)) > 0),
                     server_connection_id TEXT REFERENCES vault_server_connections(id),
@@ -2559,131 +2591,131 @@ impl HostStore {
                           (server_connection_id IS NOT NULL AND server_vault_id IS NOT NULL)),
                     UNIQUE(server_connection_id, server_vault_id)
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "INSERT INTO vault_contexts (id, name) VALUES (?1, ?2)",
-                (LEGACY_LOCAL_VAULT_ID, "Local"),
-            )
-            .await?;
-            tx.execute("PRAGMA user_version = 15", ()).await?;
-        }
-        if version < 16 {
-            let mut columns = tx.query("PRAGMA table_info(hosts)", ()).await?;
-            let mut has_vault_id = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_vault_id |= name == "vault_id";
-            }
-            drop(columns);
-            if !has_vault_id {
+                    (),
+                )
+                .await?;
                 tx.execute(
+                    "INSERT INTO vault_contexts (id, name) VALUES (?1, ?2)",
+                    (LEGACY_LOCAL_VAULT_ID, "Local"),
+                )
+                .await?;
+                tx.execute("PRAGMA user_version = 15", ()).await?;
+            }
+            if version < 16 {
+                let mut columns = tx.query("PRAGMA table_info(hosts)", ()).await?;
+                let mut has_vault_id = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_vault_id |= name == "vault_id";
+                }
+                drop(columns);
+                if !has_vault_id {
+                    tx.execute(
                     "ALTER TABLE hosts ADD COLUMN vault_id TEXT NOT NULL DEFAULT 'legacy-local'",
                     (),
                 )
                 .await?;
-            }
-            tx.execute(
-                "CREATE INDEX IF NOT EXISTS hosts_vault_id_idx ON hosts(vault_id)",
-                (),
-            )
-            .await?;
-            tx.execute("PRAGMA user_version = 16", ()).await?;
-        }
-        if version < 17 {
-            let mut columns = tx.query("PRAGMA table_info(identities)", ()).await?;
-            let mut has_vault_id = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_vault_id |= name == "vault_id";
-            }
-            drop(columns);
-            if !has_vault_id {
-                tx.execute("ALTER TABLE identities ADD COLUMN vault_id TEXT NOT NULL DEFAULT 'legacy-local'", ()).await?;
-            }
-            tx.execute(
-                "CREATE INDEX IF NOT EXISTS identities_vault_id_idx ON identities(vault_id)",
-                (),
-            )
-            .await?;
-            tx.execute("PRAGMA user_version = 17", ()).await?;
-        }
-        if version < 18 {
-            let mut columns = tx
-                .query("PRAGMA table_info(vault_server_connections)", ())
+                }
+                tx.execute(
+                    "CREATE INDEX IF NOT EXISTS hosts_vault_id_idx ON hosts(vault_id)",
+                    (),
+                )
                 .await?;
-            let mut has_base_url = false;
-            let mut has_auth_token = false;
-            let mut has_refresh_token = false;
-            let mut has_device_id = false;
-            let mut has_device_signing_key = false;
-            let mut has_created_at = false;
-            let mut has_updated_at = false;
-            while let Some(row) = columns.next().await? {
-                let col_name: String = row.get(1)?;
-                has_base_url |= col_name == "base_url";
-                has_auth_token |= col_name == "auth_token";
-                has_refresh_token |= col_name == "refresh_token";
-                has_device_id |= col_name == "device_id";
-                has_device_signing_key |= col_name == "device_signing_key";
-                has_created_at |= col_name == "created_at";
-                has_updated_at |= col_name == "updated_at";
+                tx.execute("PRAGMA user_version = 16", ()).await?;
             }
-            drop(columns);
+            if version < 17 {
+                let mut columns = tx.query("PRAGMA table_info(identities)", ()).await?;
+                let mut has_vault_id = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_vault_id |= name == "vault_id";
+                }
+                drop(columns);
+                if !has_vault_id {
+                    tx.execute("ALTER TABLE identities ADD COLUMN vault_id TEXT NOT NULL DEFAULT 'legacy-local'", ()).await?;
+                }
+                tx.execute(
+                    "CREATE INDEX IF NOT EXISTS identities_vault_id_idx ON identities(vault_id)",
+                    (),
+                )
+                .await?;
+                tx.execute("PRAGMA user_version = 17", ()).await?;
+            }
+            if version < 18 {
+                let mut columns = tx
+                    .query("PRAGMA table_info(vault_server_connections)", ())
+                    .await?;
+                let mut has_base_url = false;
+                let mut has_auth_token = false;
+                let mut has_refresh_token = false;
+                let mut has_device_id = false;
+                let mut has_device_signing_key = false;
+                let mut has_created_at = false;
+                let mut has_updated_at = false;
+                while let Some(row) = columns.next().await? {
+                    let col_name: String = row.get(1)?;
+                    has_base_url |= col_name == "base_url";
+                    has_auth_token |= col_name == "auth_token";
+                    has_refresh_token |= col_name == "refresh_token";
+                    has_device_id |= col_name == "device_id";
+                    has_device_signing_key |= col_name == "device_signing_key";
+                    has_created_at |= col_name == "created_at";
+                    has_updated_at |= col_name == "updated_at";
+                }
+                drop(columns);
 
-            if !has_base_url {
-                tx.execute(
-                    "ALTER TABLE vault_server_connections ADD COLUMN base_url TEXT",
-                    (),
-                )
-                .await?;
-            }
-            if !has_auth_token {
-                tx.execute(
-                    "ALTER TABLE vault_server_connections ADD COLUMN auth_token TEXT",
-                    (),
-                )
-                .await?;
-            }
-            if !has_refresh_token {
-                tx.execute(
-                    "ALTER TABLE vault_server_connections ADD COLUMN refresh_token TEXT",
-                    (),
-                )
-                .await?;
-            }
-            if !has_device_id {
-                tx.execute(
-                    "ALTER TABLE vault_server_connections ADD COLUMN device_id TEXT",
-                    (),
-                )
-                .await?;
-            }
-            if !has_device_signing_key {
-                tx.execute(
-                    "ALTER TABLE vault_server_connections ADD COLUMN device_signing_key TEXT",
-                    (),
-                )
-                .await?;
-            }
-            if !has_created_at {
-                tx.execute(
-                    "ALTER TABLE vault_server_connections ADD COLUMN created_at INTEGER",
-                    (),
-                )
-                .await?;
-            }
-            if !has_updated_at {
-                tx.execute(
-                    "ALTER TABLE vault_server_connections ADD COLUMN updated_at INTEGER",
-                    (),
-                )
-                .await?;
-            }
+                if !has_base_url {
+                    tx.execute(
+                        "ALTER TABLE vault_server_connections ADD COLUMN base_url TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_auth_token {
+                    tx.execute(
+                        "ALTER TABLE vault_server_connections ADD COLUMN auth_token TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_refresh_token {
+                    tx.execute(
+                        "ALTER TABLE vault_server_connections ADD COLUMN refresh_token TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_device_id {
+                    tx.execute(
+                        "ALTER TABLE vault_server_connections ADD COLUMN device_id TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_device_signing_key {
+                    tx.execute(
+                        "ALTER TABLE vault_server_connections ADD COLUMN device_signing_key TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_created_at {
+                    tx.execute(
+                        "ALTER TABLE vault_server_connections ADD COLUMN created_at INTEGER",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_updated_at {
+                    tx.execute(
+                        "ALTER TABLE vault_server_connections ADD COLUMN updated_at INTEGER",
+                        (),
+                    )
+                    .await?;
+                }
 
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS vault_sync_state (
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_sync_state (
                     vault_id TEXT PRIMARY KEY NOT NULL,
                     server_sequence INTEGER NOT NULL DEFAULT 0,
                     last_cursor TEXT,
@@ -2691,12 +2723,12 @@ impl HostStore {
                     status TEXT NOT NULL DEFAULT 'idle',
                     error_message TEXT
                 )",
-                (),
-            )
-            .await?;
+                    (),
+                )
+                .await?;
 
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS vault_mutations (
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_mutations (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     vault_id TEXT NOT NULL,
                     object_id TEXT NOT NULL,
@@ -2706,20 +2738,20 @@ impl HostStore {
                     payload_json TEXT,
                     created_at INTEGER NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
+                    (),
+                )
+                .await?;
+                tx.execute(
                 "CREATE INDEX IF NOT EXISTS vault_mutations_vault_idx ON vault_mutations(vault_id)",
                 (),
             )
             .await?;
-            tx.execute("PRAGMA user_version = 18", ()).await?;
-        }
-        if version < 19 {
-            // 1. snippets
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS snippets (
+                tx.execute("PRAGMA user_version = 18", ()).await?;
+            }
+            if version < 19 {
+                // 1. snippets
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS snippets (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL CHECK(length(name) > 0),
                     command TEXT NOT NULL CHECK(length(command) > 0),
@@ -2730,31 +2762,31 @@ impl HostStore {
                     created_at TEXT NOT NULL DEFAULT (datetime('now')),
                     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )",
-                (),
-            )
-            .await?;
-            let mut columns = tx.query("PRAGMA table_info(snippets)", ()).await?;
-            let mut has_vault_id = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_vault_id |= name == "vault_id";
-            }
-            drop(columns);
-            if !has_vault_id {
-                tx.execute(
+                    (),
+                )
+                .await?;
+                let mut columns = tx.query("PRAGMA table_info(snippets)", ()).await?;
+                let mut has_vault_id = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_vault_id |= name == "vault_id";
+                }
+                drop(columns);
+                if !has_vault_id {
+                    tx.execute(
                     "ALTER TABLE snippets ADD COLUMN vault_id TEXT NOT NULL DEFAULT 'legacy-local'",
                     (),
                 )
                 .await?;
-            }
-            tx.execute(
-                "CREATE INDEX IF NOT EXISTS snippets_vault_id_idx ON snippets(vault_id)",
-                (),
-            )
-            .await?;
+                }
+                tx.execute(
+                    "CREATE INDEX IF NOT EXISTS snippets_vault_id_idx ON snippets(vault_id)",
+                    (),
+                )
+                .await?;
 
-            // 2. tunnels
-            tx.execute(
+                // 2. tunnels
+                tx.execute(
                 "CREATE TABLE IF NOT EXISTS tunnels (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     host_id INTEGER,
@@ -2771,29 +2803,29 @@ impl HostStore {
                 (),
             )
             .await?;
-            let mut columns = tx.query("PRAGMA table_info(tunnels)", ()).await?;
-            let mut has_vault_id = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_vault_id |= name == "vault_id";
-            }
-            drop(columns);
-            if !has_vault_id {
-                tx.execute(
+                let mut columns = tx.query("PRAGMA table_info(tunnels)", ()).await?;
+                let mut has_vault_id = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_vault_id |= name == "vault_id";
+                }
+                drop(columns);
+                if !has_vault_id {
+                    tx.execute(
                     "ALTER TABLE tunnels ADD COLUMN vault_id TEXT NOT NULL DEFAULT 'legacy-local'",
                     (),
                 )
                 .await?;
-            }
-            tx.execute(
-                "CREATE INDEX IF NOT EXISTS tunnels_vault_id_idx ON tunnels(vault_id)",
-                (),
-            )
-            .await?;
+                }
+                tx.execute(
+                    "CREATE INDEX IF NOT EXISTS tunnels_vault_id_idx ON tunnels(vault_id)",
+                    (),
+                )
+                .await?;
 
-            // 3. workspaces
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS workspaces (
+                // 3. workspaces
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS workspaces (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL CHECK(length(trim(name)) > 0),
                     description TEXT,
@@ -2804,67 +2836,67 @@ impl HostStore {
                     created_at TEXT NOT NULL DEFAULT (datetime('now')),
                     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )",
-                (),
-            )
-            .await?;
-            let mut columns = tx.query("PRAGMA table_info(workspaces)", ()).await?;
-            let mut has_vault_id = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_vault_id |= name == "vault_id";
-            }
-            drop(columns);
-            if !has_vault_id {
-                tx.execute(
+                    (),
+                )
+                .await?;
+                let mut columns = tx.query("PRAGMA table_info(workspaces)", ()).await?;
+                let mut has_vault_id = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_vault_id |= name == "vault_id";
+                }
+                drop(columns);
+                if !has_vault_id {
+                    tx.execute(
                     "ALTER TABLE workspaces ADD COLUMN vault_id TEXT NOT NULL DEFAULT 'legacy-local'",
                     (),
                 )
                 .await?;
-            }
-            tx.execute(
-                "CREATE INDEX IF NOT EXISTS workspaces_vault_id_idx ON workspaces(vault_id)",
-                (),
-            )
-            .await?;
-
-            tx.execute("PRAGMA user_version = 19", ()).await?;
-        }
-        if version < 20 {
-            // 1. vault_contexts additions
-            let mut columns = tx.query("PRAGMA table_info(vault_contexts)", ()).await?;
-            let mut has_recovery_envelope = false;
-            let mut has_is_locked = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_recovery_envelope |= name == "recovery_envelope";
-                has_is_locked |= name == "is_locked";
-            }
-            drop(columns);
-            if !has_recovery_envelope {
+                }
                 tx.execute(
-                    "ALTER TABLE vault_contexts ADD COLUMN recovery_envelope TEXT",
+                    "CREATE INDEX IF NOT EXISTS workspaces_vault_id_idx ON workspaces(vault_id)",
                     (),
                 )
                 .await?;
+
+                tx.execute("PRAGMA user_version = 19", ()).await?;
             }
-            if !has_is_locked {
-                tx.execute(
+            if version < 20 {
+                // 1. vault_contexts additions
+                let mut columns = tx.query("PRAGMA table_info(vault_contexts)", ()).await?;
+                let mut has_recovery_envelope = false;
+                let mut has_is_locked = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_recovery_envelope |= name == "recovery_envelope";
+                    has_is_locked |= name == "is_locked";
+                }
+                drop(columns);
+                if !has_recovery_envelope {
+                    tx.execute(
+                        "ALTER TABLE vault_contexts ADD COLUMN recovery_envelope TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_is_locked {
+                    tx.execute(
                     "ALTER TABLE vault_contexts ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0",
                     (),
                 )
                 .await?;
-            }
+                }
 
-            // 2. groups scoped by vault_id with composite primary key (name, vault_id)
-            let mut columns = tx.query("PRAGMA table_info(groups)", ()).await?;
-            let mut has_groups_vault_id = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_groups_vault_id |= name == "vault_id";
-            }
-            drop(columns);
-            if !has_groups_vault_id {
-                tx.execute(
+                // 2. groups scoped by vault_id with composite primary key (name, vault_id)
+                let mut columns = tx.query("PRAGMA table_info(groups)", ()).await?;
+                let mut has_groups_vault_id = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_groups_vault_id |= name == "vault_id";
+                }
+                drop(columns);
+                if !has_groups_vault_id {
+                    tx.execute(
                     "CREATE TABLE IF NOT EXISTS groups_v20 (
                         name TEXT NOT NULL CHECK(length(name) > 0),
                         default_username TEXT,
@@ -2877,214 +2909,214 @@ impl HostStore {
                     (),
                 )
                 .await?;
-                tx.execute(
+                    tx.execute(
                     "INSERT OR IGNORE INTO groups_v20 (name, default_username, default_port, tags, identity_id, vault_id)
                      SELECT name, default_username, default_port, tags, identity_id, 'legacy-local' FROM groups",
                     (),
                 )
                 .await?;
-                tx.execute("DROP TABLE groups", ()).await?;
-                tx.execute("ALTER TABLE groups_v20 RENAME TO groups", ())
+                    tx.execute("DROP TABLE groups", ()).await?;
+                    tx.execute("ALTER TABLE groups_v20 RENAME TO groups", ())
+                        .await?;
+                    tx.execute(
+                        "CREATE INDEX IF NOT EXISTS groups_vault_id_idx ON groups(vault_id)",
+                        (),
+                    )
                     .await?;
-                tx.execute(
-                    "CREATE INDEX IF NOT EXISTS groups_vault_id_idx ON groups(vault_id)",
-                    (),
-                )
-                .await?;
-            }
+                }
 
-            // 3. session_recordings scoped by vault_id
-            let mut columns = tx
-                .query("PRAGMA table_info(session_recordings)", ())
-                .await?;
-            let mut has_rec_vault_id = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_rec_vault_id |= name == "vault_id";
-            }
-            drop(columns);
-            if !has_rec_vault_id {
-                tx.execute(
+                // 3. session_recordings scoped by vault_id
+                let mut columns = tx
+                    .query("PRAGMA table_info(session_recordings)", ())
+                    .await?;
+                let mut has_rec_vault_id = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_rec_vault_id |= name == "vault_id";
+                }
+                drop(columns);
+                if !has_rec_vault_id {
+                    tx.execute(
                     "ALTER TABLE session_recordings ADD COLUMN vault_id TEXT NOT NULL DEFAULT 'legacy-local'",
                     (),
                 )
                 .await?;
-            }
-            tx.execute(
+                }
+                tx.execute(
                 "CREATE INDEX IF NOT EXISTS session_recordings_vault_id_idx ON session_recordings(vault_id)",
                 (),
             )
             .await?;
 
-            // 4. vault_directories table
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS vault_directories (
+                // 4. vault_directories table
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_directories (
                     id TEXT PRIMARY KEY NOT NULL,
                     encrypted_data TEXT NOT NULL,
                     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )",
-                (),
-            )
-            .await?;
-
-            tx.execute("PRAGMA user_version = 20", ()).await?;
-        }
-        if version < 21 {
-            // 1. vault_server_connections: server_instance_id and device_agreement_key
-            let mut columns = tx
-                .query("PRAGMA table_info(vault_server_connections)", ())
-                .await?;
-            let mut has_server_instance_id = false;
-            let mut has_device_agreement_key = false;
-            while let Some(row) = columns.next().await? {
-                let col_name: String = row.get(1)?;
-                has_server_instance_id |= col_name == "server_instance_id";
-                has_device_agreement_key |= col_name == "device_agreement_key";
-            }
-            drop(columns);
-
-            if !has_server_instance_id {
-                tx.execute(
-                    "ALTER TABLE vault_server_connections ADD COLUMN server_instance_id TEXT",
                     (),
                 )
                 .await?;
-            }
-            if !has_device_agreement_key {
-                tx.execute(
-                    "ALTER TABLE vault_server_connections ADD COLUMN device_agreement_key TEXT",
-                    (),
-                )
-                .await?;
-            }
 
-            // 2. vault_contexts: active_key_epoch, dek_envelope, sync_provider
-            let mut columns = tx.query("PRAGMA table_info(vault_contexts)", ()).await?;
-            let mut has_active_key_epoch = false;
-            let mut has_dek_envelope = false;
-            let mut has_sync_provider = false;
-            while let Some(row) = columns.next().await? {
-                let col_name: String = row.get(1)?;
-                has_active_key_epoch |= col_name == "active_key_epoch";
-                has_dek_envelope |= col_name == "dek_envelope";
-                has_sync_provider |= col_name == "sync_provider";
+                tx.execute("PRAGMA user_version = 20", ()).await?;
             }
-            drop(columns);
+            if version < 21 {
+                // 1. vault_server_connections: server_instance_id and device_agreement_key
+                let mut columns = tx
+                    .query("PRAGMA table_info(vault_server_connections)", ())
+                    .await?;
+                let mut has_server_instance_id = false;
+                let mut has_device_agreement_key = false;
+                while let Some(row) = columns.next().await? {
+                    let col_name: String = row.get(1)?;
+                    has_server_instance_id |= col_name == "server_instance_id";
+                    has_device_agreement_key |= col_name == "device_agreement_key";
+                }
+                drop(columns);
 
-            if !has_active_key_epoch {
-                tx.execute(
+                if !has_server_instance_id {
+                    tx.execute(
+                        "ALTER TABLE vault_server_connections ADD COLUMN server_instance_id TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_device_agreement_key {
+                    tx.execute(
+                        "ALTER TABLE vault_server_connections ADD COLUMN device_agreement_key TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+
+                // 2. vault_contexts: active_key_epoch, dek_envelope, sync_provider
+                let mut columns = tx.query("PRAGMA table_info(vault_contexts)", ()).await?;
+                let mut has_active_key_epoch = false;
+                let mut has_dek_envelope = false;
+                let mut has_sync_provider = false;
+                while let Some(row) = columns.next().await? {
+                    let col_name: String = row.get(1)?;
+                    has_active_key_epoch |= col_name == "active_key_epoch";
+                    has_dek_envelope |= col_name == "dek_envelope";
+                    has_sync_provider |= col_name == "sync_provider";
+                }
+                drop(columns);
+
+                if !has_active_key_epoch {
+                    tx.execute(
                     "ALTER TABLE vault_contexts ADD COLUMN active_key_epoch INTEGER NOT NULL DEFAULT 1",
                     (),
                 )
                 .await?;
-            }
-            if !has_dek_envelope {
-                tx.execute(
-                    "ALTER TABLE vault_contexts ADD COLUMN dek_envelope TEXT",
-                    (),
-                )
-                .await?;
-            }
-            if !has_sync_provider {
-                tx.execute(
+                }
+                if !has_dek_envelope {
+                    tx.execute(
+                        "ALTER TABLE vault_contexts ADD COLUMN dek_envelope TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_sync_provider {
+                    tx.execute(
                     "ALTER TABLE vault_contexts ADD COLUMN sync_provider TEXT NOT NULL DEFAULT 'local'",
                     (),
                 )
                 .await?;
-            }
+                }
 
-            // 3. vault_mutations: idempotency_key, key_epoch, device_counter
-            let mut columns = tx.query("PRAGMA table_info(vault_mutations)", ()).await?;
-            let mut has_idempotency_key = false;
-            let mut has_key_epoch = false;
-            let mut has_device_counter = false;
-            while let Some(row) = columns.next().await? {
-                let col_name: String = row.get(1)?;
-                has_idempotency_key |= col_name == "idempotency_key";
-                has_key_epoch |= col_name == "key_epoch";
-                has_device_counter |= col_name == "device_counter";
-            }
-            drop(columns);
+                // 3. vault_mutations: idempotency_key, key_epoch, device_counter
+                let mut columns = tx.query("PRAGMA table_info(vault_mutations)", ()).await?;
+                let mut has_idempotency_key = false;
+                let mut has_key_epoch = false;
+                let mut has_device_counter = false;
+                while let Some(row) = columns.next().await? {
+                    let col_name: String = row.get(1)?;
+                    has_idempotency_key |= col_name == "idempotency_key";
+                    has_key_epoch |= col_name == "key_epoch";
+                    has_device_counter |= col_name == "device_counter";
+                }
+                drop(columns);
 
-            if !has_idempotency_key {
-                tx.execute(
-                    "ALTER TABLE vault_mutations ADD COLUMN idempotency_key TEXT",
-                    (),
-                )
-                .await?;
-            }
-            if !has_key_epoch {
-                tx.execute(
+                if !has_idempotency_key {
+                    tx.execute(
+                        "ALTER TABLE vault_mutations ADD COLUMN idempotency_key TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_key_epoch {
+                    tx.execute(
                     "ALTER TABLE vault_mutations ADD COLUMN key_epoch INTEGER NOT NULL DEFAULT 1",
                     (),
                 )
                 .await?;
-            }
-            if !has_device_counter {
-                tx.execute(
+                }
+                if !has_device_counter {
+                    tx.execute(
                     "ALTER TABLE vault_mutations ADD COLUMN device_counter INTEGER NOT NULL DEFAULT 1",
                     (),
                 )
                 .await?;
-            }
+                }
 
-            // 4. vault_sync_state: active_key_epoch, conflicted_object_id, conflict_details
-            let mut columns = tx.query("PRAGMA table_info(vault_sync_state)", ()).await?;
-            let mut has_state_epoch = false;
-            let mut has_conflicted_obj = false;
-            let mut has_conflict_details = false;
-            while let Some(row) = columns.next().await? {
-                let col_name: String = row.get(1)?;
-                has_state_epoch |= col_name == "active_key_epoch";
-                has_conflicted_obj |= col_name == "conflicted_object_id";
-                has_conflict_details |= col_name == "conflict_details";
-            }
-            drop(columns);
+                // 4. vault_sync_state: active_key_epoch, conflicted_object_id, conflict_details
+                let mut columns = tx.query("PRAGMA table_info(vault_sync_state)", ()).await?;
+                let mut has_state_epoch = false;
+                let mut has_conflicted_obj = false;
+                let mut has_conflict_details = false;
+                while let Some(row) = columns.next().await? {
+                    let col_name: String = row.get(1)?;
+                    has_state_epoch |= col_name == "active_key_epoch";
+                    has_conflicted_obj |= col_name == "conflicted_object_id";
+                    has_conflict_details |= col_name == "conflict_details";
+                }
+                drop(columns);
 
-            if !has_state_epoch {
-                tx.execute(
+                if !has_state_epoch {
+                    tx.execute(
                     "ALTER TABLE vault_sync_state ADD COLUMN active_key_epoch INTEGER NOT NULL DEFAULT 1",
                     (),
                 )
                 .await?;
-            }
-            if !has_conflicted_obj {
-                tx.execute(
-                    "ALTER TABLE vault_sync_state ADD COLUMN conflicted_object_id TEXT",
-                    (),
-                )
-                .await?;
-            }
-            if !has_conflict_details {
-                tx.execute(
-                    "ALTER TABLE vault_sync_state ADD COLUMN conflict_details TEXT",
-                    (),
-                )
-                .await?;
-            }
+                }
+                if !has_conflicted_obj {
+                    tx.execute(
+                        "ALTER TABLE vault_sync_state ADD COLUMN conflicted_object_id TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                if !has_conflict_details {
+                    tx.execute(
+                        "ALTER TABLE vault_sync_state ADD COLUMN conflict_details TEXT",
+                        (),
+                    )
+                    .await?;
+                }
 
-            tx.execute("PRAGMA user_version = 21", ()).await?;
-        }
-        if version < 22 {
-            let mut columns = tx.query("PRAGMA table_info(vault_contexts)", ()).await?;
-            let mut has_sync_enabled = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_sync_enabled |= name == "sync_enabled";
+                tx.execute("PRAGMA user_version = 21", ()).await?;
             }
-            drop(columns);
-            if !has_sync_enabled {
-                tx.execute(
+            if version < 22 {
+                let mut columns = tx.query("PRAGMA table_info(vault_contexts)", ()).await?;
+                let mut has_sync_enabled = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_sync_enabled |= name == "sync_enabled";
+                }
+                drop(columns);
+                if !has_sync_enabled {
+                    tx.execute(
                     "ALTER TABLE vault_contexts ADD COLUMN sync_enabled INTEGER NOT NULL DEFAULT 0",
                     (),
                 )
                 .await?;
+                }
+                tx.execute("PRAGMA user_version = 22", ()).await?;
             }
-            tx.execute("PRAGMA user_version = 22", ()).await?;
-        }
-        if version < 23 {
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS shared_vault_key_envelopes (
+            if version < 23 {
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS shared_vault_key_envelopes (
                     vault_id TEXT NOT NULL,
                     epoch INTEGER NOT NULL,
                     member_id TEXT NOT NULL,
@@ -3093,45 +3125,45 @@ impl HostStore {
                     created_at TEXT NOT NULL,
                     PRIMARY KEY (vault_id, epoch, member_id)
                 )",
-                (),
-            )
-            .await?;
-            tx.execute("PRAGMA user_version = 23", ()).await?;
-        }
-        if version < 24 {
-            let mut columns = tx.query("PRAGMA table_info(team_members)", ()).await?;
-            let mut has_agreement_pk = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_agreement_pk |= name == "agreement_public_key";
-            }
-            drop(columns);
-            if !has_agreement_pk {
-                tx.execute(
-                    "ALTER TABLE team_members ADD COLUMN agreement_public_key TEXT",
                     (),
                 )
                 .await?;
+                tx.execute("PRAGMA user_version = 23", ()).await?;
             }
-            tx.execute("PRAGMA user_version = 24", ()).await?;
-        }
-        if version < 25 {
-            let mut columns = tx.query("PRAGMA table_info(team_members)", ()).await?;
-            let mut has_enrollment_status = false;
-            while let Some(row) = columns.next().await? {
-                let name: String = row.get(1)?;
-                has_enrollment_status |= name == "enrollment_status";
+            if version < 24 {
+                let mut columns = tx.query("PRAGMA table_info(team_members)", ()).await?;
+                let mut has_agreement_pk = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_agreement_pk |= name == "agreement_public_key";
+                }
+                drop(columns);
+                if !has_agreement_pk {
+                    tx.execute(
+                        "ALTER TABLE team_members ADD COLUMN agreement_public_key TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                tx.execute("PRAGMA user_version = 24", ()).await?;
             }
-            drop(columns);
-            if !has_enrollment_status {
-                tx.execute(
+            if version < 25 {
+                let mut columns = tx.query("PRAGMA table_info(team_members)", ()).await?;
+                let mut has_enrollment_status = false;
+                while let Some(row) = columns.next().await? {
+                    let name: String = row.get(1)?;
+                    has_enrollment_status |= name == "enrollment_status";
+                }
+                drop(columns);
+                if !has_enrollment_status {
+                    tx.execute(
                     "ALTER TABLE team_members ADD COLUMN enrollment_status TEXT NOT NULL DEFAULT 'legacy_requires_migration'",
                     (),
                 )
                 .await?;
-            }
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS enrolled_devices (
+                }
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS enrolled_devices (
                     device_id TEXT PRIMARY KEY,
                     vault_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -3145,11 +3177,11 @@ impl HostStore {
                     revoked_at TEXT,
                     verified INTEGER NOT NULL DEFAULT 0
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS vault_device_authorizations (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_device_authorizations (
                     vault_id TEXT NOT NULL,
                     device_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -3158,11 +3190,11 @@ impl HostStore {
                     revoked_at TEXT,
                     PRIMARY KEY (vault_id, device_id)
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS enrollment_operations (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS enrollment_operations (
                     operation_id TEXT PRIMARY KEY,
                     vault_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -3172,14 +3204,14 @@ impl HostStore {
                     error_message TEXT,
                     updated_at TEXT NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute("PRAGMA user_version = 25", ()).await?;
-        }
-        if version < 26 {
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS vault_device_authorizations (
+                    (),
+                )
+                .await?;
+                tx.execute("PRAGMA user_version = 25", ()).await?;
+            }
+            if version < 26 {
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_device_authorizations (
                     vault_id TEXT NOT NULL,
                     device_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -3188,11 +3220,11 @@ impl HostStore {
                     revoked_at TEXT,
                     PRIMARY KEY (vault_id, device_id)
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS enrollment_operations (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS enrollment_operations (
                     operation_id TEXT PRIMARY KEY,
                     vault_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -3202,20 +3234,20 @@ impl HostStore {
                     error_message TEXT,
                     updated_at TEXT NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
+                    (),
+                )
+                .await?;
+                tx.execute(
                 "INSERT OR IGNORE INTO vault_device_authorizations (vault_id, device_id, user_id, authorized_at, revoked, revoked_at)
                  SELECT vault_id, device_id, user_id, enrolled_at, revoked, revoked_at FROM enrolled_devices",
                 (),
             )
             .await?;
-            tx.execute("PRAGMA user_version = 26", ()).await?;
-        }
-        if version < 27 {
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS enrollment_operations (
+                tx.execute("PRAGMA user_version = 26", ()).await?;
+            }
+            if version < 27 {
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS enrollment_operations (
                     operation_id TEXT PRIMARY KEY,
                     vault_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -3225,63 +3257,63 @@ impl HostStore {
                     error_message TEXT,
                     updated_at TEXT NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute("PRAGMA user_version = 27", ()).await?;
-        }
-        if version < 28 {
-            let mut columns = tx
-                .query("PRAGMA table_info(enrollment_operations)", ())
-                .await?;
-            let mut has_intent = false;
-            while let Some(column) = columns.next().await? {
-                has_intent |= column.get::<String>(1)? == "registration_intent";
-            }
-            drop(columns);
-            if !has_intent {
-                tx.execute(
-                    "ALTER TABLE enrollment_operations ADD COLUMN registration_intent TEXT",
                     (),
                 )
                 .await?;
+                tx.execute("PRAGMA user_version = 27", ()).await?;
             }
-            tx.execute(
+            if version < 28 {
+                let mut columns = tx
+                    .query("PRAGMA table_info(enrollment_operations)", ())
+                    .await?;
+                let mut has_intent = false;
+                while let Some(column) = columns.next().await? {
+                    has_intent |= column.get::<String>(1)? == "registration_intent";
+                }
+                drop(columns);
+                if !has_intent {
+                    tx.execute(
+                        "ALTER TABLE enrollment_operations ADD COLUMN registration_intent TEXT",
+                        (),
+                    )
+                    .await?;
+                }
+                tx.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS enrollment_active_member
                  ON enrollment_operations (vault_id, member_id)
                  WHERE stage IN ('InvitationAccepting', 'InvitationAcceptedBound', 'RegistrationIntent')",
                 (),
             ).await?;
-            tx.execute("PRAGMA user_version = 28", ()).await?;
-        }
-        if version < 29 {
-            tx.execute("DROP INDEX IF EXISTS enrollment_active_member", ())
-                .await?;
-            tx.execute(
-                "CREATE UNIQUE INDEX enrollment_active_member
+                tx.execute("PRAGMA user_version = 28", ()).await?;
+            }
+            if version < 29 {
+                tx.execute("DROP INDEX IF EXISTS enrollment_active_member", ())
+                    .await?;
+                tx.execute(
+                    "CREATE UNIQUE INDEX enrollment_active_member
                  ON enrollment_operations (vault_id, member_id)
                  WHERE stage IN ('InvitationAccepting', 'InvitationAcceptedBound',
                                  'RegistrationPrepared', 'RegistrationIntent')",
-                (),
-            )
-            .await?;
-            tx.execute("PRAGMA user_version = 29", ()).await?;
-        }
-        if version < 30 {
-            tx.execute("DROP INDEX IF EXISTS enrollment_active_member", ())
+                    (),
+                )
                 .await?;
-            tx.execute(
-                "CREATE UNIQUE INDEX enrollment_active_member
+                tx.execute("PRAGMA user_version = 29", ()).await?;
+            }
+            if version < 30 {
+                tx.execute("DROP INDEX IF EXISTS enrollment_active_member", ())
+                    .await?;
+                tx.execute(
+                    "CREATE UNIQUE INDEX enrollment_active_member
                  ON enrollment_operations (vault_id, member_id)
                  WHERE stage IN ('InvitationAccepting', 'InvitationAcceptedBound',
                                  'CredentialsCreating', 'RegistrationPrepared',
                                  'RegistrationIntent', 'RegistrationReconciliation',
                                  'CredentialCleanup')",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS device_replacements (
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS device_replacements (
                     operation_id TEXT PRIMARY KEY,
                     server_instance_id TEXT NOT NULL,
                     old_device_id TEXT NOT NULL,
@@ -3295,21 +3327,21 @@ impl HostStore {
                     base_url TEXT NOT NULL,
                     replacement_device_id TEXT
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS device_replacement_active_old_device
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS device_replacement_active_old_device
                  ON device_replacements(server_instance_id, old_device_id)
                  WHERE stage NOT IN ('Completed', 'Canceled')",
-                (),
-            )
-            .await?;
-            tx.execute("PRAGMA user_version = 30", ()).await?;
-        }
-        if version < 31 {
-            tx.execute(
-                "CREATE TABLE IF NOT EXISTS credential_operations (
+                    (),
+                )
+                .await?;
+                tx.execute("PRAGMA user_version = 30", ()).await?;
+            }
+            if version < 31 {
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS credential_operations (
                     operation_id TEXT PRIMARY KEY,
                     vault_id TEXT NOT NULL,
                     target_host_id INTEGER,
@@ -3322,52 +3354,52 @@ impl HostStore {
                     last_error TEXT,
                     updated_at INTEGER NOT NULL
                 )",
-                (),
-            )
-            .await?;
-            tx.execute(
-                "CREATE INDEX IF NOT EXISTS idx_credential_ops_vault_phase
+                    (),
+                )
+                .await?;
+                tx.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_credential_ops_vault_phase
                  ON credential_operations (vault_id, phase, cleanup_status)",
-                (),
-            )
-            .await?;
-            tx.execute("PRAGMA user_version = 31", ()).await?;
-        }
-        if version < 32 {
-            for (table, col, col_def) in [
-                ("identities", "sync_id", "TEXT"),
-                ("hosts", "sync_id", "TEXT"),
-                ("hosts", "unresolved_identity_sync_id", "TEXT"),
-                ("hosts", "unresolved_identity_name", "TEXT"),
-                (
-                    "hosts",
-                    "auth_dependency_unresolved",
-                    "INTEGER NOT NULL DEFAULT 0",
-                ),
-                ("groups", "unresolved_identity_sync_id", "TEXT"),
-                ("groups", "unresolved_identity_name", "TEXT"),
-                (
-                    "groups",
-                    "auth_dependency_unresolved",
-                    "INTEGER NOT NULL DEFAULT 0",
-                ),
-            ] {
-                let pragma = format!("PRAGMA table_info({table})");
-                let mut rows = tx.query(&pragma, ()).await?;
-                let mut exists = false;
-                while let Some(row) = rows.next().await? {
-                    let name: String = row.get(1)?;
-                    if name == col {
-                        exists = true;
-                        break;
+                    (),
+                )
+                .await?;
+                tx.execute("PRAGMA user_version = 31", ()).await?;
+            }
+            if version < 32 {
+                for (table, col, col_def) in [
+                    ("identities", "sync_id", "TEXT"),
+                    ("hosts", "sync_id", "TEXT"),
+                    ("hosts", "unresolved_identity_sync_id", "TEXT"),
+                    ("hosts", "unresolved_identity_name", "TEXT"),
+                    (
+                        "hosts",
+                        "auth_dependency_unresolved",
+                        "INTEGER NOT NULL DEFAULT 0",
+                    ),
+                    ("groups", "unresolved_identity_sync_id", "TEXT"),
+                    ("groups", "unresolved_identity_name", "TEXT"),
+                    (
+                        "groups",
+                        "auth_dependency_unresolved",
+                        "INTEGER NOT NULL DEFAULT 0",
+                    ),
+                ] {
+                    let pragma = format!("PRAGMA table_info({table})");
+                    let mut rows = tx.query(&pragma, ()).await?;
+                    let mut exists = false;
+                    while let Some(row) = rows.next().await? {
+                        let name: String = row.get(1)?;
+                        if name == col {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if !exists {
+                        let alter = format!("ALTER TABLE {table} ADD COLUMN {col} {col_def}");
+                        tx.execute(&alter, ()).await?;
                     }
                 }
-                if !exists {
-                    let alter = format!("ALTER TABLE {table} ADD COLUMN {col} {col_def}");
-                    tx.execute(&alter, ()).await?;
-                }
-            }
-            for stmt in [
+                for stmt in [
                 "UPDATE identities SET sync_id = vault_id || ':identity:' || id WHERE sync_id IS NULL",
                 "UPDATE hosts SET sync_id = vault_id || ':host:' || id WHERE sync_id IS NULL",
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_identities_vault_sync_id ON identities(vault_id, sync_id) WHERE sync_id IS NOT NULL",
@@ -3375,9 +3407,10 @@ impl HostStore {
             ] {
                 tx.execute(stmt, ()).await?;
             }
-            tx.execute("PRAGMA user_version = 32", ()).await?;
+                tx.execute("PRAGMA user_version = 32", ()).await?;
+                tx.commit().await?;
+            }
         }
-        tx.commit().await?;
         tracing::debug!(
             path,
             version = SCHEMA_VERSION,

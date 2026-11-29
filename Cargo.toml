@@ -14,3 +14,13 @@ exclude = ["vendor/xattr"]
 
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.ring]
+opt-level = 3
+
+[profile.dev.package.aes-gcm]
+opt-level = 3
+

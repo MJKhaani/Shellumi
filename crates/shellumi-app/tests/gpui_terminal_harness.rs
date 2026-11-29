@@ -16,7 +16,13 @@ fn collect_screen_text(term: &Terminal) -> String {
 }
 
 fn main() {
-    gpui::Application::headless().run(|cx| {
+    let has_display = if cfg!(target_os = "linux") {
+        std::env::var("DISPLAY").is_ok() || std::env::var("WAYLAND_DISPLAY").is_ok()
+    } else {
+        true
+    };
+
+    gpui::Application::headless().run(move |cx| {
         // 1. Verify GPUI App context, focus handle, and clipboard on OS main thread.
         let focus = cx.focus_handle();
         let _ = focus;
@@ -27,7 +33,9 @@ fn main() {
             .read_from_clipboard()
             .and_then(|item| item.text())
             .unwrap_or_default();
-        assert_eq!(clip_text, "shellumi-gpui-clipboard");
+        if has_display {
+            assert_eq!(clip_text, "shellumi-gpui-clipboard");
+        }
 
         // 2. Verify viewport geometry hit-testing, mouse reporting, and local selection extraction.
         let geom = TerminalViewportGeometry {
