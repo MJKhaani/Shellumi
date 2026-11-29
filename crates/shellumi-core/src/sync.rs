@@ -2704,7 +2704,11 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
             redirect_uri,
         );
         let resp = self.transport.send(req)?;
-        parse_token_exchange_response(&resp, current_time)
+        let mut bundle = parse_token_exchange_response(&resp, current_time)?;
+        if bundle.client_id.is_none() {
+            bundle.client_id = Some(self.client_id.clone());
+        }
+        Ok(bundle)
     }
 
     pub fn refresh_token(
@@ -2721,7 +2725,15 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
             refresh_token,
         );
         let resp = self.transport.send(req)?;
-        parse_token_refresh_response(&resp, current_time, token_bundle.refresh_token.clone())
+        let mut bundle =
+            parse_token_refresh_response(&resp, current_time, token_bundle.refresh_token.clone())?;
+        if bundle.client_id.is_none() {
+            bundle.client_id = token_bundle
+                .client_id
+                .clone()
+                .or_else(|| Some(self.client_id.clone()));
+        }
+        Ok(bundle)
     }
 
     pub fn list_vault_files(

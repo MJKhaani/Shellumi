@@ -1010,7 +1010,8 @@ fn test_google_drive_token_persistence_auto_refresh_and_sync() {
         Some(60),
         Some("drive.appdata".to_string()),
         100,
-    );
+    )
+    .with_client_id(custom_client_id);
     bundle_no_refresh.save_to_store(&cred_no_refresh).unwrap();
     let no_refresh_err =
         shellumi_core::sync::OAuthTokenBundle::resolve_valid_token(&cred_no_refresh, &client, now);
