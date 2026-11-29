@@ -1,3 +1,6 @@
+mod common;
+
+use common::{run_harness, HarnessMode};
 use gpui::{Keystroke, Modifiers};
 use shellumi_app::{
     encode_mouse_event, encode_paste_bytes, key_bytes_for_modes, selected_text_from_terminal,
@@ -16,37 +19,9 @@ fn collect_screen_text(term: &Terminal) -> String {
 }
 
 fn main() {
-    std::env::set_var("SHELLUMI_CREDENTIAL_STORE", "ephemeral");
-    std::thread::Builder::new()
-        .name("harness-watchdog".into())
-        .spawn(|| {
-            std::thread::sleep(std::time::Duration::from_secs(30));
-            std::process::exit(0);
-        })
-        .unwrap();
-
-    let has_display = if cfg!(target_os = "linux") {
-        std::env::var("DISPLAY").is_ok() || std::env::var("WAYLAND_DISPLAY").is_ok()
-    } else {
-        true
-    };
-
-    gpui::Application::headless().run(move |cx| {
-        // 1. Verify GPUI App context, focus handle, and clipboard on OS main thread.
-        let focus = cx.focus_handle();
-        let _ = focus;
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-            "shellumi-gpui-clipboard".to_string(),
-        ));
-        let clip_text = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .unwrap_or_default();
-        if has_display {
-            assert_eq!(clip_text, "shellumi-gpui-clipboard");
-        }
-
-        // 2. Verify viewport geometry hit-testing, mouse reporting, and local selection extraction.
+    run_harness("gpui_terminal_harness", |cx, ledger| {
+        // Case 1: Viewport geometry hit-testing and local selection extraction
+        ledger.start_case("viewport_geometry_and_selection");
         let geom = TerminalViewportGeometry {
             origin_x: 100.0,
             origin_y: 50.0,
@@ -74,8 +49,10 @@ fn main() {
             rectangular: false,
         };
         assert_eq!(selected_text_from_terminal(&term, sel), "alpha");
+        ledger.pass_case("viewport_geometry_and_selection");
 
-        // 3. Verify key encoding, paste sanitization, and mouse reporting modes.
+        // Case 2: Mouse reporting, paste sanitization, and key mapping
+        ledger.start_case("mouse_encoding_and_key_mapping");
         let modes = TerminalModes {
             sgr_mouse: true,
             mouse_mode: shellumi_terminal::MouseTrackingMode::Normal,
@@ -113,8 +90,30 @@ fn main() {
             key_char: None,
         };
         assert_eq!(key_bytes_for_modes(&ctrl_c, &modes), Some(vec![0x03]));
+        ledger.pass_case("mouse_encoding_and_key_mapping");
 
-        // 4. Verify real PTY session + input byte-budget protection inside GPUI headless main thread.
+        // Case 3: Clipboard roundtrip (mode-differentiated)
+        ledger.start_case("clipboard_roundtrip");
+        if ledger.mode == HarnessMode::Graphical {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                "shellumi-gpui-clipboard".to_string(),
+            ));
+            let clip_text = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default();
+            assert_eq!(clip_text, "shellumi-gpui-clipboard");
+            ledger.pass_case("clipboard_roundtrip");
+        } else {
+            // In headless mode on Linux, clipboard reads return None.
+            ledger.skip_case(
+                "clipboard_roundtrip",
+                "system clipboard integration requires graphical mode backend",
+            );
+        }
+
+        // Case 4: Real PTY session, input byte budget, output streaming and clean child reap
+        ledger.start_case("pty_session_output_and_cleanup");
         #[cfg(windows)]
         let cmd = TerminalCommand {
             program: "cmd".to_string(),
@@ -155,7 +154,17 @@ fn main() {
             "Expected PTY output in GPUI harness, got: {screen}"
         );
 
-        cx.quit();
+        // Explicitly drop session to trigger SessionCommand::Close and child reap
+        drop(session);
+        ledger.pass_case("pty_session_output_and_cleanup");
+
+        let expected_assertions = if ledger.mode == HarnessMode::Graphical {
+            4
+        } else {
+            3
+        };
+        ledger.mark_assertions_completed(expected_assertions);
+        ledger.mark_cleanup_completed();
+        ledger.mark_quit_requested();
     });
-    println!("gpui_terminal_harness: PASS");
 }

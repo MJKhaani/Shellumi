@@ -44,3 +44,7 @@ harness = false
 [[test]]
 name = "gpui_onboarding_harness"
 harness = false
+
+[[test]]
+name = "gpui_lifecycle_repro"
+harness = false

@@ -2,6 +2,18 @@
 
 ## 0.0.8-alpha
 
+### Permanent GPUI Test Lifecycle & CI Remediation
+- **Linux GPUI Event Loop Shutdown Ordering (`gpui` 0.2.2 & `calloop` 0.13.0):** Identified and resolved deterministic event-loop hang where synchronous `cx.quit()` during launch callbacks set Calloop's stop signal before `EventLoop::run()` commenced, which Calloop unconditionally cleared upon entry. Refactored harnesses to schedule test execution and termination from a foreground-dispatched task (`cx.spawn(...) -> async_cx.update(...)`), ensuring Calloop has begun event processing before receiving the stop signal.
+- **Elimination of In-Process Watchdog Workarounds:** Removed all 30-second sleep threads (`std::process::exit(0)`) and direct forced process exits across `gpui_onboarding_harness`, `gpui_sftp_harness`, and `gpui_terminal_harness`. All tests now terminate via natural GPUI event-loop shutdown and normal process return with status 0.
+- **Shared Test Lifecycle Infrastructure & Diagnostic Contract (`harness_runner.rs`):** Implemented a unified harness runner with isolated ephemeral credential storage, temporary data roots, typed execution mode (`HarnessMode::Headless` vs `HarnessMode::Graphical`), panic-catching test case ledgers, and standard progress markers (`HARNESS_START`, `APP_INITIALIZED`, `FOREGROUND_TASK_STARTED`, `CASE_STARTED`, `CASE_PASSED`, `ASSERTIONS_COMPLETED`, `CLEANUP_COMPLETED`, `QUIT_REQUESTED`, `EVENT_LOOP_RETURNED`, `HARNESS_PASS`).
+- **External Test Supervisor (`scripts/gpui-supervisor.py` & `scripts/run-gpui-harness.sh`):** Introduced a repository-tracked test supervisor enforcing wall-clock execution deadlines strictly after compilation, preventing cold compile times from triggering timeouts, managing process groups to eliminate orphaned child/PTY processes, and verifying test completion markers.
+- **Dedicated Headless and Graphical CI Test Matrix:**
+  - Headless mode exercises domain models, controllers, route navigation, and buffer models without display server dependencies.
+  - Graphical mode exercises actual window creation across 760×540, 820×600, and 920×640 viewports, IME text input, and native clipboard roundtrips.
+  - Linux CI executes graphical suites under `xvfb-run -a -s '-screen 0 1440x900x24'` with explicit failure (G09) if the display backend is unavailable.
+- **GPUI Lifecycle Minimal Reproduction Fixture (`gpui_lifecycle_repro`):** Validated G01 (supervisor detection of sync quit timeout on Linux headless) and G02 (10 consecutive iterations of foreground-scheduled natural event-loop shutdown).
+- **CI Workflow Concurrency & Step Timeouts (`.github/workflows/ci.yml`):** Configured top-level workflow concurrency with `cancel-in-progress: true` and per-job bounded timeouts.
+
 ### First-Run Onboarding Redesign, Migration Recovery & Google Drive OAuth
 - **Application Lifecycle & Retryable Launch Coordinator (`shellumi-app` & `shellumi-core::onboarding`):** Implemented monotonically increasing launch attempt tracking (`LaunchAttemptId`, `LaunchStage`), reusable completion callback, bounded 15s watchdog timer for readiness resolution, isolated failure cleanup preventing orphan windows, and explicit stage diagnostics (`E_LAUNCH_WINDOW`, `E_LAUNCH_STORAGE`, `E_LAUNCH_TIMEOUT`) with a dedicated "Retry Launch" UX.
 - **SFTP Pipelined Cancellation & Channel Recovery (`shellumi-core::sftp`):** Resolved channel corruption after upload and download cancellation by adding bidirectional in-flight packet accounting and bounded drain logic across both pipelines, ensuring remote/local staging cleanup, preserved destination integrity, and clean follow-up channel operations.

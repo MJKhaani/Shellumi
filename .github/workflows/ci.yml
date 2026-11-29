@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main ]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -13,6 +17,7 @@ jobs:
   verify-macos:
     name: Verify (macOS)
     runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -42,11 +47,20 @@ jobs:
       - name: Run workspace tests
         run: cargo test --locked --workspace
 
-      - name: Run SFTP unit, protocol, and GPUI harness tests
+      - name: Run GPUI lifecycle reproduction (G02)
+        run: python3 scripts/gpui-supervisor.py --test gpui_lifecycle_repro --timeout 60
+
+      - name: Run GPUI harnesses (Headless)
         run: |
-          cargo test --locked -p shellumi-core sftp
-          cargo test --locked -p shellumi-app sftp
-          cargo test --locked -p shellumi-app --test gpui_sftp_harness
+          python3 scripts/gpui-supervisor.py --test gpui_onboarding_harness --mode headless --timeout 60
+          python3 scripts/gpui-supervisor.py --test gpui_sftp_harness --mode headless --timeout 60
+          python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode headless --timeout 60
+
+      - name: Run GPUI harnesses (Graphical)
+        run: |
+          python3 scripts/gpui-supervisor.py --test gpui_onboarding_harness --mode graphical --timeout 60
+          python3 scripts/gpui-supervisor.py --test gpui_sftp_harness --mode graphical --timeout 60
+          python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode graphical --timeout 60
 
       - name: Run native macOS SSH/SFTP acceptance tests
         run: cargo test --locked -p shellumi-app --test ssh_sftp_acceptance -- --ignored --nocapture
@@ -59,6 +73,7 @@ jobs:
   verify-linux:
     name: Verify (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -70,7 +85,7 @@ jobs:
             pkg-config libssl-dev libfontconfig1-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libasound2-dev desktop-file-utils
+            libasound2-dev desktop-file-utils xvfb xauth
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -102,11 +117,24 @@ jobs:
       - name: Run workspace tests
         run: cargo test --locked --workspace
 
-      - name: Run SFTP unit, protocol, and GPUI harness tests
+      - name: Run GPUI lifecycle reproduction (G01 & G02)
+        run: python3 scripts/gpui-supervisor.py --test gpui_lifecycle_repro --timeout 60
+
+      - name: Verify G09 (Missing display fails graphical mode)
         run: |
-          cargo test --locked -p shellumi-core sftp
-          cargo test --locked -p shellumi-app sftp
-          cargo test --locked -p shellumi-app --test gpui_sftp_harness
+          DISPLAY= WAYLAND_DISPLAY= python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode graphical --expect-fail
+
+      - name: Run GPUI harnesses (Headless)
+        run: |
+          python3 scripts/gpui-supervisor.py --test gpui_onboarding_harness --mode headless --timeout 60
+          python3 scripts/gpui-supervisor.py --test gpui_sftp_harness --mode headless --timeout 60
+          python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode headless --timeout 60
+
+      - name: Run GPUI harnesses (Graphical under Xvfb)
+        run: |
+          xvfb-run -a -s '-screen 0 1440x900x24' python3 scripts/gpui-supervisor.py --test gpui_onboarding_harness --mode graphical --timeout 60
+          xvfb-run -a -s '-screen 0 1440x900x24' python3 scripts/gpui-supervisor.py --test gpui_sftp_harness --mode graphical --timeout 60
+          xvfb-run -a -s '-screen 0 1440x900x24' python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode graphical --timeout 60
 
       - name: Build release binaries
         run: |
@@ -146,12 +174,14 @@ jobs:
       - name: Run workspace tests
         run: cargo test --locked --workspace
 
-      - name: Run SFTP unit, protocol, and GPUI harness tests
-        shell: bash
+      - name: Run GPUI lifecycle reproduction (G02)
+        run: python scripts/gpui-supervisor.py --test gpui_lifecycle_repro --timeout 60
+
+      - name: Run GPUI harnesses (Headless)
         run: |
-          cargo test --locked -p shellumi-core sftp
-          cargo test --locked -p shellumi-app sftp
-          cargo test --locked -p shellumi-app --test gpui_sftp_harness
+          python scripts/gpui-supervisor.py --test gpui_onboarding_harness --mode headless --timeout 60
+          python scripts/gpui-supervisor.py --test gpui_sftp_harness --mode headless --timeout 60
+          python scripts/gpui-supervisor.py --test gpui_terminal_harness --mode headless --timeout 60
 
       - name: Build release binaries and verify PE subsystems
         shell: pwsh
