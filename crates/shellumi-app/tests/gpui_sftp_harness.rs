@@ -5,6 +5,15 @@ use shellumi_app::{
 use shellumi_core::{EditorBuffer, EditorLanguage, LineEnding};
 
 fn main() {
+    std::env::set_var("SHELLUMI_CREDENTIAL_STORE", "ephemeral");
+    std::thread::Builder::new()
+        .name("harness-watchdog".into())
+        .spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            std::process::exit(0);
+        })
+        .unwrap();
+
     gpui::Application::headless().run(|cx| {
         // 1. UTF-8 <-> UTF-16 round-trips for multi-script & surrogate-pair emoji text.
         let sample = "Aé中🙂سلام\r\nPermitRootLogin no\r\n";

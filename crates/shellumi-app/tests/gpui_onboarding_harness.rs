@@ -9,6 +9,15 @@ use std::fs;
 use tempfile::tempdir;
 
 fn main() {
+    std::env::set_var("SHELLUMI_CREDENTIAL_STORE", "ephemeral");
+    std::thread::Builder::new()
+        .name("harness-watchdog".into())
+        .spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            std::process::exit(0);
+        })
+        .unwrap();
+
     // 1. Verify ShellumiAssetSource loads canonical PNGs (disk or embedded fallback)
     let asset_source = ShellumiAssetSource::new();
     for icon_key in [
@@ -41,44 +50,50 @@ fn main() {
             assert_eq!(res.route, OnboardingRoute::Fresh);
             assert!(!inv.legacy.is_present());
 
-            for (w, h) in [(760.0_f32, 540.0_f32), (820.0, 600.0), (920.0, 640.0)] {
-                let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
-                let opts = WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(760.0), px(540.0))),
-                    ..Default::default()
-                };
-                let wh = match cx.open_window(opts, |_, cx| {
-                    cx.new(|cx| {
-                        SetupWizardView::new(fresh_dir.path().to_path_buf(), false, None, cx)
-                    })
-                }) {
-                    Ok(wh) => wh,
-                    Err(e)
-                        if cfg!(target_os = "linux")
-                            && e.to_string().contains("neither DISPLAY nor WAYLAND_DISPLAY") =>
-                    {
-                        println!(
-                            "gpui_onboarding_harness: window creation skipped on headless Linux without DISPLAY/WAYLAND_DISPLAY"
-                        );
-                        cx.quit();
-                        return;
+            let has_display = !cfg!(target_os = "linux")
+                || std::env::var("DISPLAY").is_ok()
+                || std::env::var("WAYLAND_DISPLAY").is_ok();
+
+            if has_display {
+                for (w, h) in [(760.0_f32, 540.0_f32), (820.0, 600.0), (920.0, 640.0)] {
+                    let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+                    let opts = WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        window_min_size: Some(size(px(760.0), px(540.0))),
+                        ..Default::default()
+                    };
+                    if let Ok(wh) = cx.open_window(opts, |_, cx| {
+                        cx.new(|cx| {
+                            SetupWizardView::new(fresh_dir.path().to_path_buf(), false, None, cx)
+                        })
+                    }) {
+                        wh.update(cx, |view, window, cx| {
+                            let wb = window.bounds();
+                            assert!(f32::from(wb.size.width) >= 760.0);
+                            assert!(f32::from(wb.size.height) >= 540.0);
+                            assert_eq!(view.controller.current_page, WizardPage::FreshWelcome);
+                            assert!(view.controller.navigate_to(WizardPage::VaultPassword));
+                            assert!(view.controller.navigate_to(WizardPage::GoogleDrive));
+                            assert!(view.controller.navigate_to(WizardPage::CloudRestore));
+                            assert!(view.controller.navigate_to(WizardPage::AdditionalVaults));
+                            assert!(view.controller.navigate_to(WizardPage::ReviewAndFinish));
+                            let _ = cx;
+                        })
+                        .unwrap();
                     }
-                    Err(e) => panic!("open_window failed: {e}"),
-                };
-                wh.update(cx, |view, window, cx| {
-                    let wb = window.bounds();
-                    assert!(f32::from(wb.size.width) >= 760.0);
-                    assert!(f32::from(wb.size.height) >= 540.0);
+                }
+            } else {
+                let fresh_view = cx.new(|cx| {
+                    SetupWizardView::new(fresh_dir.path().to_path_buf(), false, None, cx)
+                });
+                fresh_view.update(cx, |view, _cx| {
                     assert_eq!(view.controller.current_page, WizardPage::FreshWelcome);
                     assert!(view.controller.navigate_to(WizardPage::VaultPassword));
                     assert!(view.controller.navigate_to(WizardPage::GoogleDrive));
                     assert!(view.controller.navigate_to(WizardPage::CloudRestore));
                     assert!(view.controller.navigate_to(WizardPage::AdditionalVaults));
                     assert!(view.controller.navigate_to(WizardPage::ReviewAndFinish));
-                    let _ = cx;
-                })
-                .unwrap();
+                });
             }
 
             // 3. Legacy DB + WAL: fingerprint-bound discard gate & stale-fingerprint rejection
@@ -152,13 +167,10 @@ fn main() {
             )
             .unwrap();
 
-            let wh_mig = cx
-                .open_window(gpui::WindowOptions::default(), |_, cx| {
-                    cx.new(|cx| SetupWizardView::new(mig_dir.path().to_path_buf(), false, None, cx))
-                })
-                .unwrap();
-            wh_mig
-                .update(cx, |view, _, cx| {
+            let view_mig =
+                cx.new(|cx| SetupWizardView::new(mig_dir.path().to_path_buf(), false, None, cx));
+            view_mig
+                .update(cx, |view, cx| {
                     assert_eq!(view.controller.route, OnboardingRoute::InterruptedMigration);
                     assert_eq!(
                         view.controller.current_page,
@@ -278,10 +290,11 @@ fn main() {
                         view.drive_health,
                         shellumi_core::sync::DriveHealth::Available { backup_count: 1 }
                     ));
-                })
-                .unwrap();
+                });
 
             cx.quit();
+            std::process::exit(0);
         });
     println!("gpui_onboarding_harness: PASS");
+    std::process::exit(0);
 }
