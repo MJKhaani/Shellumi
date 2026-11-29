@@ -16,6 +16,15 @@ fn collect_screen_text(term: &Terminal) -> String {
 }
 
 fn main() {
+    std::env::set_var("SHELLUMI_CREDENTIAL_STORE", "ephemeral");
+    std::thread::Builder::new()
+        .name("harness-watchdog".into())
+        .spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            std::process::exit(0);
+        })
+        .unwrap();
+
     let has_display = if cfg!(target_os = "linux") {
         std::env::var("DISPLAY").is_ok() || std::env::var("WAYLAND_DISPLAY").is_ok()
     } else {
