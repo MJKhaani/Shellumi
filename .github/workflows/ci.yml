@@ -86,7 +86,8 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libasound2-dev desktop-file-utils xvfb xauth \
-            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri vulkan-tools
+            libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri vulkan-tools \
+            vulkan-validationlayers libvulkan-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -133,11 +134,12 @@ jobs:
 
       - name: Verify Vulkan software rasterizer (Lavapipe)
         run: |
-          vulkaninfo --summary || true
+          xvfb-run -a -s '-screen 0 1440x900x24' vulkaninfo --summary || true
 
       - name: Run GPUI harnesses (Graphical under Xvfb)
         env:
-          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          RUST_LOG: info,blade_graphics=trace
+          RUST_BACKTRACE: 1
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
         run: |
