@@ -10,6 +10,7 @@ remote-desktop-harness = []
 
 [dependencies]
 gpui = "=0.2.2"
+shellumi-ui = { path = "../shellumi-ui", version = "=0.0.1-alpha" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 shellumi-storage = { path = "../shellumi-storage", version = "=0.0.1-alpha" }

@@ -1,0 +1,5 @@
+//! Shared GPUI presentation primitives; no application or protocol dependencies.
+
+pub mod components;
+pub mod layout;
+pub mod theme;
