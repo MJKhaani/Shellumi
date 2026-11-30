@@ -12,6 +12,9 @@ The following preferences are stored per vault database in `database.with_extens
 
 | Setting | Default | Valid Range | Applies |
 | --- | --- | --- | --- |
+| **Terminal Font Family** | JetBrainsMono Nerd Font Mono | JetBrainsMono / FiraCode / Hack / System | Immediate on open terminals |
+| **Terminal Line Height** | 150% | 100..=200% | Immediate on open terminals |
+| **Font Ligatures** | Off | Boolean | Stored preference; renderer support must be verified |
 | **Terminal Font Size** | `14` px | `10..=24` | Immediate on open terminals |
 | **UI Font Size** | `13` px | `11..=18` | Immediate across UI |
 | **Scrollback Lines** | `5000` | `100..=50000` | New / active terminal buffers |
@@ -36,3 +39,9 @@ The following preferences are stored per vault database in `database.with_extens
 
 - Runtime environment variables (`SHELLUMI_VAULT_PATH`, `SHELLUMI_CREDENTIAL_STORE`, `SHELLUMI_CREDENTIAL_VAULT_PASSPHRASE`, `SHELLUMI_LOG`, `SHELLUMI_DEVICE_ID`) take effect at process startup and are documented in [Environment Variables](../reference/environment-variables.md).
 - Shellumi never phones home, collects telemetry, or forces automatic updates (`REQ-ARCH-001`, `REQ-SET-002`).
+
+## Terminal font selection and navigation
+
+Settings includes a category search, independently scrolling navigation, a terminal font selector and preview, and category-specific reset. Font names unavailable on the platform are labeled unavailable. Official builds are configured to embed the three pinned Nerd Font Mono families; see [font provisioning](../../resources/fonts/README.md). The platform fallback is used when the selected family is not registered. Font notices are available in Settings.
+
+The active-vault preference file is still the persistence authority in this increment. The global settings migration and full protocol/default/provider settings redesign are not yet implemented; see [the roadmap](../project/roadmap.md).

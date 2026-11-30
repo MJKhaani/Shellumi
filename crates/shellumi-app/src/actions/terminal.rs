@@ -717,8 +717,7 @@ impl Shellumi {
     }
 
     fn scroll_pane_to_search_match(&mut self, pane_id: u64) {
-        let font_size = self.desktop.preferences.terminal_font_size as f32;
-        let line_height = font_size * 1.5;
+        let line_height = self.desktop.preferences.terminal_line_height();
         if let Some(tab) = self.active_tab_idx.and_then(|i| self.tabs.get_mut(i)) {
             if let Some(pane) = tab.panes.iter_mut().find(|p| p.id == pane_id) {
                 if let Some(idx) = pane.current_match_idx {

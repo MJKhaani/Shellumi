@@ -10,6 +10,7 @@ impl Shellumi {
             .flex_col()
             .gap_2()
             .child(muted("PREFERENCES"));
+        let query = self.desktop.settings_search.read(cx).value().to_lowercase();
         for section in [
             "General",
             "Appearance",
@@ -17,10 +18,15 @@ impl Shellumi {
             "Connections",
             "Files",
             "Security",
+            "Session Recording",
             "Synchronization",
             "Keyboard Shortcuts",
-            "Advanced",
+            "Diagnostics",
+            "Font Licenses",
         ] {
+            if !query.is_empty() && !settings_keywords(section).contains(&query) {
+                continue;
+            }
             let is_active = self.desktop.settings_section == section;
             categories = categories.child(
                 button(
@@ -39,6 +45,7 @@ impl Shellumi {
                 })
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.desktop.settings_section = section;
+                    app.desktop.settings_font_menu = false;
                     cx.notify();
                 })),
             );
@@ -55,12 +62,20 @@ impl Shellumi {
                     .flex()
                     .justify_between()
                     .child(heading(self.desktop.settings_section))
-                    .child(button("reset-prefs", "Reset preferences").on_click(
-                        cx.listener(|app, _, _, cx| app.change_preference("reset", 0, cx)),
-                    )),
+                    .when(
+                        matches!(
+                            self.desktop.settings_section,
+                            "General" | "Appearance" | "Terminal" | "Files" | "Security" | "Session Recording"
+                        ),
+                        |header| {
+                            header.child(button("reset-prefs", "Reset category").on_click(
+                                cx.listener(|app, _, _, cx| app.change_preference("reset", 0, cx)),
+                            ))
+                        },
+                    ),
             )
             .child(muted(
-                "Changes are saved on this device and apply immediately.",
+                "Preferences are saved locally for the active vault. Connection changes may require reconnecting.",
             ));
         let row = |title: &'static str, description: String, control: gpui::AnyElement| {
             div()
@@ -130,6 +145,34 @@ impl Shellumi {
             }
             "Terminal" => {
                 content = content
+                    .child(row(
+                        "Font family",
+                        format!(
+                            "Effective font: {}. The same family is used for glyphs and cell geometry.",
+                            crate::terminal_fonts::effective(prefs.terminal_font)
+                        ),
+                        self.terminal_font_picker(cx).into_any_element(),
+                    ))
+                    .child(
+                        div()
+                            .font_family(crate::terminal_fonts::effective(prefs.terminal_font))
+                            .text_size(px(f32::from(prefs.terminal_font_size)))
+                            .bg(rgb(MacTheme::TERMINAL_BG))
+                            .rounded_md()
+                            .p_3()
+                            .child("admin@server:~$  ls -la  \u{e0b0} \u{f07b}  0123456789"),
+                    )
+                    .child(row(
+                        "Line height",
+                        "Vertical spacing as a percentage of font size.".into(),
+                        self.preference_stepper(
+                            "line_height",
+                            format!("{}%", prefs.terminal_line_height_percent),
+                            5,
+                            cx,
+                        )
+                        .into_any_element(),
+                    ))
                     .child(row(
                         "Font size",
                         "Applies to terminal text; SSH and local shell use the same setting."
@@ -215,23 +258,6 @@ impl Shellumi {
                         .into_any_element(),
                     ))
                     .child(row(
-                        "Record input (opt-in)",
-                        "Disabled by default. Sensitive credential inputs are still suppressed."
-                            .into(),
-                        button(
-                            "record-input-pref",
-                            if prefs.record_input_enabled {
-                                "On"
-                            } else {
-                                "Off"
-                            },
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.change_preference("record_input", 0, cx)
-                        }))
-                        .into_any_element(),
-                    ))
-                    .child(row(
                         "Font ligatures",
                         "Enable programming font ligatures in terminal panes.".into(),
                         button(
@@ -241,15 +267,6 @@ impl Shellumi {
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.change_preference("font_ligatures", 0, cx)
                         }))
-                        .into_any_element(),
-                    ))
-                    .child(row(
-                        "OSC 52 clipboard policy",
-                        "Controls remote escape-sequence clipboard writes (reads are always denied)."
-                            .into(),
-                        button("osc52-pref", prefs.osc52_policy.clone()).on_click(cx.listener(
-                            |app, _, _, cx| app.change_preference("osc52", 0, cx),
-                        ))
                         .into_any_element(),
                     ))
                     .child(
@@ -274,8 +291,64 @@ impl Shellumi {
                     .into_any_element(),
                 ));
             }
-            "Connections" | "Security" => {
-                content=content.child(row("SSH host-key verification","Unknown servers require an explicit decision. Changed keys are rejected by OpenSSH.".into(),muted("Required").into_any_element())).child(row("Agent forwarding","SSH sessions do not forward your authentication agent.".into(),muted("Disabled").into_any_element())).child(row("Authentication","System OpenSSH uses your local SSH config, agent and interactive authentication prompts.".into(),muted("OpenSSH").into_any_element()));
+            "Connections" => {
+                content = content
+                    .child(row(
+                        "Authentication",
+                        "System OpenSSH uses local SSH configuration, agent and interactive authentication.".into(),
+                        muted("OpenSSH").into_any_element(),
+                    ))
+                    .child(row(
+                        "Agent forwarding",
+                        "SSH sessions do not forward your authentication agent.".into(),
+                        muted("Disabled").into_any_element(),
+                    ))
+                    .child(muted("RDP, VNC, SSH and other connection-specific options are configured in the host inspector. Global protocol defaults are not implemented yet."));
+            }
+            "Security" => {
+                content = content
+                    .child(row(
+                        "SSH host-key verification",
+                        "Unknown servers require an explicit decision. Changed keys are rejected.".into(),
+                        muted("Required").into_any_element(),
+                    ))
+                    .child(row(
+                        "OSC 52 clipboard policy",
+                        "Controls remote escape-sequence clipboard writes (reads are always denied)."
+                            .into(),
+                        button("osc52-pref", prefs.osc52_policy.clone()).on_click(cx.listener(
+                            |app, _, _, cx| app.change_preference("osc52", 0, cx),
+                        ))
+                        .into_any_element(),
+                    ));
+            }
+            "Session Recording" => {
+                content = content
+                    .child(row(
+                        "Record input (opt-in)",
+                        "Disabled by default. Sensitive credential inputs are still suppressed."
+                            .into(),
+                        button(
+                            "record-input-pref",
+                            if prefs.record_input_enabled {
+                                "On"
+                            } else {
+                                "Off"
+                            },
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.change_preference("record_input", 0, cx)
+                        }))
+                        .into_any_element(),
+                    ));
+            }
+            "Font Licenses" => {
+                content = content.child(muted(
+                    "Nerd Fonts v3.4.0: JetBrains Mono, Fira Code and Hack. Source builds without provisioned assets use system fonts.",
+                ));
+                for (name, license) in crate::terminal_fonts::NOTICES {
+                    content = content.child(heading(*name)).child(muted(*license));
+                }
             }
             "Synchronization" => {
                 let is_remote = self.is_active_vault_remote();
@@ -405,6 +478,11 @@ impl Shellumi {
                 content=content.child(button("run-diagnostics-settings","Run diagnostics").on_click(cx.listener(|app,_,_,cx|app.open_diagnostics_modal(cx)))).child(muted("No telemetry. No mandatory account. Credentials are not stored in the host database."));
             }
         }
+        if self.desktop.busy {
+            content = content.child(muted("Saving or loading preferences…"));
+        } else if let Some(message) = &self.desktop.message {
+            content = content.child(muted(message.clone()));
+        }
         let action_bar = div()
             .id("settings-action-bar")
             .flex()
@@ -414,22 +492,16 @@ impl Shellumi {
             .py_3()
             .border_b_1()
             .border_color(rgb(MacTheme::BORDER))
-            .child(heading("Settings"));
+            .child(heading("Settings"))
+            .child(div().w(px(240.0)).child(self.desktop.settings_search.clone()));
 
         let content_scroll = div()
             .id("settings-content-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p_6()
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_4()
-                    .child(categories)
-                    .child(content),
-            );
+            .min_w_0()
+            .child(content);
 
         div()
             .flex_1()
@@ -439,8 +511,58 @@ impl Shellumi {
             .flex_col()
             .bg(rgb(MacTheme::CONTENT_BG))
             .child(action_bar)
-            .child(content_scroll)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_4()
+                    .p_4()
+                    .child(
+                        div()
+                            .id("settings-navigation-scroll")
+                            .w(px(190.0))
+                            .flex_shrink_0()
+                            .overflow_y_scroll()
+                            .child(categories),
+                    )
+                    .child(content_scroll),
+            )
     }
+
+    fn terminal_font_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        let selected = self.desktop.preferences.terminal_font;
+        let expanded = self.desktop.settings_font_menu;
+        let trigger = combo_box_trigger("terminal-font-trigger", selected.label(), expanded)
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.desktop.settings_font_menu = !app.desktop.settings_font_menu;
+                cx.notify();
+            }));
+        let menu = expanded.then(|| {
+            let mut menu = div().id("terminal-font-options").flex().flex_col();
+            for (index, font) in TerminalFont::ALL.into_iter().enumerate() {
+                let available = crate::terminal_fonts::available(font);
+                let label = if available {
+                    font.label().to_owned()
+                } else {
+                    format!("{} (unavailable)", font.label())
+                };
+                let option =
+                    combo_box_option(("terminal-font-option", index), label, selected == font);
+                menu = if available {
+                    menu.child(option.on_click(cx.listener(move |app, _, _, cx| {
+                        app.set_terminal_font(font, cx);
+                    })))
+                } else {
+                    menu.child(option)
+                };
+            }
+            menu
+        });
+        div().w(px(260.0)).child(combo_box(trigger, menu, 300.0))
+    }
+
     pub(super) fn preference_stepper(
         &self,
         key: &'static str,
@@ -463,5 +585,22 @@ impl Shellumi {
                     cx.listener(move |app, _, _, cx| app.change_preference(key, step, cx)),
                 ),
             )
+    }
+}
+
+fn settings_keywords(section: &str) -> &'static str {
+    match section {
+        "General" => "general startup overview hosts local data setup wizard",
+        "Appearance" => "appearance interface ui font size color scheme theme",
+        "Terminal" => "terminal font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection autocomplete shell integration",
+        "Connections" => "connections ssh rdp vnc mosh telnet serial open ssh agent forwarding protocol",
+        "Files" => "files sftp hidden files browser",
+        "Security" => "security privacy host key verification osc 52 clipboard",
+        "Session Recording" => "session recording record keyboard input logs",
+        "Synchronization" => "synchronization google drive oauth shellumi server websocket vault sharing",
+        "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
+        "Diagnostics" => "diagnostics logs errors report",
+        "Font Licenses" => "font licenses copyright nerd fonts",
+        _ => "",
     }
 }

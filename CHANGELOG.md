@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Settings foundation: category search, isolated category reset, separate security and recording pages, terminal Nerd Font family selector and line-height preference; use one effective family for rendering and cell measurement. CI and native verification pending.
+
 - Align crate versions and packaging defaults with the initial alpha release.
 
 ## 0.0.8-alpha

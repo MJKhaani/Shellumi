@@ -1,4 +1,5 @@
 fn main() {
+    generate_terminal_fonts();
     // GPUI builds the initial workspace on the main OS thread. The default Windows
     // PE stack reserve is too small for the observed onboarding-to-workspace transition.
     // Reserve virtual address space; do not increase the initial committed stack.
@@ -75,4 +76,57 @@ fn main() {
             }
         }
     }
+}
+
+fn generate_terminal_fonts() {
+    use std::fmt::Write as _;
+    use std::path::PathBuf;
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/fonts");
+    let output = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo OUT_DIR"));
+    let fonts = [
+        "JetBrainsMonoNerdFontMono-Regular.ttf",
+        "JetBrainsMonoNerdFontMono-Bold.ttf",
+        "FiraCodeNerdFontMono-Regular.ttf",
+        "FiraCodeNerdFontMono-Bold.ttf",
+        "HackNerdFontMono-Regular.ttf",
+        "HackNerdFontMono-Bold.ttf",
+    ];
+    let notices = [
+        "JetBrainsMono-LICENSE.txt",
+        "FiraCode-LICENSE.txt",
+        "Hack-LICENSE.txt",
+        "JetBrainsMono-NOTICES.txt",
+        "FiraCode-NOTICES.txt",
+        "Hack-NOTICES.txt",
+    ];
+    let complete = fonts
+        .iter()
+        .chain(notices.iter())
+        .all(|name| root.join(name).is_file());
+    for name in fonts.iter().chain(notices.iter()) {
+        println!("cargo:rerun-if-changed={}", root.join(name).display());
+    }
+    let mut source = String::from("pub const FONTS: &[&[u8]] = &[\n");
+    if complete {
+        for name in fonts {
+            writeln!(source, "    include_bytes!({:?}),", root.join(name))
+                .expect("write generated source");
+        }
+    }
+    source.push_str("];\npub const NOTICES: &[(&str, &str)] = &[\n");
+    if complete {
+        for name in notices {
+            writeln!(
+                source,
+                "    ({name:?}, include_str!({:?})),",
+                root.join(name)
+            )
+            .expect("write generated source");
+        }
+    } else {
+        println!("cargo:warning=Optional Nerd Fonts not provisioned; run scripts/provision-terminal-fonts.py");
+    }
+    source.push_str("];\n");
+    std::fs::write(output.join("terminal_fonts.rs"), source).expect("write font registry");
 }

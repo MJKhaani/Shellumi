@@ -1,6 +1,6 @@
 //! Desktop pages and editors; persistence is delegated to shellumi-storage.
 use super::*;
-use shellumi_storage::desktop::{Command, Preferences};
+use shellumi_storage::desktop::{Command, Preferences, TerminalFont};
 
 mod backup;
 mod files;
@@ -26,6 +26,8 @@ pub(super) struct DesktopUi {
     pub editor: Option<Editor>,
     pub confirm: Option<(String, Command)>,
     pub settings_section: &'static str,
+    pub settings_search: Entity<TextInput>,
+    pub settings_font_menu: bool,
 }
 pub(super) struct Editor {
     pub kind: EditorKind,
@@ -53,6 +55,8 @@ impl DesktopUi {
     pub fn new(cx: &mut Context<Shellumi>) -> Self {
         let search = cx.new(|cx| TextInput::new(cx, "", "Search snippets…"));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let settings_search = cx.new(|cx| TextInput::new(cx, "", "Search settings…"));
+        cx.observe(&settings_search, |_, _, cx| cx.notify()).detach();
         Self {
             local_entries: Vec::new(),
             file_path: cx.new(|cx| {
@@ -76,6 +80,8 @@ impl DesktopUi {
             editor: None,
             confirm: None,
             settings_section: "General",
+            settings_search,
+            settings_font_menu: false,
         }
     }
 }
@@ -232,6 +238,7 @@ impl Shellumi {
             return;
         };
         let refreshing = matches!(command, Command::Refresh);
+        let saving_preferences = matches!(command, Command::SavePreferences(_));
         self.desktop.busy = true;
         self.desktop.message = None;
         let active_vault_id = self.active_vault_id.clone();
@@ -259,10 +266,22 @@ impl Shellumi {
                         app.workspaces = snapshot.workspaces;
                         app.identities = snapshot.identities;
                         app.desktop.preferences = snapshot.preferences;
+                        let prefs = &app.desktop.preferences;
+                        let shape = match prefs.cursor_shape.as_str() {
+                            "underline" => shellumi_terminal::CursorShape::Underline,
+                            "beam" => shellumi_terminal::CursorShape::Beam,
+                            _ => shellumi_terminal::CursorShape::Block,
+                        };
                         for tab in &mut app.tabs {
                             for pane in &mut tab.panes {
                                 pane.terminal
-                                    .set_scrollback_limit(app.desktop.preferences.scrollback_lines);
+                                    .set_scrollback_limit(prefs.scrollback_lines);
+                                if saving_preferences {
+                                    pane.terminal
+                                        .set_recording_input_enabled(prefs.record_input_enabled);
+                                    pane.terminal.grid_mut().modes_mut().cursor_shape = shape;
+                                    pane.terminal.grid_mut().modes_mut().cursor_blink = prefs.cursor_blink;
+                                }
                             }
                             if let Some(browser) = &mut tab.sftp_state {
                                 browser.show_hidden = app.desktop.preferences.show_hidden_files;
@@ -283,7 +302,9 @@ impl Shellumi {
                         if !refreshing && app.page == Some("SFTP Files") {
                             app.refresh_local_files(cx);
                         }
-                        if !refreshing {
+                        if saving_preferences {
+                            app.desktop.message = Some("Preferences saved locally.".into());
+                        } else if !refreshing {
                             app.desktop.editor = None;
                             app.desktop.confirm = None;
                             app.desktop.message = Some("Saved locally.".into());
@@ -600,6 +621,9 @@ impl Shellumi {
         delta: i32,
         cx: &mut Context<Self>,
     ) {
+        if self.desktop.busy {
+            return;
+        }
         let mut preferences = self.desktop.preferences.clone();
         match key {
             "font" => {
@@ -607,6 +631,11 @@ impl Shellumi {
                     (i32::from(preferences.terminal_font_size) + delta).clamp(10, 24) as u16
             }
             "font_reset" => preferences.terminal_font_size = 14,
+            "line_height" => {
+                preferences.terminal_line_height_percent =
+                    (i32::from(preferences.terminal_line_height_percent) + delta).clamp(100, 200)
+                        as u16;
+            }
             "ui" => {
                 preferences.ui_font_size =
                     (i32::from(preferences.ui_font_size) + delta).clamp(11, 18) as u16
@@ -648,26 +677,27 @@ impl Shellumi {
             }
             "cursor_blink" => preferences.cursor_blink = !preferences.cursor_blink,
             "ligatures" => preferences.font_ligatures = !preferences.font_ligatures,
-            "reset" => preferences = Preferences::default(),
-            _ => return,
-        }
-        let shape = match preferences.cursor_shape.as_str() {
-            "underline" => shellumi_terminal::CursorShape::Underline,
-            "beam" => shellumi_terminal::CursorShape::Beam,
-            _ => shellumi_terminal::CursorShape::Block,
-        };
-        for tab in &mut self.tabs {
-            for pane in &mut tab.panes {
-                pane.terminal
-                    .set_scrollback_limit(preferences.scrollback_lines);
-                pane.terminal
-                    .set_recording_input_enabled(preferences.record_input_enabled);
-                pane.terminal.grid_mut().modes_mut().cursor_shape = shape;
-                pane.terminal.grid_mut().modes_mut().cursor_blink = preferences.cursor_blink;
+            "reset" => {
+                if !preferences.reset_category(self.desktop.settings_section) {
+                    return;
+                }
             }
+            _ => return,
         }
         self.desktop_command(Command::SavePreferences(preferences), cx);
     }
+    pub(super) fn set_terminal_font(&mut self, font: TerminalFont, cx: &mut Context<Self>) {
+        self.desktop.settings_font_menu = false;
+        if self.desktop.busy || !crate::terminal_fonts::available(font) {
+            cx.notify();
+            return;
+        }
+        let mut preferences = self.desktop.preferences.clone();
+        preferences.terminal_font = font;
+        self.desktop_command(Command::SavePreferences(preferences), cx);
+        cx.notify();
+    }
+
     pub(super) fn render_desktop_page(
         &self,
         page: &'static str,

@@ -17,6 +17,8 @@
 
 | Field | Type | Default | Valid Range |
 | --- | --- | --- | --- |
+| `terminal_font` | enum | `jet_brains_mono` | `jet_brains_mono`, `fira_code`, `hack`, `system` |
+| `terminal_line_height_percent` | `u16` | `150` | `100..=200` |
 | `terminal_font_size` | `u16` | `14` | `10..=24` |
 | `ui_font_size` | `u16` | `13` | `11..=18` |
 | `scrollback_lines` | `usize` | `5000` | `100..=50000` |

@@ -122,12 +122,12 @@ impl Render for Shellumi {
             }))
             .on_action(cx.listener(|app, _: &ZoomIn, _, cx| {
                 app.desktop.preferences.terminal_font_size =
-                    (app.desktop.preferences.terminal_font_size + 1).min(32);
+                    (app.desktop.preferences.terminal_font_size + 1).min(24);
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &ZoomOut, _, cx| {
                 app.desktop.preferences.terminal_font_size =
-                    (app.desktop.preferences.terminal_font_size.saturating_sub(1)).max(8);
+                    (app.desktop.preferences.terminal_font_size.saturating_sub(1)).max(10);
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &ResetZoom, _, cx| {
@@ -1366,7 +1366,9 @@ impl Render for Shellumi {
 
                     // Terminal screen rendering with viewport virtualization & search highlights
                     let font_size = self.desktop.preferences.terminal_font_size as f32;
-                    let line_height = font_size * 1.5;
+                    let line_height = self.desktop.preferences.terminal_line_height();
+                    let terminal_font =
+                        crate::terminal_fonts::effective(self.desktop.preferences.terminal_font);
                     let is_bell_flashing = pane
                         .bell_flash_until
                         .is_some_and(|until| until > std::time::Instant::now());
@@ -1387,7 +1389,7 @@ impl Render for Shellumi {
                         .min_w_0()
                         .flex_1()
                         .overflow_y_scroll()
-                        .font_family(MONOSPACE_FONT)
+                        .font_family(terminal_font)
                         .bg(if is_bell_flashing {
                             rgb(0x282038)
                         } else {
@@ -1661,7 +1663,7 @@ impl Render for Shellumi {
                     let old_dimensions = (grid.rows(), grid.cols());
                     let resize_sensor = gpui::canvas(
                         move |bounds, window, cx| {
-                            let font = gpui::font(MONOSPACE_FONT);
+                            let font = gpui::font(terminal_font);
                             let font_id = window.text_system().resolve_font(&font);
                             let width = window
                                 .text_system()

@@ -93,6 +93,8 @@ use shellumi_storage::{
 use shellumi_terminal::{Color, SearchBuffer, SearchMatch, StyledSpan, Terminal, TerminalCommand};
 use text_input::TextInput;
 
+mod terminal_fonts;
+
 #[cfg(target_os = "macos")]
 pub(crate) const MONOSPACE_FONT: &str = "Menlo";
 #[cfg(target_os = "windows")]
@@ -4467,6 +4469,7 @@ pub fn run_app() {
     Application::new()
         .with_assets(crate::ui::icon::ShellumiAssetSource::new())
         .run(move |cx: &mut App| {
+            terminal_fonts::register(cx);
             cx.on_action(|_: &Quit, cx: &mut App| {
                 cx.quit();
             });
