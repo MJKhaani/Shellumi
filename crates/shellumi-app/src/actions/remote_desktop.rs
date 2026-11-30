@@ -978,6 +978,7 @@ impl Shellumi {
                                     ),
                                 ),
                             );
+                            worker_err.close();
                             return;
                         };
 
@@ -1001,6 +1002,7 @@ impl Shellumi {
                                 }
                             }
                         });
+                        worker_err.close();
                     })
                 {
                     tracing::error!(tab_id, %error, "Could not start remote desktop worker");
@@ -1067,8 +1069,8 @@ impl Shellumi {
                                             ctrl.connected = false;
                                         }
                                         if let Some(image) = rd.render_image.take() {
-                    cx.drop_image(image, None);
-                }
+                                            cx.drop_image(image, None);
+                                        }
                                         rd.framebuffer = None;
                                         rd.status = RemoteDesktopStatus::Reconnecting {
                                             attempt,
@@ -1529,9 +1531,41 @@ impl Shellumi {
                             cx.notify();
                         });
                         if res.is_err() || !keep_running {
-                            break;
+                            return;
                         }
                     }
+                    let _ = this.update(cx, |app, cx| {
+                        let Some(rd) = app.tabs.iter_mut()
+                            .find(|tab| tab.id == session_key.tab_id)
+                            .and_then(|tab| tab.remote_desktop_state.as_mut())
+                            .filter(|rd| rd.connection_generation == session_key.connection_generation)
+                        else {
+                            return;
+                        };
+                        rd.ui_handle = None;
+                        rd.display_control_ready = false;
+                        if let Some(image) = rd.render_image.take() {
+                            cx.drop_image(image, None);
+                        }
+                        rd.framebuffer = None;
+                        app.rd_canvas_submitted.remove(&session_key.tab_id);
+                        app.rd_resize_state.remove(&session_key.tab_id);
+                        app.rd_pan_state.remove(&session_key.tab_id);
+                        if let Some(ctrl) = app.rd_input_controllers.get_mut(&session_key.tab_id) {
+                            ctrl.release_all();
+                            ctrl.connected = false;
+                        }
+                        if matches!(rd.status, RemoteDesktopStatus::Connecting
+                            | RemoteDesktopStatus::Connected
+                            | RemoteDesktopStatus::Reconnecting { .. })
+                        {
+                            tracing::warn!(tab_id = session_key.tab_id, generation = session_key.connection_generation, "Remote desktop worker exited without a terminal event");
+                            rd.status = RemoteDesktopStatus::Error;
+                            rd.error = Some("The remote desktop connection ended unexpectedly.".into());
+                            rd.status_message = rd.error.clone();
+                        }
+                        cx.notify();
+                    });
                 })
                 .detach();
             }
