@@ -90,16 +90,17 @@ pub fn error_state(
     error_message: impl Into<SharedString>,
     retry_action: Option<impl IntoElement>,
 ) -> Div {
-    let mut container = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(crate::components::notice::notice_card(
-            crate::components::notice::NoticeKind::Error,
-            None,
-            error_message,
-        ));
+    let mut container =
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(crate::components::notice::notice_card(
+                crate::components::notice::NoticeKind::Error,
+                None,
+                error_message,
+            ));
     if let Some(retry) = retry_action {
         container = container.child(retry);
     }
