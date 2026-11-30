@@ -449,7 +449,7 @@ impl Shellumi {
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.remote_desktop_set_scale_mode(tab_idx, RemoteDesktopScaleMode::Fill, cx);
             }))
-            .child("Fill");
+            .child("Fill (Stretch)");
 
         let res_1080p = div()
             .id(("rd-res-1080p", tab_idx))
@@ -1711,6 +1711,7 @@ impl Shellumi {
                                     .child(
                                         div()
                                             .id(("rd-connect-center", tab_idx))
+                                            .tab_index(0)
                                             .px_4()
                                             .py_2()
                                             .rounded_md()
@@ -1868,6 +1869,7 @@ impl Shellumi {
                                     .child(
                                         div()
                                             .id(("rd-reconnect-center", tab_idx))
+                                            .tab_index(0)
                                             .px_4()
                                             .py_2()
                                             .rounded_md()
@@ -1878,8 +1880,8 @@ impl Shellumi {
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                            app.remote_desktop_reconnect(idx, cx);
-                        }
+                                                    app.remote_desktop_reconnect(idx, cx);
+                                                }
                                             }))
                                             .child(
                                                 div()
@@ -1898,6 +1900,7 @@ impl Shellumi {
                                     .child(
                                         div()
                                             .id(("rd-edit-creds-center", tab_idx))
+                                            .tab_index(0)
                                             .px_4()
                                             .py_2()
                                             .rounded_md()
@@ -1911,8 +1914,8 @@ impl Shellumi {
                                             .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
                                             .on_click(cx.listener(move |app, _, _, cx| {
                                                 if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                            app.remote_desktop_edit_credentials(idx, cx);
-                        }
+                                                    app.remote_desktop_edit_credentials(idx, cx);
+                                                }
                                             }))
                                             .child(
                                                 div()

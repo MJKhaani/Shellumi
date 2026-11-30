@@ -20,7 +20,7 @@ Open the saved host to look up its credentials and begin connecting. Use **Cance
 
 **Waiting for desktop** means Shellumi is waiting for the remote computer to send a usable image. The session shows an error if that wait expires. Reopen a saved host to start a new vault credential lookup.
 
-Fit, Actual Size and Fill control how the remote image is displayed in the local window. RDP resolution presets request a size from the remote computer when its display channel supports resizing. Match Viewport uses the current canvas size.
+Fit, Actual Size and Fill control how the remote image is displayed in the local window. Actual Size uses one logical window pixel per source pixel. Hold **Shift** while scrolling to pan a clipped image in Actual Size mode. RDP resolution presets request a size from the remote computer when its display channel supports resizing. Selecting a preset turns off dynamic resize until you re-enable it. Match Viewport uses the current canvas size.
 
 ### Prerequisites & Host Configuration
 - Target Windows host with **Remote Desktop** enabled (TCP `3389`) or Linux host running `xrdp`.

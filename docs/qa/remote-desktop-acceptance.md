@@ -21,10 +21,10 @@ This follow-up changes production paths and adds regression assertions. Existing
 | RD-GPUI-07 | Disconnect, reconnect and epoch transitions clear the previous image. Cross-epoch GPUI regression coverage remains open. |
 | RD-GPUI-08 | Connection panels omit protocol specifications and hide credential controls during attempts. |
 | RD-GPUI-09 | Prompt and error content use viewport-sized scrolling and a maximum width. Native accessibility at minimum window size remains unverified. |
-| RD-GPUI-10 | Prompt fields support initial focus, Enter, Escape and tab navigation. Native keyboard behavior and full button focus coverage remain open. |
+| RD-GPUI-10 | Prompt fields support initial focus, Enter, Escape and tab navigation. Focusable prompt buttons use GPUI keyboard activation. The VNC fixture exercises initial focus and Enter. The remaining keyboard matrix is open. |
 | RD-GPUI-11 | The connect handler guards against duplicate attempts and UI credential actions resolve stable tab IDs. Concurrent worker-start assertions remain open. |
 | RD-GPUI-12 | Presets bypass viewport eligibility. A resize coordinator test verifies a queued preset survives a layout change. |
-| RD-GPUI-13 | Rejected resize can dispatch the next queued request. Complete capability, timeout and acknowledgement feedback remains open. |
+| RD-GPUI-13 | Rejected resize can dispatch the next queued request. The Display menu shows availability, pending size, and errors. A fixed preset disables automatic resize until re-enabled. Request-ID acknowledgement correlation remains open. |
 | RD-GPUI-14 | Partial coverage. The VNC fixture checks scene submission on macOS and Linux and four Fit-mode pixels on Linux X11. RDP readback, macOS native VNC pixel readback, and the full interaction matrix remain open. |
 
 Run the feature-gated VNC harness through the supervisor on a graphical display with `python3 scripts/gpui-supervisor.py --test gpui_remote_desktop_harness --features remote-desktop-harness --mode graphical --timeout 60`. Linux CI invokes it inside Xvfb with `xwd`. The fixture uses a disposable 2×2 red, green, blue, and black desktop. The Linux check samples each texel center at the expected Fit-mode position with an eight-level per-channel allowance for sampling and rounding.

@@ -12,7 +12,7 @@ Opening a saved host starts a vault-scoped credential lookup. The UI checks the 
 
 Transport connection and image availability are tracked separately. Frame events carry a transport epoch and are coalesced behind control events. For VNC, a handshake, empty update, or resize-only initial update does not publish a desktop image. GPUI scene submission of the first valid snapshot for the current transport enables desktop input. A 30-second transport deadline distinguishes missing image data from a visible canvas that has received an image and failed to submit it to the scene. The scene checkpoint does not measure native presentation. GPUI converts RGBA snapshots to BGRA for the sprite atlas and draws using the bounds supplied to its canvas paint callback. The measured viewport still drives input transforms and viewport-dependent resize requests.
 
-Fixed RDP resolution presets can dispatch without a viewport measurement once the transport and negotiated display capability are eligible. Match Viewport and automatic resize use current layout measurements.
+Fixed RDP resolution presets can dispatch without a viewport measurement once the transport and negotiated display capability are eligible. Choosing a fixed preset disables automatic resizing and cancels queued automatic work. Match Viewport and automatic resize use current layout measurements.
 
 ```mermaid
 flowchart LR

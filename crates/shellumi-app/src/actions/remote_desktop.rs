@@ -754,6 +754,7 @@ impl Shellumi {
                 rd.last_action_note = Some("Disconnected".into());
                 self.rd_resize_state.remove(&tab_id);
                 self.rd_canvas_submitted.remove(&tab_id);
+                self.rd_pan_state.remove(&tab_id);
                 self.connection_ops.cancel_for_tab(tab_id);
                 self.invalidate_layout();
                 cx.notify();
@@ -848,6 +849,7 @@ impl Shellumi {
                 self.layout_epoch = self.layout_epoch.wrapping_add(1);
                 self.rd_canvas_measurements.clear();
                 self.rd_canvas_submitted.remove(&tab_id);
+                self.rd_pan_state.remove(&tab_id);
                 let default_port = match rd.protocol {
                     RemoteDesktopProtocol::Vnc => 5900,
                     RemoteDesktopProtocol::Rdp => 3389,
@@ -1144,6 +1146,7 @@ impl Shellumi {
                                             rd.display_control_ready = false;
                                             ctrl.connected = false;
                                             app.rd_canvas_submitted.remove(&session_key.tab_id);
+                                            app.rd_pan_state.remove(&session_key.tab_id);
                                             if let Some(resize) = app.rd_resize_state.get_mut(&session_key.tab_id) {
                                                 resize.reset_for_connection(rd.connection_generation);
                                             }
@@ -2015,11 +2018,14 @@ impl Shellumi {
         };
         let tab_id = tab.id;
         let conn_gen = rd.connection_generation;
-        let dynamic_enabled = rd.dynamic_resize_enabled;
         let layout_gen = self.layout_epoch;
 
-        // If the session is not yet connected/has no ui_handle, fall back to direct send.
-        if rd.ui_handle.is_none() || rd.status != RemoteDesktopStatus::Connected {
+        if rd.ui_handle.is_none()
+            || rd.status != RemoteDesktopStatus::Connected
+            || !rd.display_control_ready
+            || rd.view_only
+            || rd.protocol != RemoteDesktopProtocol::Rdp
+        {
             if let Err(err) = self.try_send_remote_resize(tab_idx, width, height, cx) {
                 if let Some(rd) = self
                     .tabs
@@ -2039,14 +2045,24 @@ impl Shellumi {
             return;
         };
 
+        if let Some(rd) = self.tabs[tab_idx].remote_desktop_state.as_mut() {
+            rd.dynamic_resize_enabled = false;
+        }
+        tracing::debug!(
+            tab_id,
+            width = target.0,
+            height = target.1,
+            "Selected fixed RDP resolution"
+        );
         let next_req = {
             let entry = self.rd_resize_state.entry(tab_id).or_default();
             if entry.connection_generation != conn_gen {
                 entry.reset_for_connection(conn_gen);
             }
+            entry.cancel_automatic();
             match entry.request_resize(target, layout_gen, crate::ResizeOrigin::Preset) {
                 crate::ResizeRequestOutcome::DispatchNow => {
-                    entry.take_ready_to_dispatch(layout_gen, dynamic_enabled)
+                    entry.take_ready_to_dispatch(layout_gen, false)
                 }
                 _ => None,
             }
@@ -2058,6 +2074,7 @@ impl Shellumi {
             };
             self.dispatch_rd_resize(session_key, req, cx);
         }
+        cx.notify();
     }
 
     fn try_send_remote_resize(
@@ -2757,7 +2774,7 @@ impl Shellumi {
         &mut self,
         tab_id: u64,
         event: &gpui::ScrollWheelEvent,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         let tx = self.rd_canvas_transform_for_tab(tab_id);
         let (win_x, win_y) = (event.position.x.to_f64(), event.position.y.to_f64());
@@ -2765,6 +2782,28 @@ impl Shellumi {
             gpui::ScrollDelta::Pixels(pt) => (pt.x.to_f64(), pt.y.to_f64(), true),
             gpui::ScrollDelta::Lines(pt) => (f64::from(pt.x), f64::from(pt.y), false),
         };
+
+        let pan_locally = event.modifiers.shift
+            && self
+                .tabs
+                .iter()
+                .find(|tab| tab.id == tab_id)
+                .and_then(|tab| tab.remote_desktop_state.as_ref())
+                .is_some_and(|rd| rd.scale_mode == RemoteDesktopScaleMode::Original);
+        if let Some(tx) = tx.as_ref().filter(|_| pan_locally) {
+            let pan = self.rd_pan_state.entry(tab_id).or_default();
+            let pixels_per_unit = if is_pixels { 1.0 } else { 32.0 };
+            let next = shellumi_remote_desktop::PanState {
+                x: pan.x - dx * pixels_per_unit,
+                y: pan.y - dy * pixels_per_unit,
+            }
+            .clamped(tx.viewport_size, tx.frame_size);
+            if *pan != next {
+                *pan = next;
+                cx.notify();
+            }
+            return;
+        }
 
         let result = {
             let Some(ctrl) = self.rd_input_controllers.get_mut(&tab_id) else {

@@ -18,6 +18,24 @@ use shellumi_vnc::wire::{
 use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
 
 #[tokio::test]
+async fn saved_password_cannot_negotiate_unauthenticated_vnc() {
+    use shellumi_vnc::handshake::HandshakeError;
+
+    for (version, offer) in [
+        (RfbVersion::Rfb38, &[1, 1, 0, 0, 0, 0][..]),
+        (RfbVersion::Rfb33, &[0, 0, 0, 1][..]),
+    ] {
+        let (mut client, mut server) = duplex(64);
+        server.write_all(offer).await.unwrap();
+        let outcome = negotiate_security(&mut client, version, None, Some("fixture-only")).await;
+        assert!(matches!(
+            outcome,
+            Err(HandshakeError::UnsupportedSecurity(_))
+        ));
+    }
+}
+
+#[tokio::test]
 async fn test_rfb_handshake_and_session_init_against_mock_server() {
     let (mut client_stream, mut server_stream) = duplex(4096);
 
