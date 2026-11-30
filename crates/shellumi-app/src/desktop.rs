@@ -342,6 +342,8 @@ impl Shellumi {
         self.desktop.confirm = None;
         self.desktop.message = None;
         self.active_tab_idx = None;
+        self.measured_workspace_width = None;
+        self.invalidate_layout();
         self.page = if page == "Hosts" {
             None
         } else if page == "Logs" {

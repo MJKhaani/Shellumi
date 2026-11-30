@@ -49,7 +49,8 @@ impl Shellumi {
     }
 
     pub(crate) fn start_storage(&mut self, create_parent: bool, cx: &mut Context<Self>) {
-        self.vault_load_generation += 1;
+        self.vault_load_generation = self.vault_load_generation.wrapping_add(1);
+        self.enforce_sftp_vault_scope(true);
         let gen = self.vault_load_generation;
         let Some(path) = self.active_vault_db_path() else {
             if let Some(tx) = self.startup_ready_tx.take() {
@@ -166,6 +167,7 @@ impl Shellumi {
                             app.active_vault_keys.insert(active_vault_id.clone(), k);
                         }
                         app.hosts = HostState::Loaded(hosts);
+                        app.enforce_sftp_vault_scope(false);
                         app.snippets = snippets;
                         app.workspaces = workspaces;
                         app.identities = identities;

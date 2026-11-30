@@ -2448,9 +2448,7 @@ impl Shellumi {
                 }
             },
             sftp_right_pane: SftpPaneView::default(),
-            sftp_controller: sftp_controller::SftpController::new(shellumi_core::VaultScope::new(
-                vault_id, 0,
-            )),
+            sftp_controller: sftp_controller::SftpController::locked(),
             sftp_transfer_drawer_open: false,
             sftp_split_ratio: 0.5,
             sftp_narrow_active_left: true,

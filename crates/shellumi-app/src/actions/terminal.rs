@@ -683,6 +683,7 @@ impl Shellumi {
         }
         self.page = None;
         self.active_tab_idx = idx;
+        self.measured_workspace_width = None;
         self.invalidate_layout();
         window.focus(&self.focus);
         cx.notify();

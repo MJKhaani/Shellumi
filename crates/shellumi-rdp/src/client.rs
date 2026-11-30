@@ -33,6 +33,10 @@ pub enum RdpError {
     Timeout(Duration),
 }
 
+fn connection_was_stable(connected_since: Option<Instant>) -> bool {
+    connected_since.is_some_and(|start| start.elapsed() >= Duration::from_secs(30))
+}
+
 /// Run an authentic RDP session using IronRDP client engine with automatic network reconnection.
 pub async fn run_rdp_session(
     mut config: SessionConfig,
@@ -56,7 +60,7 @@ pub async fn run_rdp_session(
                 transport_epoch,
             })
             .await;
-        let (attempt_res, was_connected) = run_rdp_session_attempt(
+        let (attempt_res, stable_connection) = run_rdp_session_attempt(
             &mut config,
             &worker,
             &mut framebuffer,
@@ -66,7 +70,7 @@ pub async fn run_rdp_session(
         )
         .await;
 
-        if was_connected {
+        if stable_connection {
             attempt = 0;
         }
 
@@ -96,7 +100,10 @@ pub async fn run_rdp_session(
                 }
 
                 // Authentication/CredSSP/Certificate errors or explicit protocol negotiation errors must not be retried blindly!
-                let is_auth_or_fatal = err_msg.contains("CredSSP")
+                let is_auth_or_fatal = matches!(
+                    err,
+                    RdpError::Config(_) | RdpError::Certificate(_)
+                ) || err_msg.contains("CredSSP")
                     || err_msg.contains("authentication rejected")
                     || err_msg.contains("Authentication")
                     || err_msg.contains("Certificate")
@@ -125,15 +132,22 @@ pub async fn run_rdp_session(
                     }))
                     .await;
 
-                let mut cancelled = false;
-                tokio::select! {
-                    _ = tokio::time::sleep(delay) => {}
-                    cmd = worker.recv_command() => {
-                        if let Ok(SessionCommand::Disconnect) = cmd {
-                            cancelled = true;
+                let deadline = tokio::time::sleep(delay);
+                tokio::pin!(deadline);
+                let cancelled = loop {
+                    tokio::select! {
+                        biased;
+                        _ = &mut deadline => break false,
+                        cmd = worker.recv_command() => {
+                            match cmd {
+                                Ok(SessionCommand::Disconnect) | Err(_) => break true,
+                                _ => {
+                                    // Input from the old transport must not shorten backoff.
+                                }
+                            }
                         }
                     }
-                }
+                };
 
                 if cancelled {
                     let _ = worker
@@ -147,7 +161,7 @@ pub async fn run_rdp_session(
 }
 
 /// Execute a single attempt of an RDP session.
-/// Returns `(Result<(), RdpError>, bool /* was_connected */)`.
+/// Returns `(Result<(), RdpError>, bool /* connection was stable */)`.
 fn revoke_redirection(config: &mut SessionConfig) {
     config.enable_microphone = false;
     config.shared_folder = None;
@@ -277,6 +291,7 @@ async fn run_rdp_session_attempt(
     let mut metrics = SessionMetrics::new();
     let mut metrics_interval = tokio::time::interval(Duration::from_millis(1000));
     let mut connected = false;
+    let mut connected_since: Option<Instant> = None;
     let mut failure: Option<RdpError> = None;
     let mut ledger = shellumi_remote_desktop::SubmittedInputLedger::new();
     let mut worker_min_input_epoch: u64 = 0;
@@ -322,7 +337,7 @@ async fn run_rdp_session_attempt(
                                     Err(RdpError::Terminated(format!(
                                         "Input recovery barrier failed: {reason}"
                                     ))),
-                                    connected,
+                                    connection_was_stable(connected_since),
                                 );
                             }
                             let _ = worker
@@ -363,7 +378,7 @@ async fn run_rdp_session_attempt(
                                             let _ = stop_tx.send(());
                                             return (
                                                 Err(RdpError::Terminated("View-only release submission failed".into())),
-                                                connected,
+                                                connection_was_stable(connected_since),
                                             );
                                         }
                                     }
@@ -421,7 +436,7 @@ async fn run_rdp_session_attempt(
                                             }).await;
                                             let _ = input_sender.send(RdpInputEvent::Close);
                                             let _ = stop_tx.send(());
-                                            return (Err(RdpError::Terminated(reason)), connected);
+                                            return (Err(RdpError::Terminated(reason)), connection_was_stable(connected_since));
                                         }
                                     }
                                 }
@@ -453,7 +468,7 @@ async fn run_rdp_session_attempt(
                                             }).await;
                                             let _ = input_sender.send(RdpInputEvent::Close);
                                             let _ = stop_tx.send(());
-                                            return (Err(RdpError::Terminated(reason)), connected);
+                                            return (Err(RdpError::Terminated(reason)), connection_was_stable(connected_since));
                                         }
                                     }
                                 }
@@ -663,6 +678,7 @@ async fn run_rdp_session_attempt(
 
                             if !connected {
                                 connected = true;
+                                connected_since = Some(Instant::now());
                                 tracing::info!(
                                     host = %config.host,
                                     port = config.port,
@@ -780,7 +796,7 @@ async fn run_rdp_session_attempt(
     }
 
     match failure {
-        Some(err) => (Err(err), connected),
+        Some(err) => (Err(err), connection_was_stable(connected_since)),
         None => {
             if !connected {
                 (
@@ -790,7 +806,7 @@ async fn run_rdp_session_attempt(
                     false,
                 )
             } else {
-                (Ok(()), true)
+                (Ok(()), connection_was_stable(connected_since))
             }
         }
     }

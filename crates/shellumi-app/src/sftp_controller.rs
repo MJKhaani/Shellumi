@@ -45,8 +45,16 @@ pub(crate) struct SftpController {
 
 impl SftpController {
     pub fn new(initial_scope: VaultScope) -> Self {
+        Self::with_scope(Some(initial_scope))
+    }
+
+    pub fn locked() -> Self {
+        Self::with_scope(None)
+    }
+
+    fn with_scope(initial_scope: Option<VaultScope>) -> Self {
         Self {
-            auth_gate: VaultAuthGate::new(Some(initial_scope)),
+            auth_gate: VaultAuthGate::new(initial_scope),
             connections: Arc::new(SftpConnectionManager::new()),
             transfers: Arc::new(UnifiedTransferManager::new(3)),
             active_ops: Arc::new(Mutex::new(HashMap::new())),
@@ -66,15 +74,16 @@ impl SftpController {
         }
         let op_id = OperationId::new();
         let ctrl = TransferControl::default();
-        if let Ok(mut guard) = self.active_ops.lock() {
-            // Re-check inside lock to prevent revocation racing registration.
-            if !self.auth_gate.is_authorized(scope) {
-                return Err(SftpError::PermissionDenied(
-                    "Vault scope revoked during registration".into(),
-                ));
-            }
-            guard.insert(op_id, (scope.clone(), ctrl.clone()));
+        let mut guard = self.active_ops.lock().map_err(|_| {
+            SftpError::PermissionDenied("SFTP operation registry unavailable".into())
+        })?;
+        // Re-check inside lock to prevent revocation racing registration.
+        if !self.auth_gate.is_authorized(scope) {
+            return Err(SftpError::PermissionDenied(
+                "Vault scope revoked during registration".into(),
+            ));
         }
+        guard.insert(op_id, (scope.clone(), ctrl.clone()));
         Ok((op_id, ctrl))
     }
 
