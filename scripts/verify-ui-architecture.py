@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Fast, deliberately scoped architecture gate for the shared UI migration."""
+
+from pathlib import Path
+import re
+import sys
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "crates/shellumi-app/src"
+UI = ROOT / "crates/shellumi-ui"
+ERRORS = []
+
+
+def require(condition, message):
+    if not condition:
+        ERRORS.append(message)
+
+
+def manifest(path):
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def dependencies(data):
+    result = {}
+    for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+        result.update(data.get(table, {}))
+    for target in data.get("target", {}).values():
+        result.update(dependencies(target))
+    return result
+
+
+workspace = manifest(ROOT / "Cargo.toml")
+members = workspace["workspace"]["members"]
+require("crates/shellumi-ui" in members, "shellumi-ui must be a workspace member")
+for member in members:
+    info = manifest(ROOT / member / "Cargo.toml")
+    name = info["package"]["name"]
+    deps = dependencies(info)
+    resolved = {
+        value.get("package", key) if isinstance(value, dict) else key
+        for key, value in deps.items()
+    }
+    if name == "shellumi-ui":
+        require(resolved == {"gpui"}, "shellumi-ui must depend only on GPUI")
+    elif name == "shellumi-app":
+        require("shellumi-ui" in resolved, "app must consume shellumi-ui")
+    else:
+        require(
+            not resolved.intersection({"gpui", "shellumi-ui", "shellumi-app"}),
+            f"{name}: domain/protocol crate depends on presentation layer",
+        )
+
+facades = {
+    "theme.rs": "theme",
+    "ui/layout.rs": "layout",
+    **{
+        f"ui/components/{name}.rs": f"components::{name}"
+        for name in ("button", "form", "inspector_shell", "popover", "status", "safety_alert")
+    },
+}
+for path, module in facades.items():
+    lines = [
+        line.strip()
+        for line in (APP / path).read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith(("//", "#!["))
+    ]
+    require(
+        lines == [f"pub use shellumi_ui::{module}::*;"],
+        f"{path}: compatibility facade must not duplicate shared code",
+    )
+
+for path in (UI / "src").rglob("*.rs"):
+    source = path.read_text(encoding="utf-8")
+    require(
+        not re.search(r"\b(shellumi_app|shellumi_core|shellumi_storage|shellumi_terminal|shellumi_rdp|shellumi_vnc|shellumi_remote_desktop)\s*::", source),
+        f"{path.relative_to(ROOT)}: domain or application dependency in UI",
+    )
+
+toolbar = (APP / "ui/remote_desktop_session.rs").read_text(encoding="utf-8")
+for name in (
+    "rd-fullscreen", "rd-diagnostics", "rd-menu-display-btn",
+    "rd-menu-keyboard-btn", "rd-menu-more-btn", "rd-disconnect", "rd-reconnect",
+):
+    require(
+        bool(re.search(r'AppButton::(?:toolbar|new)\(\s*\("' + name + r'"\s*,', toolbar)),
+        f"{name}: must use the shared remote toolbar action constructor",
+    )
+    require(
+        not re.search(r'\.id\(\s*\("' + name + r'"\s*,', toolbar),
+        f"{name}: duplicate raw control implementation",
+    )
+
+if ERRORS:
+    for error in ERRORS:
+        print(f"UI architecture: {error}", file=sys.stderr)
+    sys.exit(1)
+
+print("UI architecture checks passed (dependency boundary, facades, migrated toolbar)")

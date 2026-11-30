@@ -4,7 +4,9 @@
 //! Enforces the single-alert pattern across the application for dangerous actions,
 //! unsaved changes guards, master passphrase challenges, and TOFU fingerprint prompts.
 
-use crate::theme::{danger, separator, surface, text_primary, text_secondary, warning, ShellumiTheme};
+use crate::theme::{
+    danger, separator, surface, text_primary, text_secondary, warning, ShellumiTheme,
+};
 use crate::components::button::{AppButton, ButtonVariant};
 use gpui::{
     div, px, rgb, rgba, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,

@@ -1,5 +1,5 @@
 #![allow(dead_code, clippy::new_ret_no_self)]
-//! Standard button primitives adhering to macOS Dark theme tokens.
+//! Standard button primitives using shared cross-platform design tokens.
 
 use crate::theme::{accent_blue, accent_blue_hover, danger, surface, surface_hover, ShellumiTheme};
 use gpui::{

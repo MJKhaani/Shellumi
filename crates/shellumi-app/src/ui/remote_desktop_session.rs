@@ -1,5 +1,6 @@
 //! Remote desktop session rendering.
 use super::*;
+use crate::ui::components::{AppButton, ButtonVariant};
 
 fn format_network_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
@@ -697,14 +698,14 @@ impl Shellumi {
             });
 
         let is_fs = window.is_fullscreen();
-        let telemetry_open = self.inspector_coordinator.active().is_some_and(|inspector| {
-            inspector.target
-                == crate::ui::inspector::coordinator::InspectorTarget::Session(Some(tab_id))
-        });
-        let fs_btn = crate::ui::components::AppButton::toolbar(
-            ("rd-fullscreen", tab_idx),
-            is_fs,
-        )
+        let telemetry_open = self
+            .inspector_coordinator
+            .active()
+            .is_some_and(|inspector| {
+                inspector.target
+                    == crate::ui::inspector::coordinator::InspectorTarget::Session(Some(tab_id))
+            });
+        let fs_btn = AppButton::toolbar(("rd-fullscreen", tab_idx), is_fs)
             .on_click(cx.listener(move |app, _, window, cx| {
                 window.toggle_fullscreen();
                 app.invalidate_layout();
@@ -716,10 +717,7 @@ impl Shellumi {
                 "⛶ Fullscreen"
             });
 
-        let diag_btn = crate::ui::components::AppButton::toolbar(
-            ("rd-diagnostics", tab_idx),
-            telemetry_open,
-        )
+        let diag_btn = AppButton::toolbar(("rd-diagnostics", tab_idx), telemetry_open)
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.toggle_session_inspector(tab_idx, cx);
             }))
@@ -733,48 +731,37 @@ impl Shellumi {
         let is_reconnecting = matches!(state.status, RemoteDesktopStatus::Reconnecting { .. });
         let disc_btn =
             if is_connected || state.status == RemoteDesktopStatus::Connecting || is_reconnecting {
-                div()
-                    .id(("rd-disconnect", tab_idx))
-                    .px_2p5()
-                    .py_1()
-                    .rounded_sm()
-                    .text_xs()
-                    .bg(rgb(0x3e1717))
-                    .text_color(rgb(MacTheme::DANGER))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::DANGER)).text_color(rgb(0xffffff)))
+                AppButton::new(
+                    ("rd-disconnect", tab_idx),
+                    if is_reconnecting {
+                        "Cancel Reconnect"
+                    } else if state.status == RemoteDesktopStatus::Connecting {
+                        "Cancel"
+                    } else {
+                        "Disconnect"
+                    },
+                    ButtonVariant::Danger,
+                )
                     .on_click(cx.listener(move |app, _, _, cx| {
                         if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
                             app.remote_desktop_disconnect(idx, cx);
                         }
                     }))
-                    .child(if is_reconnecting {
-                        "⏹ Cancel Reconnect"
-                    } else if state.status == RemoteDesktopStatus::Connecting {
-                        "Cancel"
-                    } else {
-                        "Disconnect"
-                    })
             } else {
-                div()
-                    .id(("rd-reconnect", tab_idx))
-                    .px_2p5()
-                    .py_1()
-                    .rounded_sm()
-                    .text_xs()
-                    .bg(rgb(MacTheme::ACCENT_BLUE))
-                    .text_color(rgb(0xffffff))
-                    .cursor_pointer()
+                AppButton::new(
+                    ("rd-reconnect", tab_idx),
+                    if state.status == RemoteDesktopStatus::NotConnected {
+                        "Connect"
+                    } else {
+                        "Reconnect"
+                    },
+                    ButtonVariant::Primary,
+                )
                     .on_click(cx.listener(move |app, _, window, cx| {
                         if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
                             app.remote_desktop_reconnect(idx, window, cx);
                         }
                     }))
-                    .child(if state.status == RemoteDesktopStatus::NotConnected {
-                        "▶ Connect"
-                    } else {
-                        "🔄 Reconnect"
-                    })
             };
 
         let action_note = state.last_action_note.as_ref().map(|note| {
@@ -789,10 +776,8 @@ impl Shellumi {
         });
 
         // Dropdown triggers
-        let display_menu_btn = crate::ui::components::AppButton::toolbar(
-            ("rd-menu-display-btn", tab_idx),
-            self.rd_display_menu_open,
-        )
+        let display_menu_btn =
+            AppButton::toolbar(("rd-menu-display-btn", tab_idx), self.rd_display_menu_open)
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.rd_display_menu_open = !app.rd_display_menu_open;
                 app.rd_keyboard_menu_open = false;
@@ -806,10 +791,8 @@ impl Shellumi {
             )
             .child("Display ▾");
 
-        let keyboard_menu_btn = crate::ui::components::AppButton::toolbar(
-            ("rd-menu-keyboard-btn", tab_idx),
-            self.rd_keyboard_menu_open,
-        )
+        let keyboard_menu_btn =
+            AppButton::toolbar(("rd-menu-keyboard-btn", tab_idx), self.rd_keyboard_menu_open)
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.rd_keyboard_menu_open = !app.rd_keyboard_menu_open;
                 app.rd_display_menu_open = false;
@@ -823,10 +806,8 @@ impl Shellumi {
             )
             .child("Keyboard ▾");
 
-        let more_menu_btn = crate::ui::components::AppButton::toolbar(
-            ("rd-menu-more-btn", tab_idx),
-            self.rd_more_menu_open,
-        )
+        let more_menu_btn =
+            AppButton::toolbar(("rd-menu-more-btn", tab_idx), self.rd_more_menu_open)
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.rd_more_menu_open = !app.rd_more_menu_open;
                 app.rd_display_menu_open = false;
