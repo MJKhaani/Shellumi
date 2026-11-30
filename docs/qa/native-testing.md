@@ -17,7 +17,7 @@ Automated CI verifies compilation and unit/integration test suites on macOS, Lin
 The following native behaviors compile and pass headless unit/integration tests in CI, but require interactive Windows verification (`NOT TESTED` in current baseline):
 
 - **Subsystem & Subprocesses:** `shellumi.exe` (`#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]`) launches from Explorer, Start Menu, and MSI/portable packages without spawning a stray console window, while background helpers apply `CREATE_NO_WINDOW` and ConPTY remains interactive.
-- **Credential Manager:** `WindowsCredentialManagerStore` (`PasswordVault`) persists and retrieves secrets across reboots.
+- **Credential Manager:** `WindowsCredentialManagerStore` (native Win32) must persist and retrieve a synthetic test secret across restarts. Confirm the native health probe succeeds, and that a real migrated vault unlocks after restart without deleting or reinitializing its database.
 - **SSH Askpass:** Dedicated askpass/credential-helper piped communication works when launched from the GUI subsystem.
 - **High-DPI & Clipboard:** Multi-monitor DPI scaling and clipboard copy/paste in terminal and remote desktop views.
 
@@ -28,3 +28,12 @@ The following native behaviors compile and pass headless unit/integration tests 
 - **Desktop Entry & Launchers:** `packaging/linux/shellumi.desktop` (`Terminal=false`) launches cleanly from GNOME and KDE application menus under X11 and Wayland without spawning an extra terminal emulator.
 - **Secret Service:** `LinuxSecretServiceStore` (`secret-tool` / D-Bus Secret Service) unlocks and stores credentials, and gracefully falls back when no Secret Service daemon is running.
 - **Packaging:** `.deb` / `.rpm` / AppImage or binary tarball installs icons, desktop entry, and `shellumi-cli` cleanly.
+
+### Windows onboarding stack reserve and inspector acceptance
+
+- Verify the packaged GUI executable has a PE stack reserve of at least 16 MiB (CI checks this). Complete fresh onboarding and reopen the workspace without a crash; repeat on an existing-vault recovery path without deleting user data.
+- Create and edit hosts for each supported protocol. Confirm essential fields remain visible, optional disclosures preserve draft values, and changing protocol uses the existing capability validation.
+- Trigger a harmless validation error, verify that the compact red-bordered notice stays within the inspector, and use **Copy full error**. Verify that long Unicode diagnostics are preserved in the clipboard after redaction, no credentials are copied, and Save/Cancel remain accessible at minimum window size.
+- Confirm success, informational, and warning notices use the same visual component and that cleartext protocol warnings remain visible.
+
+These interactive checks are pending until executed on the target OS.

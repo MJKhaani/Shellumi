@@ -68,7 +68,7 @@ pub fn safe_diagnostic(message: &str) -> String {
             "recovery code:",
             "secret=",
         ]
-        .iter()
+        .into_iter()
         .any(|pattern| lower.contains(pattern))
             || (lower.contains("://") && (lower.contains('@') || lower.contains('?')))
         {
@@ -97,7 +97,11 @@ pub fn notice_card(
     message: impl Into<SharedString>,
 ) -> Div {
     let message = message.into();
-    let details = safe_diagnostic(message.as_ref());
+    let details = if kind == NoticeKind::Error {
+        safe_diagnostic(message.as_ref())
+    } else {
+        message.to_string()
+    };
     let summary = if kind == NoticeKind::Error {
         preview(&details)
     } else {

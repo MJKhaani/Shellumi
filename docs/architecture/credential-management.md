@@ -11,7 +11,7 @@
 | Backend | Platform | Mechanism |
 | :--- | :--- | :--- |
 | **`MacOsKeychainStore`** | macOS | Native `security-framework` Keychain Services (`kSecClassGenericPassword`) |
-| **`WindowsCredentialManagerStore`** | Windows | Windows PowerShell helper invoking `Windows.Security.Credentials.PasswordVault` (`CREATE_NO_WINDOW`) |
+| **`WindowsCredentialManagerStore`** | Windows | Native Win32 generic Credential Manager APIs; legacy WinRT entries require explicit recovery |
 | **`LinuxSecretServiceStore`** | Linux | `secret-tool` (`org.freedesktop.secrets` D-Bus Secret Service) |
 | **`EncryptedFileCredentialStore`** | Cross-platform | Opt-in AES-256-GCM + PBKDF2-HMAC-SHA256 fallback file (`SHELLUMI_VAULT_PATH`, default `Shellumi/credentials.enc`) paired with the native backend (`DaemonWithFallbackStore`) when `SHELLUMI_CREDENTIAL_VAULT_PASSPHRASE` (>= 12 chars) is set |
 | **`EphemeralCredentialStore`** | Tests / `SHELLUMI_CREDENTIAL_STORE=ephemeral` | Non-durable in-memory store (also fallback on unsupported OSes) |

@@ -109,3 +109,5 @@ When finishing any task or increment, always report:
 - Native visual acceptance must cover minimum window sizes, resizing, maximize/restore, DPI, focus, keyboard navigation, long labels, packaged icons and platform window controls. Mark unexecuted checks NOT TESTED.
 
 - GPUI executable harnesses must remain opt-in (`test = false` in their Cargo targets) and run through the bounded supervisor in CI; never execute them implicitly in the ordinary workspace test step. Preserve explicit headless/graphical coverage and run `python3 scripts/test-gpui-supervisor.py` for supervisor changes.
+
+- Use `shellumi_ui::components::notice::notice_card` (or its existing form helpers) for semantic error, warning, information and success presentations. Copy only explicitly supplied secret-safe diagnostics; never add raw credential or protocol payload copying. Prefer one essential-fields form with generation-scoped disclosure controls over duplicated tabbed editor forms. Preserve validation and unsaved-change guards.

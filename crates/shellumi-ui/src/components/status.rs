@@ -91,36 +91,17 @@ pub fn error_state(
     retry_action: Option<impl IntoElement>,
 ) -> Div {
     let mut container = div()
+        .w_full()
         .flex()
         .flex_col()
-        .items_center()
-        .justify_center()
-        .p_6()
         .gap_3()
-        .rounded(px(ShellumiTheme::PANEL_RADIUS))
-        .bg(rgb(0x281919))
-        .border_1()
-        .border_color(danger())
-        .text_center();
-
-    container = container.child(
-        div()
-            .text_sm()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(danger())
-            .child("Something went wrong"),
-    );
-
-    container = container.child(
-        div()
-            .text_xs()
-            .text_color(text_secondary())
-            .child(error_message.into()),
-    );
-
+        .child(crate::components::notice::notice_card(
+            crate::components::notice::NoticeKind::Error,
+            None,
+            error_message,
+        ));
     if let Some(retry) = retry_action {
         container = container.child(retry);
     }
-
     container
 }

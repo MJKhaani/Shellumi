@@ -8,8 +8,8 @@ use crate::actions::setup_wizard_controller::{inspect_onboarding, wizard_window_
 use crate::text_input::TextInput;
 use crate::theme::MacTheme;
 use crate::ui::components::{
-    error_notice, inline_notice, toggle_switch, AppButton, ButtonSize, ButtonVariant,
-    PasswordField, TextField,
+    error_notice, inline_notice, notice_card, toggle_switch, AppButton, ButtonSize, ButtonVariant,
+    NoticeKind, PasswordField, TextField,
 };
 use crate::ui::icon::{Icon, IconName};
 use crate::ui::window_chrome::{shellumi_titlebar, ChromeMetrics};
@@ -444,7 +444,7 @@ impl SetupWizardView {
                 div()
                     .w_full()
                     .min_w_0()
-                    .child(inline_notice(None, summary.clone(), false))
+                    .child(notice_card(NoticeKind::Success, None, summary.clone()))
                     .into_any_element(),
             ),
             OperationState::Failed { error, .. } => {
