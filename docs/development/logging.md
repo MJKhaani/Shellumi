@@ -279,6 +279,14 @@ log stream --predicate 'subsystem == "dev.shellumi.cli"' --debug --info
 
 ### Enabling and Viewing Logs on Windows
 
+The Windows Event Log backend requires registered Application event sources for both `dev.shellumi.app` and `dev.shellumi.cli`. The MSI definition installs these registry values; portable ZIP and source builds require one-time registration. Keep the executable directory stable and trusted. Open an **elevated PowerShell** in the extracted ZIP directory and run:
+
+```powershell
+.\Register-ShellumiEventLog.ps1
+```
+
+For a source build, run the script from the repository with `-InstallDirectory (Resolve-Path .\target\release).Path`. Register again after moving the binaries; use `-Unregister` to remove registrations that point to the specified directory. The script refuses to overwrite a registration owned by another directory unless `-ReplaceExisting` is explicitly supplied. Normal Shellumi operation does not require elevation. If no source is registered, stderr is the fallback; a GUI launch may have no console. An actual Event Viewer message from the installed executable must be verified before considering native logging accepted.
+
 1. **Enable in PowerShell:**
    ```powershell
    $env:SHELLUMI_LOG = "debug"

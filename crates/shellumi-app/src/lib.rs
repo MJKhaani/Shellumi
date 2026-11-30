@@ -3150,7 +3150,7 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let is_hosts_view = self.page.is_none() && self.active_tab_idx.is_none();
-        let chrome = ui::window_chrome::ChromeMetrics::from_window(window);
+        let chrome = ui::window_chrome::ChromeMetrics::for_workspace(window);
 
         let logo_element = if let Some(logo_path) = resolve_logo_path() {
             div()
@@ -3810,7 +3810,7 @@ impl Shellumi {
 
         let client_controls = ui::window_chrome::render_client_window_controls(window, cx);
 
-        let bar = div()
+        div()
             .id("unified-topbar")
             .w_full()
             .h(px(48.0))
@@ -3831,7 +3831,7 @@ impl Shellumi {
                     .min_w_0()
                     .overflow_x_hidden()
                     .child(traffic_spacer)
-                    .child(branding)
+                    .child(ui::window_chrome::configure_topbar_drag(branding, chrome.mode))
                     .child(tabs_row),
             )
             .child(
@@ -3843,8 +3843,7 @@ impl Shellumi {
                     .children(quick_connect_box)
                     .child(right_actions)
                     .children(client_controls),
-            );
-        ui::window_chrome::configure_topbar_drag(bar, chrome.mode)
+            )
     }
 
     fn render_vault_dropdown_overlay(

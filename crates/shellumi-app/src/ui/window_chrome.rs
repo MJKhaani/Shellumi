@@ -1,9 +1,9 @@
 //! Cross-platform window chrome, titlebar options, and client fallback controls.
 //!
 //! macOS uses a transparent titlebar with native traffic lights.
-//! Windows and Linux prefer native server-side decorations (`WindowDecorations::Server`),
-//! with a minimal client-side control strip rendered *only* when a compositor (e.g. Wayland)
-//! forces `Decorations::Client`.
+//! Workspace windows request integrated client-side controls on Windows and Linux.
+//! Compositor-provided decorations remain the Linux fallback; wizard windows
+//! retain their native decorations.
 
 #[cfg(any(target_os = "macos", test))]
 use gpui::point;
@@ -94,6 +94,20 @@ impl ChromeMetrics {
         }
     }
 
+    /// Workspace metrics: Windows transparent titlebars use our hit-test controls.
+    pub fn for_workspace(window: &Window) -> Self {
+        #[cfg(target_os = "windows")]
+        if !window.is_fullscreen() && !native_workspace_chrome() {
+            return Self {
+                mode: ChromeMode::ClientFallback,
+                left_reserved_width: 12.0,
+                right_reserved_width: 104.0,
+                is_fullscreen: false,
+            };
+        }
+        Self::from_window(window)
+    }
+
     /// Total horizontal chrome width consumed inside the top bar.
     pub fn total_reserved_width(&self) -> f32 {
         self.left_reserved_width + self.right_reserved_width
@@ -120,7 +134,13 @@ pub fn shellumi_titlebar(title: SharedString) -> TitlebarOptions {
     }
 }
 
-/// Unified `WindowOptions` factory for all Shellumi application windows.
+/// Request native workspace decorations as a recovery option on Windows/Linux.
+#[cfg(not(target_os = "macos"))]
+fn native_workspace_chrome() -> bool {
+    std::env::var_os("SHELLUMI_NATIVE_CHROME").is_some_and(|value| value == "1")
+}
+
+/// Unified `WindowOptions` factory for Shellumi workspace windows.
 pub fn shellumi_window_options(
     title: impl Into<SharedString>,
     bounds: Bounds<Pixels>,
@@ -128,12 +148,22 @@ pub fn shellumi_window_options(
     #[cfg(target_os = "macos")]
     let window_decorations = None;
     #[cfg(not(target_os = "macos"))]
-    let window_decorations = Some(WindowDecorations::Server);
+    let window_decorations = Some(if native_workspace_chrome() {
+        WindowDecorations::Server
+    } else {
+        WindowDecorations::Client
+    });
+    let titlebar = shellumi_titlebar(title.into());
+    #[cfg(target_os = "windows")]
+    let titlebar = TitlebarOptions {
+        appears_transparent: !native_workspace_chrome(),
+        ..titlebar
+    };
 
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
-        titlebar: Some(shellumi_titlebar(title.into())),
+        titlebar: Some(titlebar),
         window_decorations,
         app_id: Some("dev.shellumi.app".to_string()),
         ..Default::default()
@@ -145,7 +175,7 @@ pub(crate) fn render_client_window_controls(
     window: &Window,
     cx: &mut Context<Shellumi>,
 ) -> Option<gpui::Div> {
-    let metrics = ChromeMetrics::from_window(window);
+    let metrics = ChromeMetrics::for_workspace(window);
     if metrics.mode != ChromeMode::ClientFallback {
         return None;
     }
@@ -154,7 +184,7 @@ pub(crate) fn render_client_window_controls(
     let is_maximized = window.is_maximized();
     let mut row = div().flex().items_center().gap_1().ml_2().flex_shrink_0();
 
-    if controls.minimize {
+    if cfg!(target_os = "windows") || controls.minimize {
         row = row.child(
             div()
                 .id("chrome-minimize-btn")
@@ -179,7 +209,7 @@ pub(crate) fn render_client_window_controls(
         );
     }
 
-    if controls.maximize {
+    if cfg!(target_os = "windows") || controls.maximize {
         row = row.child(
             div()
                 .id("chrome-maximize-btn")
@@ -274,9 +304,19 @@ mod tests {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            assert!(!titlebar.appears_transparent);
+            assert_eq!(
+                titlebar.appears_transparent,
+                cfg!(target_os = "windows") && !native_workspace_chrome()
+            );
             assert!(titlebar.traffic_light_position.is_none());
-            assert_eq!(opts.window_decorations, Some(WindowDecorations::Server));
+            assert_eq!(
+                opts.window_decorations,
+                Some(if native_workspace_chrome() {
+                    WindowDecorations::Server
+                } else {
+                    WindowDecorations::Client
+                })
+            );
         }
     }
 }

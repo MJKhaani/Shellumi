@@ -36,9 +36,13 @@
         <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
             <Component Id="ShellumiAppExe" Guid="98C6D1F2-7264-44FA-A8D7-1A848CD1F001" Win64="yes">
                 <File Id="ShellumiAppFile" Source="target\release\shellumi-app.exe" KeyPath="yes" />
+                <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\dev.shellumi.app" Name="EventMessageFile" Type="expandable" Value="[#ShellumiAppFile]" />
+                <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\dev.shellumi.app" Name="TypesSupported" Type="integer" Value="7" />
             </Component>
             <Component Id="ShellumiCliExe" Guid="98C6D1F2-7264-44FA-A8D7-1A848CD1F002" Win64="yes">
                 <File Id="ShellumiCliFile" Source="target\release\shellumi-cli.exe" KeyPath="yes" />
+                <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\dev.shellumi.cli" Name="EventMessageFile" Type="expandable" Value="[#ShellumiCliFile]" />
+                <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\dev.shellumi.cli" Name="TypesSupported" Type="integer" Value="7" />
             </Component>
         </ComponentGroup>
 

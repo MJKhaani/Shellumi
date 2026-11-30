@@ -37,3 +37,16 @@ The following native behaviors compile and pass headless unit/integration tests 
 - Confirm success, informational, and warning notices use the same visual component and that cleartext protocol warnings remain visible.
 
 These interactive checks are pending until executed on the target OS.
+
+
+### Workspace regression acceptance (all platforms)
+
+- At 940×650, 1024×768, 1440×900, and 1920×1080, open every host disclosure and protocol selector. Confirm the inspector heading and Save/Cancel remain visible while only the body scrolls.
+- Maximize, restore, resize, collapse the sidebar, and switch tabs and vaults; repeat at 100%, 125%, 150%, and 200% Windows DPI. Confirm no stale or over-wide inspector.
+- Connect RDP and VNC from Hosts and Quick Connect. No host inspector, split controls, or terminal snippets should appear. Telemetry may be opened explicitly for the current session only.
+- Split a terminal vertically and horizontally. Cancel the picker without creating a PTY; choose a saved host or Local Terminal; verify credentials, input, and resize independently. Change vault or close the target pane before completing selection and confirm the request is discarded.
+- Open SFTP after vault load, switch vaults and lock a vault while a transfer is active. Verify stale operations are rejected and a fresh unlocked scope can connect.
+- Test repeated short RDP failures, backoff cancellation, and a stable connection; verify the reconnect limit is enforced. Capture the actual disconnect reason for live-server failures.
+- Test integrated Windows titlebar drag, minimize, maximize, restore, Snap, system close, dirty-draft guards, and mixed-DPI monitors. Verify native-chrome recovery mode and Linux compositor behavior. Confirm real application and CLI Event Log events after registration.
+
+These regression checks require native acceptance; source changes alone are not sign-off.
