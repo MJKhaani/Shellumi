@@ -75,3 +75,6 @@ stateDiagram-v2
 ```
 
 Under the proposed conservative recovery model (`RD-001`), an ambiguous timeout transitions to a `CooldownWait` state instead of issuing an overlapping retry, reconciling against the latest measured viewport only after the remote channel settles.
+
+
+First-frame deadlines are per transport generation. The protocol has 30 seconds to supply a usable image. A received image in an inactive tab does not exhaust the separate visible-canvas drawing budget; the asynchronous check stops after scene submission, disconnect, terminal error, or a superseding generation. A new visible interval starts a new 30-second drawing budget. This is an application session deadline, not an in-process CI watchdog.

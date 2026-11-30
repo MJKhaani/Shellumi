@@ -193,9 +193,9 @@ impl Shellumi {
                     "Reconnect",
                     ButtonVariant::Secondary,
                 )
-                .on_click(cx.listener(move |app, _, _, cx| {
+                .on_click(cx.listener(move |app, _, window, cx| {
                     if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                        app.remote_desktop_reconnect(idx, cx);
+                        app.remote_desktop_reconnect(idx, window, cx);
                     }
                 })),
             )

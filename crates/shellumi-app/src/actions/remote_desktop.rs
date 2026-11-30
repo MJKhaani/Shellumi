@@ -1,5 +1,39 @@
 //! Remote desktop actions.
 use super::*;
+use std::time::{Duration, Instant};
+
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, PartialEq, Eq)]
+enum FirstFrameFailure {
+    MissingImage,
+    NotDrawn,
+}
+
+#[derive(Default)]
+struct FirstFrameDeadline {
+    visible_since: Option<Duration>,
+}
+
+impl FirstFrameDeadline {
+    fn check(
+        &mut self,
+        elapsed: Duration,
+        has_image: bool,
+        visible: bool,
+    ) -> Option<FirstFrameFailure> {
+        if !has_image {
+            self.visible_since = None;
+            return (elapsed >= FIRST_FRAME_TIMEOUT).then_some(FirstFrameFailure::MissingImage);
+        }
+        if !visible {
+            self.visible_since = None;
+            return None;
+        }
+        let since = *self.visible_since.get_or_insert(elapsed);
+        (elapsed.saturating_sub(since) >= FIRST_FRAME_TIMEOUT).then_some(FirstFrameFailure::NotDrawn)
+    }
+}
 
 fn saved_credentials_can_connect(
     protocol: RemoteDesktopProtocol,
@@ -259,22 +293,38 @@ impl Shellumi {
         window.focus(&self.focus);
         cx.notify();
 
+        self.resolve_saved_remote_desktop_credentials(tab_id, host.id, window, cx);
+    }
+
+    fn resolve_saved_remote_desktop_credentials(
+        &mut self,
+        tab_id: u64,
+        host_id: i64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(db_path) = self.active_vault_db_path() {
-            if let Some(rd) = self
+            let Some(rd) = self
                 .tabs
-                .last_mut()
+                .iter_mut()
+                .find(|tab| tab.id == tab_id)
                 .and_then(|tab| tab.remote_desktop_state.as_mut())
-            {
-                rd.status = RemoteDesktopStatus::Connecting;
-                rd.status_message = Some("Looking up saved credentials…".into());
-            }
+            else {
+                return;
+            };
+            let generation = rd.connection_generation;
+            let protocol = rd.protocol;
+            rd.status = RemoteDesktopStatus::Connecting;
+            rd.error = None;
+            rd.status_message = Some("Looking up saved credentials…".into());
+            cx.notify();
             let edit_gen = self
                 .rd_credential_edit_gen
                 .get(&tab_id)
                 .copied()
                 .unwrap_or(0);
             let op_ctx =
-                self.register_connection_op(host.id, window, Some(tab_id), Some(0), edit_gen);
+                self.register_connection_op(host_id, window, Some(tab_id), Some(generation), edit_gen);
             let started_at = std::time::Instant::now();
             tracing::debug!(
                 tab_id,
@@ -314,7 +364,7 @@ impl Shellumi {
                         }
                         if let Some(rd) = app.tabs.iter_mut().find(|tab| tab.id == tab_id)
                             .and_then(|tab| tab.remote_desktop_state.as_mut())
-                            .filter(|rd| rd.connection_generation == 0 && rd.status == RemoteDesktopStatus::Connecting)
+                            .filter(|rd| rd.connection_generation == generation && rd.status == RemoteDesktopStatus::Connecting)
                         {
                             rd.status = RemoteDesktopStatus::NotConnected;
                             rd.status_message = Some("Saved credential lookup canceled.".into());
@@ -785,7 +835,12 @@ impl Shellumi {
         }
     }
 
-    pub(crate) fn remote_desktop_reconnect(&mut self, tab_idx: usize, cx: &mut Context<Self>) {
+    pub(crate) fn remote_desktop_reconnect(
+        &mut self,
+        tab_idx: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.tabs.get(tab_idx) else {
             return;
         };
@@ -807,6 +862,38 @@ impl Shellumi {
             .map(|input| input.read(cx).value())
             .filter(|value| !value.is_empty())
             .map(str::to_owned);
+        // Re-resolve current vault credentials rather than retaining a plaintext
+        // password. NotConnected is the explicit manual/authentication prompt.
+        if password.is_none()
+            && matches!(
+                rd.status,
+                RemoteDesktopStatus::Disconnected | RemoteDesktopStatus::Error
+            )
+        {
+            if let Some(pane) = tab.panes.iter().find(|pane| pane.host_id.is_some()) {
+                let tab_id = tab.id;
+                if pane.vault_id != self.active_vault_id
+                    || self.unlock_vault_modal.is_some()
+                    || self.active_vault_db_path().is_none()
+                {
+                    tracing::warn!(tab_id, "Saved remote desktop retry requires its unlocked vault");
+                    if let Some(rd) = self.tabs[tab_idx].remote_desktop_state.as_mut() {
+                        rd.status_message = Some(
+                            "Unlock and select the original host vault before reconnecting.".into(),
+                        );
+                        rd.error = rd.status_message.clone();
+                        rd.status = RemoteDesktopStatus::Error;
+                    }
+                    cx.notify();
+                    return;
+                }
+                if let Some(host_id) = pane.host_id {
+                    self.resolve_saved_remote_desktop_credentials(tab_id, host_id, window, cx);
+                    return;
+                }
+            }
+        }
+
         let needs_password = rd.protocol == RemoteDesktopProtocol::Rdp
             || tab.panes.iter().any(|pane| pane.host_id.is_some());
         if (needs_password && password.is_none())
@@ -1587,53 +1674,67 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |app, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(30))
-                .await;
-            let _ = app.update(cx, |app, cx| {
-                let Some(idx) = app.tabs.iter().position(|tab| tab.id == session.tab_id) else {
-                    return;
-                };
-                let Some(rd) = app.tabs[idx].remote_desktop_state.as_ref() else {
-                    return;
-                };
-                if rd.connection_generation != session.connection_generation
-                    || app.rd_canvas_submitted.get(&session.tab_id)
-                        == Some(&(session.connection_generation, transport_epoch))
-                    || !matches!(
-                        rd.status,
-                        RemoteDesktopStatus::Connecting | RemoteDesktopStatus::Connected
-                    )
-                    || !app
-                        .rd_input_controllers
-                        .get(&session.tab_id)
-                        .is_some_and(|ctrl| ctrl.identity().transport_epoch == transport_epoch)
-                {
-                    return;
+            let started = Instant::now();
+            let mut deadline = FirstFrameDeadline::default();
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let result = app.update(cx, |app, cx| {
+                    let Some(idx) = app.tabs.iter().position(|tab| tab.id == session.tab_id) else {
+                        return false;
+                    };
+                    let Some(rd) = app.tabs[idx].remote_desktop_state.as_ref() else {
+                        return false;
+                    };
+                    if rd.connection_generation != session.connection_generation
+                        || app.rd_canvas_submitted.get(&session.tab_id)
+                            == Some(&(session.connection_generation, transport_epoch))
+                        || !matches!(
+                            rd.status,
+                            RemoteDesktopStatus::Connecting | RemoteDesktopStatus::Connected
+                        )
+                        || !app
+                            .rd_input_controllers
+                            .get(&session.tab_id)
+                            .is_some_and(|ctrl| ctrl.identity().transport_epoch == transport_epoch)
+                    {
+                        return false;
+                    }
+                    let has_image = rd.render_image.is_some();
+                    let visible = app.page.is_none() && app.active_tab_idx == Some(idx);
+                    let Some(failure) = deadline.check(started.elapsed(), has_image, visible)
+                    else {
+                        return true;
+                    };
+                    tracing::warn!(
+                        tab_id = session.tab_id,
+                        generation = session.connection_generation,
+                        transport_epoch,
+                        ?failure,
+                        "Timed out waiting for a remote desktop frame"
+                    );
+                    app.remote_desktop_disconnect(idx, cx);
+                    if let Some(rd) = app.tabs[idx].remote_desktop_state.as_mut() {
+                        rd.status = RemoteDesktopStatus::Error;
+                        rd.error = Some(
+                            match failure {
+                                FirstFrameFailure::NotDrawn => {
+                                    "Shellumi received the remote desktop image but could not draw it."
+                                }
+                                FirstFrameFailure::MissingImage => {
+                                    "The remote computer did not send a usable desktop frame within 30 seconds."
+                                }
+                            }
+                            .into(),
+                        );
+                        rd.status_message = rd.error.clone();
+                    }
+                    cx.notify();
+                    false
+                });
+                if !matches!(result, Ok(true)) {
+                    break;
                 }
-                let has_image = rd.render_image.is_some();
-                if has_image && (app.page.is_some() || app.active_tab_idx != Some(idx)) {
-                    return;
-                }
-                tracing::warn!(
-                    tab_id = session.tab_id,
-                    generation = session.connection_generation,
-                    transport_epoch,
-                    has_image,
-                    "Timed out waiting for a remote desktop frame"
-                );
-                app.remote_desktop_disconnect(idx, cx);
-                if let Some(rd) = app.tabs[idx].remote_desktop_state.as_mut() {
-                    rd.status = RemoteDesktopStatus::Error;
-                    rd.error = Some(if has_image {
-                        "Shellumi received the remote desktop image but could not draw it."
-                    } else {
-                        "The remote computer did not send a usable desktop frame within 30 seconds."
-                    }.into());
-                    rd.status_message = rd.error.clone();
-                }
-                cx.notify();
-            });
+            }
         })
         .detach();
     }
@@ -3222,6 +3323,41 @@ fn ascii_char_to_scancode(ch: char) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_frame_deadline_distinguishes_missing_image_and_hidden_canvas() {
+        let mut deadline = FirstFrameDeadline::default();
+        let seconds = Duration::from_secs;
+        assert_eq!(deadline.check(seconds(29), false, false), None);
+        assert_eq!(
+            deadline.check(seconds(30), false, false),
+            Some(FirstFrameFailure::MissingImage)
+        );
+
+        let mut deadline = FirstFrameDeadline::default();
+        assert_eq!(deadline.check(seconds(1), true, false), None);
+        assert_eq!(deadline.check(seconds(90), true, false), None);
+        assert_eq!(deadline.check(seconds(100), true, true), None);
+        assert_eq!(deadline.check(seconds(129), true, true), None);
+        assert_eq!(
+            deadline.check(seconds(130), true, true),
+            Some(FirstFrameFailure::NotDrawn)
+        );
+    }
+
+    #[test]
+    fn first_frame_deadline_resets_draw_budget_when_hidden_again() {
+        let mut deadline = FirstFrameDeadline::default();
+        let seconds = Duration::from_secs;
+        assert_eq!(deadline.check(seconds(1), true, true), None);
+        assert_eq!(deadline.check(seconds(29), true, false), None);
+        assert_eq!(deadline.check(seconds(100), true, true), None);
+        assert_eq!(deadline.check(seconds(129), true, true), None);
+        assert_eq!(
+            deadline.check(seconds(130), true, true),
+            Some(FirstFrameFailure::NotDrawn)
+        );
+    }
 
     #[test]
     fn saved_credential_decision_respects_protocol_and_source() {

@@ -76,3 +76,6 @@ On first connection over TLS (RDP CredSSP/TLS or VNC `VeNCrypt`), Shellumi displ
 | **Resize timeout / oscillation (`RD-001`)** | High-latency link overlapping bounded retries | Wait a moment for the remote desktop to settle or use a fixed preset ([`RD-001`](../project/known-issues.md#rd-001--ambiguous-rdp-resize-timeouts-can-permit-overlapping-remote-negotiations)). |
 | **Clipboard not syncing** | `CLIPRDR` / `ClientCutText` disabled on server or session in **View-Only** | Disable **View-Only** and verify server clipboard policy. |
 | **Audio / Mic / Shared Drives missing** | Session is VNC (RDP-only features), OS mic permission denied, or server GPO blocks redirection | Confirm protocol is **RDP**, grant OS microphone permission, and verify server redirection policies. |
+
+
+When reconnecting a saved host after disconnection or a connection error, Shellumi resolves its credentials again from the original unlocked vault. Explicitly editing credentials or recovering from rejected authentication opens the manual prompt instead. Select and unlock the original vault before retrying a saved connection.

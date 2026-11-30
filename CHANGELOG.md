@@ -2,6 +2,8 @@
 
 ## 0.0.8-alpha
 
+- Remote desktop: re-resolve saved credentials on explicit reconnect and give background tabs a separate first-image drawing deadline when activated; native acceptance remains pending.
+
 ### Remote desktop connection and canvas
 - Resolve saved credentials before launching RDP and VNC attempts, guard duplicate Connect, and use compact, scrollable connection panels.
 - Draw validated, epoch-tagged remote frames from actual GPUI canvas bounds and report a bounded first-frame wait.

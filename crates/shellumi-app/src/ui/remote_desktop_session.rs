@@ -789,9 +789,9 @@ impl Shellumi {
                     .bg(rgb(MacTheme::ACCENT_BLUE))
                     .text_color(rgb(0xffffff))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| {
+                    .on_click(cx.listener(move |app, _, window, cx| {
                         if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                            app.remote_desktop_reconnect(idx, cx);
+                            app.remote_desktop_reconnect(idx, window, cx);
                         }
                     }))
                     .child(if state.status == RemoteDesktopStatus::NotConnected {
@@ -1545,7 +1545,7 @@ impl Shellumi {
                             match event.keystroke.key.as_str() {
                                 "enter" if !is_connecting => {
                                     cx.stop_propagation();
-                                    app.remote_desktop_reconnect(idx, cx);
+                                    app.remote_desktop_reconnect(idx, window, cx);
                                 }
                                 "tab" if !is_connecting => {
                                     cx.stop_propagation();
@@ -1720,12 +1720,12 @@ impl Shellumi {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(0xffffff))
                                             .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                            .on_click(cx.listener(move |app, _, window, cx| {
                                                 if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
                                                     if is_connecting {
                                                         app.remote_desktop_disconnect(idx, cx);
                                                     } else {
-                                                        app.remote_desktop_reconnect(idx, cx);
+                                                        app.remote_desktop_reconnect(idx, window, cx);
                                                     }
                                                 }
                                             }))
@@ -1878,9 +1878,9 @@ impl Shellumi {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(0xffffff))
                                             .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                            .on_click(cx.listener(move |app, _, window, cx| {
                                                 if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                                                    app.remote_desktop_reconnect(idx, cx);
+                                                    app.remote_desktop_reconnect(idx, window, cx);
                                                 }
                                             }))
                                             .child(

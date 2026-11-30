@@ -13,11 +13,11 @@ This follow-up changes production paths and adds regression assertions. Existing
 | Issue | Implementation and evidence boundary |
 | --- | --- |
 | RD-GPUI-01 | Connect is guarded during saved credential resolution. The existing connection-operation registry authorizes completion. End-to-end delayed lookup coverage remains open. |
-| RD-GPUI-02 | Authorized saved credentials start the attempt automatically. Saved identity precedence and actual worker entry still need GPUI integration assertions. |
+| RD-GPUI-02 | Authorized saved credentials start the attempt automatically. Explicit reconnect after disconnect/error now re-resolves credentials from the original unlocked vault. Manual authentication recovery remains separate. Saved identity precedence and actual worker entry still need GPUI integration assertions. |
 | RD-GPUI-03 | The canvas draws from paint-time bounds with explicit BGRA conversion. The conversion test checks two asymmetric colors. Native readback remains open. |
 | RD-GPUI-04 | Frames carry transport epochs. The VNC wire fixture covers handshake, empty update, and pixel-bearing update. Native presentation remains unverified. |
 | RD-GPUI-05 | The content wrapper establishes a bounded flex column. Window, sidebar and inspector combinations still need graphical assertions. |
-| RD-GPUI-06 | The transport gets a 30-second deadline. The error distinguishes missing image data from failure to submit a received image to a visible GPUI scene. A tab that first becomes visible after its deadline still needs a dedicated draw timeout. |
+| RD-GPUI-06 | The transport gets a 30-second deadline. The error distinguishes missing image data from failure to submit a received image to a visible GPUI scene. A separate 30-second visible-canvas budget begins when an image is available and the tab is visible; hiding the tab resets that budget. Two deterministic deadline unit tests cover late activation and visibility interruption; CI/native acceptance is pending. |
 | RD-GPUI-07 | Disconnect, reconnect and epoch transitions clear the previous image. Cross-epoch GPUI regression coverage remains open. |
 | RD-GPUI-08 | Connection panels omit protocol specifications and hide credential controls during attempts. |
 | RD-GPUI-09 | Prompt and error content use viewport-sized scrolling and a maximum width. Native accessibility at minimum window size remains unverified. |
