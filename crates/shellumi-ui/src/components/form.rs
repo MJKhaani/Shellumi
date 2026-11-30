@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! Standard form controls and structured field containers.
 
-use crate::theme::{danger, input_bg, text_primary, text_secondary, warning, ShellumiTheme};
+use crate::theme::{danger, text_primary, text_secondary, ShellumiTheme};
 use gpui::{
     div, prelude::*, px, rgb, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
     Stateful,
@@ -151,72 +151,61 @@ pub fn toggle_switch(
         )
 }
 
-/// An inline error notice with distinct danger styling.
-pub fn error_notice(message: impl Into<SharedString>) -> Div {
+/// A shared disclosure header. Feature controllers own expansion state.
+pub fn disclosure_header(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    expanded: bool,
+) -> Stateful<Div> {
     div()
+        .id(id)
         .w_full()
         .min_w_0()
+        .min_h(px(ShellumiTheme::CONTROL_HEIGHT))
         .flex()
-        .flex_col()
-        .gap_1()
-        .p_2p5()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1()
         .rounded(px(ShellumiTheme::CONTROL_RADIUS))
-        .bg(gpui::rgba(0xff453a1a))
-        .border_1()
-        .border_color(danger())
+        .bg(rgb(ShellumiTheme::SURFACE))
+        .hover(|style| style.bg(rgb(ShellumiTheme::SURFACE_HOVER)))
+        .cursor_pointer()
         .child(
             div()
-                .w_full()
+                .flex_1()
                 .min_w_0()
-                .text_xs()
-                .text_color(danger())
-                .child(message.into()),
+                .text_sm()
+                .text_color(text_primary())
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(text_secondary())
+                .child(if expanded { "▾" } else { "▸" }),
         )
 }
 
-/// An inline notice or warning card within an inspector or form.
+/// Compact danger notice used by existing inspector and wizard error paths.
+pub fn error_notice(message: impl Into<SharedString>) -> Div {
+    crate::components::notice::notice_card(
+        crate::components::notice::NoticeKind::Error,
+        None,
+        message,
+    )
+}
+
+/// Standard warning and information boxes.
 pub fn inline_notice(
     icon: Option<AnyElement>,
     message: impl Into<SharedString>,
     is_warning: bool,
 ) -> Div {
-    let (bg, border, fg) = if is_warning {
-        (rgb(0x332800), warning(), warning())
+    let kind = if is_warning {
+        crate::components::notice::NoticeKind::Warning
     } else {
-        (input_bg(), rgb(ShellumiTheme::SEPARATOR), text_secondary())
+        crate::components::notice::NoticeKind::Info
     };
-
-    let msg = div()
-        .min_w_0()
-        .text_xs()
-        .text_color(fg)
-        .child(message.into());
-
-    if let Some(i) = icon {
-        div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .items_start()
-            .gap_2()
-            .p_2p5()
-            .rounded(px(ShellumiTheme::CONTROL_RADIUS))
-            .bg(bg)
-            .border_1()
-            .border_color(border)
-            .child(i)
-            .child(msg.flex_1())
-    } else {
-        div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .p_2p5()
-            .rounded(px(ShellumiTheme::CONTROL_RADIUS))
-            .bg(bg)
-            .border_1()
-            .border_color(border)
-            .child(msg.w_full())
-    }
+    crate::components::notice::notice_card(kind, icon, message)
 }

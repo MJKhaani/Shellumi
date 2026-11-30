@@ -33,3 +33,7 @@ python3 scripts/verify-ui-architecture.py
 ```
 
 The check is a structural guard, not a visual or native integration test.
+
+## Semantic inline notices
+
+Use `notice_card(NoticeKind, icon, message)` for informational, success, warning and error states. Existing form notice helpers delegate to this shared component. Errors display a bounded Unicode-safe summary and a user-triggered **Copy full error** action with the complete sanitized diagnostic. Pass only secret-safe user-facing error messages; never pass raw protocol payloads, credentials or command lines. Warning text stays visible, rather than hiding security guidance. The shared disclosure header supports compact editors with application-owned expansion state.

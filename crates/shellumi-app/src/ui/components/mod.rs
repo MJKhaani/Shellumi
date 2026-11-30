@@ -16,6 +16,7 @@ pub use form::{
     toggle_switch, validation_message,
 };
 pub use inspector_shell::InspectorShell;
+pub use shellumi_ui::components::notice::{notice_card, NoticeKind};
 pub use popover::{action_menu, MenuItem, PopoverAnchor};
 pub use safety_alert::{
     alert_backdrop, alert_dialog, delete_confirmation_alert, delete_confirmation_dialog,
