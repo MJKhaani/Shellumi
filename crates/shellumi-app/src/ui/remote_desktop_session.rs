@@ -698,7 +698,11 @@ impl Shellumi {
                 .size(18.0)
                 .active(is_fs)
                 .into_any_element(),
-            if is_fs { "Exit fullscreen" } else { "Fullscreen" },
+            if is_fs {
+                "Exit fullscreen"
+            } else {
+                "Fullscreen"
+            },
             ButtonVariant::Ghost,
             is_fs,
         )
@@ -729,7 +733,9 @@ impl Shellumi {
             if is_connected || state.status == RemoteDesktopStatus::Connecting || is_reconnecting {
                 IconButton::styled(
                     ("rd-disconnect", tab_idx),
-                    Icon::new(IconName::Disconnect).size(18.0).into_any_element(),
+                    Icon::new(IconName::Disconnect)
+                        .size(18.0)
+                        .into_any_element(),
                     if is_reconnecting {
                         "Cancel reconnect"
                     } else if state.status == RemoteDesktopStatus::Connecting {

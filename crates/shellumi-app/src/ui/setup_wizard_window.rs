@@ -12,7 +12,6 @@ use crate::ui::components::{
     NoticeKind, PasswordField, TextField,
 };
 use crate::ui::icon::{Icon, IconName};
-use shellumi_ui::components::form::checkbox_control;
 use crate::ui::window_chrome::{shellumi_titlebar, ChromeMetrics};
 use gpui::{
     div, prelude::*, px, rgb, rgba, size, AnyElement, App, ClipboardItem, Context, Div, Entity,
@@ -25,6 +24,7 @@ use shellumi_core::onboarding::{
 use shellumi_core::setup::{SetupVerificationReport, SetupWizardMode};
 use shellumi_core::sync::resolve_google_oauth_config;
 use shellumi_core::{CloudVaultSummary, VaultKey};
+use shellumi_ui::components::form::checkbox_control;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;

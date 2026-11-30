@@ -313,7 +313,10 @@ impl Shellumi {
                     .child(*label),
             );
         }
-        body = body.child(crate::ui::components::form::required_field("Cloud Provider", type_selector));
+        body = body.child(crate::ui::components::form::required_field(
+            "Cloud Provider",
+            type_selector,
+        ));
 
         // API Key / Client ID
         let api_input = form.api_key.clone();

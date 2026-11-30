@@ -314,7 +314,10 @@ impl Shellumi {
                     }))
                     .child("Remote / Cloud Sync"),
             );
-        body = body.child(crate::ui::components::form::required_field("Storage Mode", mode_selector));
+        body = body.child(crate::ui::components::form::required_field(
+            "Storage Mode",
+            mode_selector,
+        ));
 
         if is_remote {
             let server_input = form.server_url.clone();

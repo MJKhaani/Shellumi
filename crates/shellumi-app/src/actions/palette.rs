@@ -65,15 +65,13 @@ impl Shellumi {
 
         // 3. Tab switching
         for (i, tab) in self.tabs.iter().enumerate() {
-            registry.register(
-                PaletteCommand::new(
-                    format!("tab:{}", tab.id),
-                    format!("Switch to Tab {}: {}", i + 1, tab.name),
-                    format!("Bring session '{}' to foreground", tab.name),
-                    PaletteCategory::Navigation,
-                    PaletteAction::SwitchToTab(i),
-                ),
-            );
+            registry.register(PaletteCommand::new(
+                format!("tab:{}", tab.id),
+                format!("Switch to Tab {}: {}", i + 1, tab.name),
+                format!("Bring session '{}' to foreground", tab.name),
+                PaletteCategory::Navigation,
+                PaletteAction::SwitchToTab(i),
+            ));
         }
 
         // 4. Saved workspaces

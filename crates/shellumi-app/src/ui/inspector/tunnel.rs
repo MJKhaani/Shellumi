@@ -321,8 +321,14 @@ impl Shellumi {
         let mut form_body = div().flex().flex_col().gap_3();
 
         form_body = form_body
-            .child(crate::ui::components::form::required_field("Tunnel Name", form.name.clone()))
-            .child(crate::ui::components::form::required_field("Forwarding Type", type_selector))
+            .child(crate::ui::components::form::required_field(
+                "Tunnel Name",
+                form.name.clone(),
+            ))
+            .child(crate::ui::components::form::required_field(
+                "Forwarding Type",
+                type_selector,
+            ))
             .child(crate::ui::components::form::required_field(
                 "Bind Port (e.g. 8080)",
                 form.bind_port.clone(),

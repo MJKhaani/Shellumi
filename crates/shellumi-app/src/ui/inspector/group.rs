@@ -286,7 +286,10 @@ impl Shellumi {
         let mut form_body = div().flex().flex_col().gap_3();
 
         form_body = form_body
-            .child(crate::ui::components::form::required_field("Group Name", ins.name.clone()))
+            .child(crate::ui::components::form::required_field(
+                "Group Name",
+                ins.name.clone(),
+            ))
             .child(simple_field(
                 "Default Username (optional)",
                 ins.default_username.clone(),

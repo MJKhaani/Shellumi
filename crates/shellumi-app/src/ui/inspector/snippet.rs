@@ -206,7 +206,10 @@ impl Shellumi {
         let mut form_body = div().flex().flex_col().gap_3();
 
         form_body = form_body
-            .child(crate::ui::components::form::required_field("Snippet Title", form.name.clone()))
+            .child(crate::ui::components::form::required_field(
+                "Snippet Title",
+                form.name.clone(),
+            ))
             .child(simple_field(
                 "Description (optional)",
                 form.description.clone(),

@@ -141,17 +141,16 @@ pub fn combo_box_option(
 
 /// Render a floating menu in a deferred layer so choices never change the
 /// form's height or move its footer. GPUI snaps the menu to the window bounds.
-pub fn combo_box(
-    trigger: impl IntoElement,
-    menu: Option<Stateful<Div>>,
-    menu_width: f32,
-) -> Div {
+pub fn combo_box(trigger: impl IntoElement, menu: Option<Stateful<Div>>, menu_width: f32) -> Div {
     let mut root = div().relative().w_full().min_w_0().child(trigger);
     if let Some(menu) = menu {
         root = root.child(
             gpui::deferred(
                 gpui::anchored()
-                    .offset(gpui::point(px(0.0), px(ShellumiTheme::CONTROL_HEIGHT + 4.0)))
+                    .offset(gpui::point(
+                        px(0.0),
+                        px(ShellumiTheme::CONTROL_HEIGHT + 4.0),
+                    ))
                     .snap_to_window()
                     .child(
                         menu.w(px(menu_width))

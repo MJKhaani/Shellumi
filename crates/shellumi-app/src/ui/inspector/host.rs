@@ -6,8 +6,8 @@ use crate::theme::{
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
 use crate::ui::components::form::{
-    combo_box, combo_box_option, combo_box_trigger, disclosure_header, inline_notice, required_field,
-    simple_field, simple_section,
+    combo_box, combo_box_option, combo_box_trigger, disclosure_header, inline_notice,
+    required_field, simple_field, simple_section,
 };
 use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
@@ -960,7 +960,10 @@ impl Shellumi {
                                     "Private Key Path",
                                     form.auth_key_path.clone(),
                                 )
-                                .required(form.persistence_choice == crate::HostPersistenceChoice::SaveAsIdentity),
+                                .required(
+                                    form.persistence_choice
+                                        == crate::HostPersistenceChoice::SaveAsIdentity,
+                                ),
                             )
                             .child(crate::ui::components::PasswordField::new(
                                 "Key Passphrase (optional)",
@@ -976,7 +979,10 @@ impl Shellumi {
                                 "Password",
                                 form.auth_password.clone(),
                             )
-                            .required(form.persistence_choice == crate::HostPersistenceChoice::SaveAsIdentity),
+                            .required(
+                                form.persistence_choice
+                                    == crate::HostPersistenceChoice::SaveAsIdentity,
+                            ),
                         );
                     }
                 }
@@ -1100,7 +1106,10 @@ impl Shellumi {
             .iter()
             .filter(|id| caps.is_auth_method_compatible(&id.auth_method))
             .collect();
-        let expanded = self.form.as_ref().is_some_and(|form| form.identity_picker_open);
+        let expanded = self
+            .form
+            .as_ref()
+            .is_some_and(|form| form.identity_picker_open);
         let selected_label = compatible
             .iter()
             .find(|identity| Some(identity.id) == selected_id)
@@ -1154,7 +1163,10 @@ impl Shellumi {
             }
             list
         });
-        required_field("Identity", combo_box(trigger, menu, self.host_combo_width()))
+        required_field(
+            "Identity",
+            combo_box(trigger, menu, self.host_combo_width()),
+        )
     }
 
     fn render_rd_options(&self, form: &crate::HostForm, cx: &mut Context<Self>) -> Div {

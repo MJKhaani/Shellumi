@@ -258,7 +258,10 @@ impl Shellumi {
                     .child(*label),
             );
         }
-        body = body.child(crate::ui::components::form::required_field("Layout Preset", layout_selector));
+        body = body.child(crate::ui::components::form::required_field(
+            "Layout Preset",
+            layout_selector,
+        ));
 
         // Description input
         let desc_input = form.description.clone();
