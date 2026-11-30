@@ -18,6 +18,24 @@ use shellumi_vnc::wire::{
 use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
 
 #[tokio::test]
+async fn saved_password_cannot_negotiate_unauthenticated_vnc() {
+    use shellumi_vnc::handshake::HandshakeError;
+
+    for (version, offer) in [
+        (RfbVersion::Rfb38, &[1, 1, 0, 0, 0, 0][..]),
+        (RfbVersion::Rfb33, &[0, 0, 0, 1][..]),
+    ] {
+        let (mut client, mut server) = duplex(64);
+        server.write_all(offer).await.unwrap();
+        let outcome = negotiate_security(&mut client, version, None, Some("fixture-only")).await;
+        assert!(matches!(
+            outcome,
+            Err(HandshakeError::UnsupportedSecurity(_))
+        ));
+    }
+}
+
+#[tokio::test]
 async fn test_rfb_handshake_and_session_init_against_mock_server() {
     let (mut client_stream, mut server_stream) = duplex(4096);
 
@@ -321,6 +339,8 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
     use std::io::Write;
 
     let (client_stream, mut server_stream) = duplex(8192);
+    let (empty_update_processed, empty_update) = tokio::sync::oneshot::channel();
+    let (send_pixels, wait_to_send_pixels) = tokio::sync::oneshot::channel();
 
     let server_task = tokio::spawn(async move {
         // 1. Handshake: RFB 3.8
@@ -371,6 +391,14 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
         // 7. Read initial FramebufferUpdateRequest
         let mut fbur = [0u8; 10];
         server_stream.read_exact(&mut fbur).await.unwrap();
+
+        server_stream
+            .write_all(&[server_msg::FRAMEBUFFER_UPDATE, 0, 0, 0])
+            .await
+            .unwrap();
+        server_stream.read_exact(&mut fbur).await.unwrap();
+        empty_update_processed.send(()).unwrap();
+        wait_to_send_pixels.await.unwrap();
 
         // 8. Send FramebufferUpdate with 3 rectangles: Hextile, ZRLE, Tight
         let mut fb_update = vec![0u8; 4];
@@ -462,14 +490,29 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
             .unwrap();
     });
 
-    // Verify UI handle receives Connected event
+    tokio::time::timeout(std::time::Duration::from_secs(5), empty_update)
+        .await
+        .unwrap()
+        .unwrap();
     let mut connected = false;
-    let mut clipboard_received = false;
+    while let Some(event) = ui_handle.try_recv_event().unwrap() {
+        assert!(!matches!(event, SessionEvent::FrameReady { .. }));
+        connected |= matches!(event, SessionEvent::StateChanged(SessionState::Connected));
+    }
+    assert!(connected);
+    send_pixels.send(()).unwrap();
 
+    let mut clipboard_received = false;
+    let mut frame_received = false;
     while let Ok(event) = ui_handle.recv_event().await {
         match event {
-            SessionEvent::StateChanged(SessionState::Connected) => {
-                connected = true;
+            SessionEvent::FrameReady {
+                snapshot: Some(frame),
+                ..
+            } => {
+                assert_eq!((frame.width, frame.height), (400, 300));
+                assert_eq!(&frame.pixels[..4], &[255, 0, 0, 255]);
+                frame_received = true;
             }
             SessionEvent::ServerClipboard(text) => {
                 assert_eq!(text, "Remote clipboard payload");
@@ -490,11 +533,12 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
             }
             _ => {}
         }
-        if connected && clipboard_received {
+        if frame_received && clipboard_received {
             break;
         }
     }
 
+    assert!(frame_received && clipboard_received);
     client_task.await.unwrap();
     server_task.await.unwrap();
 }

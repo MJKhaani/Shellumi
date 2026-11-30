@@ -39,12 +39,11 @@ impl Shellumi {
             .or(self.active_tab_idx)
             .unwrap_or(0);
 
-        let rd_state = self
-            .tabs
-            .get(active_tab_idx)
-            .and_then(|t| t.remote_desktop_state.as_ref());
-
-        let Some(state) = rd_state else {
+        let Some((tab_id, state)) = self.tabs.get(active_tab_idx).and_then(|tab| {
+            tab.remote_desktop_state
+                .as_ref()
+                .map(|state| (tab.id, state))
+        }) else {
             return InspectorShell::new(
                 div().p_4().child("Session Telemetry"),
                 div()
@@ -194,8 +193,10 @@ impl Shellumi {
                     "Reconnect",
                     ButtonVariant::Secondary,
                 )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.remote_desktop_reconnect(active_tab_idx, cx);
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                        app.remote_desktop_reconnect(idx, window, cx);
+                    }
                 })),
             )
             .child(
@@ -205,8 +206,10 @@ impl Shellumi {
                     ButtonVariant::Danger,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    app.remote_desktop_disconnect(active_tab_idx, cx);
-                    app.inspector_close(cx);
+                    if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                        app.remote_desktop_disconnect(idx, cx);
+                        app.inspector_close(cx);
+                    }
                 })),
             );
 

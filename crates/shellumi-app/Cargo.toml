@@ -5,6 +5,9 @@ edition = "2021"
 license = "MIT"
 publish = false
 
+[features]
+remote-desktop-harness = []
+
 [dependencies]
 gpui = "=0.2.2"
 serde = { version = "1.0", features = ["derive"] }
@@ -48,3 +51,9 @@ harness = false
 [[test]]
 name = "gpui_lifecycle_repro"
 harness = false
+
+
+[[test]]
+name = "gpui_remote_desktop_harness"
+harness = false
+required-features = ["remote-desktop-harness"]

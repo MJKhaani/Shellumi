@@ -13,7 +13,7 @@ impl Shellumi {
         {
             self.quick_connect_error = None;
             self.quick_connect_input.update(cx, |input, cx| {
-                input.set_value("", cx);
+                input.clear_secret(cx);
             });
             let rd_proto = match proto {
                 ConnectionProtocol::Vnc => RemoteDesktopProtocol::Vnc,
@@ -618,6 +618,7 @@ impl Shellumi {
             });
             self.remote_desktop_release_all_for_tab(id);
             self.rd_canvas_measurements.remove(&id);
+            self.rd_canvas_submitted.remove(&id);
             self.rd_pan_state.remove(&id);
             self.rd_resize_state.remove(&id);
             self.rd_input_controllers.remove(&id);
@@ -635,6 +636,12 @@ impl Shellumi {
                 }
                 rd.password = None;
                 rd.ui_handle = None;
+                if let Some(image) = rd.render_image.take() {
+                    cx.drop_image(image, Some(window));
+                }
+                if let Some(input) = &rd.password_input {
+                    input.update(cx, |input, cx| input.clear_secret(cx));
+                }
             }
             self.tabs.remove(pos);
             self.invalidate_layout();

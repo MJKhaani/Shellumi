@@ -14,6 +14,14 @@ Shellumi provides native Rust Remote Desktop engines—**IronRDP** (`shellumi-rd
 
 ## 1. Microsoft RDP (`shellumi-rdp`)
 
+### Opening a saved session
+
+Open the saved host to look up its credentials and begin connecting. Use **Cancel** to stop a pending attempt. If credentials are required, enter them in the session prompt and select **Connect** or press **Enter** inside the prompt. This entry applies only to the session.
+
+**Waiting for desktop** means Shellumi is waiting for the remote computer to send a usable image. The session shows an error if that wait expires. Reopen a saved host to start a new vault credential lookup.
+
+Fit, Actual Size and Fill control how the remote image is displayed in the local window. Actual Size uses one logical window pixel per source pixel. Hold **Shift** while scrolling to pan a clipped image in Actual Size mode. RDP resolution presets request a size from the remote computer when its display channel supports resizing. Selecting a preset turns off dynamic resize until you re-enable it. Match Viewport uses the current canvas size.
+
 ### Prerequisites & Host Configuration
 - Target Windows host with **Remote Desktop** enabled (TCP `3389`) or Linux host running `xrdp`.
 - In **Hosts → New Host → Protocol: RDP**, configure:
@@ -68,3 +76,6 @@ On first connection over TLS (RDP CredSSP/TLS or VNC `VeNCrypt`), Shellumi displ
 | **Resize timeout / oscillation (`RD-001`)** | High-latency link overlapping bounded retries | Wait a moment for the remote desktop to settle or use a fixed preset ([`RD-001`](../project/known-issues.md#rd-001--ambiguous-rdp-resize-timeouts-can-permit-overlapping-remote-negotiations)). |
 | **Clipboard not syncing** | `CLIPRDR` / `ClientCutText` disabled on server or session in **View-Only** | Disable **View-Only** and verify server clipboard policy. |
 | **Audio / Mic / Shared Drives missing** | Session is VNC (RDP-only features), OS mic permission denied, or server GPO blocks redirection | Confirm protocol is **RDP**, grant OS microphone permission, and verify server redirection policies. |
+
+
+When reconnecting a saved host after disconnection or a connection error, Shellumi resolves its credentials again from the original unlocked vault. Explicitly editing credentials or recovering from rejected authentication opens the manual prompt instead. Select and unlock the original vault before retrying a saved connection.

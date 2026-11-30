@@ -6,6 +6,31 @@
 
 ## Executive Summary
 
+### RD-GPUI remediation against audit baseline `04e99b950`
+
+This follow-up changes production paths and adds regression assertions. Existing matrix results remain historical. The graphical VNC fixture exercises the production workspace and worker on macOS and Linux. Linux adds X11 pixel readback. Live and packaged client acceptance require disposable servers.
+
+| Issue | Implementation and evidence boundary |
+| --- | --- |
+| RD-GPUI-01 | Connect is guarded during saved credential resolution. The existing connection-operation registry authorizes completion. End-to-end delayed lookup coverage remains open. |
+| RD-GPUI-02 | Authorized saved credentials start the attempt automatically. Explicit reconnect after disconnect/error now re-resolves credentials from the original unlocked vault. Manual authentication recovery remains separate. Saved identity precedence and actual worker entry still need GPUI integration assertions. |
+| RD-GPUI-03 | The canvas draws from paint-time bounds with explicit BGRA conversion. The conversion test checks two asymmetric colors. Native readback remains open. |
+| RD-GPUI-04 | Frames carry transport epochs. The VNC wire fixture covers handshake, empty update, and pixel-bearing update. Native presentation remains unverified. |
+| RD-GPUI-05 | The content wrapper establishes a bounded flex column. Window, sidebar and inspector combinations still need graphical assertions. |
+| RD-GPUI-06 | The transport gets a 30-second deadline. The error distinguishes missing image data from failure to submit a received image to a visible GPUI scene. A separate 30-second visible-canvas budget begins when an image is available and the tab is visible; hiding the tab resets that budget. Two deterministic deadline unit tests cover late activation and visibility interruption; CI/native acceptance is pending. |
+| RD-GPUI-07 | Disconnect, reconnect and epoch transitions clear the previous image. Cross-epoch GPUI regression coverage remains open. |
+| RD-GPUI-08 | Connection panels omit protocol specifications and hide credential controls during attempts. |
+| RD-GPUI-09 | Prompt and error content use viewport-sized scrolling and a maximum width. Native accessibility at minimum window size remains unverified. |
+| RD-GPUI-10 | Prompt fields support initial focus, Enter, Escape and tab navigation. Focusable prompt buttons use GPUI keyboard activation. The VNC fixture exercises initial focus and Enter. The remaining keyboard matrix is open. |
+| RD-GPUI-11 | The connect handler guards against duplicate attempts and UI credential actions resolve stable tab IDs. Concurrent worker-start assertions remain open. |
+| RD-GPUI-12 | Presets bypass viewport eligibility. A resize coordinator test verifies a queued preset survives a layout change. |
+| RD-GPUI-13 | Rejected resize can dispatch the next queued request. The Display menu shows availability, pending size, and errors. A fixed preset disables automatic resize until re-enabled. Request-ID acknowledgement correlation remains open. |
+| RD-GPUI-14 | Partial coverage. The VNC fixture checks scene submission on macOS and Linux and four Fit-mode pixels on Linux X11. RDP readback, macOS native VNC pixel readback, and the full interaction matrix remain open. |
+
+Run the feature-gated VNC harness through the supervisor on a graphical display with `python3 scripts/gpui-supervisor.py --test gpui_remote_desktop_harness --features remote-desktop-harness --mode graphical --timeout 60`. Linux CI starts Openbox inside the fixture's Xvfb display, checks the EWMH window-manager readiness property, then runs the fixture with `xwd`. The fixture requires Linux native window activation before sending Enter. CI run `46413067840` passed macOS and Windows; Linux received and converted the VNC framebuffer but failed with `viewport=false, scene=false, window_active=false` under bare Xvfb. The window-manager setup and activation change is a proposed correction, not yet verified by a passing Linux run. The fixture uses a disposable 2×2 red, green, blue, and black desktop. The Linux check samples each texel center at the expected Fit-mode position with an eight-level per-channel allowance for sampling and rounding.
+
+The source review identified independent credential cancellation, initial VNC framebuffer provenance, cached image geometry, and parent sizing defects. The first failing checkpoint of the original macOS blank-screen reproduction remains unknown.
+
 - **Final Release Gate:** **`NOT READY`**
 - **Matrix Summary (derived from [remote-desktop-matrix.csv](remote-desktop-matrix.csv), 1,164 individual rows across 72 catalog IDs and `M01`–`M15`):**
   - `PASS`: **84** (L1 unit/adversarial/controller/translator checks and L2 mock-wire RFB/RDP checks)

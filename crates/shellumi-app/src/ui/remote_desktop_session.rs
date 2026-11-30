@@ -21,8 +21,24 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let tab_id = self
+            .tabs
+            .get(tab_idx)
+            .map(|t| t.id)
+            .unwrap_or(tab_idx as u64);
         let is_vnc = state.protocol == RemoteDesktopProtocol::Vnc;
         let is_connected = state.status == RemoteDesktopStatus::Connected;
+        let has_desktop = is_connected
+            && state.render_image.is_some()
+            && self
+                .rd_input_controllers
+                .get(&tab_id)
+                .is_some_and(|controller| {
+                    let identity = controller.identity();
+                    self.rd_canvas_submitted.get(&tab_id)
+                        == Some(&(identity.connection_generation, identity.transport_epoch))
+                });
+        let can_resize = has_desktop && state.display_control_ready && !state.view_only;
 
         // 1. Top control toolbar
         let proto_pill = div()
@@ -39,9 +55,14 @@ impl Shellumi {
             .child(if is_vnc { "🖥️ VNC" } else { "🪟 RDP" });
 
         let (status_bg, status_color, status_text) = match state.status {
-            RemoteDesktopStatus::Connected => {
+            RemoteDesktopStatus::Connected if has_desktop => {
                 (rgb(0x0e3b2e), rgb(0x3dd68c), "● Connected".to_string())
             }
+            RemoteDesktopStatus::Connected => (
+                rgb(0x1a2e3b),
+                rgb(MacTheme::ACCENT_BLUE),
+                "Waiting for desktop…".to_string(),
+            ),
             RemoteDesktopStatus::Connecting => (
                 rgb(0x1a2e3b),
                 rgb(MacTheme::ACCENT_BLUE),
@@ -406,7 +427,7 @@ impl Shellumi {
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.remote_desktop_set_scale_mode(tab_idx, RemoteDesktopScaleMode::Original, cx);
             }))
-            .child("100%");
+            .child("Actual Size");
 
         let scale_fill = div()
             .id(("rd-scale-fill", tab_idx))
@@ -428,7 +449,7 @@ impl Shellumi {
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.remote_desktop_set_scale_mode(tab_idx, RemoteDesktopScaleMode::Fill, cx);
             }))
-            .child("Fill");
+            .child("Fill (Stretch)");
 
         let res_1080p = div()
             .id(("rd-res-1080p", tab_idx))
@@ -498,11 +519,6 @@ impl Shellumi {
             }))
             .child("4K");
 
-        let tab_id = self
-            .tabs
-            .get(tab_idx)
-            .map(|t| t.id)
-            .unwrap_or(tab_idx as u64);
         let has_measured_viewport = self
             .rd_canvas_measurements
             .get(&tab_id)
@@ -752,12 +768,16 @@ impl Shellumi {
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(MacTheme::DANGER)).text_color(rgb(0xffffff)))
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        app.remote_desktop_disconnect(tab_idx, cx);
+                        if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                            app.remote_desktop_disconnect(idx, cx);
+                        }
                     }))
                     .child(if is_reconnecting {
                         "⏹ Cancel Reconnect"
+                    } else if state.status == RemoteDesktopStatus::Connecting {
+                        "Cancel"
                     } else {
-                        "⏹ Disconnect"
+                        "Disconnect"
                     })
             } else {
                 div()
@@ -769,8 +789,10 @@ impl Shellumi {
                     .bg(rgb(MacTheme::ACCENT_BLUE))
                     .text_color(rgb(0xffffff))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.remote_desktop_reconnect(tab_idx, cx);
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                            app.remote_desktop_reconnect(idx, window, cx);
+                        }
                     }))
                     .child(if state.status == RemoteDesktopStatus::NotConnected {
                         "▶ Connect"
@@ -893,7 +915,7 @@ impl Shellumi {
             )
             .child("More ▾");
 
-        let display_menu_popover = if self.rd_display_menu_open {
+        let display_menu_popover = if self.rd_display_menu_open && has_desktop {
             Some(
                 div()
                     .id(("rd-display-popover-backdrop", tab_idx))
@@ -908,8 +930,9 @@ impl Shellumi {
                             .id(("rd-display-popover", tab_idx))
                             .absolute()
                             .top(px(4.0))
-                            .right(px(320.0))
-                            .w(px(280.0))
+                            .right(px(8.0))
+                            .w_full()
+                            .max_w(px(280.0))
                             .rounded_lg()
                             .bg(rgb(0x181a24))
                             .border_1()
@@ -952,16 +975,32 @@ impl Shellumi {
                                                 .child("DISPLAY RESOLUTION"),
                                         )
                                         .child(res_indicator)
-                                        .child(
+                                        .children(can_resize.then(|| {
                                             div()
                                                 .flex()
-                                                .items_center()
-                                                .child(res_1080p)
-                                                .child(res_1440p)
-                                                .child(res_4k),
-                                        )
-                                        .child(res_match_viewport)
-                                        .child(res_auto_toggle),
+                                                .flex_col()
+                                                .gap_1()
+                                                .child(div().flex().items_center()
+                                                    .child(res_1080p)
+                                                    .child(res_1440p)
+                                                    .child(res_4k))
+                                                .child(res_match_viewport)
+                                                .child(res_auto_toggle)
+                                        }))
+                                        .children((!can_resize).then(|| {
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                                .child(if state.view_only {
+                                                    "Display resizing is unavailable in view-only mode."
+                                                } else {
+                                                    "Server display resizing is unavailable."
+                                                })
+                                        }))
+                                        .children(self.rd_resize_state.get(&tab_id).and_then(|resize| {
+                                            resize.in_flight.map(|request| format!("Requesting {} × {}…", request.dimensions.0, request.dimensions.1))
+                                                .or_else(|| resize.last_error.clone())
+                                        }).map(|message| div().text_xs().child(message))),
                                 )
                             } else {
                                 None
@@ -981,7 +1020,7 @@ impl Shellumi {
             None
         };
 
-        let keyboard_menu_popover = if self.rd_keyboard_menu_open {
+        let keyboard_menu_popover = if self.rd_keyboard_menu_open && has_desktop {
             Some(
                 div()
                     .id(("rd-keyboard-popover-backdrop", tab_idx))
@@ -1035,7 +1074,7 @@ impl Shellumi {
             None
         };
 
-        let more_menu_popover = if self.rd_more_menu_open {
+        let more_menu_popover = if self.rd_more_menu_open && has_desktop {
             Some(
                 div()
                     .id(("rd-more-popover-backdrop", tab_idx))
@@ -1159,18 +1198,17 @@ impl Shellumi {
                             .child(state.target.clone()),
                     )
                     .child(status_pill)
-                    .children(action_note),
+                    .children(has_desktop.then_some(action_note).flatten()),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .child(display_menu_btn)
-                    .child(keyboard_menu_btn)
-                    .child(more_menu_btn)
-                    .child(div().w(px(1.0)).h(px(16.0)).bg(rgb(MacTheme::SEPARATOR)))
-                    .child(fs_btn)
+                    .children(has_desktop.then_some(display_menu_btn))
+                    .children(has_desktop.then_some(keyboard_menu_btn))
+                    .children(has_desktop.then_some(more_menu_btn))
+                    .children(has_desktop.then_some(fs_btn))
                     .child(diag_btn)
                     .child(disc_btn),
             );
@@ -1449,11 +1487,26 @@ impl Shellumi {
             None
         };
 
-        let viewport = match state.status {
-            RemoteDesktopStatus::Connected => self.render_remote_desktop_canvas(tab_idx, state, cx),
-            RemoteDesktopStatus::Reconnecting { .. } if state.render_image.is_some() => {
-                self.render_remote_desktop_canvas(tab_idx, state, cx)
+        if state.status == RemoteDesktopStatus::NotConnected && self.focus.is_focused(window) {
+            use gpui::Focusable as _;
+            let input = state
+                .username_input
+                .as_ref()
+                .filter(|input| !is_vnc && input.read(cx).value().trim().is_empty())
+                .or(state.password_input.as_ref());
+            if let Some(input) = input {
+                let focus = input.read(cx).focus_handle(cx);
+                window.focus(&focus);
             }
+        }
+
+        let viewport = match state.status {
+            RemoteDesktopStatus::Connected => self
+                .render_remote_desktop_canvas(tab_idx, state, cx)
+                .into_any_element(),
+            RemoteDesktopStatus::Reconnecting { .. } if state.render_image.is_some() => self
+                .render_remote_desktop_canvas(tab_idx, state, cx)
+                .into_any_element(),
             RemoteDesktopStatus::NotConnected
             | RemoteDesktopStatus::Connecting
             | RemoteDesktopStatus::Reconnecting { .. } => {
@@ -1480,14 +1533,41 @@ impl Shellumi {
                 div()
                     .flex_1()
                     .min_h_0()
+                    .id(("rd-connection-scroll", tab_id))
+                    .overflow_y_scroll()
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .justify_center()
+                    .p_3()
                     .bg(rgb(0x0c0f14))
-                    .p_6()
+                    .on_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, window, cx| {
+                        if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                            match event.keystroke.key.as_str() {
+                                "enter" if !is_connecting => {
+                                    cx.stop_propagation();
+                                    app.remote_desktop_reconnect(idx, window, cx);
+                                }
+                                "tab" if !is_connecting => {
+                                    cx.stop_propagation();
+                                    if event.keystroke.modifiers.shift {
+                                        window.focus_prev();
+                                    } else {
+                                        window.focus_next();
+                                    }
+                                }
+                                "escape" => {
+                                    cx.stop_propagation();
+                                    app.remote_desktop_disconnect(idx, cx);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }))
                     .child(
                         div()
-                            .w(px(560.0))
+                            .w_full()
+                            .max_w(px(460.0))
+                            .flex_shrink_0()
                             .p_6()
                             .rounded_xl()
                             .bg(rgb(MacTheme::SURFACE))
@@ -1543,41 +1623,10 @@ impl Shellumi {
                                             .child(status_badge_text),
                                     ),
                             )
-                            .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                            .child("Session Technical Specification"),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1p5()
-                                            .child(spec_row("Protocol", if is_vnc { "RFB 3.8 (VNC)" } else { "RDP 10.x (IronRDP)" }))
-                                            .child(spec_row("Target Endpoint", &state.target))
-                                            .child(spec_row("Display Geometry", &format!("{}×{} pixels", state.width, state.height)))
-                                            .child(spec_row("Color Depth", &format!("{} bpp", state.color_depth)))
-                                            .child(spec_row("Scaling Mode", match state.scale_mode {
-                                                RemoteDesktopScaleMode::Fit => "Fit Window",
-                                                RemoteDesktopScaleMode::Original => "1:1 Original",
-                                                RemoteDesktopScaleMode::Fill => "Fill / Stretch",
-                                            }))
-                                            .child(spec_row("Interaction Mode", if state.view_only { "View-Only (Observe)" } else { "Interactive" }))
-                                            .child(spec_row("Microphone (MS-RDPEAI)", if is_vnc { "Disabled (VNC)" } else if state.enable_microphone { "Enabled (AUDIO_INPUT DVC)" } else { "Disabled" }))
-                                            .child(spec_row("Shared Drive (RDPDR)", if is_vnc { "Disabled (VNC)" } else { "Enabled (\\tsclient)" }))
-                                            .child(spec_row("Telemetry Latency", &state.latency_ms.map(|l| format!("{l} ms")).unwrap_or_else(|| "Unmeasured (awaiting live frames)".into())))
-                                            .child(spec_row("Telemetry FPS", &state.fps.map(|f| format!("{f} FPS")).unwrap_or_else(|| "Unmeasured (awaiting live frames)".into()))),
-                                    ),
-                            )
-                            .child(
+                            .children(state.status_message.clone().map(|message| {
+                                div().text_sm().text_color(rgb(MacTheme::TEXT_SECONDARY)).child(message)
+                            }))
+                            .children((!is_connecting).then(||
                                 div()
                                     .p_3()
                                     .rounded_md()
@@ -1650,39 +1699,8 @@ impl Shellumi {
                                                     )
                                                     .child(input.clone())
                                             })),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .p_3()
-                                    .rounded_md()
-                                    .bg(rgb(0x1e1b2e))
-                                    .border_1()
-                                    .border_color(rgb(0x352e4d))
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(0xbb86fc))
-                                            .child("⚡ Native Engine Architecture"),
                                     )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                            .child(
-                                                "Per AGENTS.md Rule 7, synthetic frames, mock desktops, and fake metrics have been removed. \
-                                                 Phase 1–6 native protocol engine integration is in active execution (crates/shellumi-remote-desktop, \
-                                                 shellumi-vnc, and shellumi-rdp)."
-                                            ),
-                                    ),
-                            )
+                            ))
                             .child(
                                 div()
                                     .flex()
@@ -1693,6 +1711,7 @@ impl Shellumi {
                                     .child(
                                         div()
                                             .id(("rd-connect-center", tab_idx))
+                                            .tab_index(0)
                                             .px_4()
                                             .py_2()
                                             .rounded_md()
@@ -1701,26 +1720,38 @@ impl Shellumi {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(0xffffff))
                                             .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.remote_desktop_reconnect(tab_idx, cx);
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                                                    if is_connecting {
+                                                        app.remote_desktop_disconnect(idx, cx);
+                                                    } else {
+                                                        app.remote_desktop_reconnect(idx, window, cx);
+                                                    }
+                                                }
                                             }))
-                                            .child(if is_connecting { "◌ Connecting…" } else { "▶ Connect Session" }),
+                                            .child(if is_connecting { "Cancel" } else { "Connect" }),
                                     ),
                             ),
                     )
+                    .into_any_element()
             }
             RemoteDesktopStatus::Disconnected | RemoteDesktopStatus::Error => {
                 let is_err = state.status == RemoteDesktopStatus::Error || state.error.is_some();
                 div()
                     .flex_1()
                     .min_h_0()
+                    .id(("rd-connection-scroll", tab_id))
+                    .overflow_y_scroll()
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .justify_center()
+                    .p_3()
                     .bg(rgb(0x0c0f14))
                     .child(
                         div()
-                            .w(px(520.0))
+                            .w_full()
+                            .max_w(px(520.0))
+                            .flex_shrink_0()
                             .p_6()
                             .rounded_xl()
                             .bg(rgb(MacTheme::SURFACE))
@@ -1838,6 +1869,7 @@ impl Shellumi {
                                     .child(
                                         div()
                                             .id(("rd-reconnect-center", tab_idx))
+                                            .tab_index(0)
                                             .px_4()
                                             .py_2()
                                             .rounded_md()
@@ -1846,8 +1878,10 @@ impl Shellumi {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(0xffffff))
                                             .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.remote_desktop_reconnect(tab_idx, cx);
+                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                                if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                                                    app.remote_desktop_reconnect(idx, window, cx);
+                                                }
                                             }))
                                             .child(
                                                 div()
@@ -1866,6 +1900,7 @@ impl Shellumi {
                                     .child(
                                         div()
                                             .id(("rd-edit-creds-center", tab_idx))
+                                            .tab_index(0)
                                             .px_4()
                                             .py_2()
                                             .rounded_md()
@@ -1878,7 +1913,9 @@ impl Shellumi {
                                             .cursor_pointer()
                                             .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
                                             .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.remote_desktop_edit_credentials(tab_idx, cx);
+                                                if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                                                    app.remote_desktop_edit_credentials(idx, cx);
+                                                }
                                             }))
                                             .child(
                                                 div()
@@ -1896,6 +1933,7 @@ impl Shellumi {
                                     ),
                             ),
                     )
+                    .into_any_element()
             }
         };
 
@@ -2004,8 +2042,12 @@ impl Shellumi {
             });
 
         let content_container = div()
+            .flex()
+            .flex_col()
             .flex_1()
+            .min_w_0()
             .min_h_0()
+            .overflow_hidden()
             .relative()
             .child(viewport)
             .children(diagnostics_overlay)

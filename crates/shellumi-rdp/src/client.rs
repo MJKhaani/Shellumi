@@ -23,6 +23,9 @@ pub enum RdpError {
     #[error("Connection failure: {0}")]
     Connection(String),
 
+    #[error("The remote computer denied RDP access")]
+    AccessDenied,
+
     #[error("Session terminated: {0}")]
     Terminated(String),
 
@@ -84,6 +87,13 @@ pub async fn run_rdp_session(
                     error = %err,
                     "RDP connection attempt failed"
                 );
+
+                if matches!(err, RdpError::AccessDenied) {
+                    let _ = worker
+                        .send_event(SessionEvent::AuthenticationRequired)
+                        .await;
+                    return Err(err);
+                }
 
                 // Authentication/CredSSP/Certificate errors or explicit protocol negotiation errors must not be retried blindly!
                 let is_auth_or_fatal = err_msg.contains("CredSSP")
@@ -638,6 +648,19 @@ async fn run_rdp_session_attempt(
                             let w = width.get() as u32;
                             let h = height.get() as u32;
 
+                            let expected_pixels = (w as usize).checked_mul(h as usize);
+                            if expected_pixels != Some(buffer.len()) {
+                                tracing::debug!(transport_epoch, width = w, height = h, pixels = buffer.len(), "Discarded incomplete RDP image");
+                                continue;
+                            }
+                            let dimensions_changed = framebuffer.width() != w || framebuffer.height() != h;
+                            if dimensions_changed {
+                                if let Err(error) = framebuffer.resize(w, h) {
+                                    tracing::debug!(transport_epoch, width = w, height = h, %error, "Rejected RDP image dimensions");
+                                    continue;
+                                }
+                            }
+
                             if !connected {
                                 connected = true;
                                 tracing::info!(
@@ -662,10 +685,7 @@ async fn run_rdp_session_attempt(
                                         .await;
                                 }
                                 let _ = worker.send_event(microphone_control.status_snapshot()).await;
-                            }
-
-                            if framebuffer.width() != w || framebuffer.height() != h {
-                                let _ = framebuffer.resize(w, h);
+                            } else if dimensions_changed {
                                 let _ = worker.send_event(SessionEvent::RemoteResize { width: w, height: h }).await;
                             }
 
@@ -692,6 +712,7 @@ async fn run_rdp_session_attempt(
                                     sequence: framebuffer.sequence(),
                                 }).await;
                                 let _ = worker.send_event(SessionEvent::FrameReady {
+                                    transport_epoch,
                                     sequence: framebuffer.sequence(),
                                     snapshot: Some(framebuffer.snapshot()),
                                 }).await;
@@ -703,7 +724,11 @@ async fn run_rdp_session_attempt(
                             sound_control.set_active(false);
                             microphone_control.set_recording(false);
                             let _ = input_sender.send(RdpInputEvent::Close);
-                            failure = Some(RdpError::Connection(err_msg));
+                            failure = Some(if matches!(err.kind(), ironrdp_connector::ConnectorErrorKind::AccessDenied) {
+                                RdpError::AccessDenied
+                            } else {
+                                RdpError::Connection(err_msg)
+                            });
                             break;
                         }
                         RdpOutputEvent::Terminated(res) => {

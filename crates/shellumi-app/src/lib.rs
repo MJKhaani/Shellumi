@@ -958,6 +958,7 @@ struct Shellumi {
     pub(crate) team_form: Option<TeamFormState>,
     pub(crate) pending_window_action: Option<PendingWindowAction>,
     pub(crate) approved_close_once: bool,
+    rd_canvas_submitted: std::collections::HashMap<u64, (u64, u64)>,
     pub(crate) rd_canvas_measurements: std::collections::HashMap<u64, CanvasMeasurement>,
     pub(crate) rd_pan_state: std::collections::HashMap<u64, shellumi_remote_desktop::PanState>,
     pub(crate) rd_resize_state: std::collections::HashMap<u64, RdAutoResizeState>,
@@ -1035,6 +1036,7 @@ pub(crate) struct CanvasMeasurement {
 pub(crate) enum ResizeOrigin {
     Automatic,
     Manual,
+    Preset,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1097,7 +1099,7 @@ impl RdAutoResizeState {
         self.layout_generation = new_layout_epoch;
         self.debounce_generation = self.debounce_generation.wrapping_add(1);
         if let Some(req) = self.desired {
-            if req.layout_generation != new_layout_epoch {
+            if req.origin != ResizeOrigin::Preset && req.layout_generation != new_layout_epoch {
                 if req.origin == ResizeOrigin::Manual {
                     self.pending_manual_recalc = true;
                 }
@@ -1136,7 +1138,7 @@ impl RdAutoResizeState {
             if matches!(
                 self.desired,
                 Some(PendingResizeRequest {
-                    origin: ResizeOrigin::Manual,
+                    origin: ResizeOrigin::Manual | ResizeOrigin::Preset,
                     ..
                 })
             ) || self.pending_manual_recalc
@@ -1201,7 +1203,7 @@ impl RdAutoResizeState {
             return None;
         }
         let mut req = self.desired.take()?;
-        if req.layout_generation != current_layout_epoch {
+        if req.origin != ResizeOrigin::Preset && req.layout_generation != current_layout_epoch {
             if req.origin == ResizeOrigin::Manual {
                 self.pending_manual_recalc = true;
             }
@@ -1258,7 +1260,8 @@ impl RdAutoResizeState {
         }
         self.in_flight = None;
         if let Some(next) = self.desired {
-            if next.layout_generation != current_layout_epoch {
+            if next.origin != ResizeOrigin::Preset && next.layout_generation != current_layout_epoch
+            {
                 if next.origin == ResizeOrigin::Manual {
                     self.pending_manual_recalc = true;
                 }
@@ -1274,7 +1277,9 @@ impl RdAutoResizeState {
             }
             return self.take_ready_to_dispatch(current_layout_epoch, dynamic_resize_enabled);
         }
-        if in_flight.layout_generation != current_layout_epoch {
+        if in_flight.origin != ResizeOrigin::Preset
+            && in_flight.layout_generation != current_layout_epoch
+        {
             if in_flight.origin == ResizeOrigin::Manual {
                 self.pending_manual_recalc = true;
             }
@@ -2480,6 +2485,7 @@ impl Shellumi {
             team_form: None,
             pending_window_action: None,
             approved_close_once: false,
+            rd_canvas_submitted: std::collections::HashMap::new(),
             rd_canvas_measurements: std::collections::HashMap::new(),
             rd_pan_state: std::collections::HashMap::new(),
             rd_resize_state: std::collections::HashMap::new(),
@@ -4331,6 +4337,10 @@ impl Shellumi {
         )
     }
 }
+
+#[cfg(feature = "remote-desktop-harness")]
+#[doc(hidden)]
+pub mod remote_desktop_harness;
 
 pub fn run_app() {
     if let Some(exit_code) = migration_worker::maybe_run_migration_worker() {
