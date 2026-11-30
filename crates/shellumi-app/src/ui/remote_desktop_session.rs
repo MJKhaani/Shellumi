@@ -1,6 +1,7 @@
 //! Remote desktop session rendering.
 use super::*;
-use crate::ui::components::{AppButton, ButtonVariant};
+use crate::ui::components::{ButtonVariant, IconButton};
+use crate::ui::icon::{Icon, IconName};
 
 fn format_network_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
@@ -42,23 +43,9 @@ impl Shellumi {
         let can_resize = has_desktop && state.display_control_ready && !state.view_only;
 
         // 1. Top control toolbar
-        let proto_pill = div()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .px_2p5()
-            .py_1()
-            .rounded_md()
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .bg(if is_vnc { rgb(0x3a1b5c) } else { rgb(0x103d3d) })
-            .text_color(if is_vnc { rgb(0xbb86fc) } else { rgb(0x3de0d8) })
-            .flex_shrink_0()
-            .child(if is_vnc { "VNC" } else { "RDP" });
-
         let (status_bg, status_color, status_text) = match state.status {
             RemoteDesktopStatus::Connected if has_desktop => {
-                (rgb(0x0e3b2e), rgb(0x3dd68c), "● Connected".to_string())
+                (rgb(0x0e3b2e), rgb(0x3dd68c), "Connected".to_string())
             }
             RemoteDesktopStatus::Connected => (
                 rgb(0x1a2e3b),
@@ -68,7 +55,7 @@ impl Shellumi {
             RemoteDesktopStatus::Connecting => (
                 rgb(0x1a2e3b),
                 rgb(MacTheme::ACCENT_BLUE),
-                "◌ Connecting…".to_string(),
+                "Connecting…".to_string(),
             ),
             RemoteDesktopStatus::Reconnecting {
                 attempt,
@@ -76,13 +63,13 @@ impl Shellumi {
             } => (
                 rgb(0x3d2800),
                 rgb(0xf2a900),
-                format!("🔄 Reconnecting ({attempt}/{max_attempts})…"),
+                format!("Reconnecting ({attempt}/{max_attempts})…"),
             ),
             RemoteDesktopStatus::NotConnected => {
-                (rgb(0x282338), rgb(0xbb86fc), "○ Offline".to_string())
+                (rgb(0x282338), rgb(0xbb86fc), "Offline".to_string())
             }
             RemoteDesktopStatus::Disconnected => {
-                (rgb(0x3e1717), rgb(0xeb5757), "○ Disconnected".to_string())
+                (rgb(0x3e1717), rgb(0xeb5757), "Disconnected".to_string())
             }
             RemoteDesktopStatus::Error => {
                 (rgb(0x3e1717), rgb(MacTheme::DANGER), "Error".to_string())
@@ -705,42 +692,47 @@ impl Shellumi {
                 inspector.target
                     == crate::ui::inspector::coordinator::InspectorTarget::Session(Some(tab_id))
             });
-        let fs_btn = AppButton::toolbar(("rd-fullscreen", tab_idx), is_fs)
-            .on_click(cx.listener(move |app, _, window, cx| {
-                window.toggle_fullscreen();
-                app.invalidate_layout();
-                cx.notify();
-            }))
-            .child(if is_fs {
-                "⤓ Exit Fullscreen"
-            } else {
-                "⛶ Fullscreen"
-            });
+        let fs_btn = IconButton::styled(
+            ("rd-fullscreen", tab_idx),
+            Icon::new(IconName::Fullscreen).size(18.0).active(is_fs).into_any_element(),
+            if is_fs { "Exit fullscreen" } else { "Fullscreen" },
+            ButtonVariant::Ghost,
+            is_fs,
+        )
+        .on_click(cx.listener(move |app, _, window, cx| {
+            window.toggle_fullscreen();
+            app.invalidate_layout();
+            cx.notify();
+        }));
 
-        let diag_btn = AppButton::toolbar(("rd-diagnostics", tab_idx), telemetry_open)
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.toggle_session_inspector(tab_idx, cx);
-            }))
-            .child(
-                crate::ui::icon::Icon::new(crate::ui::icon::IconName::SessionTelemetry)
-                    .size(14.0)
-                    .active(telemetry_open),
-            )
-            .child("Telemetry");
+        let diag_btn = IconButton::styled(
+            ("rd-diagnostics", tab_idx),
+            Icon::new(IconName::SessionTelemetry).size(18.0).active(telemetry_open).into_any_element(),
+            "Session telemetry",
+            ButtonVariant::Ghost,
+            telemetry_open,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            if let Some(index) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                app.toggle_session_inspector(index, cx);
+            }
+        }));
 
         let is_reconnecting = matches!(state.status, RemoteDesktopStatus::Reconnecting { .. });
         let disc_btn =
             if is_connected || state.status == RemoteDesktopStatus::Connecting || is_reconnecting {
-                AppButton::new(
+                IconButton::styled(
                     ("rd-disconnect", tab_idx),
+                    Icon::new(IconName::Disconnect).size(18.0).into_any_element(),
                     if is_reconnecting {
-                        "Cancel Reconnect"
+                        "Cancel reconnect"
                     } else if state.status == RemoteDesktopStatus::Connecting {
-                        "Cancel"
+                        "Cancel connection"
                     } else {
                         "Disconnect"
                     },
                     ButtonVariant::Danger,
+                    false,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
@@ -748,14 +740,16 @@ impl Shellumi {
                     }
                 }))
             } else {
-                AppButton::new(
+                IconButton::styled(
                     ("rd-reconnect", tab_idx),
+                    Icon::new(IconName::Reconnect).size(18.0).into_any_element(),
                     if state.status == RemoteDesktopStatus::NotConnected {
                         "Connect"
                     } else {
                         "Reconnect"
                     },
                     ButtonVariant::Primary,
+                    false,
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
@@ -776,23 +770,31 @@ impl Shellumi {
         });
 
         // Dropdown triggers
-        let display_menu_btn =
-            AppButton::toolbar(("rd-menu-display-btn", tab_idx), self.rd_display_menu_open)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.rd_display_menu_open = !app.rd_display_menu_open;
-                    app.rd_keyboard_menu_open = false;
-                    app.rd_more_menu_open = false;
-                    cx.notify();
-                }))
-                .child(
-                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::DisplayResolution)
-                        .size(14.0)
-                        .active(self.rd_display_menu_open),
-                )
-                .child("Display ▾");
+        let display_menu_btn = IconButton::styled(
+            ("rd-menu-display-btn", tab_idx),
+            Icon::new(IconName::DisplayResolution)
+                .size(18.0)
+                .active(self.rd_display_menu_open)
+                .into_any_element(),
+            "Display settings",
+            ButtonVariant::Ghost,
+            self.rd_display_menu_open,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.rd_display_menu_open = !app.rd_display_menu_open;
+            app.rd_keyboard_menu_open = false;
+            app.rd_more_menu_open = false;
+            cx.notify();
+        }));
 
-        let keyboard_menu_btn = AppButton::toolbar(
+        let keyboard_menu_btn = IconButton::styled(
             ("rd-menu-keyboard-btn", tab_idx),
+            Icon::new(IconName::RemoteKeyboard)
+                .size(18.0)
+                .active(self.rd_keyboard_menu_open)
+                .into_any_element(),
+            "Keyboard and shortcuts",
+            ButtonVariant::Ghost,
             self.rd_keyboard_menu_open,
         )
         .on_click(cx.listener(move |app, _, _, cx| {
@@ -800,28 +802,24 @@ impl Shellumi {
             app.rd_display_menu_open = false;
             app.rd_more_menu_open = false;
             cx.notify();
-        }))
-        .child(
-            crate::ui::icon::Icon::new(crate::ui::icon::IconName::RemoteKeyboard)
-                .size(14.0)
-                .active(self.rd_keyboard_menu_open),
-        )
-        .child("Keyboard ▾");
+        }));
 
-        let more_menu_btn =
-            AppButton::toolbar(("rd-menu-more-btn", tab_idx), self.rd_more_menu_open)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.rd_more_menu_open = !app.rd_more_menu_open;
-                    app.rd_display_menu_open = false;
-                    app.rd_keyboard_menu_open = false;
-                    cx.notify();
-                }))
-                .child(
-                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::More)
-                        .size(14.0)
-                        .active(self.rd_more_menu_open),
-                )
-                .child("More ▾");
+        let more_menu_btn = IconButton::styled(
+            ("rd-menu-more-btn", tab_idx),
+            Icon::new(IconName::More)
+                .size(18.0)
+                .active(self.rd_more_menu_open)
+                .into_any_element(),
+            "More session actions",
+            ButtonVariant::Ghost,
+            self.rd_more_menu_open,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.rd_more_menu_open = !app.rd_more_menu_open;
+            app.rd_display_menu_open = false;
+            app.rd_keyboard_menu_open = false;
+            cx.notify();
+        }));
 
         let display_menu_popover = if self.rd_display_menu_open && has_desktop {
             Some(
@@ -1104,19 +1102,7 @@ impl Shellumi {
                     .gap_2()
                     .min_w_0()
                     .flex_wrap()
-                    .child(proto_pill)
                     .child(status_pill)
-                    .child(
-                        div()
-                            .max_w(px(180.0))
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .child(state.target.clone()),
-                    )
                     .children(has_desktop.then_some(action_note).flatten()),
             )
             .child(
@@ -1439,7 +1425,7 @@ impl Shellumi {
                     RemoteDesktopStatus::Connecting => (
                         rgb(0x1a2e3b),
                         rgb(MacTheme::ACCENT_BLUE),
-                        "◌ Connecting…".to_string(),
+                        "Connecting…".to_string(),
                     ),
                     RemoteDesktopStatus::Reconnecting {
                         attempt,
@@ -1447,7 +1433,7 @@ impl Shellumi {
                     } => (
                         rgb(0x3d2800),
                         rgb(0xf2a900),
-                        format!("🔄 Reconnecting ({attempt}/{max_attempts})…"),
+                        format!("Reconnecting ({attempt}/{max_attempts})…"),
                     ),
                     _ => (rgb(0x282338), rgb(0xbb86fc), "○ Not Connected".to_string()),
                 };

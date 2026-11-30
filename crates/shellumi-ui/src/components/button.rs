@@ -179,21 +179,42 @@ impl IconButton {
         icon: impl Into<AnyElement>,
         tooltip: impl Into<SharedString>,
     ) -> Stateful<Div> {
+        Self::styled(id, icon, tooltip, ButtonVariant::Ghost, false)
+    }
+
+    /// Uniform icon-only button, with an explicit selected or action style.
+    pub fn styled(
+        id: impl Into<ElementId>,
+        icon: impl Into<AnyElement>,
+        tooltip: impl Into<SharedString>,
+        variant: ButtonVariant,
+        selected: bool,
+    ) -> Stateful<Div> {
         let tt: SharedString = tooltip.into();
+        let background = match (variant, selected) {
+            (ButtonVariant::Danger, _) => danger(),
+            (ButtonVariant::Primary, _) | (_, true) => accent_blue(),
+            _ => surface(),
+        };
+        let hover = match variant {
+            ButtonVariant::Danger => rgb(0xff6961),
+            ButtonVariant::Primary => accent_blue_hover(),
+            _ if selected => accent_blue_hover(),
+            _ => surface_hover(),
+        };
         div()
             .id(id)
+            .flex_shrink_0()
             .w(px(32.0))
             .h(px(32.0))
             .rounded(px(ShellumiTheme::CONTROL_RADIUS))
             .flex()
             .items_center()
             .justify_center()
-            .text_color(rgb(ShellumiTheme::TEXT_SECONDARY))
+            .bg(background)
+            .text_color(rgb(ShellumiTheme::TEXT_PRIMARY))
             .cursor_pointer()
-            .hover(|s| {
-                s.bg(surface_hover())
-                    .text_color(rgb(ShellumiTheme::TEXT_PRIMARY))
-            })
+            .hover(move |s| s.bg(hover))
             .tooltip(move |_, cx| cx.new(|_| AppTooltip(tt.clone())).into())
             .child(icon.into())
     }

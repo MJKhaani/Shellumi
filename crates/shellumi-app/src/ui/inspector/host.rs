@@ -5,7 +5,10 @@ use crate::theme::{
     accent_blue, caption, danger, subheader, surface, text_primary, text_secondary, MacTheme,
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
-use crate::ui::components::form::{disclosure_header, inline_notice, simple_field, simple_section};
+use crate::ui::components::form::{
+    combo_box, combo_box_option, combo_box_trigger, disclosure_header, inline_notice, required_field,
+    simple_field, simple_section,
+};
 use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
@@ -424,7 +427,7 @@ impl Shellumi {
             .flex_col()
             .gap_3()
             .child(self.render_protocol_selector(form, cx))
-            .child(simple_field("Host Name", form.name.clone()));
+            .child(required_field("Host Name", form.name.clone()));
 
         if let Some(warning_msg) = caps.cleartext_warning {
             form_body = form_body.child(inline_notice(None, warning_msg, true));
@@ -432,8 +435,8 @@ impl Shellumi {
 
         if proto == ConnectionProtocol::Serial {
             form_body = form_body
-                .child(simple_field("Serial Device Path", form.hostname.clone()))
-                .child(simple_field("Baud Rate", form.serial_baud.clone()));
+                .child(required_field("Serial Device Path", form.hostname.clone()))
+                .child(required_field("Baud Rate", form.serial_baud.clone()));
         } else if proto == ConnectionProtocol::Local {
             form_body = form_body.child(inline_notice(
                 None,
@@ -442,8 +445,8 @@ impl Shellumi {
             ));
         } else {
             form_body = form_body
-                .child(simple_field("Hostname or IP", form.hostname.clone()))
-                .child(simple_field(
+                .child(required_field("Hostname or IP", form.hostname.clone()))
+                .child(required_field(
                     if proto == ConnectionProtocol::Mosh {
                         "SSH Bootstrap Port"
                     } else {
@@ -528,8 +531,8 @@ impl Shellumi {
             }
             if caps.supports_display_options {
                 advanced = advanced
-                    .child(simple_field("Display Width", form.rd_width.clone()))
-                    .child(simple_field("Display Height", form.rd_height.clone()))
+                    .child(required_field("Display Width", form.rd_width.clone()))
+                    .child(required_field("Display Height", form.rd_height.clone()))
                     .child(self.render_rd_options(form, cx));
             }
             form_body = form_body.child(self.host_inspector_disclosure(
@@ -619,45 +622,42 @@ impl Shellumi {
         section
     }
 
-    /// Compact protocol dropdown instead of seven permanently visible type buttons.
+    /// Shared floating combo box for the protocol selection.
     fn render_protocol_selector(&self, form: &crate::HostForm, cx: &mut Context<Self>) -> Div {
         let current = form.protocol;
         let generation = form.draft_generation;
         let expanded = form.protocol_picker_open;
-        let protocols = [
-            ConnectionProtocol::Ssh,
-            ConnectionProtocol::Rdp,
-            ConnectionProtocol::Vnc,
-            ConnectionProtocol::Serial,
-            ConnectionProtocol::Telnet,
-            ConnectionProtocol::Mosh,
-            ConnectionProtocol::Local,
-        ];
-        let mut picker = div().w_full().min_w_0().flex().flex_col().gap_1().child(
-            disclosure_header(
-                "host-protocol-picker",
-                current.display_name().to_owned(),
-                expanded,
-            )
-            .on_click(cx.listener(move |app, _, _, cx| {
-                if let Some(form) = app.form.as_mut() {
-                    if form.draft_generation == generation {
-                        form.protocol_picker_open = !form.protocol_picker_open;
-                        cx.notify();
-                    }
+        let trigger = combo_box_trigger(
+            "host-protocol-picker",
+            current.display_name(),
+            expanded,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            if let Some(form) = app.form.as_mut() {
+                if form.draft_generation == generation {
+                    form.protocol_picker_open = !form.protocol_picker_open;
+                    form.identity_picker_open = false;
+                    cx.notify();
                 }
-            })),
-        );
-        if expanded {
-            for protocol in protocols {
-                let selected = protocol == current;
-                picker = picker.child(
-                    AppButton::toolbar(
+            }
+        }));
+        let menu = expanded.then(|| {
+            let mut list = div().id("host-protocol-options");
+            for protocol in [
+                ConnectionProtocol::Ssh,
+                ConnectionProtocol::Rdp,
+                ConnectionProtocol::Vnc,
+                ConnectionProtocol::Serial,
+                ConnectionProtocol::Telnet,
+                ConnectionProtocol::Mosh,
+                ConnectionProtocol::Local,
+            ] {
+                list = list.child(
+                    combo_box_option(
                         gpui::SharedString::from(format!("proto-opt-{}", protocol.display_name())),
-                        selected,
+                        protocol.display_name(),
+                        current == protocol,
                     )
-                    .w_full()
-                    .child(protocol.display_name())
                     .on_click(cx.listener(move |app, _, _, cx| {
                         if let Some(form) = app.form.as_mut() {
                             if form.draft_generation != generation {
@@ -676,8 +676,16 @@ impl Shellumi {
                     })),
                 );
             }
-        }
-        simple_field("Protocol", picker)
+            list
+        });
+        required_field(
+            "Connection Type",
+            combo_box(trigger, menu, self.host_combo_width()),
+        )
+    }
+
+    fn host_combo_width(&self) -> f32 {
+        (self.active_inspector_width().unwrap_or(400.0) - 32.0).max(240.0)
     }
 
     /// Render capability-driven Authentication section in Host Edit/Create mode.
@@ -951,10 +959,13 @@ impl Shellumi {
                 match form.credential_kind {
                     shellumi_core::CredentialKind::SshKey => {
                         section = section
-                            .child(crate::ui::components::TextField::new(
-                                "Private Key Path",
-                                form.auth_key_path.clone(),
-                            ))
+                            .child(
+                                crate::ui::components::TextField::new(
+                                    "Private Key Path",
+                                    form.auth_key_path.clone(),
+                                )
+                                .required(form.persistence_choice == crate::HostPersistenceChoice::SaveAsIdentity),
+                            )
                             .child(crate::ui::components::PasswordField::new(
                                 "Key Passphrase (optional)",
                                 form.auth_passphrase.clone(),
@@ -964,10 +975,13 @@ impl Shellumi {
                     | shellumi_core::CredentialKind::Interactive
                     | shellumi_core::CredentialKind::None => {}
                     _ => {
-                        section = section.child(crate::ui::components::PasswordField::new(
-                            "Password",
-                            form.auth_password.clone(),
-                        ));
+                        section = section.child(
+                            crate::ui::components::PasswordField::new(
+                                "Password",
+                                form.auth_password.clone(),
+                            )
+                            .required(form.persistence_choice == crate::HostPersistenceChoice::SaveAsIdentity),
+                        );
                     }
                 }
 
@@ -1077,7 +1091,7 @@ impl Shellumi {
         section
     }
 
-    /// Helper to render compatible identity picker list for the active protocol.
+    /// Select a compatible identity from the active vault without expanding the form.
     fn render_compatible_identity_picker(
         &self,
         selected_id: Option<i64>,
@@ -1090,86 +1104,61 @@ impl Shellumi {
             .iter()
             .filter(|id| caps.is_auth_method_compatible(&id.auth_method))
             .collect();
-
-        let mut list = div()
-            .id("host-inspector-identity-picker")
-            .flex()
-            .flex_col()
-            .gap_1()
-            .max_h(px(140.0))
-            .overflow_y_scroll()
-            .bg(rgb(MacTheme::INPUT_BG))
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .rounded_md()
-            .p_1();
-
-        if compatible.is_empty() {
-            list = list.child(
-                div()
-                    .px_2()
-                    .py_1p5()
-                    .text_xs()
-                    .text_color(text_secondary())
-                    .child("No compatible identities in this vault. Choose 'Enter Credentials' -> 'Save as Identity' to create one."),
-            );
-        } else {
-            for (idx, id) in compatible.into_iter().enumerate() {
-                let is_sel = selected_id == Some(id.id);
-                let id_val = id.id;
-                let user_suffix = if id.username.is_empty() {
-                    String::new()
-                } else {
-                    format!(" • {}", id.username)
-                };
+        let expanded = self.form.as_ref().is_some_and(|form| form.identity_picker_open);
+        let selected_label = compatible
+            .iter()
+            .find(|identity| Some(identity.id) == selected_id)
+            .map(|identity| identity.name.clone())
+            .unwrap_or_else(|| "Select an identity…".into());
+        let trigger = combo_box_trigger("host-inspector-identity-picker", selected_label, expanded)
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if let Some(form) = app.form.as_mut() {
+                    if form.draft_generation == draft_gen {
+                        form.identity_picker_open = !form.identity_picker_open;
+                        form.protocol_picker_open = false;
+                        cx.notify();
+                    }
+                }
+            }));
+        let menu = expanded.then(|| {
+            let mut list = div().id("host-identity-options");
+            if compatible.is_empty() {
                 list = list.child(
                     div()
-                        .id(("host-id-opt", idx))
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
+                        .p_2()
                         .text_xs()
-                        .bg(if is_sel {
-                            rgb(MacTheme::SURFACE_ACTIVE)
-                        } else {
-                            rgb(MacTheme::INPUT_BG)
-                        })
-                        .text_color(if is_sel {
-                            accent_blue()
-                        } else {
-                            text_primary()
-                        })
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.apply_host_edit(
-                                draft_gen,
-                                crate::HostEditEvent::SelectIdentity(Some(id_val)),
-                                cx,
-                            );
-                        }))
-                        .child(format!(
-                            "{} {}{} ({})",
-                            if is_sel { "✓" } else { " " },
-                            id.name,
-                            user_suffix,
-                            id.auth_method
-                        )),
+                        .text_color(text_secondary())
+                        .child("No compatible identities in this vault. Choose Enter Credentials to create one."),
                 );
             }
-        }
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(text_secondary())
-                    .child("Compatible Vault Identities"),
-            )
-            .child(list)
+            for identity in compatible {
+                let id = identity.id;
+                list = list.child(
+                    combo_box_option(
+                        ("host-id-opt", id as u64),
+                        format!("{} · {} ({})", identity.name, identity.username, identity.auth_method),
+                        selected_id == Some(id),
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(form) = app.form.as_mut() {
+                            if form.draft_generation != draft_gen {
+                                return;
+                            }
+                            form.identity_picker_open = false;
+                        } else {
+                            return;
+                        }
+                        app.apply_host_edit(
+                            draft_gen,
+                            crate::HostEditEvent::SelectIdentity(Some(id)),
+                            cx,
+                        );
+                    })),
+                );
+            }
+            list
+        });
+        required_field("Identity", combo_box(trigger, menu, self.host_combo_width()))
     }
 
     fn render_rd_options(&self, form: &crate::HostForm, cx: &mut Context<Self>) -> Div {

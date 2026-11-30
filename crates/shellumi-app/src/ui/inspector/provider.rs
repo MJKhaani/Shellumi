@@ -256,8 +256,8 @@ impl Shellumi {
 
         // Provider Name
         let name_input = form.name.clone();
-        body = body.child(simple_field(
-            "Provider Name *",
+        body = body.child(crate::ui::components::form::required_field(
+            "Provider Name",
             div()
                 .border_1()
                 .border_color(rgb(MacTheme::BORDER))
@@ -313,12 +313,12 @@ impl Shellumi {
                     .child(*label),
             );
         }
-        body = body.child(simple_field("Cloud Provider", type_selector));
+        body = body.child(crate::ui::components::form::required_field("Cloud Provider", type_selector));
 
         // API Key / Client ID
         let api_input = form.api_key.clone();
-        body = body.child(simple_field(
-            "API Key / Access Key ID *",
+        body = body.child(crate::ui::components::form::required_field(
+            "API Key / Access Key ID",
             div()
                 .border_1()
                 .border_color(rgb(MacTheme::BORDER))
@@ -330,8 +330,8 @@ impl Shellumi {
 
         // Secret Key / Token
         let secret_input = form.secret_key.clone();
-        body = body.child(simple_field(
-            "API Secret / Token *",
+        body = body.child(crate::ui::components::form::required_field(
+            "API Secret / Token",
             div()
                 .border_1()
                 .border_color(rgb(MacTheme::BORDER))

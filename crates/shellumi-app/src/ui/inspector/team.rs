@@ -436,7 +436,7 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(simple_field("Invitation Token", token_input.clone()))
+                    .child(crate::ui::components::form::required_field("Invitation Token", token_input.clone()))
                     .child(
                         AppButton::new(
                             "team-accept-invite-btn",
@@ -807,8 +807,8 @@ impl Shellumi {
 
         // Email / Name
         let email_input = form.email.clone();
-        body = body.child(simple_field(
-            "Email or Display Name *",
+        body = body.child(crate::ui::components::form::required_field(
+            "Email or Display Name",
             div()
                 .border_1()
                 .border_color(rgb(MacTheme::BORDER))
@@ -864,7 +864,7 @@ impl Shellumi {
                     .child(*label),
             );
         }
-        body = body.child(simple_field("Vault Role", role_selector));
+        body = body.child(crate::ui::components::form::required_field("Vault Role", role_selector));
 
         // Public Key (for end-to-end encrypted vault share)
         let pubkey_input = form.public_key.clone();

@@ -195,7 +195,7 @@ impl Shellumi {
         let mut form_body = div().flex().flex_col().gap_3();
 
         form_body = form_body
-            .child(simple_field("Identity Name", modal.name.clone()))
+            .child(crate::ui::components::form::required_field("Identity Name", modal.name.clone()))
             .child(simple_field("Username (e.g. root)", modal.username.clone()))
             .child(simple_field("Private Key Path", modal.key_path.clone()))
             .child(simple_field("Password (optional)", modal.password.clone()))

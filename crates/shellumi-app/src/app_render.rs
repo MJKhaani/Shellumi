@@ -313,8 +313,8 @@ impl Render for Shellumi {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .p_6()
-                    .child(
+                    .when(tab.kind != SessionKind::RemoteDesktop, |body| {
+                        body.p_6().child(
                         div()
                             .flex()
                             .items_center()
@@ -553,7 +553,8 @@ impl Render for Shellumi {
 
                                 actions_bar
                             }),
-                    );
+                        )
+                    });
 
                 if let Some(multiplayer) = &tab.multiplayer {
                     let controller = multiplayer.current_controller.as_deref().unwrap_or("None");

@@ -206,12 +206,12 @@ impl Shellumi {
         let mut form_body = div().flex().flex_col().gap_3();
 
         form_body = form_body
-            .child(simple_field("Snippet Title", form.name.clone()))
+            .child(crate::ui::components::form::required_field("Snippet Title", form.name.clone()))
             .child(simple_field(
                 "Description (optional)",
                 form.description.clone(),
             ))
-            .child(simple_field(
+            .child(crate::ui::components::form::required_field(
                 "Command Script (e.g. docker ps)",
                 form.command.clone(),
             ))

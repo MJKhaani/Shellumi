@@ -131,6 +131,7 @@ impl Shellumi {
             active_category: HostEditorCategory::General,
             inspector_expanded: [false; 5],
             protocol_picker_open: false,
+            identity_picker_open: false,
             identity_id,
             id,
             name: cx.new(|cx| TextInput::new(cx, &name, "Display name")),
@@ -309,6 +310,7 @@ impl Shellumi {
             }
             HostEditEvent::SetAuthSource(source) => {
                 form.auth_source_kind = source;
+                form.identity_picker_open = false;
                 if source != HostAuthSourceKind::ExistingIdentity {
                     form.identity_id = None;
                 }
@@ -371,6 +373,8 @@ impl Shellumi {
         let old_caps = shellumi_core::ProtocolCapabilities::for_protocol(form.protocol);
         let new_caps = shellumi_core::ProtocolCapabilities::for_protocol(protocol);
         form.protocol = protocol;
+        form.protocol_picker_open = false;
+        form.identity_picker_open = false;
 
         // Clear incompatible secret inputs when switching protocols (never transfer secrets across protocols).
         form.auth_password

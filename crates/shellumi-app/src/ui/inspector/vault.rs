@@ -234,8 +234,8 @@ impl Shellumi {
 
         // Vault name
         let name_input = form.name.clone();
-        body = body.child(simple_field(
-            "Vault Name *",
+        body = body.child(crate::ui::components::form::required_field(
+            "Vault Name",
             div()
                 .border_1()
                 .border_color(rgb(MacTheme::BORDER))
@@ -314,12 +314,12 @@ impl Shellumi {
                     }))
                     .child("Remote / Cloud Sync"),
             );
-        body = body.child(simple_field("Storage Mode", mode_selector));
+        body = body.child(crate::ui::components::form::required_field("Storage Mode", mode_selector));
 
         if is_remote {
             let server_input = form.server_url.clone();
-            body = body.child(simple_field(
-                "Remote Server URL *",
+            body = body.child(crate::ui::components::form::required_field(
+                "Remote Server URL",
                 div()
                     .border_1()
                     .border_color(rgb(MacTheme::BORDER))

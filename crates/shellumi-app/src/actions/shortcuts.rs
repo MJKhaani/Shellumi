@@ -458,6 +458,14 @@ impl Shellumi {
     }
 
     pub(crate) fn dismiss_top_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(form) = self.form.as_mut() {
+            if form.protocol_picker_open || form.identity_picker_open {
+                form.protocol_picker_open = false;
+                form.identity_picker_open = false;
+                cx.notify();
+                return true;
+            }
+        }
         let dismissed = if self.pending_terminal_split.take().is_some()
             || self.desktop.confirm.take().is_some()
             || dismiss_editor(&mut self.desktop.editor, self.desktop.busy)

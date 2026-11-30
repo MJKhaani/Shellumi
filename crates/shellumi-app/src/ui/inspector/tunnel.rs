@@ -321,20 +321,20 @@ impl Shellumi {
         let mut form_body = div().flex().flex_col().gap_3();
 
         form_body = form_body
-            .child(simple_field("Tunnel Name", form.name.clone()))
-            .child(simple_field("Forwarding Type", type_selector))
-            .child(simple_field(
+            .child(crate::ui::components::form::required_field("Tunnel Name", form.name.clone()))
+            .child(crate::ui::components::form::required_field("Forwarding Type", type_selector))
+            .child(crate::ui::components::form::required_field(
                 "Bind Port (e.g. 8080)",
                 form.bind_port.clone(),
             ));
 
         if current_ftype != ForwardingType::Dynamic {
             form_body = form_body
-                .child(simple_field(
+                .child(crate::ui::components::form::required_field(
                     "Target Host (e.g. 127.0.0.1 or db.internal)",
                     form.target_host.clone(),
                 ))
-                .child(simple_field(
+                .child(crate::ui::components::form::required_field(
                     "Target Port (e.g. 5432)",
                     form.target_port.clone(),
                 ));
@@ -452,7 +452,7 @@ impl Shellumi {
             );
         }
 
-        simple_field("SSH Gateway Host", list)
+        crate::ui::components::form::required_field("SSH Gateway Host", list)
     }
 
     /// Open tunnel inspector in a specific mode.

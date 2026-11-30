@@ -50,3 +50,10 @@ These interactive checks are pending until executed on the target OS.
 - Test integrated Windows titlebar drag, minimize, maximize, restore, Snap, system close, dirty-draft guards, and mixed-DPI monitors. Verify native-chrome recovery mode and Linux compositor behavior. Confirm real application and CLI Event Log events after registration.
 
 These regression checks require native acceptance; source changes alone are not sign-off.
+
+
+### Compact workspace controls
+
+- RDP/VNC: verify only the session tab identifies the host, the duplicate title/subtitle is gone, connection status remains visible, and each toolbar icon shows the correct tooltip and executes its original action. Verify fullscreen, menus, reconnect, cancellation and explicitly opened telemetry.
+- Host editor: verify red required markers, conditional credential fields, and unmarked optional/inherited fields. Open the Connection Type and Identity combo boxes; verify floating options do not move form fields or Save/Cancel, selection closes the menu, and Escape dismisses it without losing the draft. Test incompatible identities and small windows.
+- Collapse the sidebar: expand control remains at the top and Settings stays at the bottom.

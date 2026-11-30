@@ -1885,6 +1885,7 @@ struct HostForm {
     active_category: HostEditorCategory,
     inspector_expanded: [bool; 5],
     protocol_picker_open: bool,
+    identity_picker_open: bool,
     identity_id: Option<i64>,
     id: Option<i64>,
     name: Entity<TextInput>,
@@ -2896,6 +2897,14 @@ impl Shellumi {
                 .items_center()
                 .py_3()
                 .gap_3()
+                .child(
+                    crate::ui::components::IconButton::new(
+                        "expand-sidebar-btn",
+                        div().child("»").into_any_element(),
+                        "Expand sidebar",
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar_collapsed(cx))),
+                )
                 .child(rail_links)
                 .child(
                     div()
@@ -2931,26 +2940,8 @@ impl Shellumi {
                                     .into_any_element()
                             },
                         ),
-                )
-                .child(
-                    div()
-                        .id("expand-sidebar-btn")
-                        .w(px(38.0))
-                        .h(px(28.0))
-                        .rounded_md()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                        .hover(|s| {
-                            s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                        })
-                        .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar_collapsed(cx)))
-                        .child("»"),
                 );
+;
         }
 
         // Expanded Sidebar (Width: 200px)

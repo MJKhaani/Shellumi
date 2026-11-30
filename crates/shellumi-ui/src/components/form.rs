@@ -49,6 +49,132 @@ pub fn simple_field(label: impl Into<SharedString>, input_widget: impl IntoEleme
     )
 }
 
+/// A required field uses the same layout and validation styling as an optional field.
+pub fn required_field(label: impl Into<SharedString>, input_widget: impl IntoElement) -> Div {
+    form_field(
+        label,
+        true,
+        input_widget,
+        None::<SharedString>,
+        None::<SharedString>,
+    )
+}
+
+/// A select-only combo box trigger. The feature owns the selection and draft state.
+pub fn combo_box_trigger(
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    expanded: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w_full()
+        .min_w_0()
+        .h(px(ShellumiTheme::CONTROL_HEIGHT))
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .rounded(px(ShellumiTheme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(if expanded {
+            crate::theme::accent_blue()
+        } else {
+            rgb(ShellumiTheme::BORDER)
+        })
+        .bg(rgb(ShellumiTheme::INPUT_BG))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(ShellumiTheme::SURFACE_HOVER)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_sm()
+                .text_color(text_primary())
+                .child(value.into()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(text_secondary())
+                .child(if expanded { "▴" } else { "▾" }),
+        )
+}
+
+/// A combo box option with a stable feature-provided identifier.
+pub fn combo_box_option(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w_full()
+        .min_w_0()
+        .min_h(px(30.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .rounded_md()
+        .cursor_pointer()
+        .bg(if selected {
+            rgb(ShellumiTheme::SURFACE_ACTIVE)
+        } else {
+            rgb(ShellumiTheme::SURFACE)
+        })
+        .hover(|style| style.bg(rgb(ShellumiTheme::SURFACE_HOVER)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_sm()
+                .child(label.into()),
+        )
+        .child(div().flex_shrink_0().child(if selected { "✓" } else { "" }))
+}
+
+/// Render a floating menu in a deferred layer so choices never change the
+/// form's height or move its footer. GPUI snaps the menu to the window bounds.
+pub fn combo_box(
+    trigger: impl IntoElement,
+    menu: Option<Stateful<Div>>,
+    menu_width: f32,
+) -> Div {
+    let mut root = div().relative().w_full().min_w_0().child(trigger);
+    if let Some(menu) = menu {
+        root = root.child(
+            gpui::deferred(
+                gpui::anchored()
+                    .offset(gpui::point(px(0.0), px(ShellumiTheme::CONTROL_HEIGHT + 4.0)))
+                    .snap_to_window()
+                    .child(
+                        menu.w(px(menu_width))
+                            .max_h(px(252.0))
+                            .overflow_y_scroll()
+                            .occlude()
+                            .p_1()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(ShellumiTheme::BORDER))
+                            .bg(rgb(ShellumiTheme::SURFACE))
+                            .shadow_lg()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5(),
+                    ),
+            )
+            .with_priority(2),
+        );
+    }
+    root
+}
+
 /// A structured form field container with label, required indicator, input widget, and optional error.
 pub fn form_field(
     label: impl Into<SharedString>,
