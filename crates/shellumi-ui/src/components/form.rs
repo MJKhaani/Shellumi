@@ -151,6 +151,49 @@ pub fn toggle_switch(
         )
 }
 
+/// A wrapping checkbox for explicit confirmation (including destructive actions).
+pub fn checkbox_control(
+    id: impl Into<ElementId>,
+    checked: bool,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .gap_2()
+        .py_1()
+        .cursor_pointer()
+        .child(
+            div()
+                .size(px(18.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(ShellumiTheme::BORDER))
+                .bg(if checked {
+                    crate::theme::accent_blue()
+                } else {
+                    rgb(ShellumiTheme::SURFACE)
+                })
+                .text_color(rgb(0xffffff))
+                .child(if checked { "✓" } else { "" }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .text_color(text_primary())
+                .child(label.into()),
+        )
+}
+
 /// A shared disclosure header. Feature controllers own expansion state.
 pub fn disclosure_header(
     id: impl Into<ElementId>,

@@ -3831,7 +3831,10 @@ impl Shellumi {
                     .min_w_0()
                     .overflow_x_hidden()
                     .child(traffic_spacer)
-                    .child(ui::window_chrome::configure_topbar_drag(branding, chrome.mode))
+                    .child(ui::window_chrome::configure_topbar_drag(
+                        branding,
+                        chrome.mode,
+                    ))
                     .child(tabs_row),
             )
             .child(

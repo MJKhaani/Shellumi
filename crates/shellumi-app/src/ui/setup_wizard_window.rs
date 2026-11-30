@@ -12,6 +12,7 @@ use crate::ui::components::{
     NoticeKind, PasswordField, TextField,
 };
 use crate::ui::icon::{Icon, IconName};
+use shellumi_ui::components::form::checkbox_control;
 use crate::ui::window_chrome::{shellumi_titlebar, ChromeMetrics};
 use gpui::{
     div, prelude::*, px, rgb, rgba, size, AnyElement, App, ClipboardItem, Context, Div, Entity,
@@ -738,7 +739,8 @@ impl SetupWizardView {
                 div()
                     .w_full()
                     .flex()
-                    .items_center()
+                    .flex_col()
+                    .items_start()
                     .gap_2()
                     .child(
                         AppButton::sized(
@@ -753,8 +755,8 @@ impl SetupWizardView {
                     )
                     .when(!self.controller.discard_backup_completed, |d| {
                         d.child(
-                            div().flex_1().min_w_0().child(
-                                toggle_switch(
+                            div().w_full().min_w_0().child(
+                                checkbox_control(
                                     "discard-skip-backup",
                                     self.controller.discard_proceed_without_backup,
                                     "Proceed without backup",
@@ -777,7 +779,7 @@ impl SetupWizardView {
             })
             .child(
                 div().w_full().min_w_0().child(
-                    toggle_switch(
+                    checkbox_control(
                         "discard-ack-checkbox",
                         self.controller.discard_acknowledged,
                         "I understand that my existing local database will be permanently removed.",

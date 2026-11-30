@@ -515,7 +515,10 @@ impl Shellumi {
         self.bind_pane_events(tab_id, pane_id, events, cx);
     }
 
-    pub(crate) fn render_terminal_split_picker(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+    pub(crate) fn render_terminal_split_picker(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
         let request = self.pending_terminal_split.as_ref()?;
         if !self.terminal_split_is_current(request) {
             return None;

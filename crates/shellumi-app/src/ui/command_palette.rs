@@ -1,6 +1,27 @@
 //! Command palette rendering.
 use super::*;
 
+/// Only advertise actions with an actual keyboard binding. Terminal shortcuts
+/// use modifiers that do not steal normal shell control sequences.
+fn verified_shortcut_label(action: &PaletteAction) -> Option<String> {
+    let mac = cfg!(target_os = "macos");
+    let label = match (action, mac) {
+        (PaletteAction::NewLocalTerminal, true) => "Cmd+T",
+        (PaletteAction::NewLocalTerminal, false) => "Ctrl+Shift+T",
+        (PaletteAction::SplitVertical, true) => "Cmd+D",
+        (PaletteAction::SplitVertical, false) => "Ctrl+Shift+E",
+        (PaletteAction::SplitHorizontal, true) => "Cmd+Shift+D",
+        (PaletteAction::SplitHorizontal, false) => "Ctrl+Shift+O",
+        (PaletteAction::ToggleBroadcastInput, true) => "Cmd+B",
+        (PaletteAction::ToggleBroadcastInput, false) => "Ctrl+Alt+B",
+        (PaletteAction::SwitchToTab(index), true) if *index < 9 => {
+            return Some(format!("Cmd+{}", index + 1));
+        }
+        _ => return None,
+    };
+    Some(label.to_owned())
+}
+
 impl Shellumi {
     pub(crate) fn render_command_palette(
         &self,
@@ -317,7 +338,7 @@ impl Shellumi {
                         .child(cat.as_str()),
                 );
 
-                if let Some(sc) = &mat.command.shortcut {
+                if let Some(sc) = verified_shortcut_label(&mat.command.action) {
                     right_content = right_content.child(
                         div()
                             .px_2()
@@ -329,7 +350,7 @@ impl Shellumi {
                             .text_xs()
                             .font_family(MONOSPACE_FONT)
                             .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                            .child(sc.clone()),
+                            .child(sc),
                     );
                 }
 

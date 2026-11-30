@@ -72,8 +72,7 @@ impl Shellumi {
                     format!("Bring session '{}' to foreground", tab.name),
                     PaletteCategory::Navigation,
                     PaletteAction::SwitchToTab(i),
-                )
-                .with_shortcut(format!("Cmd+{}", (i + 2).min(9))),
+                ),
             );
         }
 
@@ -300,9 +299,7 @@ impl Shellumi {
             }
             PaletteAction::SwitchToTab(tab_idx) => {
                 if tab_idx < self.tabs.len() {
-                    self.active_tab_idx = Some(tab_idx);
-                    window.focus(&self.focus);
-                    cx.notify();
+                    self.select_tab(Some(tab_idx), window, cx);
                 }
             }
             PaletteAction::OpenTeamCollaboration => {
