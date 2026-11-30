@@ -194,7 +194,7 @@ impl IconButton {
         let background = match (variant, selected) {
             (ButtonVariant::Danger, _) => danger(),
             (ButtonVariant::Primary, _) | (_, true) => accent_blue(),
-            (ButtonVariant::Ghost, false) => gpui::transparent_black(),
+            (ButtonVariant::Ghost, false) => gpui::rgba(0x00000000),
             _ => surface(),
         };
         let hover = match variant {

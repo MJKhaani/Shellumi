@@ -629,14 +629,14 @@ impl Shellumi {
         let expanded = form.protocol_picker_open;
         let trigger = combo_box_trigger("host-protocol-picker", current.display_name(), expanded)
             .on_click(cx.listener(move |app, _, _, cx| {
-            if let Some(form) = app.form.as_mut() {
-                if form.draft_generation == generation {
-                    form.protocol_picker_open = !form.protocol_picker_open;
-                    form.identity_picker_open = false;
-                    cx.notify();
+                if let Some(form) = app.form.as_mut() {
+                    if form.draft_generation == generation {
+                        form.protocol_picker_open = !form.protocol_picker_open;
+                        form.identity_picker_open = false;
+                        cx.notify();
+                    }
                 }
-            }
-        }));
+            }));
         let menu = expanded.then(|| {
             let mut list = div().id("host-protocol-options");
             for protocol in [

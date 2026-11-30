@@ -83,8 +83,8 @@ for name in (
     "rd-menu-keyboard-btn", "rd-menu-more-btn", "rd-disconnect", "rd-reconnect",
 ):
     require(
-        bool(re.search(r'AppButton::(?:toolbar|new)\(\s*\("' + name + r'"\s*,', toolbar)),
-        f"{name}: must use the shared remote toolbar action constructor",
+        bool(re.search(r'IconButton::styled\(\s*\("' + name + r'"\s*,', toolbar)),
+        f"{name}: must use the shared icon-only remote toolbar action constructor",
     )
     require(
         not re.search(r'\.id\(\s*\("' + name + r'"\s*,', toolbar),

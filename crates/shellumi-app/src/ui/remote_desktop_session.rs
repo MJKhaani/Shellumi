@@ -694,7 +694,10 @@ impl Shellumi {
             });
         let fs_btn = IconButton::styled(
             ("rd-fullscreen", tab_idx),
-            Icon::new(IconName::Fullscreen).size(18.0).active(is_fs).into_any_element(),
+            Icon::new(IconName::Fullscreen)
+                .size(18.0)
+                .active(is_fs)
+                .into_any_element(),
             if is_fs { "Exit fullscreen" } else { "Fullscreen" },
             ButtonVariant::Ghost,
             is_fs,
@@ -707,7 +710,10 @@ impl Shellumi {
 
         let diag_btn = IconButton::styled(
             ("rd-diagnostics", tab_idx),
-            Icon::new(IconName::SessionTelemetry).size(18.0).active(telemetry_open).into_any_element(),
+            Icon::new(IconName::SessionTelemetry)
+                .size(18.0)
+                .active(telemetry_open)
+                .into_any_element(),
             "Session telemetry",
             ButtonVariant::Ghost,
             telemetry_open,
