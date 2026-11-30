@@ -56,7 +56,8 @@ impl DesktopUi {
         let search = cx.new(|cx| TextInput::new(cx, "", "Search snippets…"));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let settings_search = cx.new(|cx| TextInput::new(cx, "", "Search settings…"));
-        cx.observe(&settings_search, |_, _, cx| cx.notify()).detach();
+        cx.observe(&settings_search, |_, _, cx| cx.notify())
+            .detach();
         Self {
             local_entries: Vec::new(),
             file_path: cx.new(|cx| {
@@ -274,13 +275,13 @@ impl Shellumi {
                         };
                         for tab in &mut app.tabs {
                             for pane in &mut tab.panes {
-                                pane.terminal
-                                    .set_scrollback_limit(prefs.scrollback_lines);
+                                pane.terminal.set_scrollback_limit(prefs.scrollback_lines);
                                 if saving_preferences {
                                     pane.terminal
                                         .set_recording_input_enabled(prefs.record_input_enabled);
                                     pane.terminal.grid_mut().modes_mut().cursor_shape = shape;
-                                    pane.terminal.grid_mut().modes_mut().cursor_blink = prefs.cursor_blink;
+                                    pane.terminal.grid_mut().modes_mut().cursor_blink =
+                                        prefs.cursor_blink;
                                 }
                             }
                             if let Some(browser) = &mut tab.sftp_state {

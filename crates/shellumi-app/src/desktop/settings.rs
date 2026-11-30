@@ -323,24 +323,22 @@ impl Shellumi {
                     ));
             }
             "Session Recording" => {
-                content = content
-                    .child(row(
-                        "Record input (opt-in)",
-                        "Disabled by default. Sensitive credential inputs are still suppressed."
-                            .into(),
-                        button(
-                            "record-input-pref",
-                            if prefs.record_input_enabled {
-                                "On"
-                            } else {
-                                "Off"
-                            },
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.change_preference("record_input", 0, cx)
-                        }))
-                        .into_any_element(),
-                    ));
+                content = content.child(row(
+                    "Record input (opt-in)",
+                    "Disabled by default. Sensitive credential inputs are still suppressed.".into(),
+                    button(
+                        "record-input-pref",
+                        if prefs.record_input_enabled {
+                            "On"
+                        } else {
+                            "Off"
+                        },
+                    )
+                    .on_click(
+                        cx.listener(|app, _, _, cx| app.change_preference("record_input", 0, cx)),
+                    )
+                    .into_any_element(),
+                ));
             }
             "Font Licenses" => {
                 content = content.child(muted(
@@ -493,7 +491,11 @@ impl Shellumi {
             .border_b_1()
             .border_color(rgb(MacTheme::BORDER))
             .child(heading("Settings"))
-            .child(div().w(px(240.0)).child(self.desktop.settings_search.clone()));
+            .child(
+                div()
+                    .w(px(240.0))
+                    .child(self.desktop.settings_search.clone()),
+            );
 
         let content_scroll = div()
             .id("settings-content-scroll")

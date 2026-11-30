@@ -16,7 +16,12 @@ pub enum TerminalFont {
 }
 
 impl TerminalFont {
-    pub const ALL: [Self; 4] = [Self::JetBrainsMono, Self::FiraCode, Self::Hack, Self::System];
+    pub const ALL: [Self; 4] = [
+        Self::JetBrainsMono,
+        Self::FiraCode,
+        Self::Hack,
+        Self::System,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -1724,8 +1729,9 @@ mod settings_rebuild_tests {
 
     #[test]
     fn legacy_preferences_default_new_fields_and_preserve_values() {
-        let prefs: Preferences = serde_json::from_str(r#"{"terminal_font_size":18,"show_hidden_files":true}"#)
-            .expect("legacy preferences");
+        let prefs: Preferences =
+            serde_json::from_str(r#"{"terminal_font_size":18,"show_hidden_files":true}"#)
+                .expect("legacy preferences");
         assert_eq!(prefs.terminal_font, TerminalFont::JetBrainsMono);
         assert_eq!(prefs.terminal_line_height_percent, 150);
         assert_eq!(prefs.terminal_font_size, 18);

@@ -16,7 +16,10 @@ pub(crate) fn register(cx: &gpui::App) {
         }
     }
     let names = text_system.all_font_names();
-    if !names.iter().any(|name| name == TerminalFont::default().label()) {
+    if !names
+        .iter()
+        .any(|name| name == TerminalFont::default().label())
+    {
         tracing::warn!("Default Nerd Font unavailable; using platform monospace fallback");
     }
     let _ = AVAILABLE.set(names);
