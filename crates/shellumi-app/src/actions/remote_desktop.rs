@@ -1,6 +1,24 @@
 //! Remote desktop actions.
 use super::*;
 
+fn saved_credentials_can_connect(
+    protocol: RemoteDesktopProtocol,
+    source: shellumi_storage::desktop::ResolvedAuthSource,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> bool {
+    use shellumi_storage::desktop::ResolvedAuthSource;
+    match source {
+        ResolvedAuthSource::AskOnConnect => false,
+        ResolvedAuthSource::NoAuthentication => protocol == RemoteDesktopProtocol::Vnc,
+        _ => {
+            password.is_some_and(|value| !value.is_empty())
+                && (protocol == RemoteDesktopProtocol::Vnc
+                    || username.is_some_and(|value| !matches!(value.trim(), "" | "-")))
+        }
+    }
+}
+
 impl Shellumi {
     pub(crate) fn launch_remote_desktop(
         &mut self,
@@ -66,7 +84,7 @@ impl Shellumi {
                     VncConfig::new(host.destination.host(), host.destination.port().get())
                         .unwrap_or_default()
                 });
-                let user = if host.destination.username().is_empty() {
+                let user = if matches!(host.destination.username().trim(), "" | "-") {
                     None
                 } else {
                     Some(host.destination.username().to_string())
@@ -95,7 +113,7 @@ impl Shellumi {
                         .unwrap_or_default()
                 });
                 let user = rdp_cfg.username.clone().or_else(|| {
-                    if host.destination.username().is_empty() {
+                    if matches!(host.destination.username().trim(), "" | "-") {
                         None
                     } else {
                         Some(host.destination.username().to_string())
@@ -241,8 +259,15 @@ impl Shellumi {
         window.focus(&self.focus);
         cx.notify();
 
-        // Asynchronously resolve saved, host-scoped, or inherited group credentials via the unified resolver
         if let Some(db_path) = self.active_vault_db_path() {
+            if let Some(rd) = self
+                .tabs
+                .last_mut()
+                .and_then(|tab| tab.remote_desktop_state.as_mut())
+            {
+                rd.status = RemoteDesktopStatus::Connecting;
+                rd.status_message = Some("Looking up saved credentials…".into());
+            }
             let edit_gen = self
                 .rd_credential_edit_gen
                 .get(&tab_id)
@@ -250,6 +275,13 @@ impl Shellumi {
                 .unwrap_or(0);
             let op_ctx =
                 self.register_connection_op(host.id, window, Some(tab_id), Some(0), edit_gen);
+            let started_at = std::time::Instant::now();
+            tracing::debug!(
+                tab_id,
+                operation_id = op_ctx.operation_id,
+                ?protocol,
+                "Resolving remote desktop credentials"
+            );
             let vault_id = op_ctx.vault_id.clone();
             let vault_key = self.active_vault_key();
             let task = cx.background_executor().spawn(async move {
@@ -272,7 +304,6 @@ impl Shellumi {
                     if let Err(reason) = app.authorize_and_consume_connection_op(&op_ctx, None) {
                         tracing::warn!(
                             tab_id = tab_id,
-                            host_id = op_ctx.host_id,
                             operation_id = op_ctx.operation_id,
                             reason = %reason,
                             "Discarded stale remote desktop credential resolution"
@@ -281,45 +312,61 @@ impl Shellumi {
                             use zeroize::Zeroize;
                             pwd.zeroize();
                         }
-                        return;
-                    }
-                    if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == tab_id) {
-                        if let Some(rd) = &mut tab.remote_desktop_state {
-                            match res {
-                                Ok((uname, mut pwd, _source)) => {
-                                    if rd.username.is_none() {
-                                        if let Some(u) = uname {
-                                            rd.username = Some(u.clone());
-                                            if let Some(input) = &rd.username_input {
-                                                input.update(cx, |inp, cx| inp.set_value(&u, cx));
-                                            }
-                                        }
-                                    }
-                                    if let Some(mut p) = pwd.take() {
-                                        if rd.password.is_none() {
-                                            rd.password = Some(p);
-                                            rd.last_action_note =
-                                                Some("Saved credential loaded from vault".into());
-                                        } else {
-                                            use zeroize::Zeroize;
-                                            p.zeroize();
-                                        }
-                                    }
-                                }
-                                Err(err) => {
-                                    tracing::warn!(
-                                        tab_id = tab_id,
-                                        error = %err,
-                                        "Failed to resolve saved remote desktop credential"
-                                    );
-                                    rd.last_action_note = Some(format!(
-                                        "Saved credential unavailable ({err}); enter password"
-                                    ));
-                                }
-                            }
+                        if let Some(rd) = app.tabs.iter_mut().find(|tab| tab.id == tab_id)
+                            .and_then(|tab| tab.remote_desktop_state.as_mut())
+                            .filter(|rd| rd.connection_generation == 0 && rd.status == RemoteDesktopStatus::Connecting)
+                        {
+                            rd.status = RemoteDesktopStatus::NotConnected;
+                            rd.status_message = Some("Saved credential lookup canceled.".into());
                             cx.notify();
                         }
+                        return;
                     }
+                    let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) else {
+                        return;
+                    };
+                    let Some(rd) = app.tabs[idx].remote_desktop_state.as_mut() else {
+                        return;
+                    };
+                    rd.status = RemoteDesktopStatus::NotConnected;
+                    rd.status_message = Some("Enter credentials to connect.".into());
+                    match res {
+                        Ok((username, mut password, source)) => {
+                            use shellumi_storage::desktop::ResolvedAuthSource;
+                            tracing::debug!(
+                                tab_id,
+                                operation_id = op_ctx.operation_id,
+                                elapsed_ms = started_at.elapsed().as_millis() as u64,
+                                source = ?std::mem::discriminant(&source),
+                                has_password = password.as_ref().is_some_and(|value| !value.is_empty()),
+                                "Resolved remote desktop credentials"
+                            );
+                            if username.is_some()
+                                || matches!(source, ResolvedAuthSource::NoAuthentication)
+                                || (rd.protocol == RemoteDesktopProtocol::Vnc
+                                    && matches!(source, ResolvedAuthSource::SavedIdentity(_) | ResolvedAuthSource::InheritedGroup(_)))
+                            {
+                                if let Some(input) = &rd.username_input {
+                                    input.update(cx, |input, cx| input.set_value(username.as_deref().unwrap_or_default(), cx));
+                                }
+                                rd.username = username;
+                            }
+                            let can_connect = saved_credentials_can_connect(
+                                rd.protocol, source, rd.username.as_deref(), password.as_deref(),
+                            );
+                            if can_connect {
+                                app.start_remote_desktop_attempt(idx, password.take(), cx);
+                            }
+                            if let Some(mut password) = password {
+                                zeroize::Zeroize::zeroize(&mut password);
+                            }
+                        }
+                        Err(_) => {
+                            tracing::warn!(tab_id, operation_id = op_ctx.operation_id, "Saved remote desktop credentials unavailable");
+                            rd.status_message = Some("Saved credentials are unavailable. Enter credentials to connect.".into());
+                        }
+                    }
+                    cx.notify();
                 });
             })
             .detach();
@@ -556,27 +603,6 @@ impl Shellumi {
         cx.notify();
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn remote_desktop_apply_framebuffer_snapshot(
-        &mut self,
-        tab_idx: usize,
-        snapshot: shellumi_remote_desktop::FramebufferSnapshot,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(tab) = self.tabs.get_mut(tab_idx) {
-            if let Some(rd) = &mut tab.remote_desktop_state {
-                rd.width = snapshot.width;
-                rd.height = snapshot.height;
-                let render_image =
-                    crate::ui::remote_desktop_canvas::create_render_image_from_snapshot(&snapshot);
-                rd.render_image = render_image;
-                rd.framebuffer = Some(snapshot);
-                rd.status = RemoteDesktopStatus::Connected;
-                cx.notify();
-            }
-        }
-    }
-
     pub(crate) fn remote_desktop_set_scale_mode(
         &mut self,
         tab_idx: usize,
@@ -714,12 +740,20 @@ impl Shellumi {
                 }
                 rd.connection_generation = rd.connection_generation.wrapping_add(1);
                 rd.ui_handle = None;
+                if let Some(image) = rd.render_image.take() {
+                    cx.drop_image(image, None);
+                }
+                rd.framebuffer = None;
+                if let Some(input) = &rd.password_input {
+                    input.update(cx, |input, cx| input.clear_secret(cx));
+                }
                 rd.display_control_ready = false;
                 rd.status = RemoteDesktopStatus::Disconnected;
                 rd.error = None;
                 rd.status_message = Some("Session disconnected by user.".into());
                 rd.last_action_note = Some("Disconnected".into());
                 self.rd_resize_state.remove(&tab_id);
+                self.rd_canvas_submitted.remove(&tab_id);
                 self.connection_ops.cancel_for_tab(tab_id);
                 self.invalidate_layout();
                 cx.notify();
@@ -751,6 +785,51 @@ impl Shellumi {
     }
 
     pub(crate) fn remote_desktop_reconnect(&mut self, tab_idx: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(tab_idx) else {
+            return;
+        };
+        let Some(rd) = tab.remote_desktop_state.as_ref() else {
+            return;
+        };
+        if matches!(
+            rd.status,
+            RemoteDesktopStatus::Connecting
+                | RemoteDesktopStatus::Connected
+                | RemoteDesktopStatus::Reconnecting { .. }
+        ) {
+            tracing::debug!(tab_idx, "Ignored duplicate remote desktop connect request");
+            return;
+        }
+        let password = rd
+            .password_input
+            .as_ref()
+            .map(|input| input.read(cx).value())
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        let needs_password = rd.protocol == RemoteDesktopProtocol::Rdp
+            || tab.panes.iter().any(|pane| pane.host_id.is_some());
+        if (needs_password && password.is_none())
+            || (rd.protocol == RemoteDesktopProtocol::Rdp
+                && rd
+                    .username_input
+                    .as_ref()
+                    .is_none_or(|input| input.read(cx).value().trim().is_empty()))
+        {
+            if let Some(mut password) = password {
+                zeroize::Zeroize::zeroize(&mut password);
+            }
+            self.remote_desktop_edit_credentials(tab_idx, cx);
+            return;
+        }
+        self.start_remote_desktop_attempt(tab_idx, password, cx);
+    }
+
+    fn start_remote_desktop_attempt(
+        &mut self,
+        tab_idx: usize,
+        password: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(tab) = self.tabs.get_mut(tab_idx) {
             let tab_id = tab.id;
             if let Some(rd) = &mut tab.remote_desktop_state {
@@ -768,6 +847,7 @@ impl Shellumi {
                     .reset_for_connection(session_key.connection_generation);
                 self.layout_epoch = self.layout_epoch.wrapping_add(1);
                 self.rd_canvas_measurements.clear();
+                self.rd_canvas_submitted.remove(&tab_id);
                 let default_port = match rd.protocol {
                     RemoteDesktopProtocol::Vnc => 5900,
                     RemoteDesktopProtocol::Rdp => 3389,
@@ -782,7 +862,7 @@ impl Shellumi {
 
                 if let Some(input) = &rd.username_input {
                     let u = input.read(cx).value().trim().to_string();
-                    if !u.is_empty() {
+                    if !matches!(u.as_str(), "" | "-") {
                         rd.username = Some(u);
                     } else {
                         rd.username = None;
@@ -798,12 +878,19 @@ impl Shellumi {
                     }
                 }
 
-                if let Some(input) = &rd.password_input {
-                    // Preserve exact password whitespace; only replace resolved password if user typed a new one.
-                    let pwd = input.read(cx).value().to_string();
-                    if !pwd.is_empty() {
-                        rd.password = Some(pwd);
+                if let Some(image) = rd.render_image.take() {
+                    cx.drop_image(image, None);
+                }
+                rd.framebuffer = None;
+                if let Some(handle) = rd.ui_handle.take() {
+                    if let Err(error) =
+                        handle.try_send_command(shellumi_remote_desktop::SessionCommand::Disconnect)
+                    {
+                        tracing::debug!(tab_id, %error, "Previous remote desktop worker did not accept disconnect");
                     }
+                }
+                if let Some(input) = &rd.password_input {
+                    input.update(cx, |input, cx| input.clear_secret(cx));
                 }
 
                 let (ui_handle, worker_handle) =
@@ -816,7 +903,7 @@ impl Shellumi {
                         shellumi_remote_desktop::InputCapabilities::default(),
                     )
                 });
-                ctrl.reset_for_transport(rd.connection_generation, rd.connection_generation);
+                ctrl.reset_for_transport(rd.connection_generation, 0);
                 ctrl.view_only = rd.view_only;
                 ctrl.connected = false;
                 rd.status = RemoteDesktopStatus::Connecting;
@@ -853,7 +940,7 @@ impl Shellumi {
                     view_only: rd.view_only,
                     scale_mode,
                     username: rd.username.clone(),
-                    password: rd.password.clone(),
+                    password,
                     domain: rd.domain.clone(),
                     tls_strict: rd.tls_strict,
                     enable_audio: rd.enable_audio,
@@ -869,7 +956,7 @@ impl Shellumi {
 
                 let protocol = rd.protocol;
                 let worker_err = worker_handle.clone();
-                std::thread::Builder::new()
+                if let Err(error) = std::thread::Builder::new()
                     .name("shellumi-remote-desktop".into())
                     .spawn(move || {
                         let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
@@ -913,7 +1000,14 @@ impl Shellumi {
                             }
                         });
                     })
-                    .expect("failed to spawn remote desktop thread");
+                {
+                    tracing::error!(tab_id, %error, "Could not start remote desktop worker");
+                    rd.ui_handle = None;
+                    rd.status = RemoteDesktopStatus::Error;
+                    rd.error = Some("Could not start the remote desktop connection.".into());
+                    cx.notify();
+                    return;
+                }
 
                 let proto_name = match rd.protocol {
                     RemoteDesktopProtocol::Vnc => "VNC",
@@ -925,6 +1019,8 @@ impl Shellumi {
                         let mut keep_running = true;
                         let mut trigger_auto_resize = false;
                         let mut ack_size: Option<(u32, u32)> = None;
+                        let mut frame_deadline_epoch = None;
+                        let mut next_resize = None;
                         let res = this.update(cx, |app, cx| {
                             let is_active_tab = app
                                 .active_tab_idx
@@ -953,9 +1049,9 @@ impl Shellumi {
                                     shellumi_remote_desktop::SessionState::Connected => {
                                         rd.status = RemoteDesktopStatus::Connected;
                                         rd.status_message =
-                                            Some(format!("Connected to {proto_name} server"));
+                                            Some(format!("Waiting for the first {proto_name} desktop frame…"));
                                         if let Some(ctrl) = app.rd_input_controllers.get_mut(&session_key.tab_id) {
-                                            ctrl.connected = true;
+                                            ctrl.connected = false;
                                         }
                                         trigger_auto_resize = true;
                                     }
@@ -968,6 +1064,10 @@ impl Shellumi {
                                             ctrl.release_all();
                                             ctrl.connected = false;
                                         }
+                                        if let Some(image) = rd.render_image.take() {
+                    cx.drop_image(image, None);
+                }
+                                        rd.framebuffer = None;
                                         rd.status = RemoteDesktopStatus::Reconnecting {
                                             attempt,
                                             max_attempts,
@@ -1037,6 +1137,17 @@ impl Shellumi {
                                             && ctrl.identity().connection_generation == rd.connection_generation
                                             && ctrl.identity().is_transport_bound();
                                         if !duplicate {
+                                            if let Some(image) = rd.render_image.take() {
+                                                cx.drop_image(image, None);
+                                            }
+                                            rd.framebuffer = None;
+                                            rd.display_control_ready = false;
+                                            ctrl.connected = false;
+                                            app.rd_canvas_submitted.remove(&session_key.tab_id);
+                                            if let Some(resize) = app.rd_resize_state.get_mut(&session_key.tab_id) {
+                                                resize.reset_for_connection(rd.connection_generation);
+                                            }
+                                            frame_deadline_epoch = Some(transport_epoch);
                                             ctrl.reset_for_transport(rd.connection_generation, transport_epoch);
                                             ctrl.view_only = rd.view_only;
                                             if let Some(ui_handle) = &rd.ui_handle {
@@ -1106,18 +1217,29 @@ impl Shellumi {
                                     ack_size = Some((width, height));
                                 }
                                 shellumi_remote_desktop::SessionEvent::FrameReady {
-                                    sequence: _,
+                                    transport_epoch,
+                                    sequence,
                                     snapshot,
                                 } => {
-                                    if let Some(snap) = snapshot {
-                                        rd.width = snap.width;
-                                        rd.height = snap.height;
-                                        let render_image =
-                                            crate::ui::remote_desktop_canvas::create_render_image_from_snapshot(&snap);
-                                        rd.render_image = render_image;
-                                        rd.framebuffer = Some(snap);
+                                    let controller = app.rd_input_controllers.get(&session_key.tab_id);
+                                    if rd.status == RemoteDesktopStatus::Connected
+                                        && controller.is_some_and(|ctrl| ctrl.identity().transport_epoch == transport_epoch)
+                                    {
+                                        if let Some(snap) = snapshot {
+                                            if let Some(image) = crate::ui::remote_desktop_canvas::create_render_image_from_snapshot(&snap) {
+                                                if rd.render_image.is_none() {
+                                                    rd.status_message = Some("Preparing the desktop image…".into());
+                                                    tracing::debug!(tab_id = session_key.tab_id, generation = session_key.connection_generation, transport_epoch, sequence, width = snap.width, height = snap.height, "First remote desktop image ready to draw");
+                                                }
+                                                rd.width = snap.width;
+                                                rd.height = snap.height;
+                                                if let Some(previous) = rd.render_image.replace(image) {
+                                                    cx.drop_image(previous, None);
+                                                }
+                                                rd.framebuffer = Some(snap);
+                                            }
+                                        }
                                     }
-                                    rd.status = RemoteDesktopStatus::Connected;
                                 }
                                 shellumi_remote_desktop::SessionEvent::Metrics(m) => {
                                     rd.fps = m.fps;
@@ -1338,6 +1460,16 @@ impl Shellumi {
                                         ));
                                     }
                                 }
+                                shellumi_remote_desktop::SessionEvent::AuthenticationRequired => {
+                                    tracing::info!(tab_id = session_key.tab_id, generation = session_key.connection_generation, "Remote desktop authentication requires user input");
+                                    if let Some(ctrl) = app.rd_input_controllers.get_mut(&session_key.tab_id) {
+                                        ctrl.connected = false;
+                                    }
+                                    rd.ui_handle = None;
+                                    rd.status = RemoteDesktopStatus::NotConnected;
+                                    rd.error = None;
+                                    rd.status_message = Some("Enter credentials accepted by the remote computer.".into());
+                                }
                                 shellumi_remote_desktop::SessionEvent::Error(err) => {
                                     rd.status = RemoteDesktopStatus::Error;
                                     rd.error = Some(err.clone());
@@ -1359,14 +1491,9 @@ impl Shellumi {
                                         if state.connection_generation
                                             == session_key.connection_generation
                                         {
-                                            if let Some(next_req) = state.handle_resize_failed(
-                                                (width, height),
-                                                reason,
-                                                epoch,
-                                                dyn_en,
-                                            ) {
-                                                let _ = next_req;
-                                            }
+                                            next_resize = state.handle_resize_failed(
+                                                (width, height), reason, epoch, dyn_en,
+                                            );
                                         }
                                     }
                                 }
@@ -1387,6 +1514,12 @@ impl Shellumi {
                             if let Some(sz) = ack_size {
                                 app.handle_rd_resize_acknowledged(session_key, sz, cx);
                             }
+                            if let Some(request) = next_resize {
+                                app.dispatch_rd_resize(session_key, request, cx);
+                            }
+                            if let Some(epoch) = frame_deadline_epoch {
+                                app.schedule_remote_desktop_frame_deadline(session_key, epoch, cx);
+                            }
                             if trigger_auto_resize {
                                 app.schedule_rd_auto_resize(session_key.tab_id, cx);
                             }
@@ -1400,6 +1533,64 @@ impl Shellumi {
                 .detach();
             }
         }
+    }
+
+    fn schedule_remote_desktop_frame_deadline(
+        &self,
+        session: crate::RemoteSessionKey,
+        transport_epoch: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(30))
+                .await;
+            let _ = app.update(cx, |app, cx| {
+                let Some(idx) = app.tabs.iter().position(|tab| tab.id == session.tab_id) else {
+                    return;
+                };
+                let Some(rd) = app.tabs[idx].remote_desktop_state.as_ref() else {
+                    return;
+                };
+                if rd.connection_generation != session.connection_generation
+                    || app.rd_canvas_submitted.get(&session.tab_id)
+                        == Some(&(session.connection_generation, transport_epoch))
+                    || !matches!(
+                        rd.status,
+                        RemoteDesktopStatus::Connecting | RemoteDesktopStatus::Connected
+                    )
+                    || !app
+                        .rd_input_controllers
+                        .get(&session.tab_id)
+                        .is_some_and(|ctrl| ctrl.identity().transport_epoch == transport_epoch)
+                {
+                    return;
+                }
+                let has_image = rd.render_image.is_some();
+                if has_image && (app.page.is_some() || app.active_tab_idx != Some(idx)) {
+                    return;
+                }
+                tracing::warn!(
+                    tab_id = session.tab_id,
+                    generation = session.connection_generation,
+                    transport_epoch,
+                    has_image,
+                    "Timed out waiting for a remote desktop frame"
+                );
+                app.remote_desktop_disconnect(idx, cx);
+                if let Some(rd) = app.tabs[idx].remote_desktop_state.as_mut() {
+                    rd.status = RemoteDesktopStatus::Error;
+                    rd.error = Some(if has_image {
+                        "Shellumi received the remote desktop image but could not draw it."
+                    } else {
+                        "The remote computer did not send a usable desktop frame within 30 seconds."
+                    }.into());
+                    rd.status_message = rd.error.clone();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn remote_desktop_sync_clipboard(&mut self, tab_idx: usize, cx: &mut Context<Self>) {
@@ -1853,7 +2044,7 @@ impl Shellumi {
             if entry.connection_generation != conn_gen {
                 entry.reset_for_connection(conn_gen);
             }
-            match entry.request_resize(target, layout_gen, crate::ResizeOrigin::Manual) {
+            match entry.request_resize(target, layout_gen, crate::ResizeOrigin::Preset) {
                 crate::ResizeRequestOutcome::DispatchNow => {
                     entry.take_ready_to_dispatch(layout_gen, dynamic_enabled)
                 }
@@ -2141,9 +2332,10 @@ impl Shellumi {
             || rd.status != RemoteDesktopStatus::Connected
             || !rd.display_control_ready
             || rd.view_only
-            || req.layout_generation != self.layout_epoch
-            || !has_fresh_measurement
-            || !is_visible
+            || (req.origin != crate::ResizeOrigin::Preset
+                && (req.layout_generation != self.layout_epoch
+                    || !has_fresh_measurement
+                    || !is_visible))
             || !cancel_gen_valid
             || (req.origin == crate::ResizeOrigin::Automatic && !rd.dynamic_resize_enabled)
         {
@@ -2950,6 +3142,67 @@ fn ascii_char_to_scancode(ch: char) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_credential_decision_respects_protocol_and_source() {
+        use shellumi_storage::desktop::ResolvedAuthSource::*;
+        use RemoteDesktopProtocol::{Rdp, Vnc};
+
+        assert!(saved_credentials_can_connect(
+            Rdp,
+            SavedIdentity(1),
+            Some("operator"),
+            Some("  ")
+        ));
+        assert!(!saved_credentials_can_connect(
+            Rdp,
+            HostSpecific,
+            Some("-"),
+            Some("secret")
+        ));
+        assert!(saved_credentials_can_connect(
+            Vnc,
+            InheritedGroup(2),
+            None,
+            Some("secret")
+        ));
+        assert!(!saved_credentials_can_connect(
+            Vnc,
+            HostSpecific,
+            None,
+            None
+        ));
+        assert!(!saved_credentials_can_connect(
+            Vnc,
+            AskOnConnect,
+            None,
+            Some("secret")
+        ));
+        assert!(saved_credentials_can_connect(
+            Vnc,
+            NoAuthentication,
+            None,
+            None
+        ));
+        assert!(!saved_credentials_can_connect(
+            Rdp,
+            NoAuthentication,
+            None,
+            None
+        ));
+    }
+
+    #[test]
+    fn fixed_resize_preset_survives_layout_changes() {
+        let mut state = crate::RdAutoResizeState::default();
+        state.reset_for_connection(1);
+        state.request_resize((1920, 1080), 2, crate::ResizeOrigin::Preset);
+        state.invalidate_layout(3);
+        let request = state.take_ready_to_dispatch(3, false).unwrap();
+        assert_eq!(request.dimensions, (1920, 1080));
+        assert_eq!(request.origin, crate::ResizeOrigin::Preset);
+        assert!(!state.pending_manual_recalc);
+    }
 
     #[test]
     fn test_compute_legal_rdp_resize_clamps_area_and_aligns_even_width() {

@@ -14,6 +14,14 @@ Shellumi provides native Rust Remote Desktop engines—**IronRDP** (`shellumi-rd
 
 ## 1. Microsoft RDP (`shellumi-rdp`)
 
+### Opening a saved session
+
+Open the saved host to look up its credentials and begin connecting. Use **Cancel** to stop a pending attempt. If credentials are required, enter them in the session prompt and select **Connect** or press **Enter** inside the prompt. This entry applies only to the session.
+
+**Waiting for desktop** means Shellumi is waiting for the remote computer to send a usable image. The session shows an error if that wait expires. Reopen a saved host to start a new vault credential lookup.
+
+Fit, Actual Size and Fill control how the remote image is displayed in the local window. RDP resolution presets request a size from the remote computer when its display channel supports resizing. Match Viewport uses the current canvas size.
+
 ### Prerequisites & Host Configuration
 - Target Windows host with **Remote Desktop** enabled (TCP `3389`) or Linux host running `xrdp`.
 - In **Hosts → New Host → Protocol: RDP**, configure:

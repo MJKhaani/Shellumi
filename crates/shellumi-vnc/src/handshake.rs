@@ -83,6 +83,15 @@ pub enum HandshakeError {
     #[error("Authentication failed: {0}")]
     AuthFailed(String),
 
+    #[error("The remote computer rejected the VNC credentials")]
+    CredentialsRejected,
+
+    #[error("A username is required for Apple Remote Desktop")]
+    UsernameRequired,
+
+    #[error("{0}")]
+    UnsupportedSecurity(String),
+
     #[error("Server rejected connection: {0}")]
     ConnectionRejected(String),
 
@@ -151,7 +160,7 @@ pub async fn negotiate_security<S: AsyncRead + AsyncWrite + Unpin>(
                 SecurityType::AppleRemoteDesktop
             } else if password.is_some() && offered.contains(&(SecurityType::VncAuth as u8)) {
                 SecurityType::VncAuth
-            } else if offered.contains(&(SecurityType::None as u8)) {
+            } else if password.is_none() && offered.contains(&(SecurityType::None as u8)) {
                 SecurityType::None
             } else if offered.contains(&(SecurityType::AppleRemoteDesktop as u8)) {
                 SecurityType::AppleRemoteDesktop
@@ -163,7 +172,7 @@ pub async fn negotiate_security<S: AsyncRead + AsyncWrite + Unpin>(
                 } else {
                     "No compatible security types (server offered neither None, VncAuth, nor Apple Remote Desktop)"
                 };
-                return Err(HandshakeError::AuthFailed(err_detail.into()));
+                return Err(HandshakeError::UnsupportedSecurity(err_detail.into()));
             };
 
             tracing::info!(chosen = ?chosen, "Selected RFB security type");
@@ -189,6 +198,11 @@ pub async fn negotiate_security<S: AsyncRead + AsyncWrite + Unpin>(
     // Perform authentication step
     match selected_type {
         SecurityType::None => {
+            if password.is_some() {
+                return Err(HandshakeError::UnsupportedSecurity(
+                    "Server does not offer a compatible authenticated VNC security type".into(),
+                ));
+            }
             if version == RfbVersion::Rfb38 {
                 let result = stream.read_u32().await?;
                 if result != 0 {
@@ -212,38 +226,16 @@ pub async fn negotiate_security<S: AsyncRead + AsyncWrite + Unpin>(
 
             let result = stream.read_u32().await?;
             if result != 0 {
-                if version == RfbVersion::Rfb38 {
-                    let len = stream.read_u32().await?;
-                    let mut reason_bytes = vec![0u8; len as usize];
-                    stream.read_exact(&mut reason_bytes).await?;
-                    return Err(HandshakeError::AuthFailed(
-                        String::from_utf8_lossy(&reason_bytes).into_owned(),
-                    ));
-                } else {
-                    return Err(HandshakeError::AuthFailed(
-                        "VncAuth credentials rejected by server".into(),
-                    ));
-                }
+                return Err(HandshakeError::CredentialsRejected);
             }
         }
         SecurityType::AppleRemoteDesktop => {
-            let user = username.ok_or_else(|| {
-                HandshakeError::AuthFailed(
-                    "macOS Screen Sharing / Apple Remote Desktop requires a username. Please enter your macOS account username and password in the session credentials."
-                        .into(),
-                )
-            })?;
-            let pass = password.ok_or_else(|| {
-                HandshakeError::AuthFailed(
-                    "macOS Screen Sharing / Apple Remote Desktop requires a password. Please enter your macOS account password in the session credentials."
-                        .into(),
-                )
-            })?;
-
+            let user = username.ok_or(HandshakeError::UsernameRequired)?;
+            let pass = password.ok_or(HandshakeError::PasswordRequired)?;
             ard_auth_handshake(stream, version, user, pass).await?;
         }
         other => {
-            return Err(HandshakeError::AuthFailed(format!(
+            return Err(HandshakeError::UnsupportedSecurity(format!(
                 "Unsupported security type: {other:?}"
             )));
         }
@@ -256,7 +248,7 @@ pub async fn negotiate_security<S: AsyncRead + AsyncWrite + Unpin>(
 /// credential encryption, and result validation.
 pub async fn ard_auth_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
-    version: RfbVersion,
+    _version: RfbVersion,
     username: &str,
     password: &str,
 ) -> Result<(), HandshakeError> {
@@ -303,7 +295,6 @@ pub async fn ard_auth_handshake<S: AsyncRead + AsyncWrite + Unpin>(
     stream.flush().await?;
 
     tracing::debug!(
-        username = %username,
         "Transmitted encrypted Apple Remote Desktop credentials and client DH public key"
     );
 
@@ -315,26 +306,8 @@ pub async fn ard_auth_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         tracing::info!("Apple Remote Desktop authentication succeeded");
         Ok(())
     } else {
-        let reason = if version == RfbVersion::Rfb38 {
-            match stream.read_u32().await {
-                Ok(len) if len > 0 && len < 4096 => {
-                    let mut reason_bytes = vec![0u8; len as usize];
-                    if stream.read_exact(&mut reason_bytes).await.is_ok() {
-                        String::from_utf8_lossy(&reason_bytes).into_owned()
-                    } else {
-                        "macOS Screen Sharing rejected credentials (authentication failure)".into()
-                    }
-                }
-                _ => "macOS Screen Sharing rejected credentials (authentication failure)".into(),
-            }
-        } else {
-            "macOS Screen Sharing rejected credentials (authentication failure)".into()
-        };
-
-        tracing::error!(reason = %reason, "Apple Remote Desktop authentication failed");
-        Err(HandshakeError::AuthFailed(format!(
-            "macOS Screen Sharing authentication failed: {reason}"
-        )))
+        tracing::warn!("Apple Remote Desktop rejected credentials");
+        Err(HandshakeError::CredentialsRejected)
     }
 }
 

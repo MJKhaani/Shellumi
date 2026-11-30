@@ -202,6 +202,7 @@ pub enum SessionEvent {
     Damage { rects: Vec<Rect>, sequence: u64 },
     /// New complete display frame is ready in the shared framebuffer.
     FrameReady {
+        transport_epoch: u64,
         sequence: u64,
         #[serde(skip)]
         snapshot: Option<FramebufferSnapshot>,
@@ -290,6 +291,8 @@ pub enum SessionEvent {
     Bell,
     /// Connection or protocol error occurred.
     Error(String),
+    /// The peer rejected credentials or could not authenticate without additional fields.
+    AuthenticationRequired,
     /// Security alert or certificate warning.
     SecurityWarning(SecurityWarning),
     /// Measured performance and telemetry metrics snapshot.
@@ -564,8 +567,6 @@ impl SessionUiHandle {
             if let Some(ev) = cq.pop_front() {
                 return Ok(Some(ev));
             }
-        }
-        {
             let mut lf = self.ev_inner.latest_frame.lock().unwrap();
             if let Some(frame) = lf.take() {
                 return Ok(Some(frame));
@@ -1059,6 +1060,7 @@ mod tests {
         for seq in 0..500u64 {
             worker
                 .try_send_event(SessionEvent::FrameReady {
+                    transport_epoch: 1,
                     sequence: seq,
                     snapshot: None,
                 })
@@ -1074,6 +1076,7 @@ mod tests {
         assert_eq!(
             ui.try_recv_event().unwrap(),
             Some(SessionEvent::FrameReady {
+                transport_epoch: 1,
                 sequence: 499,
                 snapshot: None
             })

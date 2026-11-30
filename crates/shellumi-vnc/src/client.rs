@@ -204,11 +204,26 @@ pub async fn run_vnc_session(
                     "VNC session error"
                 );
 
+                if matches!(
+                    err,
+                    VncClientError::Handshake(
+                        crate::handshake::HandshakeError::CredentialsRejected
+                            | crate::handshake::HandshakeError::PasswordRequired
+                            | crate::handshake::HandshakeError::UsernameRequired
+                    )
+                ) {
+                    let _ = worker
+                        .send_event(SessionEvent::AuthenticationRequired)
+                        .await;
+                    return Err(err);
+                }
+
                 // Authentication, Handshake, and Connection rejection errors must not be retried blindly!
                 let is_auth_or_fatal = matches!(
                     &err,
                     VncClientError::Handshake(
                         crate::handshake::HandshakeError::AuthFailed(_)
+                            | crate::handshake::HandshakeError::UnsupportedSecurity(_)
                             | crate::handshake::HandshakeError::ConnectionRejected(_)
                             | crate::handshake::HandshakeError::NoSecurityTypes
                             | crate::handshake::HandshakeError::UnsupportedVersion(_)
@@ -323,14 +338,7 @@ where
     )
     .await
     {
-        let err_msg = err.to_string();
-        tracing::error!(error = %err, "VNC security authentication failed");
-        let _ = worker
-            .send_event(SessionEvent::Error(err_msg.clone()))
-            .await;
-        let _ = worker
-            .send_event(SessionEvent::StateChanged(SessionState::Error(err_msg)))
-            .await;
+        tracing::warn!(category = ?std::mem::discriminant(&err), "VNC security negotiation failed");
         return Err(VncClientError::Handshake(err));
     }
     tracing::debug!("VNC security handshake completed successfully");
@@ -370,6 +378,9 @@ where
         let _ = framebuffer.resize(width, height);
     }
 
+    framebuffer.take_dirty();
+    let mut has_desktop_pixels = false;
+
     // 6. Set preferred pixel format (32bpp little-endian RGBA)
     let client_pf = PixelFormat::rgba_32();
     let set_pf_packet = build_set_pixel_format(&client_pf);
@@ -398,13 +409,6 @@ where
     let _ = worker
         .send_event(SessionEvent::StateChanged(SessionState::Connected))
         .await;
-    let _ = worker
-        .send_event(SessionEvent::FrameReady {
-            sequence: framebuffer.sequence(),
-            snapshot: Some(framebuffer.snapshot()),
-        })
-        .await;
-
     let mut metrics = SessionMetrics::new();
     let mut metrics_interval = tokio::time::interval(Duration::from_millis(1000));
     let mut zrle_decoder = ZrleDecoder::new();
@@ -716,6 +720,7 @@ where
 
                             let header = RectangleHeader::from_bytes(&header_buf);
 
+                            let sequence_before = framebuffer.sequence();
                             match header.encoding_type {
                                 ENCODING_RAW => {
                                     decode_raw_rectangle(&mut stream, &header, &client_pf, framebuffer).await?;
@@ -746,20 +751,27 @@ where
                                     ));
                                 }
                             }
+                            if header.encoding_type != ENCODING_DESKTOP_SIZE
+                                && header.encoding_type != ENCODING_COPYRECT
+                                && framebuffer.sequence() != sequence_before
+                            {
+                                has_desktop_pixels = true;
+                            }
                         }
 
                         let dirty = framebuffer.take_dirty();
-                        let decode_dur = decode_start.elapsed();
-                        metrics.record_frame_decoded(decode_dur, Instant::now());
-
-                        let _ = worker.send_event(SessionEvent::Damage {
-                            rects: dirty,
-                            sequence: framebuffer.sequence(),
-                        }).await;
-                        let _ = worker.send_event(SessionEvent::FrameReady {
-                            sequence: framebuffer.sequence(),
-                            snapshot: Some(framebuffer.snapshot()),
-                        }).await;
+                        if has_desktop_pixels && !dirty.is_empty() {
+                            metrics.record_frame_decoded(decode_start.elapsed(), Instant::now());
+                            let _ = worker.send_event(SessionEvent::Damage {
+                                rects: dirty,
+                                sequence: framebuffer.sequence(),
+                            }).await;
+                            let _ = worker.send_event(SessionEvent::FrameReady {
+                                    transport_epoch,
+                                sequence: framebuffer.sequence(),
+                                snapshot: Some(framebuffer.snapshot()),
+                            }).await;
+                        }
 
                         // Request next incremental update
                         let inc_fbur = build_framebuffer_update_request(

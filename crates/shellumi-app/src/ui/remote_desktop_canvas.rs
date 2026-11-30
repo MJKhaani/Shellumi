@@ -1,7 +1,7 @@
 //! Native GPUI remote desktop canvas renderer directly consuming shared framebuffer frames.
 
 use super::*;
-use gpui::{MouseButton, ObjectFit, RenderImage};
+use gpui::{MouseButton, RenderImage};
 use shellumi_remote_desktop::{CanvasTransform, FramebufferSnapshot, PanState, ScaleMode};
 use std::sync::Arc;
 
@@ -14,7 +14,24 @@ pub fn create_render_image_from_snapshot(
         return None;
     }
 
-    let raw_bytes = snapshot.pixels.to_vec();
+    let expected_len = (snapshot.width as usize)
+        .checked_mul(snapshot.height as usize)?
+        .checked_mul(4)?;
+    if snapshot.pixels.len() != expected_len {
+        tracing::debug!(
+            width = snapshot.width,
+            height = snapshot.height,
+            expected_len,
+            actual_len = snapshot.pixels.len(),
+            "Rejected remote desktop image data"
+        );
+        return None;
+    }
+    // GPUI's sprite atlas expects BGRA. The protocol engines produce RGBA.
+    let mut raw_bytes = snapshot.pixels.to_vec();
+    for pixel in raw_bytes.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
     let buffer = image::RgbaImage::from_raw(snapshot.width, snapshot.height, raw_bytes)?;
     let frame = image::Frame::new(buffer);
     let render_image = RenderImage::new(smallvec::smallvec![frame]);
@@ -87,7 +104,7 @@ impl Shellumi {
         .inset_0();
 
         if let Some(render_image) = &state.render_image {
-            let image_source: gpui::ImageSource = render_image.clone().into();
+            let render_image = render_image.clone();
 
             // Use actual displayed framebuffer dimensions, not requested state.width/height.
             let img_size = render_image.size(0);
@@ -357,17 +374,71 @@ impl Shellumi {
                 }))
                 .child(bounds_sensor);
 
-            if let Some(tx) = transform {
-                viewport_container = viewport_container.child(
-                    gpui::img(image_source)
-                        .absolute()
-                        .left(px(tx.image_origin.0 as f32))
-                        .top(px(tx.image_origin.1 as f32))
-                        .w(px(tx.image_size.0 as f32))
-                        .h(px(tx.image_size.1 as f32))
-                        .object_fit(ObjectFit::Fill),
-                );
-            }
+            let identity = self
+                .rd_input_controllers
+                .get(&tab_id)
+                .map(shellumi_remote_desktop::RemoteInputController::identity);
+            let first_submission = identity.is_some_and(|identity| {
+                self.rd_canvas_submitted.get(&tab_id)
+                    != Some(&(identity.connection_generation, identity.transport_epoch))
+            });
+            let view = cx.entity().downgrade();
+            viewport_container = viewport_container.child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, cx| {
+                        let Some(transform) = CanvasTransform::new(
+                            (f64::from(f32::from(bounds.origin.x)), f64::from(f32::from(bounds.origin.y))),
+                            (f64::from(f32::from(bounds.size.width)), f64::from(f32::from(bounds.size.height))),
+                            (fb_width, fb_height),
+                            scale_mode,
+                            (pan.x, pan.y),
+                        ) else {
+                            return;
+                        };
+                        let image_bounds = gpui::Bounds {
+                            origin: gpui::point(
+                                bounds.origin.x + px(transform.image_origin.0 as f32),
+                                bounds.origin.y + px(transform.image_origin.1 as f32),
+                            ),
+                            size: gpui::size(px(transform.image_size.0 as f32), px(transform.image_size.1 as f32)),
+                        };
+                        if let Err(error) = window.paint_image(
+                            image_bounds, Default::default(), render_image, 0, false,
+                        ) {
+                            tracing::debug!(tab_id, %error, "Remote desktop image could not be drawn");
+                            return;
+                        }
+                        if let Some(identity) = identity.filter(|_| first_submission) {
+                            cx.defer(move |cx| {
+                                let _ = view.update(cx, |app, cx| {
+                                    let Some(ctrl) = app.rd_input_controllers.get_mut(&tab_id) else {
+                                        return;
+                                    };
+                                    if !identity.matches_transport(&ctrl.identity()) {
+                                        return;
+                                    }
+                                    let Some(state) = app.tabs.iter_mut().find(|tab| tab.id == tab_id)
+                                        .and_then(|tab| tab.remote_desktop_state.as_mut())
+                                        .filter(|rd| rd.status == RemoteDesktopStatus::Connected && rd.render_image.is_some())
+                                    else {
+                                        return;
+                                    };
+                                    let key = (identity.connection_generation, identity.transport_epoch);
+                                    if app.rd_canvas_submitted.insert(tab_id, key) != Some(key) {
+                                        tracing::debug!(tab_id, generation = key.0, transport_epoch = key.1, "Submitted first remote desktop image to the GPUI scene");
+                                        ctrl.connected = true;
+                                        state.status_message = Some("Remote desktop is ready.".into());
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            );
 
             viewport_container = viewport_container
                 .children(reconnect_overlay)
@@ -399,7 +470,7 @@ impl Shellumi {
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                        .child("Connected to Remote Desktop Server"),
+                        .child("Waiting for remote desktop"),
                 )
                 .child(
                     div()
@@ -442,8 +513,10 @@ mod tests {
         let bytes = img.as_bytes(0).expect("frame bytes should exist");
         assert_eq!(bytes.len(), 64 * 64 * 4);
         // Verify pixel color in raw bytes
-        // Top-left pixel (0, 0) should be blue (0, 0, 255, 255)
-        assert_eq!(&bytes[0..4], &[0, 0, 255, 255]);
+        // Top-left pixel (0, 0) should be blue in BGRA
+        assert_eq!(&bytes[0..4], &[255, 0, 0, 255]);
+        let red_offset = (32 * 64 + 32) * 4;
+        assert_eq!(&bytes[red_offset..red_offset + 4], &[0, 0, 255, 255]);
     }
 
     #[test]

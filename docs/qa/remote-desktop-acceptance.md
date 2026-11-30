@@ -6,6 +6,29 @@
 
 ## Executive Summary
 
+### RD-GPUI remediation against audit baseline `04e99b950`
+
+This follow-up changes production paths and adds regression assertions. Existing matrix results remain historical. Native presentation and packaged client acceptance require a graphical readback harness and disposable live servers.
+
+| Issue | Implementation and evidence boundary |
+| --- | --- |
+| RD-GPUI-01 | Connect is guarded during saved credential resolution. The existing connection-operation registry authorizes completion. End-to-end delayed lookup coverage remains open. |
+| RD-GPUI-02 | Authorized saved credentials start the attempt automatically. Saved identity precedence and actual worker entry still need GPUI integration assertions. |
+| RD-GPUI-03 | The canvas draws from paint-time bounds with explicit BGRA conversion. The conversion test checks two asymmetric colors. Native readback remains open. |
+| RD-GPUI-04 | Frames carry transport epochs. The VNC wire fixture covers handshake, empty update, and pixel-bearing update. Native presentation remains unverified. |
+| RD-GPUI-05 | The content wrapper establishes a bounded flex column. Window, sidebar and inspector combinations still need graphical assertions. |
+| RD-GPUI-06 | The transport gets a 30-second deadline. The error distinguishes missing image data from failure to submit a received image to a visible GPUI scene. A tab that first becomes visible after its deadline still needs a dedicated draw timeout. |
+| RD-GPUI-07 | Disconnect, reconnect and epoch transitions clear the previous image. Cross-epoch GPUI regression coverage remains open. |
+| RD-GPUI-08 | Connection panels omit protocol specifications and hide credential controls during attempts. |
+| RD-GPUI-09 | Prompt and error content use viewport-sized scrolling and a maximum width. Native accessibility at minimum window size remains unverified. |
+| RD-GPUI-10 | Prompt fields support initial focus, Enter, Escape and tab navigation. Native keyboard behavior and full button focus coverage remain open. |
+| RD-GPUI-11 | The connect handler guards against duplicate attempts and UI credential actions resolve stable tab IDs. Concurrent worker-start assertions remain open. |
+| RD-GPUI-12 | Presets bypass viewport eligibility. A resize coordinator test verifies a queued preset survives a layout change. |
+| RD-GPUI-13 | Rejected resize can dispatch the next queued request. Complete capability, timeout and acknowledgement feedback remains open. |
+| RD-GPUI-14 | Open. Production GPUI screenshot or pixel readback is required. |
+
+The source review identified independent credential cancellation, initial VNC framebuffer provenance, cached image geometry, and parent sizing defects. The first failing checkpoint of the original macOS blank-screen reproduction remains unknown.
+
 - **Final Release Gate:** **`NOT READY`**
 - **Matrix Summary (derived from [remote-desktop-matrix.csv](remote-desktop-matrix.csv), 1,164 individual rows across 72 catalog IDs and `M01`–`M15`):**
   - `PASS`: **84** (L1 unit/adversarial/controller/translator checks and L2 mock-wire RFB/RDP checks)

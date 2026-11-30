@@ -10,6 +10,10 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ## Confirmed Defects
 
+### `RD-GPUI-14` — Remote desktop presentation acceptance remains open
+
+Production canvas and lifecycle changes have unit and wire-level regression assertions. Reproduce the original macOS symptoms with disposable RDP and VNC hosts, verify deterministic pixels through the production GPUI renderer, and record the first failed checkpoint if the desktop remains blank. See [remote desktop acceptance](../qa/remote-desktop-acceptance.md).
+
 ### `SYNC-001` — Schema-32 migration generates synchronization identifiers from local row IDs
 - **Severity:** High
 - **Current Status:** Open

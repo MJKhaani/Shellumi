@@ -2,6 +2,11 @@
 
 ## 0.0.8-alpha
 
+### Remote desktop connection and canvas
+- Resolve saved credentials before launching RDP and VNC attempts, guard duplicate Connect, and use compact, scrollable connection panels.
+- Draw validated, epoch-tagged remote frames from actual GPUI canvas bounds and report a bounded first-frame wait.
+- Allow fixed RDP resolution presets without canvas measurement. Keep viewport-based requests tied to fresh geometry.
+
 ### Permanent GPUI Test Lifecycle & CI Remediation
 - **Linux GPUI Event Loop Shutdown Ordering (`gpui` 0.2.2 & `calloop` 0.13.0):** Identified and resolved deterministic event-loop hang where synchronous `cx.quit()` during launch callbacks set Calloop's stop signal before `EventLoop::run()` commenced, which Calloop unconditionally cleared upon entry. Refactored harnesses to schedule test execution and termination from a foreground-dispatched task (`cx.spawn(...) -> async_cx.update(...)`), ensuring Calloop has begun event processing before receiving the stop signal.
 - **Elimination of In-Process Watchdog Workarounds:** Removed all 30-second sleep threads (`std::process::exit(0)`) and direct forced process exits across `gpui_onboarding_harness`, `gpui_sftp_harness`, and `gpui_terminal_harness`. All tests now terminate via natural GPUI event-loop shutdown and normal process return with status 0.
