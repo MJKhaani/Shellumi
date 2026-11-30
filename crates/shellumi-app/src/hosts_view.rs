@@ -1,6 +1,5 @@
 //! Hosts inventory page and editor rendering.
 use super::*;
-use crate::ui::components::{AppButton, ButtonVariant};
 use crate::ui::icon::{Icon, IconName};
 
 impl Shellumi {

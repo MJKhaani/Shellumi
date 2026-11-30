@@ -12,6 +12,13 @@ impl Render for Shellumi {
             self.invalidate_layout();
         }
         self.clear_out_of_scope_invite();
+        if self
+            .pending_terminal_split
+            .as_ref()
+            .is_some_and(|request| !self.terminal_split_is_current(request))
+        {
+            self.pending_terminal_split = None;
+        }
         if let Some(action) = self.pending_window_action.take() {
             match action {
                 PendingWindowAction::CloseTab(tab_id) => {

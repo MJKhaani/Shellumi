@@ -370,7 +370,7 @@ impl Shellumi {
         cx.notify();
     }
 
-    fn terminal_split_is_current(&self, request: &TerminalSplitRequest) -> bool {
+    pub(crate) fn terminal_split_is_current(&self, request: &TerminalSplitRequest) -> bool {
         self.page.is_none()
             && self.unlock_vault_modal.is_none()
             && matches!(&self.hosts, HostState::Loaded(_))
@@ -515,7 +515,7 @@ impl Shellumi {
         self.bind_pane_events(tab_id, pane_id, events, cx);
     }
 
-    pub(crate) fn render_terminal_split_picker(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(crate) fn render_terminal_split_picker(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let request = self.pending_terminal_split.as_ref()?;
         if !self.terminal_split_is_current(request) {
             return None;
