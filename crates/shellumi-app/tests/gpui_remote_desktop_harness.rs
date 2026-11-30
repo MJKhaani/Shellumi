@@ -46,6 +46,12 @@ fn serve_frame(mut stream: TcpStream) -> io::Result<()> {
 fn main() {
     let name = "gpui_remote_desktop_harness";
     eprintln!("HARNESS_START name={name} mode=graphical");
+    shellumi_core::logging::init_logging(&shellumi_core::logging::LoggingConfig {
+        env_filter: Some("shellumi_app=debug,shellumi_vnc=debug".into()),
+        enable_os_log: false,
+        ..shellumi_core::logging::LoggingConfig::for_app()
+    })
+    .expect("initialize fixture logging");
     let data = tempfile::tempdir().expect("create isolated harness data directory");
     std::env::set_var("SHELLUMI_DATA_DIR", data.path());
     std::env::set_var("SHELLUMI_CREDENTIAL_STORE", "ephemeral");

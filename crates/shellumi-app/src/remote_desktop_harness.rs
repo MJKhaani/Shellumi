@@ -18,6 +18,7 @@ pub fn verify_vnc_scene(port: u16) -> Result<(), String> {
         .with_assets(ShellumiAssetSource::new())
         .run(move |cx| {
             crate::text_input::bind_keys(cx);
+            cx.activate(true);
             let bounds = Bounds::centered(None, size(px(820.0), px(600.0)), cx);
             let window = cx.open_window(
                 gpui::WindowOptions {
@@ -169,7 +170,19 @@ async fn wait_for_fixture_scene(
             return Ok(());
         }
         if Instant::now() >= deadline {
-            return Err("Timed out waiting for VNC pixels and GPUI scene submission".into());
+            let diagnostic = window.update(cx, |app, window, _| {
+                app.tabs.first().and_then(|tab| {
+                    tab.remote_desktop_state.as_ref().map(|state| {
+                        format!("status={:?}, generation={}, snapshot={}, image={}, viewport={}, scene={}, window_active={}",
+                            state.status, state.connection_generation, state.framebuffer.is_some(), state.render_image.is_some(),
+                            app.rd_canvas_measurements.contains_key(&tab.id), app.rd_canvas_submitted.contains_key(&tab.id),
+                            window.is_window_active())
+                    })
+                }).unwrap_or_else(|| "fixture tab closed".into())
+            }).map_err(|error| error.to_string())?;
+            return Err(format!(
+                "Timed out waiting for VNC pixels and GPUI scene submission ({diagnostic})"
+            ));
         }
         cx.background_executor()
             .timer(Duration::from_millis(25))

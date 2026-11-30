@@ -370,13 +370,12 @@ where
     // 5. Notify UI of remote screen geometry and resize local framebuffer
     let width = server_init.width as u32;
     let height = server_init.height as u32;
+    framebuffer.resize(width, height).map_err(|error| {
+        VncClientError::Protocol(format!("Unsupported server desktop dimensions: {error}"))
+    })?;
     let _ = worker
         .send_event(SessionEvent::RemoteResize { width, height })
         .await;
-
-    if framebuffer.width() != width || framebuffer.height() != height {
-        let _ = framebuffer.resize(width, height);
-    }
 
     framebuffer.take_dirty();
     let mut has_desktop_pixels = false;

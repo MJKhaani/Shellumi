@@ -951,10 +951,18 @@ impl Shellumi {
                     reconnect_policy: shellumi_remote_desktop::ReconnectPolicy::default(),
                 };
 
-                let fb = shellumi_remote_desktop::Framebuffer::new(rd.width, rd.height)
-                    .unwrap_or_else(|_| {
-                        shellumi_remote_desktop::Framebuffer::new(800, 600).unwrap()
-                    });
+                let fb = match shellumi_remote_desktop::Framebuffer::new(rd.width, rd.height) {
+                    Ok(framebuffer) => framebuffer,
+                    Err(error) => {
+                        tracing::warn!(tab_id, width = rd.width, height = rd.height, %error, "Invalid remote desktop framebuffer size");
+                        rd.ui_handle = None;
+                        rd.status = RemoteDesktopStatus::Error;
+                        rd.error = Some("The configured desktop resolution is unsupported.".into());
+                        rd.status_message = rd.error.clone();
+                        cx.notify();
+                        return;
+                    }
+                };
 
                 let protocol = rd.protocol;
                 let worker_err = worker_handle.clone();
@@ -2054,21 +2062,22 @@ impl Shellumi {
         let conn_gen = rd.connection_generation;
         let layout_gen = self.layout_epoch;
 
-        if rd.ui_handle.is_none()
-            || rd.status != RemoteDesktopStatus::Connected
-            || !rd.display_control_ready
-            || rd.view_only
-            || rd.protocol != RemoteDesktopProtocol::Rdp
-        {
-            if let Err(err) = self.try_send_remote_resize(tab_idx, width, height, cx) {
-                if let Some(rd) = self
-                    .tabs
-                    .get_mut(tab_idx)
-                    .and_then(|t| t.remote_desktop_state.as_mut())
-                {
-                    rd.last_action_note = Some(format!("Resize request failed: {err}"));
-                    cx.notify();
-                }
+        let unavailable = if rd.protocol != RemoteDesktopProtocol::Rdp {
+            Some("Remote resolution presets require an RDP session.")
+        } else if rd.ui_handle.is_none() || rd.status != RemoteDesktopStatus::Connected {
+            Some("Connect to the remote computer before changing its resolution.")
+        } else if rd.view_only {
+            Some("Display resizing is unavailable in view-only mode.")
+        } else if !rd.display_control_ready {
+            Some("Server display resizing is unavailable.")
+        } else {
+            None
+        };
+        if let Some(reason) = unavailable {
+            tracing::debug!(tab_id, reason, "Rejected a remote resolution preset");
+            if let Some(rd) = self.tabs[tab_idx].remote_desktop_state.as_mut() {
+                rd.last_action_note = Some(reason.into());
+                cx.notify();
             }
             return;
         }
@@ -2132,20 +2141,18 @@ impl Shellumi {
         let Some(rd) = &mut tab.remote_desktop_state else {
             return Err("Remote desktop state missing".into());
         };
-        if let Some(ui_handle) = &rd.ui_handle {
-            ui_handle
-                .try_send_command(shellumi_remote_desktop::SessionCommand::RequestResize {
-                    identity,
-                    width,
-                    height,
-                })
-                .map_err(|e| e.to_string())?;
-            rd.last_action_note = Some(format!("Requested resolution resize to {width}×{height}"));
-        } else {
-            rd.width = width;
-            rd.height = height;
-            rd.last_action_note = Some(format!("Local resolution set to {width}×{height}"));
-        }
+        let ui_handle = rd
+            .ui_handle
+            .as_ref()
+            .ok_or("Remote desktop transport is closed")?;
+        ui_handle
+            .try_send_command(shellumi_remote_desktop::SessionCommand::RequestResize {
+                identity,
+                width,
+                height,
+            })
+            .map_err(|e| e.to_string())?;
+        rd.last_action_note = Some(format!("Requested resolution resize to {width}×{height}"));
         cx.notify();
         Ok(())
     }
