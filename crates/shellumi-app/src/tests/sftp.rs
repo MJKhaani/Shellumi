@@ -260,7 +260,6 @@ fn operation_lease_cleans_up_on_drop_and_utf16_roundtrip_is_safe() {
     assert_eq!(range_from_utf16(s, &full), 0..s.len());
 }
 
-
 #[test]
 fn sftp_startup_scope_is_closed_until_current_vault_is_loaded() {
     use super::super::sftp_controller::SftpController;

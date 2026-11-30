@@ -406,7 +406,10 @@ impl Shellumi {
                 _ => None,
             };
             if let Some(host) = host {
-                if !matches!(host.protocol(), ConnectionProtocol::Rdp | ConnectionProtocol::Vnc) {
+                if !matches!(
+                    host.protocol(),
+                    ConnectionProtocol::Rdp | ConnectionProtocol::Vnc
+                ) {
                     self.connect_with_split(&host, Some(request), window, cx);
                 }
             }
@@ -451,7 +454,10 @@ impl Shellumi {
         let pane_id = self.next_tab_id;
         // Update a candidate tree first; an invalid target must not start a PTY.
         let ids: Vec<u64> = tab.panes.iter().map(|pane| pane.id).collect();
-        let mut tree = tab.layout_tree.clone().or_else(|| SplitNode::from_panes(&ids, tab.split));
+        let mut tree = tab
+            .layout_tree
+            .clone()
+            .or_else(|| SplitNode::from_panes(&ids, tab.split));
         let Some(ref mut tree) = tree else {
             return;
         };
@@ -535,7 +541,10 @@ impl Shellumi {
             );
         if let HostState::Loaded(hosts) = &self.hosts {
             for host in hosts.iter().filter(|host| {
-                !matches!(host.protocol(), ConnectionProtocol::Rdp | ConnectionProtocol::Vnc)
+                !matches!(
+                    host.protocol(),
+                    ConnectionProtocol::Rdp | ConnectionProtocol::Vnc
+                )
             }) {
                 let id = host.id;
                 choices = choices.child(
@@ -575,7 +584,11 @@ impl Shellumi {
                         .flex_col()
                         .gap_3()
                         .child(div().text_lg().child("Split terminal · Select host"))
-                        .child(div().text_sm().child("Choose a saved terminal host or a local shell."))
+                        .child(
+                            div()
+                                .text_sm()
+                                .child("Choose a saved terminal host or a local shell."),
+                        )
                         .child(choices)
                         .child(
                             div().flex().justify_end().child(
@@ -584,10 +597,12 @@ impl Shellumi {
                                     "Cancel",
                                     ui::components::ButtonVariant::Ghost,
                                 )
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.pending_terminal_split = None;
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    |app, _, _, cx| {
+                                        app.pending_terminal_split = None;
+                                        cx.notify();
+                                    },
+                                )),
                             ),
                         ),
                 ),
@@ -959,13 +974,23 @@ impl Shellumi {
                                     });
                                     if let Some(request) = split {
                                         app.complete_terminal_split(
-                                            request, Some(host.id), host.name.clone(),
-                                            SessionKind::Mosh, command, startup, window, cx,
+                                            request,
+                                            Some(host.id),
+                                            host.name.clone(),
+                                            SessionKind::Mosh,
+                                            command,
+                                            startup,
+                                            window,
+                                            cx,
                                         );
                                     } else {
                                         app.start_session_with_startup(
-                                            host.name.clone(), SessionKind::Mosh,
-                                            command, startup, window, cx,
+                                            host.name.clone(),
+                                            SessionKind::Mosh,
+                                            command,
+                                            startup,
+                                            window,
+                                            cx,
                                         );
                                     }
                                 }
@@ -988,12 +1013,23 @@ impl Shellumi {
                 let command = TerminalCommand::new("telnet").args(telnet_args);
                 if let Some(request) = split {
                     self.complete_terminal_split(
-                        request, Some(host.id), host.name.clone(), SessionKind::Telnet,
-                        command, None, window, cx,
+                        request,
+                        Some(host.id),
+                        host.name.clone(),
+                        SessionKind::Telnet,
+                        command,
+                        None,
+                        window,
+                        cx,
                     );
                 } else {
                     self.start_session_with_startup(
-                        host.name.clone(), SessionKind::Telnet, command, None, window, cx,
+                        host.name.clone(),
+                        SessionKind::Telnet,
+                        command,
+                        None,
+                        window,
+                        cx,
                     );
                 }
             }
@@ -1009,12 +1045,23 @@ impl Shellumi {
                 let command = TerminalCommand::new("screen").args(serial_args);
                 if let Some(request) = split {
                     self.complete_terminal_split(
-                        request, Some(host.id), host.name.clone(), SessionKind::Serial,
-                        command, None, window, cx,
+                        request,
+                        Some(host.id),
+                        host.name.clone(),
+                        SessionKind::Serial,
+                        command,
+                        None,
+                        window,
+                        cx,
                     );
                 } else {
                     self.start_session_with_startup(
-                        host.name.clone(), SessionKind::Serial, command, None, window, cx,
+                        host.name.clone(),
+                        SessionKind::Serial,
+                        command,
+                        None,
+                        window,
+                        cx,
                     );
                 }
             }
@@ -1022,12 +1069,23 @@ impl Shellumi {
                 let command = TerminalCommand::default_shell();
                 if let Some(request) = split {
                     self.complete_terminal_split(
-                        request, Some(host.id), host.name.clone(), SessionKind::Local,
-                        command, None, window, cx,
+                        request,
+                        Some(host.id),
+                        host.name.clone(),
+                        SessionKind::Local,
+                        command,
+                        None,
+                        window,
+                        cx,
                     );
                 } else {
                     self.start_session_with_startup(
-                        host.name.clone(), SessionKind::Local, command, None, window, cx,
+                        host.name.clone(),
+                        SessionKind::Local,
+                        command,
+                        None,
+                        window,
+                        cx,
                     );
                 }
             }

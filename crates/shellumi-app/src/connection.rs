@@ -320,8 +320,14 @@ impl Shellumi {
                             };
                             if let Some(request) = split {
                                 app.complete_terminal_split(
-                                    request, Some(host.id), host.name.clone(),
-                                    SessionKind::Ssh, command, startup, window, cx,
+                                    request,
+                                    Some(host.id),
+                                    host.name.clone(),
+                                    SessionKind::Ssh,
+                                    command,
+                                    startup,
+                                    window,
+                                    cx,
                                 );
                                 return;
                             }

@@ -1790,7 +1790,8 @@ impl Render for Shellumi {
                             .inspector_coordinator
                             .active()
                             .is_some_and(|inspector| {
-                                inspector.target == ui::inspector::InspectorTarget::Session(Some(tab.id))
+                                inspector.target
+                                    == ui::inspector::InspectorTarget::Session(Some(tab.id))
                             });
                         let session_body = body.child(session_view);
                         if telemetry_for_session {

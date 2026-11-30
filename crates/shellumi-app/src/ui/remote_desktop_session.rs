@@ -84,11 +84,9 @@ impl Shellumi {
             RemoteDesktopStatus::Disconnected => {
                 (rgb(0x3e1717), rgb(0xeb5757), "○ Disconnected".to_string())
             }
-            RemoteDesktopStatus::Error => (
-                rgb(0x3e1717),
-                rgb(MacTheme::DANGER),
-                "Error".to_string(),
-            ),
+            RemoteDesktopStatus::Error => {
+                (rgb(0x3e1717), rgb(MacTheme::DANGER), "Error".to_string())
+            }
         };
 
         let status_pill = div()

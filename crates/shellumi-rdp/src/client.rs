@@ -100,15 +100,14 @@ pub async fn run_rdp_session(
                 }
 
                 // Authentication/CredSSP/Certificate errors or explicit protocol negotiation errors must not be retried blindly!
-                let is_auth_or_fatal = matches!(
-                    err,
-                    RdpError::Config(_) | RdpError::Certificate(_)
-                ) || err_msg.contains("CredSSP")
-                    || err_msg.contains("authentication rejected")
-                    || err_msg.contains("Authentication")
-                    || err_msg.contains("Certificate")
-                    || err_msg.contains("protocol negotiation failed")
-                    || err_msg.contains("Configuration error");
+                let is_auth_or_fatal =
+                    matches!(err, RdpError::Config(_) | RdpError::Certificate(_))
+                        || err_msg.contains("CredSSP")
+                        || err_msg.contains("authentication rejected")
+                        || err_msg.contains("Authentication")
+                        || err_msg.contains("Certificate")
+                        || err_msg.contains("protocol negotiation failed")
+                        || err_msg.contains("Configuration error");
 
                 if is_auth_or_fatal || !policy.enabled || attempt >= policy.max_attempts {
                     let _ = worker
@@ -829,7 +828,9 @@ mod tests {
     fn short_connections_do_not_reset_the_retry_budget() {
         assert!(!connection_was_stable(None));
         assert!(!connection_was_stable(Some(Instant::now())));
-        assert!(connection_was_stable(Some(Instant::now() - Duration::from_secs(31))));
+        assert!(connection_was_stable(Some(
+            Instant::now() - Duration::from_secs(31)
+        )));
     }
 
     #[test]
