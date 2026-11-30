@@ -239,6 +239,19 @@ jobs:
             $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
             return [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
           }
+          $appBytes = [System.IO.File]::ReadAllBytes("target/release/shellumi-app.exe")
+          $appPeOffset = [BitConverter]::ToInt32($appBytes, 0x3C)
+          $optionalHeader = $appPeOffset + 24
+          $peMagic = [BitConverter]::ToUInt16($appBytes, $optionalHeader)
+          if ($peMagic -eq 0x20B) {
+            $stackReserve = [BitConverter]::ToUInt64($appBytes, $optionalHeader + 72)
+          } elseif ($peMagic -eq 0x10B) {
+            $stackReserve = [BitConverter]::ToUInt32($appBytes, $optionalHeader + 72)
+          } else {
+            throw "Unexpected PE optional header magic"
+          }
+          Write-Host "shellumi-app.exe stack reserve: $stackReserve bytes"
+          if ($stackReserve -lt 16777216) { throw "Windows GUI requires a 16 MiB stack reserve" }
           $appSub = Get-PeSubsystem "target/release/shellumi-app.exe"
           $cliSub = Get-PeSubsystem "target/release/shellumi-cli.exe"
           Write-Host "shellumi-app.exe PE subsystem: $appSub (expected 2 = WINDOWS_GUI)"

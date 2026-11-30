@@ -666,164 +666,205 @@ pub fn delete_secret_by_ref(
     }
 }
 
-/// Windows Credential Manager store utilizing Windows PasswordVault API.
-pub struct WindowsCredentialManagerStore {
-    shell: String,
-}
+/// Windows generic credentials, using the native Win32 Credential Manager API.
+#[derive(Default)]
+pub struct WindowsCredentialManagerStore;
 
 impl WindowsCredentialManagerStore {
     pub fn new() -> Self {
-        Self {
-            shell: "powershell.exe".to_string(),
-        }
-    }
-
-    pub fn with_shell(shell: impl Into<String>) -> Self {
-        Self {
-            shell: shell.into(),
-        }
-    }
-
-    pub fn build_store_script(service: &str, account: &str) -> String {
-        format!(
-            "$secret = [Console]::In.ReadToEnd().TrimEnd(\"`r`n\"); \
-             $vault = New-Object Windows.Security.Credentials.PasswordVault; \
-             $cred = New-Object Windows.Security.Credentials.PasswordCredential('{service}', '{account}', $secret); \
-             $vault.Add($cred);"
-        )
-    }
-
-    pub fn build_lookup_script(service: &str, account: &str) -> String {
-        format!(
-            "$vault = New-Object Windows.Security.Credentials.PasswordVault; \
-             try {{ \
-                 $c = $vault.Retrieve('{service}', '{account}'); \
-                 $c.RetrievePassword(); \
-                 [Console]::Out.Write($c.Password); \
-             }} catch {{ \
-                 exit 1; \
-             }}"
-        )
-    }
-
-    pub fn build_delete_script(service: &str, account: &str) -> String {
-        format!(
-            "$vault = New-Object Windows.Security.Credentials.PasswordVault; \
-             try {{ \
-                 $c = $vault.Retrieve('{service}', '{account}'); \
-                 $vault.Remove($c); \
-             }} catch {{ \
-                 exit 1; \
-             }}"
-        )
+        Self
     }
 }
 
-impl Default for WindowsCredentialManagerStore {
-    fn default() -> Self {
-        Self::new()
+// Generic credential targets are case-insensitive on Windows. Hash the two
+// validated identifiers independently to keep the service/account mapping
+// unambiguous and preserve case-sensitive isolation.
+#[cfg(any(target_os = "windows", test))]
+fn windows_credential_target(service: &str, account: &str) -> String {
+    format!(
+        "Shellumi/Credential/v1/{}/{}",
+        sha256_hex(service),
+        sha256_hex(account)
+    )
+}
+
+#[cfg(target_os = "windows")]
+mod windows_credentials {
+    use super::*;
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
+    use windows_sys::Win32::Security::Credentials::{
+        CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW,
+        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+    };
+
+    fn target(service: &str, account: &str) -> Result<Vec<u16>, CredentialError> {
+        let service = validate_identifier(service, "service")?;
+        let account = validate_identifier(account, "account")?;
+        Ok(windows_credential_target(service, account)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect())
+    }
+
+    fn failure(operation: &str, code: u32) -> CredentialError {
+        CredentialError::Storage(format!(
+            "Windows Credential Manager {operation} failed (Win32 error {code})"
+        ))
+    }
+
+    struct NativeCredential(*mut CREDENTIALW);
+
+    impl Drop for NativeCredential {
+        fn drop(&mut self) {
+            // SAFETY: this pointer is owned by the successful CredReadW call.
+            // Clear the returned secret before releasing the native allocation.
+            unsafe {
+                let credential = &mut *self.0;
+                if !credential.CredentialBlob.is_null() && credential.CredentialBlobSize != 0 {
+                    use zeroize::Zeroize;
+                    std::slice::from_raw_parts_mut(
+                        credential.CredentialBlob,
+                        credential.CredentialBlobSize as usize,
+                    )
+                    .zeroize();
+                }
+                CredFree(self.0.cast());
+            }
+        }
+    }
+
+    impl CredentialStore for WindowsCredentialManagerStore {
+        fn set_secret(
+            &self,
+            service: &str,
+            account: &str,
+            secret: &str,
+        ) -> Result<(), CredentialError> {
+            let mut target = target(service, account)?;
+            let secret = validate_secret(secret)?;
+            if secret.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
+                return Err(CredentialError::InvalidSecret(
+                    "secret exceeds Windows Credential Manager's native blob limit",
+                ));
+            }
+            let mut blob = Zeroizing::new(secret.as_bytes().to_vec());
+            // SAFETY: all fields may be zero-initialized. Pointers remain valid
+            // until the synchronous CredWriteW call returns.
+            let mut credential: CREDENTIALW = unsafe { std::mem::zeroed() };
+            credential.Type = CRED_TYPE_GENERIC;
+            credential.TargetName = target.as_mut_ptr();
+            credential.CredentialBlobSize = blob.len() as u32;
+            credential.CredentialBlob = if blob.is_empty() {
+                ptr::null_mut()
+            } else {
+                blob.as_mut_ptr()
+            };
+            credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
+            if unsafe { CredWriteW(&credential, 0) } == 0 {
+                return Err(failure("write", unsafe { GetLastError() }));
+            }
+            Ok(())
+        }
+
+        fn get_secret(
+            &self,
+            service: &str,
+            account: &str,
+        ) -> Result<Option<SecretString>, CredentialError> {
+            let target = target(service, account)?;
+            let mut raw = ptr::null_mut();
+            if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut raw) } == 0 {
+                let code = unsafe { GetLastError() };
+                return if code == ERROR_NOT_FOUND {
+                    Ok(None)
+                } else {
+                    Err(failure("read", code))
+                };
+            }
+            if raw.is_null() {
+                return Err(CredentialError::Storage(
+                    "Windows Credential Manager returned no credential".into(),
+                ));
+            }
+            let owned = NativeCredential(raw);
+            // SAFETY: the OS returned an owned CREDENTIALW with a valid blob
+            // for the stated size. NativeCredential frees it on all paths.
+            let value = unsafe { &*owned.0 };
+            let bytes = if value.CredentialBlobSize == 0 {
+                &[][..]
+            } else {
+                if value.CredentialBlob.is_null()
+                    || value.CredentialBlobSize > CRED_MAX_CREDENTIAL_BLOB_SIZE
+                {
+                    return Err(CredentialError::Storage(
+                        "Windows Credential Manager returned an invalid blob".into(),
+                    ));
+                }
+                unsafe {
+                    std::slice::from_raw_parts(
+                        value.CredentialBlob,
+                        value.CredentialBlobSize as usize,
+                    )
+                }
+            };
+            let secret = std::str::from_utf8(bytes)
+                .map_err(|_| CredentialError::Storage("invalid credential encoding".into()))?;
+            Ok(Some(SecretString::new(secret.to_owned())))
+        }
+
+        fn delete_secret(&self, service: &str, account: &str) -> Result<bool, CredentialError> {
+            let target = target(service, account)?;
+            if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
+                let code = unsafe { GetLastError() };
+                return if code == ERROR_NOT_FOUND {
+                    Ok(false)
+                } else {
+                    Err(failure("delete", code))
+                };
+            }
+            Ok(true)
+        }
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 impl CredentialStore for WindowsCredentialManagerStore {
-    fn set_secret(
-        &self,
-        service: &str,
-        account: &str,
-        secret: &str,
-    ) -> Result<(), CredentialError> {
-        let service = validate_identifier(service, "service")?;
-        let account = validate_identifier(account, "account")?;
-        let secret = validate_secret(secret)?;
+    fn set_secret(&self, _: &str, _: &str, _: &str) -> Result<(), CredentialError> {
+        Err(CredentialError::Storage("Windows Credential Manager is unavailable on this platform".into()))
+    }
+    fn get_secret(&self, _: &str, _: &str) -> Result<Option<SecretString>, CredentialError> {
+        Err(CredentialError::Storage("Windows Credential Manager is unavailable on this platform".into()))
+    }
+    fn delete_secret(&self, _: &str, _: &str) -> Result<bool, CredentialError> {
+        Err(CredentialError::Storage("Windows Credential Manager is unavailable on this platform".into()))
+    }
+}
 
-        let script = Self::build_store_script(service, account);
-        let mut child = crate::process::background_command(&self.shell)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                CredentialError::Storage(format!(
-                    "failed to spawn powershell for Windows Credential Manager: {e}"
-                ))
-            })?;
-
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            let _ = stdin.write_all(secret.as_bytes());
-            let _ = stdin.flush();
+#[cfg(target_os = "windows")]
+fn probe_windows_credential_store() -> Result<(), CredentialError> {
+    let store = WindowsCredentialManagerStore::new();
+    let account = format!("probe-{}", uuid::Uuid::new_v4());
+    let service = "org.shellumi.probe";
+    store.set_secret(service, &account, "shellumi-probe")?;
+    let result = (|| {
+        let initial = store.get_secret(service, &account)?;
+        if initial.as_ref().map(SecretString::expose_secret) != Some("shellumi-probe") {
+            return Err(CredentialError::Storage("credential probe read mismatch".into()));
         }
-
-        let output = child
-            .wait_with_output()
-            .map_err(|e| CredentialError::Storage(format!("failed to wait on powershell: {e}")))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(CredentialError::Storage(format!(
-                "Windows Credential Manager set failed: {}",
-                stderr.trim()
-            )));
+        store.set_secret(service, &account, "shellumi-probe-updated")?;
+        let updated = store.get_secret(service, &account)?;
+        if updated.as_ref().map(SecretString::expose_secret) != Some("shellumi-probe-updated") {
+            return Err(CredentialError::Storage("credential probe update mismatch".into()));
         }
-
         Ok(())
+    })();
+    let deleted = store.delete_secret(service, &account);
+    result?;
+    if !deleted? || store.get_secret(service, &account)?.is_some() {
+        return Err(CredentialError::Storage("credential probe cleanup failed".into()));
     }
-
-    fn get_secret(
-        &self,
-        service: &str,
-        account: &str,
-    ) -> Result<Option<SecretString>, CredentialError> {
-        let service = validate_identifier(service, "service")?;
-        let account = validate_identifier(account, "account")?;
-
-        let script = Self::build_lookup_script(service, account);
-        let output = crate::process::background_command(&self.shell)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .output()
-            .map_err(|e| {
-                CredentialError::Storage(format!(
-                    "failed to execute powershell for Windows Credential Manager lookup: {e}"
-                ))
-            })?;
-
-        if !output.status.success() {
-            return Ok(None);
-        }
-
-        let s = String::from_utf8(output.stdout)
-            .map_err(|e| CredentialError::Storage(format!("credential is not valid UTF-8: {e}")))?;
-
-        if s.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(SecretString::new(s)))
-        }
-    }
-
-    fn delete_secret(&self, service: &str, account: &str) -> Result<bool, CredentialError> {
-        let service = validate_identifier(service, "service")?;
-        let account = validate_identifier(account, "account")?;
-
-        let script = Self::build_delete_script(service, account);
-        let output = crate::process::background_command(&self.shell)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .map_err(|e| {
-                CredentialError::Storage(format!(
-                    "failed to execute powershell for Windows Credential Manager delete: {e}"
-                ))
-            })?;
-
-        Ok(output.status.success())
-    }
+    Ok(())
 }
 
 /// Linux Secret Service D-Bus credential store via `secret-tool`.
@@ -1053,39 +1094,19 @@ pub fn probe_keychain_daemon() -> KeychainDaemonStatus {
             }
         }
         "windows" => {
-            let check = crate::process::background_command("powershell.exe")
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "Write-Output ready",
-                ])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .output();
+            #[cfg(target_os = "windows")]
+            let check = probe_windows_credential_store();
+            #[cfg(not(target_os = "windows"))]
+            let check: Result<(), CredentialError> =
+                Err(CredentialError::Storage("Not running on Windows".into()));
 
-            match check {
-                Ok(out) if out.status.success() => KeychainDaemonStatus {
-                    backend_name: "Windows Credential Manager".into(),
-                    is_available: true,
-                    daemon_identifier: "VaultSvc (Credential Manager)".into(),
-                    details: "Windows Credential Manager PasswordVault API is active and responsive".into(),
-                },
-                Err(e) => KeychainDaemonStatus {
-                    backend_name: "Windows Credential Manager".into(),
-                    is_available: false,
-                    daemon_identifier: "VaultSvc".into(),
-                    details: format!(
-                        "PowerShell/Credential Manager unavailable ({e}); using encrypted vault fallback"
-                    ),
-                },
-                Ok(_) => KeychainDaemonStatus {
-                    backend_name: "Windows Credential Manager".into(),
-                    is_available: false,
-                    daemon_identifier: "VaultSvc".into(),
-                    details: "Windows Credential Manager query failed; using encrypted vault fallback"
-                        .into(),
+            KeychainDaemonStatus {
+                backend_name: "Windows Credential Manager".into(),
+                is_available: check.is_ok(),
+                daemon_identifier: "Win32 Credential Manager".into(),
+                details: match check {
+                    Ok(()) => "Native credential write/read/update/delete verified".into(),
+                    Err(error) => error.to_string(),
                 },
             }
         }
@@ -1532,22 +1553,36 @@ mod tests {
     }
 
     #[test]
-    fn windows_credential_manager_script_builders() {
-        let store_script =
-            WindowsCredentialManagerStore::build_store_script("org.shellumi.app", "cloud-token");
-        assert!(store_script.contains("org.shellumi.app"));
-        assert!(store_script.contains("cloud-token"));
-        assert!(store_script.contains("Windows.Security.Credentials.PasswordVault"));
-        assert!(store_script.contains("[Console]::In.ReadToEnd()"));
+    fn windows_credential_targets_are_isolated() {
+        assert_ne!(
+            windows_credential_target("a", "b/c"),
+            windows_credential_target("a/b", "c")
+        );
+        assert_ne!(
+            windows_credential_target("Service", "account"),
+            windows_credential_target("service", "account")
+        );
+        assert_eq!(
+            windows_credential_target("service", "account"),
+            windows_credential_target("service", "account")
+        );
+    }
 
-        let lookup_script =
-            WindowsCredentialManagerStore::build_lookup_script("org.shellumi.app", "cloud-token");
-        assert!(lookup_script.contains("Retrieve('org.shellumi.app', 'cloud-token')"));
-        assert!(lookup_script.contains(".RetrievePassword()"));
-
-        let delete_script =
-            WindowsCredentialManagerStore::build_delete_script("org.shellumi.app", "cloud-token");
-        assert!(delete_script.contains("$vault.Remove($c)"));
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_native_credential_round_trip() {
+        probe_windows_credential_store().expect("native Windows credential round trip");
+        let store = WindowsCredentialManagerStore::new();
+        let account = format!("native-test-{}", uuid::Uuid::new_v4());
+        let service = "org.shellumi.test";
+        let secret = "unicode-秘密\r\n";
+        store.set_secret(service, &account, secret).unwrap();
+        let retrieved = store.get_secret(service, &account);
+        let deleted = store.delete_secret(service, &account);
+        assert!(deleted.unwrap());
+        assert_eq!(retrieved.unwrap().unwrap().expose_secret(), secret);
+        assert!(store.get_secret(service, &account).unwrap().is_none());
+        assert!(!store.delete_secret(service, &account).unwrap());
     }
 
     #[test]

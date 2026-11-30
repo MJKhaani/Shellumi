@@ -1,4 +1,14 @@
 fn main() {
+    // GPUI builds the initial workspace on the main OS thread. The default Windows
+    // PE stack reserve is too small for the observed onboarding-to-workspace transition.
+    // Reserve virtual address space; do not increase the initial committed stack.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+            Ok("msvc") => println!("cargo:rustc-link-arg-bin=shellumi-app=/STACK:16777216"),
+            Ok("gnu") => println!("cargo:rustc-link-arg-bin=shellumi-app=-Wl,--stack,16777216"),
+            _ => {}
+        }
+    }
     println!("cargo:rerun-if-changed=../../resources/shellumi.ico");
     println!("cargo:rerun-if-changed=../../resources/icon_pack/manifest.json");
     println!("cargo:rerun-if-changed=../../.git/HEAD");
