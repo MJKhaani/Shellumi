@@ -39,9 +39,11 @@ impl Shellumi {
             .or(self.active_tab_idx)
             .unwrap_or(0);
 
-        let Some((tab_id, state)) = self.tabs.get(active_tab_idx)
-            .and_then(|tab| tab.remote_desktop_state.as_ref().map(|state| (tab.id, state)))
-        else {
+        let Some((tab_id, state)) = self.tabs.get(active_tab_idx).and_then(|tab| {
+            tab.remote_desktop_state
+                .as_ref()
+                .map(|state| (tab.id, state))
+        }) else {
             return InspectorShell::new(
                 div().p_4().child("Session Telemetry"),
                 div()
