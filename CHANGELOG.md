@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.1-alpha
+
+- Align crate versions and packaging defaults with the initial alpha release.
+
 ## 0.0.8-alpha
 
 - Remote desktop: re-resolve saved credentials on explicit reconnect and give background tabs a separate first-image drawing deadline when activated; native acceptance remains pending.

@@ -1,12 +1,12 @@
 [package]
 name = "shellumi-rdp"
-version = "0.0.8-alpha"
+version = "0.0.1-alpha"
 edition = "2021"
 license = "MIT"
 publish = false
 
 [dependencies]
-shellumi-remote-desktop = { path = "../shellumi-remote-desktop" }
+shellumi-remote-desktop = { path = "../shellumi-remote-desktop", version = "=0.0.1-alpha" }
 ironrdp-client = { version = "0.1.0", default-features = false, features = ["rustls", "clipboard", "sound"] }
 ironrdp-connector = "0.10.0"
 ironrdp-pdu = "0.9.0"

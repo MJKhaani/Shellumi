@@ -1,6 +1,6 @@
 [package]
 name = "shellumi-app"
-version = "0.0.8-alpha"
+version = "0.0.1-alpha"
 edition = "2021"
 license = "MIT"
 publish = false
@@ -12,12 +12,12 @@ remote-desktop-harness = []
 gpui = "=0.2.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-shellumi-storage = { path = "../shellumi-storage" }
-shellumi-core = { path = "../shellumi-core" }
-shellumi-terminal = { path = "../shellumi-terminal" }
-shellumi-remote-desktop = { path = "../shellumi-remote-desktop" }
-shellumi-vnc = { path = "../shellumi-vnc" }
-shellumi-rdp = { path = "../shellumi-rdp" }
+shellumi-storage = { path = "../shellumi-storage", version = "=0.0.1-alpha" }
+shellumi-core = { path = "../shellumi-core", version = "=0.0.1-alpha" }
+shellumi-terminal = { path = "../shellumi-terminal", version = "=0.0.1-alpha" }
+shellumi-remote-desktop = { path = "../shellumi-remote-desktop", version = "=0.0.1-alpha" }
+shellumi-vnc = { path = "../shellumi-vnc", version = "=0.0.1-alpha" }
+shellumi-rdp = { path = "../shellumi-rdp", version = "=0.0.1-alpha" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 smallvec = "1"
 async-channel = "2"

@@ -1,12 +1,12 @@
 [package]
 name = "shellumi-vnc"
-version = "0.0.8-alpha"
+version = "0.0.1-alpha"
 edition = "2021"
 license = "MIT"
 publish = false
 
 [dependencies]
-shellumi-remote-desktop = { path = "../shellumi-remote-desktop" }
+shellumi-remote-desktop = { path = "../shellumi-remote-desktop", version = "=0.0.1-alpha" }
 tokio = { version = "1", features = ["net", "io-util", "time", "sync", "rt", "macros"] }
 async-channel = "2"
 thiserror = "2"
