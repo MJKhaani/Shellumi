@@ -5,11 +5,11 @@ use crate::theme::{
     accent_blue, caption, danger, subheader, surface, text_primary, text_secondary, MacTheme,
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
-use crate::ui::components::form::{inline_notice, simple_field, simple_section};
+use crate::ui::components::form::{disclosure_header, inline_notice, simple_field, simple_section};
 use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
-use crate::{format_endpoint, ConnectionProtocol, HostEditorCategory, SavedHost, Shellumi};
+use crate::{format_endpoint, ConnectionProtocol, SavedHost, Shellumi};
 use gpui::{
     div, prelude::*, px, rgb, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
     Styled, Window,
@@ -415,155 +415,121 @@ impl Shellumi {
         let draft_gen = form.draft_generation;
         let caps = shellumi_core::ProtocolCapabilities::for_protocol(proto);
 
-        let mut editor_categories = vec![
-            (HostEditorCategory::General, "General"),
-            (HostEditorCategory::Connection, "Connection"),
-        ];
-        if caps.allows_saved_identity
-            || caps.allows_ask_on_connect
-            || caps.cleartext_warning.is_some()
-        {
-            editor_categories.push((HostEditorCategory::Authentication, "Auth"));
-        }
-        if caps.supports_jump_host {
-            editor_categories.push((HostEditorCategory::Proxy, "Proxy"));
-        }
-        if caps.supports_startup_snippet || caps.supports_display_options {
-            editor_categories.push((HostEditorCategory::Advanced, "Advanced"));
-        }
-        let active_cat = if editor_categories
-            .iter()
-            .any(|(c, _)| *c == form.active_category)
-        {
-            form.active_category
-        } else {
-            HostEditorCategory::General
-        };
-
-        let mut cat_tabs = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .pb_3()
-            .border_b_1()
-            .border_color(rgb(MacTheme::BORDER));
-
-        for (cat, label) in editor_categories {
-            let is_sel = cat == active_cat;
-            cat_tabs = cat_tabs.child(
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "tab-{}",
-                        label.to_lowercase()
-                    )))
-                    .px_2p5()
-                    .py_1()
-                    .rounded_md()
-                    .text_xs()
-                    .font_weight(if is_sel {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .bg(if is_sel {
-                        rgb(MacTheme::SURFACE_ACTIVE)
-                    } else {
-                        surface()
-                    })
-                    .text_color(if is_sel {
-                        accent_blue()
-                    } else {
-                        text_secondary()
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.set_host_editor_category(cat, cx);
-                    }))
-                    .child(label),
-            );
-        }
-
-        // Form category body
+        // Essential connection information remains visible. Optional settings
+        // are independent disclosures; collapsing a section never resets its draft.
         let mut form_body = div()
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
             .gap_3()
-            .child(cat_tabs);
+            .child(self.render_protocol_selector(form, cx))
+            .child(simple_field("Host Name", form.name.clone()));
 
         if let Some(warning_msg) = caps.cleartext_warning {
-            form_body = form_body.child(crate::ui::components::inline_notice(
-                None::<gpui::AnyElement>,
-                warning_msg,
-                true,
+            form_body = form_body.child(inline_notice(None, warning_msg, true));
+        }
+
+        if proto == ConnectionProtocol::Serial {
+            form_body = form_body
+                .child(simple_field("Serial Device Path", form.hostname.clone()))
+                .child(simple_field("Baud Rate", form.serial_baud.clone()));
+        } else if proto == ConnectionProtocol::Local {
+            form_body = form_body.child(inline_notice(
+                None,
+                "Launches your local system shell without remote network credentials.",
+                false,
+            ));
+        } else {
+            form_body = form_body
+                .child(simple_field("Hostname or IP", form.hostname.clone()))
+                .child(simple_field(
+                    if proto == ConnectionProtocol::Mosh {
+                        "SSH Bootstrap Port"
+                    } else {
+                        "Port"
+                    },
+                    form.port.clone(),
+                ));
+        }
+
+        if caps.supports_username {
+            form_body = form_body.child(simple_field("Username", form.username.clone()));
+        }
+
+        if caps.allows_saved_identity
+            || caps.allows_ask_on_connect
+            || caps.supports_domain
+            || caps.cleartext_warning.is_some()
+        {
+            let auth = match form.auth_source_kind {
+                crate::HostAuthSourceKind::AskOnConnect => "Authentication · Ask on Connect",
+                crate::HostAuthSourceKind::ExistingIdentity => "Authentication · Saved Identity",
+                crate::HostAuthSourceKind::EnterCredentials => "Authentication · Credentials",
+                crate::HostAuthSourceKind::InheritGroup => "Authentication · Group Defaults",
+                crate::HostAuthSourceKind::NoAuthentication => "Authentication · None",
+            };
+            let auth_body = self.render_host_auth_section(form, &caps, cx);
+            form_body = form_body.child(self.host_inspector_disclosure(
+                form, 2, auth, auth_body, cx,
             ));
         }
 
-        match active_cat {
-            HostEditorCategory::General => {
-                form_body = form_body
-                    .child(self.render_protocol_selector(proto, draft_gen, cx))
-                    .child(simple_field("Host Name", form.name.clone()))
-                    .child(simple_field("Group (optional)", form.group.clone()))
-                    .child(simple_field("Tags (comma separated)", form.tags.clone()));
-            }
-            HostEditorCategory::Connection => {
-                form_body = form_body.child(self.render_protocol_selector(proto, draft_gen, cx));
-                if proto == ConnectionProtocol::Serial {
-                    form_body = form_body
-                        .child(simple_field("Serial Device Path", form.hostname.clone()))
-                        .child(simple_field("Baud Rate", form.serial_baud.clone()))
-                        .child(self.render_serial_options(
-                            draft_gen,
-                            form.serial_data_bits,
-                            form.serial_parity,
-                            form.serial_stop_bits,
-                            form.serial_flow_control,
-                            cx,
-                        ));
-                } else if proto == ConnectionProtocol::Local {
-                    form_body = form_body.child(crate::ui::components::inline_notice(
-                        None::<gpui::AnyElement>,
-                        "Launches your local system shell without remote network credentials.",
-                        false,
-                    ));
-                } else {
-                    form_body = form_body
-                        .child(simple_field("Hostname or IP", form.hostname.clone()))
-                        .child(simple_field(
-                            if proto == ConnectionProtocol::Mosh {
-                                "SSH Bootstrap Port"
-                            } else {
-                                "Port"
-                            },
-                            form.port.clone(),
-                        ));
-                }
-            }
-            HostEditorCategory::Authentication => {
-                form_body = form_body.child(self.render_host_auth_section(form, &caps, cx));
-            }
-            HostEditorCategory::Proxy => {
-                form_body =
-                    form_body.child(simple_field("Jump Host / Bastion", form.jump_host.clone()));
-            }
-            HostEditorCategory::Advanced => {
-                if caps.supports_startup_snippet {
-                    form_body = form_body.child(simple_field(
-                        "Startup Snippet",
-                        form.startup_snippet.clone(),
-                    ));
-                }
+        form_body = form_body.child(self.host_inspector_disclosure(
+            form,
+            0,
+            "Organization",
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(simple_field("Group (optional)", form.group.clone()))
+                .child(simple_field("Tags (comma separated)", form.tags.clone())),
+            cx,
+        ));
 
-                if caps.supports_display_options {
-                    form_body = form_body
-                        .child(simple_field("Display Width", form.rd_width.clone()))
-                        .child(simple_field("Display Height", form.rd_height.clone()))
-                        .child(self.render_rd_options(form, cx));
-                }
+        if proto == ConnectionProtocol::Serial {
+            let options = self.render_serial_options(
+                draft_gen,
+                form.serial_data_bits,
+                form.serial_parity,
+                form.serial_stop_bits,
+                form.serial_flow_control,
+                cx,
+            );
+            form_body = form_body.child(self.host_inspector_disclosure(
+                form, 1, "Serial Settings", options, cx,
+            ));
+        }
+
+        if caps.supports_jump_host {
+            form_body = form_body.child(self.host_inspector_disclosure(
+                form,
+                3,
+                "Proxy / Jump Host",
+                simple_field("Jump Host / Bastion", form.jump_host.clone()),
+                cx,
+            ));
+        }
+
+        if caps.supports_startup_snippet || caps.supports_display_options {
+            let mut advanced = div().w_full().min_w_0().flex().flex_col().gap_3();
+            if caps.supports_startup_snippet {
+                advanced = advanced.child(simple_field(
+                    "Startup Snippet",
+                    form.startup_snippet.clone(),
+                ));
             }
+            if caps.supports_display_options {
+                advanced = advanced
+                    .child(simple_field("Display Width", form.rd_width.clone()))
+                    .child(simple_field("Display Height", form.rd_height.clone()))
+                    .child(self.render_rd_options(form, cx));
+            }
+            form_body = form_body.child(self.host_inspector_disclosure(
+                form, 4, "Advanced Settings", advanced, cx,
+            ));
         }
 
         // Footer with Cancel, Save, and optional error notice
@@ -615,13 +581,49 @@ impl Shellumi {
         )
     }
 
-    /// Helper to render protocol selector pills.
-    fn render_protocol_selector(
+    /// A generation-checked disclosure; optional fields are not discarded.
+    fn host_inspector_disclosure(
         &self,
-        current: ConnectionProtocol,
-        draft_gen: u64,
+        form: &crate::HostForm,
+        index: usize,
+        title: &str,
+        body: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Div {
+        let expanded = form.inspector_expanded[index];
+        let generation = form.draft_generation;
+        let mut section = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                disclosure_header(("host-disclosure", index), title.to_owned(), expanded)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(form) = app.form.as_mut() {
+                            if form.draft_generation == generation {
+                                form.inspector_expanded[index] = !form.inspector_expanded[index];
+                                cx.notify();
+                            }
+                        }
+                    })),
+            );
+        if expanded {
+            section = section.child(div().w_full().min_w_0().child(body));
+        }
+        section
+    }
+
+    /// Compact protocol dropdown instead of seven permanently visible type buttons.
+    fn render_protocol_selector(
+        &self,
+        form: &crate::HostForm,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let current = form.protocol;
+        let generation = form.draft_generation;
+        let expanded = form.protocol_picker_open;
         let protocols = [
             ConnectionProtocol::Ssh,
             ConnectionProtocol::Rdp,
@@ -631,66 +633,53 @@ impl Shellumi {
             ConnectionProtocol::Mosh,
             ConnectionProtocol::Local,
         ];
-
-        let mut row = div().flex().flex_wrap().gap_1p5().py_1();
-
-        for proto in protocols {
-            let is_sel = proto == current;
-            row = row.child(
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "proto-opt-{}",
-                        proto.display_name()
-                    )))
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .text_xs()
-                    .font_weight(if is_sel {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .bg(if is_sel {
-                        accent_blue()
-                    } else {
-                        rgb(MacTheme::INPUT_BG)
-                    })
-                    .text_color(if is_sel {
-                        rgb(0xffffff)
-                    } else {
-                        text_secondary()
-                    })
-                    .cursor_pointer()
-                    .hover(|s| {
-                        if !is_sel {
-                            s.bg(rgb(MacTheme::SURFACE_HOVER))
-                        } else {
-                            s
-                        }
-                    })
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.apply_host_edit(
-                            draft_gen,
-                            crate::HostEditEvent::SetProtocol(proto),
-                            cx,
-                        );
-                    }))
-                    .child(proto.display_name()),
-            );
-        }
-
-        div()
+        let mut picker = div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_1()
             .child(
-                div()
-                    .text_xs()
-                    .text_color(text_secondary())
-                    .child("Protocol"),
-            )
-            .child(row)
+                disclosure_header("host-protocol-picker", current.display_name().to_owned(), expanded)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(form) = app.form.as_mut() {
+                            if form.draft_generation == generation {
+                                form.protocol_picker_open = !form.protocol_picker_open;
+                                cx.notify();
+                            }
+                        }
+                    })),
+            );
+        if expanded {
+            for protocol in protocols {
+                let selected = protocol == current;
+                picker = picker.child(
+                    AppButton::toolbar(
+                        gpui::SharedString::from(format!("proto-opt-{}", protocol.display_name())),
+                        selected,
+                    )
+                    .w_full()
+                    .child(protocol.display_name())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(form) = app.form.as_mut() {
+                            if form.draft_generation != generation {
+                                return;
+                            }
+                            form.protocol_picker_open = false;
+                        } else {
+                            return;
+                        }
+                        app.apply_host_edit(
+                            generation,
+                            crate::HostEditEvent::SetProtocol(protocol),
+                            cx,
+                        );
+                        cx.notify();
+                    })),
+                );
+            }
+        }
+        simple_field("Protocol", picker)
     }
 
     /// Render capability-driven Authentication section in Host Edit/Create mode.
@@ -703,9 +692,6 @@ impl Shellumi {
         let draft_gen = form.draft_generation;
         let mut section = div().flex().flex_col().gap_3();
 
-        if caps.supports_username {
-            section = section.child(simple_field("Username", form.username.clone()));
-        }
         if caps.supports_domain {
             section = section.child(simple_field("Domain (optional)", form.rd_domain.clone()));
         }

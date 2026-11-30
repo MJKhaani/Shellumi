@@ -1873,6 +1873,8 @@ pub(crate) enum HostEditEvent {
 struct HostForm {
     draft_generation: u64,
     active_category: HostEditorCategory,
+    inspector_expanded: [bool; 5],
+    protocol_picker_open: bool,
     identity_id: Option<i64>,
     id: Option<i64>,
     name: Entity<TextInput>,

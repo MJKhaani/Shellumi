@@ -129,6 +129,8 @@ impl Shellumi {
         let form = HostForm {
             draft_generation,
             active_category: HostEditorCategory::General,
+            inspector_expanded: [false; 5],
+            protocol_picker_open: false,
             identity_id,
             id,
             name: cx.new(|cx| TextInput::new(cx, &name, "Display name")),

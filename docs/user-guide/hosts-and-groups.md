@@ -90,3 +90,7 @@ shellumi-cli ~/vault.db export-csv
 ## Related Documentation
 
 - [Identities & Keychain](identities-and-keychain.md) · [Terminal](terminal.md) · [Remote Desktop](remote-desktop.md) · [CLI Reference](../reference/cli.md)
+
+### Host editor layout
+
+Select the protocol from the compact selector and fill the essential connection fields. Expand Authentication, Organization, Serial Settings, Proxy / Jump Host or Advanced Settings as available for that protocol. Collapsing a section does not remove its settings. Use **Copy full error** if a save fails, then review the corresponding fields before retrying.

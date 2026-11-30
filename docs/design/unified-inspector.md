@@ -26,3 +26,7 @@ stateDiagram-v2
 4. **Dirty-State Navigation Guards:** Switching host, tab, page, vault, or closing the window while dirty prompts `Save`, `Discard`, or `Keep Editing` (`NavigationRequest`).
 5. **Async Generation & Multi-Vault Isolation:** `start_save()` / `complete_save()` bind operations to `(vault_id, generation)` so stale async responses from a previous vault or target never mutate current state.
 6. **Inline Identity Creation:** Host Edit/Create allows selecting an existing identity, storing host-private credentials, or creating a reusable identity inline (`Save as Identity`) atomically.
+
+## Progressive disclosure for host editing
+
+Host create/edit now uses one scrollable form. The protocol is a compact dropdown, with name and required connection fields visible by default. Authentication, organization, serial settings, jump host and advanced options use independent expandable sections; protocol capabilities determine which sections are present. All form entities remain in the original generation-scoped draft when sections collapse. Save and Cancel stay in the footer. Existing editor errors use compact shared notices with explicit diagnostic copying. Native keyboard navigation, layout and save/cancel acceptance remain to be verified.
