@@ -85,9 +85,16 @@ async fn connect_from_prompt(
     cx: &mut gpui::AsyncApp,
 ) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(5);
+    #[cfg(target_os = "linux")]
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .map_err(|error| error.to_string())?;
     loop {
         let has_focus = window
             .update(cx, |app, window, cx| {
+                if cfg!(target_os = "linux") && !window.is_window_active() {
+                    return false;
+                }
                 let Some(input) = app
                     .tabs
                     .first()
@@ -110,7 +117,12 @@ async fn connect_from_prompt(
             return Ok(());
         }
         if Instant::now() >= deadline {
-            return Err("The VNC prompt did not focus the password field".into());
+            let active = window
+                .update(cx, |_, window, _| window.is_window_active())
+                .map_err(|error| error.to_string())?;
+            return Err(format!(
+                "The VNC prompt did not focus the password field (window_active={active})"
+            ));
         }
         cx.background_executor()
             .timer(Duration::from_millis(25))
