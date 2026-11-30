@@ -62,6 +62,15 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.inspector_coordinator.is_open() {
+            self.inspector_close(cx);
+            if self.inspector_coordinator.is_open() {
+                // A dirty draft must be resolved before opening the desktop.
+                return;
+            }
+        }
+        self.measured_workspace_width = None;
+        self.invalidate_layout();
         self.next_tab_id = self.next_tab_id.wrapping_add(1);
         let tab_id = self.next_tab_id;
         self.next_tab_id = self.next_tab_id.wrapping_add(1);
@@ -438,6 +447,15 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.inspector_coordinator.is_open() {
+            self.inspector_close(cx);
+            if self.inspector_coordinator.is_open() {
+                // A dirty draft must be resolved before opening the desktop.
+                return;
+            }
+        }
+        self.measured_workspace_width = None;
+        self.invalidate_layout();
         self.next_tab_id = self.next_tab_id.wrapping_add(1);
         let tab_id = self.next_tab_id;
         self.next_tab_id = self.next_tab_id.wrapping_add(1);

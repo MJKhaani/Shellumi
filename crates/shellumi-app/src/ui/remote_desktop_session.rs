@@ -53,7 +53,8 @@ impl Shellumi {
             .font_weight(FontWeight::SEMIBOLD)
             .bg(if is_vnc { rgb(0x3a1b5c) } else { rgb(0x103d3d) })
             .text_color(if is_vnc { rgb(0xbb86fc) } else { rgb(0x3de0d8) })
-            .child(if is_vnc { "🖥️ VNC" } else { "🪟 RDP" });
+            .flex_shrink_0()
+            .child(if is_vnc { "VNC" } else { "RDP" });
 
         let (status_bg, status_color, status_text) = match state.status {
             RemoteDesktopStatus::Connected if has_desktop => {
@@ -86,11 +87,12 @@ impl Shellumi {
             RemoteDesktopStatus::Error => (
                 rgb(0x3e1717),
                 rgb(MacTheme::DANGER),
-                format!("⚠ Error: {}", state.error.as_deref().unwrap_or("Failed")),
+                "Error".to_string(),
             ),
         };
 
         let status_pill = div()
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap_1p5()
@@ -1084,9 +1086,12 @@ impl Shellumi {
         };
 
         let toolbar = div()
-            .h(px(40.0))
+            .min_h(px(40.0))
+            .flex_shrink_0()
             .px_3()
+            .py_1()
             .flex()
+            .flex_wrap()
             .gap_2()
             .min_w_0()
             .items_center()
@@ -1099,18 +1104,21 @@ impl Shellumi {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
+                    .flex_wrap()
                     .child(proto_pill)
+                    .child(status_pill)
                     .child(
                         div()
+                            .max_w(px(180.0))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(MacTheme::TEXT_PRIMARY))
                             .child(state.target.clone()),
                     )
-                    .child(status_pill)
                     .children(has_desktop.then_some(action_note).flatten()),
             )
             .child(
@@ -1118,7 +1126,8 @@ impl Shellumi {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .flex_shrink_0()
+                    .min_w_0()
+                    .flex_wrap()
                     .children(has_desktop.then_some(display_menu_btn))
                     .children(has_desktop.then_some(keyboard_menu_btn))
                     .children(has_desktop.then_some(more_menu_btn))

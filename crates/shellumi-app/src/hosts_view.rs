@@ -61,6 +61,7 @@ impl Shellumi {
 
         let action_bar = div()
             .id("hosts-action-bar")
+            .flex_shrink_0()
             .flex()
             .items_center()
             .justify_between()
@@ -961,13 +962,6 @@ impl Shellumi {
             }
         };
 
-        // Unified Inspector Drawer (right side)
-        let inspector_panel = if self.inspector_coordinator.is_open() {
-            Some(self.render_unified_inspector(window, cx))
-        } else {
-            None
-        };
-
         let content_scroll = div()
             .id("hosts-content-scroll")
             .flex_1()
@@ -995,44 +989,8 @@ impl Shellumi {
                     .child(hosts_display),
             );
 
-        let main_hosts_area = if is_inspector_open
-            && layout_calc.presentation == ui::layout::InspectorPresentation::FocusedContent
-        {
-            let mut focused_area = div().flex_1().min_w_0().h_full().flex().flex_col();
-            let back_bar = div()
-                .id("focused-content-back-bar")
-                .h(px(36.0))
-                .px_4()
-                .border_b_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .bg(rgb(MacTheme::SURFACE))
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    AppButton::new(
-                        "focused-back-to-hosts-btn",
-                        "← Back to Hosts",
-                        ButtonVariant::Ghost,
-                    )
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.inspector_close(cx);
-                    })),
-                );
-            focused_area = focused_area.child(back_bar);
-            if let Some(panel) = inspector_panel {
-                focused_area = focused_area.child(div().flex_1().w_full().child(panel));
-            }
-            focused_area
-        } else {
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .child(content_scroll)
-                .children(inspector_panel)
-        };
+        let main_hosts_area =
+            self.compose_workspace_with_inspector(content_scroll.into_any_element(), window, cx);
 
         let mut body = div()
             .id("shellumi")
@@ -1052,9 +1010,10 @@ impl Shellumi {
             .on_key_down(cx.listener(Self::handle_palette_key_down))
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
             .flex()
             .flex_col()
+            .overflow_hidden()
             .bg(rgb(MacTheme::CONTENT_BG))
             .child(action_bar)
             .child(main_hosts_area);

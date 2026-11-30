@@ -34,12 +34,12 @@ impl InspectorShell {
             .border_color(rgb(ShellumiTheme::SEPARATOR));
 
         if let Some(w) = width {
-            shell = shell.w(px(w)).max_w(px(w));
+            shell = shell.w(px(w)).min_w(px(w)).max_w(px(w)).flex_shrink_0();
         } else {
             shell = shell.w_full();
         }
 
-        shell = shell.child(header);
+        shell = shell.child(div().w_full().flex_shrink_0().child(header));
 
         // Body is flexible and independently scrollable (requires element id for scroll state)
         let scrollable_body = div()
@@ -55,7 +55,7 @@ impl InspectorShell {
         shell = shell.child(scrollable_body);
 
         if let Some(f) = footer {
-            shell = shell.child(f);
+            shell = shell.child(div().w_full().flex_shrink_0().child(f));
         }
 
         shell
@@ -97,7 +97,7 @@ impl InspectorShell {
         actions: Option<AnyElement>,
         close_button: Option<AnyElement>,
     ) -> Div {
-        let mut left_content = div().flex().items_center().gap_2().min_w_0();
+        let mut left_content = div().flex().items_center().gap_2().flex_1().min_w_0();
 
         if let Some(b) = badge {
             left_content = left_content.child(b);
@@ -127,7 +127,7 @@ impl InspectorShell {
 
         left_content = left_content.child(title_column);
 
-        let mut right_content = div().flex().items_center().gap_1();
+        let mut right_content = div().flex().items_center().gap_1().flex_shrink_0();
         if let Some(a) = actions {
             right_content = right_content.child(a);
         }

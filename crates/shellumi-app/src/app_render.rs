@@ -424,7 +424,7 @@ impl Render for Shellumi {
                                     }
                                 }
 
-                                if !is_sftp_dual_pane {
+                                if !is_sftp && tab.kind != SessionKind::RemoteDesktop {
                                     actions_bar = actions_bar
                                         .child(
                                             div()
@@ -1786,12 +1786,23 @@ impl Render for Shellumi {
                         }
                         let session_view =
                             self.render_remote_desktop_session(active_idx, rd_state, window, cx);
-                        let workspace = self.compose_workspace_with_inspector(
-                            body.child(session_view).into_any_element(),
-                            window,
-                            cx,
-                        );
-                        root.child(row.child(workspace))
+                        let telemetry_for_session = self
+                            .inspector_coordinator
+                            .active()
+                            .is_some_and(|inspector| {
+                                inspector.target == ui::inspector::InspectorTarget::Session(Some(tab.id))
+                            });
+                        let session_body = body.child(session_view);
+                        if telemetry_for_session {
+                            let workspace = self.compose_workspace_with_inspector(
+                                session_body.into_any_element(),
+                                window,
+                                cx,
+                            );
+                            root.child(row.child(workspace))
+                        } else {
+                            root.child(row.child(session_body))
+                        }
                     } else {
                         let mut row = div().flex().flex_1().min_h_0();
                         if self.sidebar_visible {
@@ -1799,6 +1810,9 @@ impl Render for Shellumi {
                         }
                         root.child(row.child(body.child(panes_container)))
                     };
+                if let Some(guard) = self.render_unsaved_changes_guard(cx) {
+                    result = result.child(guard);
+                }
                 if let Some(modal) = &self.conflict_modal {
                     result = result.child(self.render_conflict_modal(modal, cx));
                 }
@@ -1921,13 +1935,14 @@ impl Shellumi {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .h_full()
+                        .min_h_0()
                         .flex()
                         .flex_col()
                         .child(
                             div()
                                 .id("workspace-focused-back-bar")
                                 .h(px(36.0))
+                                .flex_shrink_0()
                                 .px_4()
                                 .bg(rgb(MacTheme::SURFACE))
                                 .border_b_1()

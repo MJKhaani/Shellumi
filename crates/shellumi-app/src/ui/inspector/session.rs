@@ -34,12 +34,12 @@ impl Shellumi {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let active_tab_idx = tab_idx_opt
-            .map(|id| id as usize)
-            .or(self.active_tab_idx)
-            .unwrap_or(0);
+        let tab = match tab_idx_opt {
+            Some(id) => self.tabs.iter().find(|tab| tab.id == id),
+            None => self.active_tab_idx.and_then(|index| self.tabs.get(index)),
+        };
 
-        let Some((tab_id, state)) = self.tabs.get(active_tab_idx).and_then(|tab| {
+        let Some((tab_id, state)) = tab.and_then(|tab| {
             tab.remote_desktop_state
                 .as_ref()
                 .map(|state| (tab.id, state))
@@ -230,7 +230,13 @@ impl Shellumi {
 
     /// Open or toggle the Session Inspector for an active Remote Desktop session.
     pub(crate) fn toggle_session_inspector(&mut self, tab_idx: usize, cx: &mut Context<Self>) {
-        let target = InspectorTarget::Session(Some(tab_idx as u64));
+        let Some(tab) = self.tabs.get(tab_idx) else {
+            return;
+        };
+        if tab.remote_desktop_state.is_none() {
+            return;
+        }
+        let target = InspectorTarget::Session(Some(tab.id));
         if self.inspector_coordinator.is_open()
             && self.inspector_coordinator.active().map(|a| &a.target) == Some(&target)
         {

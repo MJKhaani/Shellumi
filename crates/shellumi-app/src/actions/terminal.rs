@@ -353,7 +353,9 @@ impl Shellumi {
         let Some(tab) = self.tabs.get_mut(active_idx) else {
             return;
         };
-        if tab.panes.len() >= 8 {
+        if tab.panes.len() >= 8
+            || matches!(tab.kind, SessionKind::RemoteDesktop | SessionKind::Sftp)
+        {
             return;
         }
         let tab_id = tab.id;
@@ -828,8 +830,7 @@ impl Shellumi {
                 );
             }
             ConnectionProtocol::Local => {
-                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
-                let command = TerminalCommand::new(shell);
+                let command = TerminalCommand::default_shell();
                 self.start_session_with_startup(
                     host.name.clone(),
                     SessionKind::Local,
