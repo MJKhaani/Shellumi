@@ -694,8 +694,8 @@ mod windows_credentials {
     use std::ptr;
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
     use windows_sys::Win32::Security::Credentials::{
-        CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW,
-        CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
+        CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_MAX_CREDENTIAL_BLOB_SIZE,
+        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     };
 
     fn target(service: &str, account: &str) -> Result<Vec<u16>, CredentialError> {
@@ -831,13 +831,19 @@ mod windows_credentials {
 #[cfg(not(target_os = "windows"))]
 impl CredentialStore for WindowsCredentialManagerStore {
     fn set_secret(&self, _: &str, _: &str, _: &str) -> Result<(), CredentialError> {
-        Err(CredentialError::Storage("Windows Credential Manager is unavailable on this platform".into()))
+        Err(CredentialError::Storage(
+            "Windows Credential Manager is unavailable on this platform".into(),
+        ))
     }
     fn get_secret(&self, _: &str, _: &str) -> Result<Option<SecretString>, CredentialError> {
-        Err(CredentialError::Storage("Windows Credential Manager is unavailable on this platform".into()))
+        Err(CredentialError::Storage(
+            "Windows Credential Manager is unavailable on this platform".into(),
+        ))
     }
     fn delete_secret(&self, _: &str, _: &str) -> Result<bool, CredentialError> {
-        Err(CredentialError::Storage("Windows Credential Manager is unavailable on this platform".into()))
+        Err(CredentialError::Storage(
+            "Windows Credential Manager is unavailable on this platform".into(),
+        ))
     }
 }
 
@@ -850,19 +856,25 @@ fn probe_windows_credential_store() -> Result<(), CredentialError> {
     let result = (|| {
         let initial = store.get_secret(service, &account)?;
         if initial.as_ref().map(SecretString::expose_secret) != Some("shellumi-probe") {
-            return Err(CredentialError::Storage("credential probe read mismatch".into()));
+            return Err(CredentialError::Storage(
+                "credential probe read mismatch".into(),
+            ));
         }
         store.set_secret(service, &account, "shellumi-probe-updated")?;
         let updated = store.get_secret(service, &account)?;
         if updated.as_ref().map(SecretString::expose_secret) != Some("shellumi-probe-updated") {
-            return Err(CredentialError::Storage("credential probe update mismatch".into()));
+            return Err(CredentialError::Storage(
+                "credential probe update mismatch".into(),
+            ));
         }
         Ok(())
     })();
     let deleted = store.delete_secret(service, &account);
     result?;
     if !deleted? || store.get_secret(service, &account)?.is_some() {
-        return Err(CredentialError::Storage("credential probe cleanup failed".into()));
+        return Err(CredentialError::Storage(
+            "credential probe cleanup failed".into(),
+        ));
     }
     Ok(())
 }

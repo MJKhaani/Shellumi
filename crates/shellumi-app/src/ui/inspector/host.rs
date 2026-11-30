@@ -470,24 +470,25 @@ impl Shellumi {
                 crate::HostAuthSourceKind::NoAuthentication => "Authentication · None",
             };
             let auth_body = self.render_host_auth_section(form, &caps, cx);
-            form_body = form_body.child(self.host_inspector_disclosure(
-                form, 2, auth, auth_body, cx,
-            ));
+            form_body =
+                form_body.child(self.host_inspector_disclosure(form, 2, auth, auth_body, cx));
         }
 
-        form_body = form_body.child(self.host_inspector_disclosure(
-            form,
-            0,
-            "Organization",
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(simple_field("Group (optional)", form.group.clone()))
-                .child(simple_field("Tags (comma separated)", form.tags.clone())),
-            cx,
-        ));
+        form_body = form_body.child(
+            self.host_inspector_disclosure(
+                form,
+                0,
+                "Organization",
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(simple_field("Group (optional)", form.group.clone()))
+                    .child(simple_field("Tags (comma separated)", form.tags.clone())),
+                cx,
+            ),
+        );
 
         if proto == ConnectionProtocol::Serial {
             let options = self.render_serial_options(
@@ -499,7 +500,11 @@ impl Shellumi {
                 cx,
             );
             form_body = form_body.child(self.host_inspector_disclosure(
-                form, 1, "Serial Settings", options, cx,
+                form,
+                1,
+                "Serial Settings",
+                options,
+                cx,
             ));
         }
 
@@ -528,7 +533,11 @@ impl Shellumi {
                     .child(self.render_rd_options(form, cx));
             }
             form_body = form_body.child(self.host_inspector_disclosure(
-                form, 4, "Advanced Settings", advanced, cx,
+                form,
+                4,
+                "Advanced Settings",
+                advanced,
+                cx,
             ));
         }
 
@@ -592,23 +601,18 @@ impl Shellumi {
     ) -> Div {
         let expanded = form.inspector_expanded[index];
         let generation = form.draft_generation;
-        let mut section = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                disclosure_header(("host-disclosure", index), title.to_owned(), expanded)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(form) = app.form.as_mut() {
-                            if form.draft_generation == generation {
-                                form.inspector_expanded[index] = !form.inspector_expanded[index];
-                                cx.notify();
-                            }
+        let mut section = div().w_full().min_w_0().flex().flex_col().gap_2().child(
+            disclosure_header(("host-disclosure", index), title.to_owned(), expanded).on_click(
+                cx.listener(move |app, _, _, cx| {
+                    if let Some(form) = app.form.as_mut() {
+                        if form.draft_generation == generation {
+                            form.inspector_expanded[index] = !form.inspector_expanded[index];
+                            cx.notify();
                         }
-                    })),
-            );
+                    }
+                }),
+            ),
+        );
         if expanded {
             section = section.child(div().w_full().min_w_0().child(body));
         }
@@ -616,11 +620,7 @@ impl Shellumi {
     }
 
     /// Compact protocol dropdown instead of seven permanently visible type buttons.
-    fn render_protocol_selector(
-        &self,
-        form: &crate::HostForm,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn render_protocol_selector(&self, form: &crate::HostForm, cx: &mut Context<Self>) -> Div {
         let current = form.protocol;
         let generation = form.draft_generation;
         let expanded = form.protocol_picker_open;
@@ -633,23 +633,21 @@ impl Shellumi {
             ConnectionProtocol::Mosh,
             ConnectionProtocol::Local,
         ];
-        let mut picker = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                disclosure_header("host-protocol-picker", current.display_name().to_owned(), expanded)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(form) = app.form.as_mut() {
-                            if form.draft_generation == generation {
-                                form.protocol_picker_open = !form.protocol_picker_open;
-                                cx.notify();
-                            }
-                        }
-                    })),
-            );
+        let mut picker = div().w_full().min_w_0().flex().flex_col().gap_1().child(
+            disclosure_header(
+                "host-protocol-picker",
+                current.display_name().to_owned(),
+                expanded,
+            )
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if let Some(form) = app.form.as_mut() {
+                    if form.draft_generation == generation {
+                        form.protocol_picker_open = !form.protocol_picker_open;
+                        cx.notify();
+                    }
+                }
+            })),
+        );
         if expanded {
             for protocol in protocols {
                 let selected = protocol == current;

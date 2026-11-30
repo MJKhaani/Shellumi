@@ -146,14 +146,13 @@ pub fn notice_card(
         let mut hasher = DefaultHasher::new();
         details.hash(&mut hasher);
         let id = SharedString::from(format!("notice-copy-{:x}", hasher.finish()));
-        card = card.child(
-            div().flex().justify_end().child(
-                AppButton::sized(id, "Copy full error", ButtonVariant::Ghost, ButtonSize::Sm)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(details.clone()));
-                    }),
+        card = card.child(div().flex().justify_end().child(
+            AppButton::sized(id, "Copy full error", ButtonVariant::Ghost, ButtonSize::Sm).on_click(
+                move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(details.clone()));
+                },
             ),
-        );
+        ));
     }
     card
 }
