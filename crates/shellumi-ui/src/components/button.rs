@@ -133,11 +133,7 @@ impl AppButton {
             .gap_1()
             .px_2()
             .rounded(px(ShellumiTheme::CONTROL_RADIUS))
-            .bg(if selected {
-                accent_blue()
-            } else {
-                surface()
-            })
+            .bg(if selected { accent_blue() } else { surface() })
             .text_xs()
             .text_color(rgb(if selected {
                 0xffffff

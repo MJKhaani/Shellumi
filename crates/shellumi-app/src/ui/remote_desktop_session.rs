@@ -742,11 +742,11 @@ impl Shellumi {
                     },
                     ButtonVariant::Danger,
                 )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                            app.remote_desktop_disconnect(idx, cx);
-                        }
-                    }))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                        app.remote_desktop_disconnect(idx, cx);
+                    }
+                }))
             } else {
                 AppButton::new(
                     ("rd-reconnect", tab_idx),
@@ -757,11 +757,11 @@ impl Shellumi {
                     },
                     ButtonVariant::Primary,
                 )
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                            app.remote_desktop_reconnect(idx, window, cx);
-                        }
-                    }))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                        app.remote_desktop_reconnect(idx, window, cx);
+                    }
+                }))
             };
 
         let action_note = state.last_action_note.as_ref().map(|note| {
@@ -778,48 +778,50 @@ impl Shellumi {
         // Dropdown triggers
         let display_menu_btn =
             AppButton::toolbar(("rd-menu-display-btn", tab_idx), self.rd_display_menu_open)
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.rd_display_menu_open = !app.rd_display_menu_open;
-                app.rd_keyboard_menu_open = false;
-                app.rd_more_menu_open = false;
-                cx.notify();
-            }))
-            .child(
-                crate::ui::icon::Icon::new(crate::ui::icon::IconName::DisplayResolution)
-                    .size(14.0)
-                    .active(self.rd_display_menu_open),
-            )
-            .child("Display ▾");
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.rd_display_menu_open = !app.rd_display_menu_open;
+                    app.rd_keyboard_menu_open = false;
+                    app.rd_more_menu_open = false;
+                    cx.notify();
+                }))
+                .child(
+                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::DisplayResolution)
+                        .size(14.0)
+                        .active(self.rd_display_menu_open),
+                )
+                .child("Display ▾");
 
-        let keyboard_menu_btn =
-            AppButton::toolbar(("rd-menu-keyboard-btn", tab_idx), self.rd_keyboard_menu_open)
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.rd_keyboard_menu_open = !app.rd_keyboard_menu_open;
-                app.rd_display_menu_open = false;
-                app.rd_more_menu_open = false;
-                cx.notify();
-            }))
-            .child(
-                crate::ui::icon::Icon::new(crate::ui::icon::IconName::RemoteKeyboard)
-                    .size(14.0)
-                    .active(self.rd_keyboard_menu_open),
-            )
-            .child("Keyboard ▾");
+        let keyboard_menu_btn = AppButton::toolbar(
+            ("rd-menu-keyboard-btn", tab_idx),
+            self.rd_keyboard_menu_open,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.rd_keyboard_menu_open = !app.rd_keyboard_menu_open;
+            app.rd_display_menu_open = false;
+            app.rd_more_menu_open = false;
+            cx.notify();
+        }))
+        .child(
+            crate::ui::icon::Icon::new(crate::ui::icon::IconName::RemoteKeyboard)
+                .size(14.0)
+                .active(self.rd_keyboard_menu_open),
+        )
+        .child("Keyboard ▾");
 
         let more_menu_btn =
             AppButton::toolbar(("rd-menu-more-btn", tab_idx), self.rd_more_menu_open)
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.rd_more_menu_open = !app.rd_more_menu_open;
-                app.rd_display_menu_open = false;
-                app.rd_keyboard_menu_open = false;
-                cx.notify();
-            }))
-            .child(
-                crate::ui::icon::Icon::new(crate::ui::icon::IconName::More)
-                    .size(14.0)
-                    .active(self.rd_more_menu_open),
-            )
-            .child("More ▾");
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.rd_more_menu_open = !app.rd_more_menu_open;
+                    app.rd_display_menu_open = false;
+                    app.rd_keyboard_menu_open = false;
+                    cx.notify();
+                }))
+                .child(
+                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::More)
+                        .size(14.0)
+                        .active(self.rd_more_menu_open),
+                )
+                .child("More ▾");
 
         let display_menu_popover = if self.rd_display_menu_open && has_desktop {
             Some(
