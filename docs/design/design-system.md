@@ -4,9 +4,32 @@
 
 ---
 
-- **Theme Tokens (`crates/shellumi-app/src/theme.rs`):** macOS-inspired dark palette (`WINDOW_BG: 0x191a24`, `CONTENT_BG: 0x1e202d`, `SIDEBAR_BG: 0x1b1c28`, `SURFACE: 0x242636`, `ACCENT_BLUE: 0x1e80ff`) with semantic border, muted text, danger, and warning tokens.
-- **Buttons (`ui/components/button.rs`):** All primary, secondary, ghost, and danger actions use `AppButton` and `ButtonVariant` with consistent hover and disabled states.
-- **Text & Password Inputs (`crates/shellumi-app/src/text_input.rs`):**
-  - Shared `TextInput` surface background (`SURFACE`), focus border highlighting, Tab/Shift+Tab navigation, and clipboard support.
-  - Sensitive fields enforce masking (`masked: true`), explicit visibility toggle, and automatic re-masking on blur or inactive window state.
-- **No Ad-Hoc Emojis:** Functional UI and documentation use the Shellumi icon pack (`resources/icon_pack/`) rather than decorative unicode emojis.
+## Shared presentation layer
+
+The `shellumi-ui` workspace crate owns semantic theme tokens, standard buttons,
+form wrappers, inspector shell, popover placement, status and safety alerts, and
+pure responsive geometry. It depends only on GPUI; application and protocol
+services remain outside it. The former app module paths are compatibility
+re-exports, not independent implementations.
+
+The existing graphite palette is preserved (window `0x1c1c1e`, content
+`0x18181a`, sidebar `0x252528`, accent `0x0a84ff`). Use `ShellumiTheme`
+semantic tokens; `MacTheme` remains a compatibility alias during migration.
+Use `AppButton` variants and the shared toolbar constructor for ordinary actions.
+The shared form and inspector contracts constrain available width and scrolling.
+
+Text input, typed icon resolution, additional feature-specific controls, strict
+action-aware button APIs, and the component gallery remain migration work.
+Do not report the design system as fully consolidated until those paths are
+migrated and native acceptance is recorded. No new duplicate controls or theme
+definitions should be added in feature views.
+
+Functional controls should use the existing Shellumi icon pack, with
+platform-specific window control conventions as a justified exception.
+Run the architecture check with:
+
+```sh
+python3 scripts/verify-ui-architecture.py
+```
+
+The check is a structural guard, not a visual or native integration test.

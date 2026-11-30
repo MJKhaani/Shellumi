@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/shellumi-app",
+    "crates/shellumi-ui",
     "crates/shellumi-core",
     "crates/shellumi-storage",
     "crates/shellumi-cli",

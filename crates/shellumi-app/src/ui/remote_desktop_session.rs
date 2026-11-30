@@ -1,5 +1,6 @@
 //! Remote desktop session rendering.
 use super::*;
+use crate::ui::components::{AppButton, ButtonVariant};
 
 fn format_network_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
@@ -697,24 +698,14 @@ impl Shellumi {
             });
 
         let is_fs = window.is_fullscreen();
-        let fs_btn = div()
-            .id(("rd-fullscreen", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(if is_fs {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_xs()
-            .text_color(if is_fs {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_PRIMARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+        let telemetry_open = self
+            .inspector_coordinator
+            .active()
+            .is_some_and(|inspector| {
+                inspector.target
+                    == crate::ui::inspector::coordinator::InspectorTarget::Session(Some(tab_id))
+            });
+        let fs_btn = AppButton::toolbar(("rd-fullscreen", tab_idx), is_fs)
             .on_click(cx.listener(move |app, _, window, cx| {
                 window.toggle_fullscreen();
                 app.invalidate_layout();
@@ -726,79 +717,51 @@ impl Shellumi {
                 "⛶ Fullscreen"
             });
 
-        let diag_btn = div()
-            .id(("rd-diagnostics", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(if self.inspector_coordinator.is_open() {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_xs()
-            .text_color(if self.inspector_coordinator.is_open() {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_PRIMARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+        let diag_btn = AppButton::toolbar(("rd-diagnostics", tab_idx), telemetry_open)
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.toggle_session_inspector(tab_idx, cx);
             }))
             .child(
                 crate::ui::icon::Icon::new(crate::ui::icon::IconName::SessionTelemetry)
                     .size(14.0)
-                    .active(self.inspector_coordinator.is_open()),
+                    .active(telemetry_open),
             )
             .child("Telemetry");
 
         let is_reconnecting = matches!(state.status, RemoteDesktopStatus::Reconnecting { .. });
         let disc_btn =
             if is_connected || state.status == RemoteDesktopStatus::Connecting || is_reconnecting {
-                div()
-                    .id(("rd-disconnect", tab_idx))
-                    .px_2p5()
-                    .py_1()
-                    .rounded_sm()
-                    .text_xs()
-                    .bg(rgb(0x3e1717))
-                    .text_color(rgb(MacTheme::DANGER))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::DANGER)).text_color(rgb(0xffffff)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                            app.remote_desktop_disconnect(idx, cx);
-                        }
-                    }))
-                    .child(if is_reconnecting {
-                        "⏹ Cancel Reconnect"
+                AppButton::new(
+                    ("rd-disconnect", tab_idx),
+                    if is_reconnecting {
+                        "Cancel Reconnect"
                     } else if state.status == RemoteDesktopStatus::Connecting {
                         "Cancel"
                     } else {
                         "Disconnect"
-                    })
+                    },
+                    ButtonVariant::Danger,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                        app.remote_desktop_disconnect(idx, cx);
+                    }
+                }))
             } else {
-                div()
-                    .id(("rd-reconnect", tab_idx))
-                    .px_2p5()
-                    .py_1()
-                    .rounded_sm()
-                    .text_xs()
-                    .bg(rgb(MacTheme::ACCENT_BLUE))
-                    .text_color(rgb(0xffffff))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                            app.remote_desktop_reconnect(idx, window, cx);
-                        }
-                    }))
-                    .child(if state.status == RemoteDesktopStatus::NotConnected {
-                        "▶ Connect"
+                AppButton::new(
+                    ("rd-reconnect", tab_idx),
+                    if state.status == RemoteDesktopStatus::NotConnected {
+                        "Connect"
                     } else {
-                        "🔄 Reconnect"
-                    })
+                        "Reconnect"
+                    },
+                    ButtonVariant::Primary,
+                )
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                        app.remote_desktop_reconnect(idx, window, cx);
+                    }
+                }))
             };
 
         let action_note = state.last_action_note.as_ref().map(|note| {
@@ -813,107 +776,52 @@ impl Shellumi {
         });
 
         // Dropdown triggers
-        let display_menu_btn = div()
-            .id(("rd-menu-display-btn", tab_idx))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(if self.rd_display_menu_open {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_xs()
-            .text_color(if self.rd_display_menu_open {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_PRIMARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.rd_display_menu_open = !app.rd_display_menu_open;
-                app.rd_keyboard_menu_open = false;
-                app.rd_more_menu_open = false;
-                cx.notify();
-            }))
-            .child(
-                crate::ui::icon::Icon::new(crate::ui::icon::IconName::DisplayResolution)
-                    .size(14.0)
-                    .active(self.rd_display_menu_open),
-            )
-            .child("Display ▾");
+        let display_menu_btn =
+            AppButton::toolbar(("rd-menu-display-btn", tab_idx), self.rd_display_menu_open)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.rd_display_menu_open = !app.rd_display_menu_open;
+                    app.rd_keyboard_menu_open = false;
+                    app.rd_more_menu_open = false;
+                    cx.notify();
+                }))
+                .child(
+                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::DisplayResolution)
+                        .size(14.0)
+                        .active(self.rd_display_menu_open),
+                )
+                .child("Display ▾");
 
-        let keyboard_menu_btn = div()
-            .id(("rd-menu-keyboard-btn", tab_idx))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(if self.rd_keyboard_menu_open {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_xs()
-            .text_color(if self.rd_keyboard_menu_open {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_PRIMARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.rd_keyboard_menu_open = !app.rd_keyboard_menu_open;
-                app.rd_display_menu_open = false;
-                app.rd_more_menu_open = false;
-                cx.notify();
-            }))
-            .child(
-                crate::ui::icon::Icon::new(crate::ui::icon::IconName::RemoteKeyboard)
-                    .size(14.0)
-                    .active(self.rd_keyboard_menu_open),
-            )
-            .child("Keyboard ▾");
+        let keyboard_menu_btn = AppButton::toolbar(
+            ("rd-menu-keyboard-btn", tab_idx),
+            self.rd_keyboard_menu_open,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.rd_keyboard_menu_open = !app.rd_keyboard_menu_open;
+            app.rd_display_menu_open = false;
+            app.rd_more_menu_open = false;
+            cx.notify();
+        }))
+        .child(
+            crate::ui::icon::Icon::new(crate::ui::icon::IconName::RemoteKeyboard)
+                .size(14.0)
+                .active(self.rd_keyboard_menu_open),
+        )
+        .child("Keyboard ▾");
 
-        let more_menu_btn = div()
-            .id(("rd-menu-more-btn", tab_idx))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(if self.rd_more_menu_open {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_xs()
-            .text_color(if self.rd_more_menu_open {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_PRIMARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.rd_more_menu_open = !app.rd_more_menu_open;
-                app.rd_display_menu_open = false;
-                app.rd_keyboard_menu_open = false;
-                cx.notify();
-            }))
-            .child(
-                crate::ui::icon::Icon::new(crate::ui::icon::IconName::More)
-                    .size(14.0)
-                    .active(self.rd_more_menu_open),
-            )
-            .child("More ▾");
+        let more_menu_btn =
+            AppButton::toolbar(("rd-menu-more-btn", tab_idx), self.rd_more_menu_open)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.rd_more_menu_open = !app.rd_more_menu_open;
+                    app.rd_display_menu_open = false;
+                    app.rd_keyboard_menu_open = false;
+                    cx.notify();
+                }))
+                .child(
+                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::More)
+                        .size(14.0)
+                        .active(self.rd_more_menu_open),
+                )
+                .child("More ▾");
 
         let display_menu_popover = if self.rd_display_menu_open && has_desktop {
             Some(
@@ -1176,9 +1084,11 @@ impl Shellumi {
         };
 
         let toolbar = div()
-            .h(px(36.0))
+            .h(px(40.0))
             .px_3()
             .flex()
+            .gap_2()
+            .min_w_0()
             .items_center()
             .justify_between()
             .bg(rgb(MacTheme::SURFACE))
@@ -1189,6 +1099,9 @@ impl Shellumi {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .child(proto_pill)
                     .child(
                         div()
@@ -1205,6 +1118,7 @@ impl Shellumi {
                     .flex()
                     .items_center()
                     .gap_1p5()
+                    .flex_shrink_0()
                     .children(has_desktop.then_some(display_menu_btn))
                     .children(has_desktop.then_some(keyboard_menu_btn))
                     .children(has_desktop.then_some(more_menu_btn))

@@ -26,6 +26,7 @@ impl Shellumi {
         let mut modal_box = div()
             .id("command-palette-card")
             .w(px(640.0))
+            .max_w_full()
             .rounded_xl()
             .bg(rgb(MacTheme::SURFACE))
             .border_1()
@@ -240,7 +241,10 @@ impl Shellumi {
 
                 let mut row = div()
                     .id(("palette-item", idx))
+                    .w_full()
+                    .min_w_0()
                     .flex()
+                    .gap_2()
                     .items_center()
                     .justify_between()
                     .px_3()
@@ -255,12 +259,16 @@ impl Shellumi {
                     }));
 
                 let left_content = div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(action_icon_el)
+                    .child(div().flex_shrink_0().child(action_icon_el))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap_0p5()
@@ -273,6 +281,8 @@ impl Shellumi {
                                     } else {
                                         rgb(0xe5e7eb)
                                     })
+                                    .overflow_hidden()
+                                    .text_ellipsis()
                                     .child(mat.command.title.clone()),
                             )
                             .child(
@@ -283,12 +293,14 @@ impl Shellumi {
                                     } else {
                                         rgb(0x9ca3af)
                                     })
+                                    .overflow_hidden()
+                                    .text_ellipsis()
                                     .child(mat.command.description.clone()),
                             ),
                     );
                 row = row.child(left_content);
 
-                let mut right_content = div().flex().items_center().gap_2();
+                let mut right_content = div().flex().flex_shrink_0().items_center().gap_2();
                 right_content = right_content.child(
                     div()
                         .flex()

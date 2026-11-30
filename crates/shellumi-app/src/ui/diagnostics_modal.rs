@@ -20,6 +20,7 @@ impl Shellumi {
         let mut modal_box = div()
             .id("diagnostics-modal-box")
             .w(px(740.0))
+            .max_w_full()
             .max_h(px(580.0))
             .p_6()
             .rounded_xl()
@@ -238,8 +239,9 @@ impl Shellumi {
                         .font_weight(FontWeight::BOLD)
                         .text_color(banner_fg)
                         .flex()
-                        .items_center()
-                        .justify_between()
+                        .flex_col()
+                        .gap_1()
+                        .min_w_0()
                         .child(banner_text)
                         .child(format!(
                             "Passed: {passed} | Warnings: {warnings} | Failed: {failures}"
@@ -440,8 +442,9 @@ impl Shellumi {
                         .font_weight(FontWeight::BOLD)
                         .text_color(b_fg)
                         .flex()
-                        .items_center()
-                        .justify_between()
+                        .flex_col()
+                        .gap_1()
+                        .min_w_0()
                         .child(b_title)
                         .child(format!(
                             "Total: {:.1}ms | Passed: {} | Warnings: {} | Failed: {}",

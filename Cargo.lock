@@ -7322,6 +7322,7 @@ dependencies = [
  "shellumi-remote-desktop",
  "shellumi-storage",
  "shellumi-terminal",
+ "shellumi-ui",
  "shellumi-vnc",
  "smallvec",
  "tempfile",
@@ -7449,6 +7450,13 @@ dependencies = [
  "unicode-width 0.2.3",
  "vte",
  "which 6.0.3",
+]
+
+[[package]]
+name = "shellumi-ui"
+version = "0.0.1-alpha"
+dependencies = [
+ "gpui",
 ]
 
 [[package]]

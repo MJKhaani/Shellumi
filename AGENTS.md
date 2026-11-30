@@ -16,6 +16,7 @@ crates/shellumi-terminal/        VT/ANSI terminal emulator engine & cross-platfo
 crates/shellumi-storage/         Local async encrypted Turso database operations and migrations
 crates/shellumi-cli/             CLI host management, diagnostics, and connection dispatching
 crates/shellumi-app/             GPUI 0.2.2 desktop user interface
+crates/shellumi-ui/              Shared GPUI components, theme tokens and geometry
 crates/shellumi-remote-desktop/  Shared remote desktop session abstractions, framebuffer & events
 crates/shellumi-vnc/             Native RFB transport & VNC client decoders
 crates/shellumi-rdp/             Embedded IronRDP client integration
@@ -96,3 +97,13 @@ When finishing any task or increment, always report:
 3. **Tests executed:** Commands run and test pass/fail results.
 4. **Remaining limitations:** Transparent disclosure of what is still pending.
 5. **Next concrete engineering step:** The next logical increment from [`docs/project/roadmap.md`](docs/project/roadmap.md).
+
+## 7. UI architecture enforcement (incremental migration)
+
+- Keep the shared presentation layer in `shellumi-ui`; it may depend on GPUI, never the application, storage, vaults or protocol crates. Domain crates must not depend on GPUI or the UI crate.
+- Reuse shared controls for ordinary actions, form fields, status indicators, popovers, alerts and inspectors. Do not add alternate implementations in app compatibility modules. Use raw GPUI layout elements only for composition or justified specialized rendering.
+- Semantic theme tokens and shared geometry are authoritative. New literal feature styling and direct native platform checks in ordinary views require a documented exception; migrate legacy occurrences when touching those features.
+- Use the shared toolbar control for remote desktop toolbar actions. Preserve independent remote desktop tabs; only terminal sessions may be split. A terminal split must request a host before spawning a process.
+- Keep application actions and security decisions in app controllers, not the shared UI crate. Do not weaken credential, vault, migration or navigation safeguards during UI refactoring.
+- Run `python3 scripts/verify-ui-architecture.py` locally and in CI. This initial gate enforces the crate dependency boundary, compatibility facades, and migrated toolbar call sites; it is not proof of complete migration. Expand it as additional controls migrate.
+- Native visual acceptance must cover minimum window sizes, resizing, maximize/restore, DPI, focus, keyboard navigation, long labels, packaged icons and platform window controls. Mark unexecuted checks NOT TESTED.

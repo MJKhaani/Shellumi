@@ -4,11 +4,12 @@
 
 ---
 
-Shellumi is organized as an **8-crate Cargo workspace** (Rust 2021 edition, `resolver = "2"`), with a strict separation between UI-independent domain/protocol crates and the GPUI desktop application.
+Shellumi is organized as an **9-crate Cargo workspace** (Rust 2021 edition, `resolver = "2"`), with a strict separation between UI-independent domain/protocol crates and the GPUI desktop application.
 
 ```mermaid
 flowchart TD
     App["shellumi-app (GPUI 0.2.2 Desktop UI)"] --> Storage["shellumi-storage (Turso Async DB)"]
+    App --> UI["shellumi-ui (Shared GPUI Presentation)"]
     App --> Core["shellumi-core (Domain, Crypto, Sync, Validation)"]
     App --> Term["shellumi-terminal (VT/ANSI + PTY)"]
     App --> RD["shellumi-remote-desktop (Session & Framebuffer)"]
@@ -33,6 +34,7 @@ flowchart TD
 | **`shellumi-vnc`** | Native pure-Rust RFB 3.3/3.7/3.8 client, VncAuth DES, Raw/CopyRect/DesktopSize/Hextile/ZRLE/Tight decoders, clipboard | None |
 | **`shellumi-rdp`** | Embedded `IronRDP` client, TLS TOFU pinning, `MS-RDPEDISP`, `CLIPRDR`, `RDPSND` (`cpal`), `RDPDR`, `MS-RDPEAI` | None |
 | **`shellumi-cli`** | Headless host/identity/vault/sftp/snippet/team/infra CLI, `doctor`, `bench`, `keygen` | None |
+| **`shellumi-ui`** | Shared theme, controls, inspector shell and pure geometry; no domain or application dependencies | GPUI `0.2.2` |
 | **`shellumi-app`** | GPUI `0.2.2` desktop application, Unified Inspector, `ConnectionOpRegistry`, `RdAutoResizeState`, SFTP browser, Askpass mode | GPUI `0.2.2` |
 
 > [!NOTE]
