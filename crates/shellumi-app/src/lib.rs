@@ -4338,6 +4338,10 @@ impl Shellumi {
     }
 }
 
+#[cfg(feature = "remote-desktop-harness")]
+#[doc(hidden)]
+pub mod remote_desktop_harness;
+
 pub fn run_app() {
     if let Some(exit_code) = migration_worker::maybe_run_migration_worker() {
         std::process::exit(exit_code);

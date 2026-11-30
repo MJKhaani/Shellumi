@@ -15,12 +15,14 @@ import subprocess
 import sys
 import time
 
-def find_test_binary(test_name: str) -> str:
+def find_test_binary(test_name: str, features: str | None) -> str:
     """Compiles the test with --no-run and extracts the exact binary path from Cargo's JSON output."""
     cmd = [
         "cargo", "test", "--locked", "-p", "shellumi-app",
         "--test", test_name, "--no-run", "--message-format=json"
     ]
+    if features:
+        cmd.extend(["--features", features])
     eprint(f"[supervisor] Compiling test binary '{test_name}'...")
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     executable = None
@@ -72,9 +74,10 @@ def main():
     parser.add_argument("--expect-timeout", action="store_true", help="Expect the harness to hang and timeout (negative test)")
     parser.add_argument("--expect-fail", action="store_true", help="Expect the harness to fail with nonzero exit code (negative test)")
     parser.add_argument("--extra-arg", action="append", default=[], help="Extra arguments to pass to the test executable")
+    parser.add_argument("--features", help="Cargo features required by the test target")
     args = parser.parse_args()
 
-    binary = find_test_binary(args.test)
+    binary = find_test_binary(args.test, args.features)
 
     cmd = [binary, f"--mode={args.mode}"] + args.extra_arg
     eprint(f"[supervisor] Launching: {' '.join(cmd)}")

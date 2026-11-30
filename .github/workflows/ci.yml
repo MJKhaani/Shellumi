@@ -61,6 +61,7 @@ jobs:
           python3 scripts/gpui-supervisor.py --test gpui_onboarding_harness --mode graphical --timeout 60
           python3 scripts/gpui-supervisor.py --test gpui_sftp_harness --mode graphical --timeout 60
           python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode graphical --timeout 60
+          python3 scripts/gpui-supervisor.py --test gpui_remote_desktop_harness --features remote-desktop-harness --mode graphical --timeout 60
 
       - name: Run native macOS SSH/SFTP acceptance tests
         run: cargo test --locked -p shellumi-app --test ssh_sftp_acceptance -- --ignored --nocapture
@@ -87,7 +88,7 @@ jobs:
             libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libasound2-dev desktop-file-utils xvfb xauth \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri vulkan-tools \
-            vulkan-validationlayers libvulkan-dev
+            vulkan-validationlayers libvulkan-dev x11-apps
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -146,6 +147,7 @@ jobs:
           xvfb-run -a -s '-screen 0 1440x900x24 +extension GLX +render -noreset' python3 scripts/gpui-supervisor.py --test gpui_onboarding_harness --mode graphical --timeout 60
           xvfb-run -a -s '-screen 0 1440x900x24 +extension GLX +render -noreset' python3 scripts/gpui-supervisor.py --test gpui_sftp_harness --mode graphical --timeout 60
           xvfb-run -a -s '-screen 0 1440x900x24 +extension GLX +render -noreset' python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode graphical --timeout 60
+          xvfb-run -a -s '-screen 0 1440x900x24 +extension GLX +render -noreset' python3 scripts/gpui-supervisor.py --test gpui_remote_desktop_harness --features remote-desktop-harness --mode graphical --timeout 60
 
       - name: Build release binaries
         run: |

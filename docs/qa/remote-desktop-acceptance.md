@@ -8,7 +8,7 @@
 
 ### RD-GPUI remediation against audit baseline `04e99b950`
 
-This follow-up changes production paths and adds regression assertions. Existing matrix results remain historical. Native presentation and packaged client acceptance require a graphical readback harness and disposable live servers.
+This follow-up changes production paths and adds regression assertions. Existing matrix results remain historical. The graphical VNC fixture exercises the production workspace and worker on macOS and Linux. Linux adds X11 pixel readback. Live and packaged client acceptance require disposable servers.
 
 | Issue | Implementation and evidence boundary |
 | --- | --- |
@@ -25,7 +25,9 @@ This follow-up changes production paths and adds regression assertions. Existing
 | RD-GPUI-11 | The connect handler guards against duplicate attempts and UI credential actions resolve stable tab IDs. Concurrent worker-start assertions remain open. |
 | RD-GPUI-12 | Presets bypass viewport eligibility. A resize coordinator test verifies a queued preset survives a layout change. |
 | RD-GPUI-13 | Rejected resize can dispatch the next queued request. Complete capability, timeout and acknowledgement feedback remains open. |
-| RD-GPUI-14 | Open. Production GPUI screenshot or pixel readback is required. |
+| RD-GPUI-14 | Partial coverage. The VNC fixture checks scene submission on macOS and Linux and four Fit-mode pixels on Linux X11. RDP readback, macOS native VNC pixel readback, and the full interaction matrix remain open. |
+
+Run the feature-gated VNC harness through the supervisor on a graphical display with `python3 scripts/gpui-supervisor.py --test gpui_remote_desktop_harness --features remote-desktop-harness --mode graphical --timeout 60`. Linux CI invokes it inside Xvfb with `xwd`. The fixture uses a disposable 2×2 red, green, blue, and black desktop. The Linux check samples each texel center at the expected Fit-mode position with an eight-level per-channel allowance for sampling and rounding.
 
 The source review identified independent credential cancellation, initial VNC framebuffer provenance, cached image geometry, and parent sizing defects. The first failing checkpoint of the original macOS blank-screen reproduction remains unknown.
 

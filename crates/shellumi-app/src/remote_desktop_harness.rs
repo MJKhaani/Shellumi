@@ -1,0 +1,178 @@
+//! Graphical verification entry point built only for the fixture harness.
+
+use super::*;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "linux")]
+#[path = "remote_desktop_harness_x11.rs"]
+mod native_readback;
+
+const WINDOW_TITLE: &str = "Shellumi VNC fixture";
+
+/// Open the production workspace, start its VNC worker, and check scene submission.
+pub fn verify_vnc_scene(port: u16) -> Result<(), String> {
+    let result = Arc::new(Mutex::new(None));
+    let graphical_result = Arc::clone(&result);
+    gpui::Application::new()
+        .with_assets(ShellumiAssetSource::new())
+        .run(move |cx| {
+            crate::text_input::bind_keys(cx);
+            let bounds = Bounds::centered(None, size(px(820.0), px(600.0)), cx);
+            let window = cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    window.set_window_title(WINDOW_TITLE);
+                    cx.new(|cx| {
+                        let mut app = Shellumi::new(None, window, cx);
+                        app.launch_quick_connect_remote_desktop(
+                            RemoteDesktopProtocol::Vnc,
+                            "127.0.0.1",
+                            port,
+                            None,
+                            window,
+                            cx,
+                        );
+                        app
+                    })
+                },
+            );
+            cx.spawn(async move |cx| {
+                let outcome = match window {
+                    Ok(window) => {
+                        let result = connect_from_prompt(window, cx).await;
+                        let result = match result {
+                            Ok(()) => wait_for_fixture_scene(window, cx).await,
+                            Err(error) => Err(error),
+                        };
+                        let _ =
+                            window.update(cx, |app, _, cx| app.remote_desktop_disconnect(0, cx));
+                        result
+                    }
+                    Err(error) => Err(format!("GPUI window could not be opened: {error}")),
+                };
+                tracing::debug!(
+                    success = outcome.is_ok(),
+                    "Remote desktop graphical fixture completed"
+                );
+                if cfg!(target_os = "macos") {
+                    // GPUI terminates the macOS executable from its event loop.
+                    if outcome.is_ok() {
+                        eprintln!("HARNESS_PASS name=gpui_remote_desktop_harness");
+                    } else if let Err(error) = &outcome {
+                        eprintln!("HARNESS_FAIL name=gpui_remote_desktop_harness: {error}");
+                    }
+                }
+                *graphical_result.lock().expect("fixture result mutex") = Some(outcome);
+                cx.update(|cx| cx.quit()).expect("quit graphical fixture");
+            })
+            .detach();
+        });
+    let outcome = result
+        .lock()
+        .expect("fixture result mutex")
+        .take()
+        .unwrap_or_else(|| Err("GPUI event loop returned before fixture verification".into()));
+    outcome
+}
+
+async fn connect_from_prompt(
+    window: gpui::WindowHandle<Shellumi>,
+    cx: &mut gpui::AsyncApp,
+) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let has_focus = window
+            .update(cx, |app, window, cx| {
+                let Some(input) = app
+                    .tabs
+                    .first()
+                    .and_then(|tab| tab.remote_desktop_state.as_ref())
+                    .and_then(|desktop| desktop.password_input.as_ref())
+                else {
+                    return false;
+                };
+                input.read(cx).focus_handle(cx).is_focused(window)
+            })
+            .map_err(|error| error.to_string())?;
+        if has_focus {
+            gpui::AnyWindowHandle::from(window)
+                .update(cx, |_, window, cx| {
+                    let enter = gpui::Keystroke::parse("enter").expect("valid fixture key");
+                    window.dispatch_keystroke(enter.clone(), cx);
+                    window.dispatch_keystroke(enter, cx);
+                })
+                .map_err(|error| error.to_string())?;
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("The VNC prompt did not focus the password field".into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
+}
+
+async fn wait_for_fixture_scene(
+    window: gpui::WindowHandle<Shellumi>,
+    cx: &mut gpui::AsyncApp,
+) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let observed = window
+            .update(cx, |app, window, _| {
+                let tab = app.tabs.first()?;
+                let desktop = tab.remote_desktop_state.as_ref()?;
+                if desktop.status == RemoteDesktopStatus::Error {
+                    return Some(Err(desktop.error.clone().unwrap_or_default()));
+                }
+                let frame = desktop.framebuffer.as_ref()?;
+                let viewport = app.rd_canvas_measurements.get(&tab.id)?;
+                app.rd_canvas_submitted.get(&tab.id)?;
+                let dimensions = (
+                    f32::from(viewport.viewport.size.width),
+                    f32::from(viewport.viewport.size.height),
+                );
+                Some(
+                    if desktop.connection_generation == 1
+                        && dimensions.0 > 2.0
+                        && dimensions.1 > 2.0
+                        && (frame.width, frame.height) == (2, 2)
+                        && frame.pixels.as_ref()
+                            == [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 0, 255]
+                    {
+                        Ok((viewport.viewport, window.scale_factor()))
+                    } else {
+                        Err(format!(
+                            "Unexpected framebuffer or GPUI viewport {dimensions:?}"
+                        ))
+                    },
+                )
+            })
+            .map_err(|error| error.to_string())?;
+        if let Some(outcome) = observed {
+            let (_viewport, _scale_factor) = outcome?;
+            #[cfg(target_os = "linux")]
+            {
+                return cx
+                    .background_executor()
+                    .spawn(
+                        async move { native_readback::verify_fit_pixels(_viewport, _scale_factor) },
+                    )
+                    .await;
+            }
+            #[cfg(not(target_os = "linux"))]
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("Timed out waiting for VNC pixels and GPUI scene submission".into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
+}
