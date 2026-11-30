@@ -2817,25 +2817,6 @@ impl Shellumi {
 
         if self.sidebar_collapsed {
             // Collapsed Rail (Width: 56px, icon-only)
-            let logo_element = if let Some(logo_path) = resolve_logo_path() {
-                div()
-                    .w(px(32.0))
-                    .h(px(32.0))
-                    .rounded_md()
-                    .overflow_hidden()
-                    .child(gpui::img(logo_path).size_full())
-            } else {
-                div()
-                    .w(px(32.0))
-                    .h(px(32.0))
-                    .rounded_md()
-                    .overflow_hidden()
-                    .child(
-                        crate::ui::icon::Icon::new(crate::ui::icon::IconName::ShellumiLogo)
-                            .size(32.0),
-                    )
-            };
-
             let mut rail_links = div()
                 .flex_1()
                 .min_h_0()
@@ -2904,8 +2885,6 @@ impl Shellumi {
                 .items_center()
                 .py_3()
                 .gap_3()
-                .child(logo_element)
-                .child(div().w(px(32.0)).h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
                 .child(rail_links)
                 .child(
                     div()
@@ -2964,24 +2943,6 @@ impl Shellumi {
         }
 
         // Expanded Sidebar (Width: 200px)
-        let logo_element = if let Some(logo_path) = resolve_logo_path() {
-            div()
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded_md()
-                .overflow_hidden()
-                .child(gpui::img(logo_path).size_full())
-        } else {
-            div()
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded_md()
-                .overflow_hidden()
-                .child(
-                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::ShellumiLogo).size(28.0),
-                )
-        };
-
         let mut nav_links = div()
             .id("navigation-scroll")
             .flex_1()
@@ -3076,23 +3037,9 @@ impl Shellumi {
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .justify_end()
                     .px_2()
                     .pb_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(logo_element)
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .child("Shellumi"),
-                            ),
-                    )
                     .child(
                         div()
                             .id("collapse-sidebar-btn")
@@ -3193,6 +3140,37 @@ impl Shellumi {
     ) -> gpui::Stateful<gpui::Div> {
         let is_hosts_view = self.page.is_none() && self.active_tab_idx.is_none();
         let chrome = ui::window_chrome::ChromeMetrics::from_window(window);
+
+        let logo_element = if let Some(logo_path) = resolve_logo_path() {
+            div()
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded_md()
+                .overflow_hidden()
+                .child(gpui::img(logo_path).size_full())
+        } else {
+            div()
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded_md()
+                .overflow_hidden()
+                .child(
+                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::ShellumiLogo).size(28.0),
+                )
+        };
+        let branding = div()
+            .id("titlebar-branding")
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .gap_2()
+            .child(logo_element)
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Shellumi"),
+            );
 
         let traffic_spacer = div()
             .w(px(chrome.left_reserved_width))
@@ -3486,7 +3464,7 @@ impl Shellumi {
             window_w,
             total_tabs,
             is_hosts_view,
-            chrome.total_reserved_width(),
+            chrome.total_reserved_width() + 110.0,
         );
         let max_visible_tabs = topbar_geom.max_visible_tabs.clamp(1, 10);
         let active_idx = self.active_tab_idx;
@@ -3842,6 +3820,7 @@ impl Shellumi {
                     .min_w_0()
                     .overflow_x_hidden()
                     .child(traffic_spacer)
+                    .child(branding)
                     .child(tabs_row),
             )
             .child(

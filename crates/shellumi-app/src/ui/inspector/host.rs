@@ -485,7 +485,13 @@ impl Shellumi {
         }
 
         // Form category body
-        let mut form_body = div().flex().flex_col().gap_3().child(cat_tabs);
+        let mut form_body = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(cat_tabs);
 
         if let Some(warning_msg) = caps.cleartext_warning {
             form_body = form_body.child(crate::ui::components::inline_notice(

@@ -697,24 +697,14 @@ impl Shellumi {
             });
 
         let is_fs = window.is_fullscreen();
-        let fs_btn = div()
-            .id(("rd-fullscreen", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(if is_fs {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_xs()
-            .text_color(if is_fs {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_PRIMARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+        let telemetry_open = self.inspector_coordinator.active().is_some_and(|inspector| {
+            inspector.target
+                == crate::ui::inspector::coordinator::InspectorTarget::Session(Some(tab_id))
+        });
+        let fs_btn = crate::ui::components::AppButton::toolbar(
+            ("rd-fullscreen", tab_idx),
+            is_fs,
+        )
             .on_click(cx.listener(move |app, _, window, cx| {
                 window.toggle_fullscreen();
                 app.invalidate_layout();
@@ -726,31 +716,17 @@ impl Shellumi {
                 "⛶ Fullscreen"
             });
 
-        let diag_btn = div()
-            .id(("rd-diagnostics", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(if self.inspector_coordinator.is_open() {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_xs()
-            .text_color(if self.inspector_coordinator.is_open() {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_PRIMARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+        let diag_btn = crate::ui::components::AppButton::toolbar(
+            ("rd-diagnostics", tab_idx),
+            telemetry_open,
+        )
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.toggle_session_inspector(tab_idx, cx);
             }))
             .child(
                 crate::ui::icon::Icon::new(crate::ui::icon::IconName::SessionTelemetry)
                     .size(14.0)
-                    .active(self.inspector_coordinator.is_open()),
+                    .active(telemetry_open),
             )
             .child("Telemetry");
 
@@ -813,27 +789,10 @@ impl Shellumi {
         });
 
         // Dropdown triggers
-        let display_menu_btn = div()
-            .id(("rd-menu-display-btn", tab_idx))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(if self.rd_display_menu_open {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_xs()
-            .text_color(if self.rd_display_menu_open {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_PRIMARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+        let display_menu_btn = crate::ui::components::AppButton::toolbar(
+            ("rd-menu-display-btn", tab_idx),
+            self.rd_display_menu_open,
+        )
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.rd_display_menu_open = !app.rd_display_menu_open;
                 app.rd_keyboard_menu_open = false;
@@ -847,27 +806,10 @@ impl Shellumi {
             )
             .child("Display ▾");
 
-        let keyboard_menu_btn = div()
-            .id(("rd-menu-keyboard-btn", tab_idx))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(if self.rd_keyboard_menu_open {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_xs()
-            .text_color(if self.rd_keyboard_menu_open {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_PRIMARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+        let keyboard_menu_btn = crate::ui::components::AppButton::toolbar(
+            ("rd-menu-keyboard-btn", tab_idx),
+            self.rd_keyboard_menu_open,
+        )
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.rd_keyboard_menu_open = !app.rd_keyboard_menu_open;
                 app.rd_display_menu_open = false;
@@ -881,27 +823,10 @@ impl Shellumi {
             )
             .child("Keyboard ▾");
 
-        let more_menu_btn = div()
-            .id(("rd-menu-more-btn", tab_idx))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(if self.rd_more_menu_open {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_xs()
-            .text_color(if self.rd_more_menu_open {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_PRIMARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+        let more_menu_btn = crate::ui::components::AppButton::toolbar(
+            ("rd-menu-more-btn", tab_idx),
+            self.rd_more_menu_open,
+        )
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.rd_more_menu_open = !app.rd_more_menu_open;
                 app.rd_display_menu_open = false;
@@ -1176,9 +1101,11 @@ impl Shellumi {
         };
 
         let toolbar = div()
-            .h(px(36.0))
+            .h(px(40.0))
             .px_3()
             .flex()
+            .gap_2()
+            .min_w_0()
             .items_center()
             .justify_between()
             .bg(rgb(MacTheme::SURFACE))
@@ -1189,6 +1116,9 @@ impl Shellumi {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .child(proto_pill)
                     .child(
                         div()
@@ -1205,6 +1135,7 @@ impl Shellumi {
                     .flex()
                     .items_center()
                     .gap_1p5()
+                    .flex_shrink_0()
                     .children(has_desktop.then_some(display_menu_btn))
                     .children(has_desktop.then_some(keyboard_menu_btn))
                     .children(has_desktop.then_some(more_menu_btn))

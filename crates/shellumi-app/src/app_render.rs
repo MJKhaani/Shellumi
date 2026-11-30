@@ -8,6 +8,7 @@ impl Render for Shellumi {
         let window_geom = (f32::from(viewport.width), f32::from(viewport.height), scale);
         if self.last_window_geometry != Some(window_geom) {
             self.last_window_geometry = Some(window_geom);
+            self.measured_workspace_width = None;
             self.invalidate_layout();
         }
         self.clear_out_of_scope_invite();

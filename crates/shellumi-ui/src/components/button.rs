@@ -121,6 +121,33 @@ impl AppButton {
         el
     }
 
+    /// Uniform toolbar control; callers supply the action and optional icon/label children.
+    pub fn toolbar(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
+        div()
+            .id(id)
+            .h(px(ShellumiTheme::CONTROL_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .px_2()
+            .rounded(px(ShellumiTheme::CONTROL_RADIUS))
+            .bg(if selected {
+                accent_blue()
+            } else {
+                surface()
+            })
+            .text_xs()
+            .text_color(rgb(if selected {
+                0xffffff
+            } else {
+                ShellumiTheme::TEXT_PRIMARY
+            }))
+            .cursor_pointer()
+            .hover(|s| s.bg(surface_hover()))
+    }
+
     /// Render a disabled representation of an action button.
     pub fn disabled(label: impl Into<SharedString>, size: ButtonSize) -> Div {
         let (py, px_val, font_size, height) = match size {
