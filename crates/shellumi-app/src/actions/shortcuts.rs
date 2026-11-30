@@ -458,7 +458,8 @@ impl Shellumi {
     }
 
     pub(crate) fn dismiss_top_dialog(&mut self, cx: &mut Context<Self>) -> bool {
-        let dismissed = if self.desktop.confirm.take().is_some()
+        let dismissed = if self.pending_terminal_split.take().is_some()
+            || self.desktop.confirm.take().is_some()
             || dismiss_editor(&mut self.desktop.editor, self.desktop.busy)
             || self.identity_modal.take().is_some()
             || self.invite_modal.take().is_some()

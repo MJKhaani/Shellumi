@@ -141,6 +141,15 @@ pub async fn run_rdp_session(
                         cmd = worker.recv_command() => {
                             match cmd {
                                 Ok(SessionCommand::Disconnect) | Err(_) => break true,
+                                Ok(SessionCommand::SetViewOnly { .. }
+                                    | SessionCommand::ConfigureDrivePolicy { .. }
+                                    | SessionCommand::SetClipboardPolicy { .. }
+                                    | SessionCommand::SetMicrophoneMute { .. }) => {
+                                    // Do not reconnect with potentially stale permissions.
+                                    revoke_redirection(&mut config);
+                                    tracing::warn!("RDP policy changed during backoff; manual reconnect required");
+                                    break true;
+                                }
                                 _ => {
                                     // Input from the old transport must not shorten backoff.
                                 }
@@ -815,6 +824,13 @@ async fn run_rdp_session_attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_connections_do_not_reset_the_retry_budget() {
+        assert!(!connection_was_stable(None));
+        assert!(!connection_was_stable(Some(Instant::now())));
+        assert!(connection_was_stable(Some(Instant::now() - Duration::from_secs(31))));
+    }
 
     #[test]
     fn revoked_redirection_is_absent_from_reconnect_config() {

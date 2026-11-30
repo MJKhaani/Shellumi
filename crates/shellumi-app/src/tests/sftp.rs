@@ -259,3 +259,24 @@ fn operation_lease_cleans_up_on_drop_and_utf16_roundtrip_is_safe() {
     let full = range_to_utf16(s, 0..s.len());
     assert_eq!(range_from_utf16(s, &full), 0..s.len());
 }
+
+
+#[test]
+fn sftp_startup_scope_is_closed_until_current_vault_is_loaded() {
+    use super::super::sftp_controller::SftpController;
+    use shellumi_core::VaultScope;
+
+    let controller = SftpController::locked();
+    let initial = VaultScope::new("vault", 0);
+    let loaded = VaultScope::new("vault", 1);
+    assert!(controller.register_lease(&initial).is_err());
+    controller.revoke_unauthorized(Some(&loaded));
+    assert!(controller.register_lease(&initial).is_err());
+    let lease = controller.register_lease(&loaded).unwrap();
+    controller.revoke_unauthorized(None);
+    assert!(lease.check().is_err());
+    let next = VaultScope::new("vault", 2);
+    controller.revoke_unauthorized(Some(&next));
+    assert!(controller.register_lease(&loaded).is_err());
+    assert!(controller.register_lease(&next).is_ok());
+}

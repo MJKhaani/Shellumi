@@ -232,10 +232,25 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.launch_saved_connection_target(host, sftp, None, window, cx);
+    }
+
+    pub(crate) fn launch_saved_connection_target(
+        &mut self,
+        host: &SavedHost,
+        sftp: bool,
+        split: Option<TerminalSplitRequest>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if sftp && split.is_some() {
+            return;
+        }
         let Some(path) = self.active_vault_db_path() else {
             return;
         };
-        let op_ctx = self.register_connection_op(host.id, window, None, None, 0);
+        let tab_id = split.as_ref().map(|request| request.tab_id);
+        let op_ctx = self.register_connection_op(host.id, window, tab_id, None, 0);
         let host = host.clone();
         let host_id = host.id;
         let active_vault_id = op_ctx.vault_id.clone();
@@ -303,6 +318,13 @@ impl Shellumi {
                                         .unwrap_or_else(|| format!("#{id}"))
                                 })
                             };
+                            if let Some(request) = split {
+                                app.complete_terminal_split(
+                                    request, Some(host.id), host.name.clone(),
+                                    SessionKind::Ssh, command, startup, window, cx,
+                                );
+                                return;
+                            }
                             app.start_session_with_startup(
                                 host.name.clone(),
                                 if sftp {

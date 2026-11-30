@@ -1810,6 +1810,9 @@ impl Render for Shellumi {
                         }
                         root.child(row.child(body.child(panes_container)))
                     };
+                if let Some(picker) = self.render_terminal_split_picker(cx) {
+                    result = result.child(picker);
+                }
                 if let Some(guard) = self.render_unsaved_changes_guard(cx) {
                     result = result.child(guard);
                 }

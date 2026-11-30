@@ -344,31 +344,128 @@ impl Shellumi {
     pub(crate) fn split_pane(
         &mut self,
         direction: SplitDirection,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(active_idx) = self.active_tab_idx else {
-            return;
-        };
-        let Some(tab) = self.tabs.get_mut(active_idx) else {
+        let Some(tab) = self.active_tab_idx.and_then(|index| self.tabs.get(index)) else {
             return;
         };
         if tab.panes.len() >= 8
             || matches!(tab.kind, SessionKind::RemoteDesktop | SessionKind::Sftp)
+            || self.unlock_vault_modal.is_some()
+            || !matches!(&self.hosts, HostState::Loaded(_))
         {
             return;
         }
-        let tab_id = tab.id;
+        let Some(pane) = tab.panes.get(tab.active_pane_idx) else {
+            return;
+        };
+        self.pending_terminal_split = Some(TerminalSplitRequest {
+            tab_id: tab.id,
+            pane_id: pane.id,
+            direction,
+            vault_id: self.active_vault_id.clone(),
+            vault_generation: self.vault_load_generation,
+        });
+        cx.notify();
+    }
+
+    fn terminal_split_is_current(&self, request: &TerminalSplitRequest) -> bool {
+        self.page.is_none()
+            && self.unlock_vault_modal.is_none()
+            && matches!(&self.hosts, HostState::Loaded(_))
+            && request.vault_id == self.active_vault_id
+            && request.vault_generation == self.vault_load_generation
+            && self
+                .active_tab_idx
+                .and_then(|index| self.tabs.get(index))
+                .is_some_and(|tab| {
+                    tab.id == request.tab_id
+                        && tab.panes.len() < 8
+                        && !matches!(tab.kind, SessionKind::RemoteDesktop | SessionKind::Sftp)
+                        && tab.panes.iter().any(|pane| pane.id == request.pane_id)
+                })
+    }
+
+    fn choose_terminal_split_host(
+        &mut self,
+        host_id: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(request) = self.pending_terminal_split.take() else {
+            return;
+        };
+        if !self.terminal_split_is_current(&request) {
+            cx.notify();
+            return;
+        }
+        if let Some(host_id) = host_id {
+            let host = match &self.hosts {
+                HostState::Loaded(hosts) => hosts.iter().find(|host| host.id == host_id).cloned(),
+                _ => None,
+            };
+            if let Some(host) = host {
+                if !matches!(host.protocol(), ConnectionProtocol::Rdp | ConnectionProtocol::Vnc) {
+                    self.connect_with_split(&host, Some(request), window, cx);
+                }
+            }
+        } else {
+            self.complete_terminal_split(
+                request,
+                None,
+                "Local terminal".into(),
+                SessionKind::Local,
+                TerminalCommand::default_shell(),
+                None,
+                window,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn complete_terminal_split(
+        &mut self,
+        request: TerminalSplitRequest,
+        host_id: Option<i64>,
+        name: String,
+        kind: SessionKind,
+        command: TerminalCommand,
+        startup_snippet_name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.terminal_split_is_current(&request)
+            || matches!(kind, SessionKind::RemoteDesktop | SessionKind::Sftp)
+        {
+            return;
+        }
+        let tab_id = request.tab_id;
+        let direction = request.direction;
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return;
+        };
         self.next_tab_id = self.next_tab_id.wrapping_add(1);
         let pane_id = self.next_tab_id;
+        // Update a candidate tree first; an invalid target must not start a PTY.
+        let ids: Vec<u64> = tab.panes.iter().map(|pane| pane.id).collect();
+        let mut tree = tab.layout_tree.clone().or_else(|| SplitNode::from_panes(&ids, tab.split));
+        let Some(ref mut tree) = tree else {
+            return;
+        };
+        if !tree.split_leaf(request.pane_id, pane_id, direction) {
+            return;
+        }
 
-        let session = Session::start(TerminalCommand::default_shell());
+        let session = Session::start(command);
         let events = session.events.clone();
         let search_input = cx.new(|cx| TextInput::new(cx, "", "Search output…"));
         let pane = TerminalPane {
             id: pane_id,
-            name: "Local terminal".into(),
-            kind: SessionKind::Local,
+            name,
+            kind,
             scroll: gpui::ScrollHandle::new(),
             terminal: {
                 let mut terminal = Terminal::new(24, 80);
@@ -376,7 +473,7 @@ impl Shellumi {
                 terminal
             },
             session: Some(session),
-            message: None,
+            message: startup_snippet_name.map(|name| format!("Startup snippet '{name}' was not run automatically; run it manually after authentication.")),
             search_open: false,
             search_input,
             search_query: String::new(),
@@ -388,7 +485,7 @@ impl Shellumi {
             session_uuid: uuid::Uuid::new_v4().to_string(),
             session_generation: 1,
             vault_id: self.active_vault_id.clone(),
-            host_id: None,
+            host_id,
             recording_id: None,
             recording_started_at: None,
             recording_durable_seq: 0,
@@ -403,28 +500,98 @@ impl Shellumi {
             is_selecting: false,
         };
 
-        let target_pane_id = tab
-            .panes
-            .get(tab.active_pane_idx.min(tab.panes.len().saturating_sub(1)))
-            .map(|p| p.id);
         tab.panes.push(pane);
         tab.split = Some(direction);
-        if let Some(ref mut tree) = tab.layout_tree {
-            if let Some(target_id) = target_pane_id {
-                if !tree.split_leaf(target_id, pane_id, direction) {
-                    let ids: Vec<u64> = tab.panes.iter().map(|p| p.id).collect();
-                    tab.layout_tree = SplitNode::from_panes(&ids, tab.split);
-                }
-            }
-        } else {
-            let ids: Vec<u64> = tab.panes.iter().map(|p| p.id).collect();
-            tab.layout_tree = SplitNode::from_panes(&ids, tab.split);
-        }
+        tab.layout_tree = Some(tree.clone());
         tab.active_pane_idx = tab.panes.len() - 1;
         window.focus(&self.focus);
         cx.notify();
-
         self.bind_pane_events(tab_id, pane_id, events, cx);
+    }
+
+    pub(crate) fn render_terminal_split_picker(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let request = self.pending_terminal_split.as_ref()?;
+        if !self.terminal_split_is_current(request) {
+            return None;
+        }
+        let mut choices = div()
+            .id("terminal-split-host-list")
+            .w_full()
+            .min_h_0()
+            .max_h(px(320.0))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                ui::components::AppButton::new(
+                    "split-local-terminal",
+                    "Local Terminal",
+                    ui::components::ButtonVariant::Secondary,
+                )
+                .on_click(cx.listener(|app, _, window, cx| {
+                    app.choose_terminal_split_host(None, window, cx);
+                })),
+            );
+        if let HostState::Loaded(hosts) = &self.hosts {
+            for host in hosts.iter().filter(|host| {
+                !matches!(host.protocol(), ConnectionProtocol::Rdp | ConnectionProtocol::Vnc)
+            }) {
+                let id = host.id;
+                choices = choices.child(
+                    ui::components::AppButton::new(
+                        ("split-host", id as u64),
+                        format!("{} · {}", host.name, host.protocol().display_name()),
+                        ui::components::ButtonVariant::Secondary,
+                    )
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.choose_terminal_split_host(Some(id), window, cx);
+                    })),
+                );
+            }
+        }
+        Some(
+            div()
+                .id("terminal-split-overlay")
+                .occlude()
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x000000a0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(440.0))
+                        .max_w_full()
+                        .min_h_0()
+                        .max_h_full()
+                        .p_4()
+                        .rounded_lg()
+                        .bg(rgb(MacTheme::SURFACE))
+                        .border_1()
+                        .border_color(rgb(MacTheme::BORDER))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(div().text_lg().child("Split terminal · Select host"))
+                        .child(div().text_sm().child("Choose a saved terminal host or a local shell."))
+                        .child(choices)
+                        .child(
+                            div().flex().justify_end().child(
+                                ui::components::AppButton::new(
+                                    "cancel-terminal-split",
+                                    "Cancel",
+                                    ui::components::ButtonVariant::Ghost,
+                                )
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.pending_terminal_split = None;
+                                    cx.notify();
+                                })),
+                            ),
+                        ),
+                ),
+        )
     }
 
     pub(crate) fn close_pane(&mut self, pane_id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -683,6 +850,7 @@ impl Shellumi {
         }
         self.page = None;
         self.active_tab_idx = idx;
+        self.pending_terminal_split = None;
         self.measured_workspace_width = None;
         self.invalidate_layout();
         window.focus(&self.focus);
@@ -695,14 +863,27 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.connect_with_split(host, None, window, cx);
+    }
+
+    fn connect_with_split(
+        &mut self,
+        host: &SavedHost,
+        split: Option<TerminalSplitRequest>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let proto = host.protocol();
         match proto {
-            ConnectionProtocol::Ssh => self.launch_saved_connection(host, false, window, cx),
+            ConnectionProtocol::Ssh => {
+                self.launch_saved_connection_target(host, false, split, window, cx)
+            }
             ConnectionProtocol::Mosh => {
                 let Some(path) = self.active_vault_db_path() else {
                     return;
                 };
-                let op_ctx = self.register_connection_op(host.id, window, None, None, 0);
+                let tab_id = split.as_ref().map(|request| request.tab_id);
+                let op_ctx = self.register_connection_op(host.id, window, tab_id, None, 0);
                 let host = host.clone();
                 let host_id = host.id;
                 let active_vault_id_task = op_ctx.vault_id.clone();
@@ -776,14 +957,17 @@ impl Shellumi {
                                             .map(|s| s.name.clone())
                                             .unwrap_or_else(|| format!("#{id}"))
                                     });
-                                    app.start_session_with_startup(
-                                        host.name.clone(),
-                                        SessionKind::Mosh,
-                                        command,
-                                        startup,
-                                        window,
-                                        cx,
-                                    );
+                                    if let Some(request) = split {
+                                        app.complete_terminal_split(
+                                            request, Some(host.id), host.name.clone(),
+                                            SessionKind::Mosh, command, startup, window, cx,
+                                        );
+                                    } else {
+                                        app.start_session_with_startup(
+                                            host.name.clone(), SessionKind::Mosh,
+                                            command, startup, window, cx,
+                                        );
+                                    }
                                 }
                             }
                         });
@@ -802,14 +986,16 @@ impl Shellumi {
                     });
                 let telnet_args = telnet_cfg.build_arguments();
                 let command = TerminalCommand::new("telnet").args(telnet_args);
-                self.start_session_with_startup(
-                    host.name.clone(),
-                    SessionKind::Telnet,
-                    command,
-                    None,
-                    window,
-                    cx,
-                );
+                if let Some(request) = split {
+                    self.complete_terminal_split(
+                        request, Some(host.id), host.name.clone(), SessionKind::Telnet,
+                        command, None, window, cx,
+                    );
+                } else {
+                    self.start_session_with_startup(
+                        host.name.clone(), SessionKind::Telnet, command, None, window, cx,
+                    );
+                }
             }
             ConnectionProtocol::Serial => {
                 let serial_cfg = host
@@ -821,31 +1007,39 @@ impl Shellumi {
                     });
                 let serial_args = serial_cfg.build_arguments();
                 let command = TerminalCommand::new("screen").args(serial_args);
-                self.start_session_with_startup(
-                    host.name.clone(),
-                    SessionKind::Serial,
-                    command,
-                    None,
-                    window,
-                    cx,
-                );
+                if let Some(request) = split {
+                    self.complete_terminal_split(
+                        request, Some(host.id), host.name.clone(), SessionKind::Serial,
+                        command, None, window, cx,
+                    );
+                } else {
+                    self.start_session_with_startup(
+                        host.name.clone(), SessionKind::Serial, command, None, window, cx,
+                    );
+                }
             }
             ConnectionProtocol::Local => {
                 let command = TerminalCommand::default_shell();
-                self.start_session_with_startup(
-                    host.name.clone(),
-                    SessionKind::Local,
-                    command,
-                    None,
-                    window,
-                    cx,
-                );
+                if let Some(request) = split {
+                    self.complete_terminal_split(
+                        request, Some(host.id), host.name.clone(), SessionKind::Local,
+                        command, None, window, cx,
+                    );
+                } else {
+                    self.start_session_with_startup(
+                        host.name.clone(), SessionKind::Local, command, None, window, cx,
+                    );
+                }
             }
             ConnectionProtocol::Vnc => {
-                self.launch_remote_desktop(host, RemoteDesktopProtocol::Vnc, window, cx);
+                if split.is_none() {
+                    self.launch_remote_desktop(host, RemoteDesktopProtocol::Vnc, window, cx);
+                }
             }
             ConnectionProtocol::Rdp => {
-                self.launch_remote_desktop(host, RemoteDesktopProtocol::Rdp, window, cx);
+                if split.is_none() {
+                    self.launch_remote_desktop(host, RemoteDesktopProtocol::Rdp, window, cx);
+                }
             }
         }
     }

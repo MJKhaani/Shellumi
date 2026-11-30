@@ -22,6 +22,10 @@ impl Shellumi {
             cx.stop_propagation();
             return;
         }
+        if self.pending_terminal_split.is_some() {
+            cx.stop_propagation();
+            return;
+        }
         if self.command_palette.is_some() {
             match event.keystroke.key.as_str() {
                 "escape" => {

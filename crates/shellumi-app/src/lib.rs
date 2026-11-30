@@ -957,6 +957,7 @@ struct Shellumi {
     pub(crate) provider_form: Option<ProviderFormState>,
     pub(crate) team_form: Option<TeamFormState>,
     pub(crate) pending_window_action: Option<PendingWindowAction>,
+    pending_terminal_split: Option<TerminalSplitRequest>,
     pub(crate) approved_close_once: bool,
     rd_canvas_submitted: std::collections::HashMap<u64, (u64, u64)>,
     pub(crate) rd_canvas_measurements: std::collections::HashMap<u64, CanvasMeasurement>,
@@ -1481,6 +1482,15 @@ enum SplitDirection {
     Grid,
     Horizontal,
     Vertical,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TerminalSplitRequest {
+    tab_id: u64,
+    pane_id: u64,
+    direction: SplitDirection,
+    vault_id: String,
+    vault_generation: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2484,6 +2494,7 @@ impl Shellumi {
             provider_form: None,
             team_form: None,
             pending_window_action: None,
+            pending_terminal_split: None,
             approved_close_once: false,
             rd_canvas_submitted: std::collections::HashMap::new(),
             rd_canvas_measurements: std::collections::HashMap::new(),

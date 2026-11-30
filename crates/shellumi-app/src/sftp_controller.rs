@@ -44,6 +44,7 @@ pub(crate) struct SftpController {
 }
 
 impl SftpController {
+    #[cfg(test)]
     pub fn new(initial_scope: VaultScope) -> Self {
         Self::with_scope(Some(initial_scope))
     }
