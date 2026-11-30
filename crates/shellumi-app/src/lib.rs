@@ -2941,7 +2941,6 @@ impl Shellumi {
                             },
                         ),
                 );
-;
         }
 
         // Expanded Sidebar (Width: 200px)

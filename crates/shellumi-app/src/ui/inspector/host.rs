@@ -627,12 +627,8 @@ impl Shellumi {
         let current = form.protocol;
         let generation = form.draft_generation;
         let expanded = form.protocol_picker_open;
-        let trigger = combo_box_trigger(
-            "host-protocol-picker",
-            current.display_name(),
-            expanded,
-        )
-        .on_click(cx.listener(move |app, _, _, cx| {
+        let trigger = combo_box_trigger("host-protocol-picker", current.display_name(), expanded)
+            .on_click(cx.listener(move |app, _, _, cx| {
             if let Some(form) = app.form.as_mut() {
                 if form.draft_generation == generation {
                     form.protocol_picker_open = !form.protocol_picker_open;
