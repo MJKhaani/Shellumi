@@ -40,21 +40,26 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
 [[test]]
 name = "gpui_terminal_harness"
 harness = false
+test = false
 
 [[test]]
 name = "gpui_sftp_harness"
 harness = false
+test = false
 
 [[test]]
 name = "gpui_onboarding_harness"
 harness = false
+test = false
 
 [[test]]
 name = "gpui_lifecycle_repro"
 harness = false
+test = false
 
 
 [[test]]
 name = "gpui_remote_desktop_harness"
 harness = false
+test = false
 required-features = ["remote-desktop-harness"]

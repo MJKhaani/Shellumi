@@ -47,3 +47,7 @@ This page separates Shellumi's ten independent verification categories and recor
 | Live Mosh server (`mosh-server`) | `NOT TESTED` | Scaffolding & CLI dispatch present |
 | Live Google Drive v3 OAuth & sync | `NOT TESTED` | Fixture tests pass; [`SYNC-006`](../project/known-issues.md#sync-006--google-drive-defaults-to-the-shared-installation-identifier-desktop-app) open |
 | Live Shellumi Server multi-device sync & collaboration | `NOT TESTED` | [`TEAM-001`](../project/known-issues.md#platform-security--operational-gaps), [`SYNC-001`](../project/known-issues.md#sync-001--schema-32-migration-generates-synchronization-identifiers-from-local-row-ids)..`005` |
+
+## GPUI harness execution policy
+
+Ordinary workspace tests exclude the standalone GPUI harness targets (`test = false` in the app manifest). Explicit `cargo test --test NAME` still selects a harness; use `python3 scripts/gpui-supervisor.py --test NAME --mode headless` or the graphical mode in a suitable desktop environment. CI runs all previously required harnesses separately under the supervisor. The supervisor streams stdout and stderr, retains the last progress marker, and enforces a runtime deadline after compilation. The workspace test step also has its own 30-minute upper bound. These changes do not waive native acceptance or establish the cause of an individual runner hang.

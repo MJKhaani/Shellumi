@@ -107,3 +107,5 @@ When finishing any task or increment, always report:
 - Keep application actions and security decisions in app controllers, not the shared UI crate. Do not weaken credential, vault, migration or navigation safeguards during UI refactoring.
 - Run `python3 scripts/verify-ui-architecture.py` locally and in CI. This initial gate enforces the crate dependency boundary, compatibility facades, and migrated toolbar call sites; it is not proof of complete migration. Expand it as additional controls migrate.
 - Native visual acceptance must cover minimum window sizes, resizing, maximize/restore, DPI, focus, keyboard navigation, long labels, packaged icons and platform window controls. Mark unexecuted checks NOT TESTED.
+
+- GPUI executable harnesses must remain opt-in (`test = false` in their Cargo targets) and run through the bounded supervisor in CI; never execute them implicitly in the ordinary workspace test step. Preserve explicit headless/graphical coverage and run `python3 scripts/test-gpui-supervisor.py` for supervisor changes.
