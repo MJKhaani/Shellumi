@@ -31,7 +31,8 @@ impl FirstFrameDeadline {
             return None;
         }
         let since = *self.visible_since.get_or_insert(elapsed);
-        (elapsed.saturating_sub(since) >= FIRST_FRAME_TIMEOUT).then_some(FirstFrameFailure::NotDrawn)
+        (elapsed.saturating_sub(since) >= FIRST_FRAME_TIMEOUT)
+            .then_some(FirstFrameFailure::NotDrawn)
     }
 }
 
@@ -323,8 +324,13 @@ impl Shellumi {
                 .get(&tab_id)
                 .copied()
                 .unwrap_or(0);
-            let op_ctx =
-                self.register_connection_op(host_id, window, Some(tab_id), Some(generation), edit_gen);
+            let op_ctx = self.register_connection_op(
+                host_id,
+                window,
+                Some(tab_id),
+                Some(generation),
+                edit_gen,
+            );
             let started_at = std::time::Instant::now();
             tracing::debug!(
                 tab_id,
@@ -876,7 +882,10 @@ impl Shellumi {
                     || self.unlock_vault_modal.is_some()
                     || self.active_vault_db_path().is_none()
                 {
-                    tracing::warn!(tab_id, "Saved remote desktop retry requires its unlocked vault");
+                    tracing::warn!(
+                        tab_id,
+                        "Saved remote desktop retry requires its unlocked vault"
+                    );
                     if let Some(rd) = self.tabs[tab_idx].remote_desktop_state.as_mut() {
                         rd.status_message = Some(
                             "Unlock and select the original host vault before reconnecting.".into(),
