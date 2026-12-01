@@ -2339,6 +2339,8 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(target_os = "windows")]
+        ui::window_chrome::set_windows_app_icon(window);
         cx.on_release(|app, _| app.invalidate_invitation_scope())
             .detach();
         cx.on_app_quit(|app, cx| {
@@ -2706,7 +2708,7 @@ pub(crate) fn resolve_file_icon_path(entry: &FileEntry) -> Option<std::path::Pat
 }
 
 fn resolve_logo_path() -> Option<std::path::PathBuf> {
-    if let Some(logo_icon) = resolve_icon_path("shellumi_logo", false, 64) {
+    if let Some(logo_icon) = resolve_icon_path("shellumi_logo", true, 64) {
         return Some(logo_icon);
     }
     if let Some(terminal_icon) = resolve_icon_path("terminal", false, 64) {
@@ -3174,7 +3176,9 @@ impl Shellumi {
                 .rounded_md()
                 .overflow_hidden()
                 .child(
-                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::ShellumiLogo).size(28.0),
+                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::ShellumiLogo)
+                        .active(true)
+                        .size(28.0),
                 )
         };
         let branding = div()

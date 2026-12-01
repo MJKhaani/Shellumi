@@ -288,6 +288,40 @@ fn start_windows_move(window: &Window) {
     }
 }
 
+/// Associate the executable's embedded icon with each native workspace window.
+#[cfg(target_os = "windows")]
+pub(crate) fn set_windows_app_icon(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::{
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{LoadIconW, SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON},
+    };
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    // LoadIconW returns a shared resource handle owned by the system.
+    // The executable's resource ID 1 is compiled by build.rs.
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        if module.is_null() {
+            tracing::warn!("Unable to locate the application module for window icon");
+            return;
+        }
+        let icon = LoadIconW(module, 1usize as *const u16);
+        if icon.is_null() {
+            tracing::warn!("Unable to load embedded application icon");
+            return;
+        }
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon as isize);
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, icon as isize);
+    }
+}
+
 /// Attach drag/double-click behavior to the topbar background when using transparent or CSD chrome.
 pub(crate) fn configure_topbar_drag(
     bar: gpui::Stateful<gpui::Div>,

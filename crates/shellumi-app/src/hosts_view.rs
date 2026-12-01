@@ -4,6 +4,38 @@ use crate::ui::icon::{Icon, IconName};
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 
 impl Shellumi {
+    /// Use the same connection pipeline as the inspector, without selecting a host.
+    fn connect_inventory_host(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let host = match &self.hosts {
+            HostState::Loaded(hosts) => hosts.iter().find(|host| host.id == id).cloned(),
+            _ => None,
+        };
+        let Some(host) = host else {
+            self.desktop.message = Some("The saved host is no longer available.".into());
+            cx.notify();
+            return;
+        };
+        if self.prepare_new_session_view(cx) {
+            self.connect(&host, window, cx);
+        }
+    }
+
+    fn inventory_connect_button(&self, id: i64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        AppButton::responsive_toolbar(
+            ("inventory-connect", id as u64),
+            Icon::new(IconName::Connect).size(18.0),
+            "Connect to host",
+            ButtonVariant::Secondary,
+            false,
+            true,
+        )
+        .flex_shrink_0()
+        .on_click(cx.listener(move |app, _, window, cx| {
+            cx.stop_propagation();
+            app.connect_inventory_host(id, window, cx);
+        }))
+    }
+
     pub(crate) fn render_hosts_view(
         &mut self,
         root: gpui::Stateful<gpui::Div>,
@@ -391,6 +423,7 @@ impl Shellumi {
             let mut grid = div().flex().flex_wrap().gap_3();
             for (idx, group) in groups.iter().enumerate() {
                 let grp_name = group.to_string();
+                let browse_name = grp_name.clone();
                 let count = hosts
                     .iter()
                     .filter(|h| h.group_name.as_deref() == Some(*group))
@@ -413,24 +446,19 @@ impl Shellumi {
                         s.bg(rgb(MacTheme::SURFACE_HOVER))
                             .border_color(rgb(MacTheme::ACCENT_BLUE))
                     })
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |app, event: &gpui::MouseDownEvent, _, cx| {
-                            if event.click_count >= 2 {
-                                app.browse_host_group(&grp_name, cx);
-                            } else {
-                                app.inspector_select_group(&grp_name, cx);
-                            }
-                        }),
-                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.inspector_select_group(&grp_name, cx);
+                    }))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_3()
+                            .flex_1()
                             .min_w_0()
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .w(px(32.0))
                                     .h(px(32.0))
                                     .rounded_md()
@@ -482,6 +510,21 @@ impl Shellumi {
                                             )),
                                     ),
                             ),
+                    )
+                    .child(
+                        AppButton::responsive_toolbar(
+                            ("browse-group", idx),
+                            Icon::new(IconName::Hosts).size(18.0),
+                            "Open group (hosts and child groups)",
+                            ButtonVariant::Secondary,
+                            false,
+                            true,
+                        )
+                        .flex_shrink_0()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            cx.stop_propagation();
+                            app.browse_host_group(&browse_name, cx);
+                        })),
                     );
                 grid = grid.child(card);
             }
@@ -610,6 +653,7 @@ impl Shellumi {
                 }))
                 .child(
                     div()
+                        .flex_shrink_0()
                         .w(px(38.0))
                         .h(px(38.0))
                         .rounded_md()
@@ -663,7 +707,8 @@ impl Shellumi {
                                     }
                                 )),
                         ),
-                );
+                )
+                .child(self.inventory_connect_button(id, cx));
             hosts_grid = hosts_grid.child(card);
         }
 
@@ -730,6 +775,7 @@ impl Shellumi {
                 if show_tags {
                     header_row = header_row.child(div().w(px(120.0)).child("TAGS"));
                 }
+                header_row = header_row.child(div().w(px(40.0)).flex_shrink_0());
                 list_col = list_col.child(header_row);
 
                 for (l_idx, host) in filtered.iter().enumerate() {
@@ -850,6 +896,14 @@ impl Shellumi {
                         ));
                     }
 
+                    row = row.child(
+                        div()
+                            .w(px(40.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .justify_end()
+                            .child(self.inventory_connect_button(id, cx)),
+                    );
                     list_col = list_col.child(row);
                 }
 

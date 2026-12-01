@@ -132,6 +132,9 @@ jobs:
           ./packaging/macos/build-dmg.sh "${{ matrix.arch }}" "target/${{ matrix.target }}/release/shellumi-app"
           cp "target/${{ matrix.target }}/release/shellumi-app" "dist/shellumi-app-macos-${{ matrix.arch }}"
           cp "target/${{ matrix.target }}/release/shellumi-cli" "dist/shellumi-cli-macos-${{ matrix.arch }}"
+      - name: Verify Windows executable icon
+        if: runner.os == 'Windows'
+        run: python scripts/verify-windows-icon.py target/${{ matrix.target }}/release/shellumi-app.exe
       - name: Package Windows assets
         if: runner.os == 'Windows'
         shell: bash
@@ -141,9 +144,7 @@ jobs:
           cp "target/${{ matrix.target }}/release/shellumi-cli.exe" "dist/windows-bundle/shellumi-cli.exe"
           cp -r resources/icon_pack "dist/windows-bundle/resources/"
           cp packaging/windows/Register-ShellumiEventLog.ps1 "dist/windows-bundle/"
-          if [ -f resources/shellumi.ico ]; then
-            cp resources/shellumi.ico "dist/windows-bundle/resources/"
-          fi
+          cp resources/shellumi.ico "dist/windows-bundle/resources/"
           cd dist/windows-bundle
           7z a "../shellumi-${SHELLUMI_VERSION}-windows-${{ matrix.arch }}.zip" *
           cd ../..

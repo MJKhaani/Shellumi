@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Use the hover Shellumi logo in workspace chrome. Require and verify Windows executable icon embedding and assign the resource to native workspace windows. Add dedicated group browse and host connect icon buttons in grid/list inventory without opening the inspector. Native acceptance pending.
+
 - Close unrelated inspectors on new terminal/workspace launch while protecting unsaved drafts. Live workspace capture preserves the captured layout and membership without a preset selector. Restore encrypted local backup controls in Synchronization settings instead of retaining an unused backup page.
 
 - Double-click host groups to browse their members and direct children, with unsaved-edit protection. Open Session Logs directly as a responsive full-page recording browser/replay viewer, removing the intermediate Open recordings screen and preserving vault lock behavior.
