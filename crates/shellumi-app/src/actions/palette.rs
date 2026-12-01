@@ -2,7 +2,7 @@
 use super::*;
 
 impl Shellumi {
-    pub(crate) fn open_command_palette(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut registry = PaletteRegistry::with_static_actions();
 
         // 1. Saved hosts
@@ -136,6 +136,9 @@ impl Shellumi {
 
         let input =
             cx.new(|cx| TextInput::new(cx, "", "Type a command, host, snippet, or action…"));
+        // Observe edits so search results follow typing without a separate click.
+        cx.observe(&input, |_, _, cx| cx.notify()).detach();
+        window.focus(&input.read(cx).focus_handle(cx));
         self.command_palette = Some(CommandPaletteState {
             input,
             registry,
