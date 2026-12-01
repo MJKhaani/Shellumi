@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Open group inspectors directly on card selection; use shared semantic theme colors for group controls and command palette. Persist sidebar collapse and device-wide application preferences independently from vault security policies. Display persisted Drive consent and reject incomplete Desktop OAuth configuration before authentication. CI and native acceptance pending.
+
 - Expose New group and Group details in Hosts, replace the legacy group context menu, preserve group tags and selection on rename, and reject invalid ports and duplicate group creation. Harden HTTP/OAuth Debug formatting and move manual Drive OAuth refresh off the UI thread. Automated and native acceptance pending; automatic Drive scheduling is not enabled.
 
 - Give the remote desktop workspace independent keyboard focus and an explicit GPUI hitbox; add secret-free input progress counters at the UI and RDP engine queue boundary. Live mouse and keyboard acceptance remains unverified.

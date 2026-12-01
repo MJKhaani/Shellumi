@@ -87,3 +87,7 @@ Automatic synchronization is not currently enabled. The core debounce/periodic s
   2. Update `~/.config/shellumi/google-oauth.json` (`chmod 600`) for local builds.
   3. Update `SHELLUMI_GOOGLE_OAUTH_CLIENT_ID` (via `gh variable set`) and `SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET` (via `gh secret set`) in GitHub Actions.
   4. Rebuild/release so `crates/shellumi-app/build.rs` (`rerun-if-env-changed`) recompiles with the updated `option_env!` values, then revoke the retired secret in Google Cloud Console after rollout.
+
+### Desktop OAuth client distribution
+
+Official builds use the release workflow's matching Desktop client ID and secret on all platforms. Users authorize with their own Google accounts; no personal developer OAuth JSON is required. Desktop client secrets are recoverable from binaries; never embed a web-client secret, service-account key, user access token or refresh token. For source builds without the packaged pair, supply both credentials through advanced configuration. Legacy ID-only configurations must be repaired or replaced with the matching official pair before sign-in or refresh. The synchronization settings show the persisted per-vault consent independently of account authentication.

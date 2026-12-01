@@ -42,7 +42,7 @@ impl Shellumi {
             );
         if self.desktop.drive_advanced {
             content = content
-                .child(muted("For self-built clients: enter your Google Cloud Desktop OAuth client credentials. They are saved to the platform credential store after successful authentication."))
+                .child(muted("For self-built clients: enter both your Google Cloud Desktop OAuth client ID and matching client secret. They are saved to the platform credential store after successful authentication."))
                 .child(self.desktop.drive_client_id.clone())
                 .child(self.desktop.drive_client_secret.clone());
         }
@@ -100,6 +100,9 @@ impl Shellumi {
             )
             .map_err(|_| "Could not read or validate Google OAuth configuration.".to_owned())?
             .ok_or_else(|| "No OAuth client is configured. Open Custom OAuth configuration or use an official build.".to_owned())?;
+            if cfg.client_secret.is_none() {
+                return Err("Google Desktop OAuth client secret is missing. Use an official build or enter the matching client ID and secret.".to_string());
+            }
             let listener = OAuthCallbackListener::bind_ephemeral()
                 .map_err(|_| "Could not start the local OAuth callback listener.".to_owned())?;
             let redirect = listener.redirect_uri();

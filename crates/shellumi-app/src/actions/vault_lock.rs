@@ -237,6 +237,7 @@ impl Shellumi {
                         app.invalidate_invitation_scope();
                         app.inspector_coordinator.invalidate_scope();
                         app.active_vault_id = vault_id_str;
+                        app.drive_consent = None;
                         app.selected_group = None;
                         app.conflict_modal = None;
                         app.sync_status = AppSyncStatus::LocalOnly;
@@ -302,6 +303,7 @@ impl Shellumi {
             self.enforce_sftp_vault_scope(true);
             self.invalidate_invitation_scope();
             self.selected_group = None;
+            self.drive_consent = None;
             self.conflict_modal = None;
             self.sync_status = AppSyncStatus::LocalOnly;
             self.incomplete_enrollments.clear();

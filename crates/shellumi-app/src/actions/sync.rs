@@ -11,6 +11,9 @@ fn prepare_drive_auth(
     let config = shellumi_core::sync::resolve_google_oauth_config(store.as_ref(), None)
         .map_err(|_| "Could not read Google Drive OAuth configuration.".to_string())?
         .ok_or_else(|| "Connect Google Drive in Settings before synchronizing.".to_string())?;
+    if config.client_secret.is_none() {
+        return Err("Google Desktop OAuth client secret is missing. Use an official build or configure the matching client ID and secret in Settings.".into());
+    }
     let client = GoogleDriveSyncClient::new(SystemHttpTransport::new(), &config.client_id)
         .with_client_secret(config.client_secret);
     let now = std::time::SystemTime::now()
@@ -252,6 +255,7 @@ impl Shellumi {
         };
         let vault_id = self.active_vault_id.clone();
         let name = self.active_vault.clone();
+        let result_vault = vault_id.clone();
         self.desktop.busy = true;
         self.desktop.message = None;
         cx.notify();
@@ -271,10 +275,18 @@ impl Shellumi {
             let _ = app.update(cx, |app, cx| {
                 app.desktop.busy = false;
                 app.desktop.message = Some(match result {
-                    Ok(()) => format!(
-                        "Google Drive synchronization {} for {name}.",
-                        if enabled { "enabled" } else { "disabled" }
-                    ),
+                    Ok(()) => {
+                        if app.active_vault_id == result_vault {
+                            app.drive_consent = Some((result_vault, enabled));
+                            if !enabled {
+                                app.sync_status = AppSyncStatus::LocalOnly;
+                            }
+                        }
+                        format!(
+                            "Google Drive synchronization {} for {name}.",
+                            if enabled { "enabled" } else { "disabled" }
+                        )
+                    }
                     Err(error) => {
                         tracing::error!(error = %error, "Could not save Google Drive consent");
                         error

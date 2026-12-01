@@ -1081,14 +1081,13 @@ impl OAuthTokenBundle {
                             );
                             return Ok(refreshed.access_token);
                         }
-                        Err(e) => {
+                        Err(_) => {
                             tracing::error!(
-                                error = %e,
                                 "Failed to refresh expired Google Drive OAuth token; refusing to use expired token"
                             );
-                            return Err(SyncError::Api(format!(
-                                "Google Drive authentication token has expired and refresh failed: {e}. Please re-authenticate in Settings or the Setup Wizard."
-                            )));
+                            return Err(SyncError::Api(
+                                "Google Drive authentication token has expired and refresh failed. Please re-authenticate in Settings or the Setup Wizard.".into()
+                            ));
                         }
                     }
                 } else {
@@ -1463,7 +1462,17 @@ pub fn resolve_google_oauth_config(
     }
 
     if let Ok(Some(custom)) = load_custom_google_oauth_config(store) {
-        return Ok(Some(custom));
+        if custom.client_secret.is_some() {
+            return Ok(Some(custom));
+        }
+        // Do not let a legacy incomplete override hide a complete packaged
+        // configuration for the same OAuth client. Never mix different IDs.
+        if option_env!("SHELLUMI_GOOGLE_OAUTH_CLIENT_ID") != Some(custom.client_id.as_str())
+            || option_env!("SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET")
+                .is_none_or(|secret| secret.trim().is_empty())
+        {
+            return Ok(Some(custom));
+        }
     }
 
     if let Some(pkg_id) = option_env!("SHELLUMI_GOOGLE_OAUTH_CLIENT_ID") {
