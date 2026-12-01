@@ -247,7 +247,10 @@ impl Shellumi {
                         app.snippets = snapshot.snippets;
                         app.workspaces = snapshot.workspaces;
                         app.identities = snapshot.identities;
-                        app.desktop.preferences = snapshot.preferences;
+                        crate::app_appearance::merge_vault_policy(
+                            &mut app.desktop.preferences,
+                            &snapshot.preferences,
+                        );
                         app.apply_loaded_preferences(saving_preferences);
                         if !refreshing
                             && (app.page == Some("Known Hosts") || app.page == Some("Keychain"))
@@ -645,8 +648,54 @@ impl Shellumi {
             }
             _ => return,
         }
-        self.desktop_command(Command::SavePreferences(preferences), cx);
+        let vault_policy = matches!(key, "osc52" | "record_input")
+            || (key == "reset"
+                && matches!(self.desktop.settings_section, "Security" | "Session Recording"));
+        if vault_policy {
+            self.desktop_command(Command::SavePreferences(preferences), cx);
+        } else {
+            self.save_device_preferences(preferences, cx);
+        }
     }
+
+    fn save_device_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
+        if self.desktop.busy {
+            return;
+        }
+        let Some(database) = self.database.clone() else {
+            self.desktop.message = Some("Device settings storage is unavailable.".into());
+            cx.notify();
+            return;
+        };
+        self.desktop.busy = true;
+        let task_preferences = preferences.clone();
+        let task = cx.background_executor().spawn(async move {
+            crate::app_appearance::save_device_preferences(&database, &task_preferences)
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                app.desktop.busy = false;
+                match result {
+                    Ok(()) => {
+                        let mut updated = preferences;
+                        crate::app_appearance::merge_vault_policy(&mut updated, &app.desktop.preferences);
+                        app.desktop.preferences = updated;
+                        app.apply_loaded_preferences(true);
+                        app.desktop.message = Some("Application preferences saved.".into());
+                    }
+                    Err(_) => {
+                        tracing::warn!("Could not save application preferences");
+                        app.desktop.message = Some("Could not save application preferences.".into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(super) fn set_terminal_font(&mut self, font: TerminalFont, cx: &mut Context<Self>) {
         self.desktop.settings_font_menu = false;
         if self.desktop.busy || !crate::terminal_fonts::available(font) {
@@ -655,7 +704,7 @@ impl Shellumi {
         }
         let mut preferences = self.desktop.preferences.clone();
         preferences.terminal_font = font;
-        self.desktop_command(Command::SavePreferences(preferences), cx);
+        self.save_device_preferences(preferences, cx);
         cx.notify();
     }
 
@@ -667,7 +716,7 @@ impl Shellumi {
         }
         let mut preferences = self.desktop.preferences.clone();
         preferences.terminal_theme = theme;
-        self.desktop_command(Command::SavePreferences(preferences), cx);
+        self.save_device_preferences(preferences, cx);
         cx.notify();
     }
 

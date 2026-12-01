@@ -28,15 +28,16 @@ pub(crate) fn load(database: Option<&str>) {
     }
 }
 
-fn save(target: &Path, scheme: AppScheme) -> Result<(), String> {
+fn save_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = target
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let mut temporary =
         tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
     temporary
-        .write_all(scheme.id().as_bytes())
+        .write_all(bytes)
         .map_err(|error| error.to_string())?;
     temporary
         .as_file()
@@ -46,6 +47,68 @@ fn save(target: &Path, scheme: AppScheme) -> Result<(), String> {
         .persist(target)
         .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+fn save(target: &Path, scheme: AppScheme) -> Result<(), String> {
+    save_bytes(target, scheme.id().as_bytes())
+}
+
+fn device_root(database: &str) -> PathBuf {
+    crate::data_path::resolve_root_dir(Path::new(database))
+}
+
+fn sidebar_path(database: &str) -> PathBuf {
+    device_root(database).join("sidebar-collapsed")
+}
+
+pub(crate) fn load_sidebar(database: Option<&str>) -> bool {
+    database
+        .and_then(|database| std::fs::read_to_string(sidebar_path(database)).ok())
+        .is_some_and(|value| value.trim() == "true")
+}
+
+pub(crate) fn save_sidebar(database: &str, collapsed: bool) -> Result<(), String> {
+    save_bytes(&sidebar_path(database), if collapsed { b"true" } else { b"false" })
+}
+
+type Preferences = shellumi_storage::desktop::Preferences;
+
+fn preferences_path(database: &str) -> PathBuf {
+    device_root(database).join("application-preferences.json")
+}
+
+pub(crate) fn load_device_preferences(database: &str) -> Result<Preferences, String> {
+    let target = preferences_path(database);
+    let mut prefs = match std::fs::read(target) {
+        Ok(bytes) => serde_json::from_slice::<Preferences>(&bytes).map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Deterministic migration from the default vault, never the selected vault.
+            Preferences::load(&crate::data_path::resolve_vault_db_file(
+                Path::new(database),
+                "legacy-local",
+            ))?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    // Vault-specific security policies are never promoted to global defaults.
+    prefs.record_input_enabled = false;
+    prefs.osc52_policy = "deny".into();
+    prefs.validate()?;
+    Ok(prefs)
+}
+
+pub(crate) fn save_device_preferences(database: &str, prefs: &Preferences) -> Result<(), String> {
+    let mut prefs = prefs.clone();
+    prefs.record_input_enabled = false;
+    prefs.osc52_policy = "deny".into();
+    prefs.validate()?;
+    let bytes = serde_json::to_vec_pretty(&prefs).map_err(|e| e.to_string())?;
+    save_bytes(&preferences_path(database), &bytes)
+}
+
+pub(crate) fn merge_vault_policy(device: &mut Preferences, vault: &Preferences) {
+    device.record_input_enabled = vault.record_input_enabled;
+    device.osc52_policy.clone_from(&vault.osc52_policy);
 }
 
 impl Shellumi {
@@ -94,6 +157,31 @@ impl Shellumi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn application_preferences_and_sidebar_are_independent_of_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("vaults/default.db");
+        let second = dir.path().join("vaults/second.db");
+        let first = first.to_str().unwrap();
+        let second = second.to_str().unwrap();
+        let mut prefs = Preferences {
+            startup_overview: false,
+            record_input_enabled: true,
+            osc52_policy: "allow_write".into(),
+            ..Preferences::default()
+        };
+        save_device_preferences(first, &prefs).unwrap();
+        save_sidebar(first, true).unwrap();
+        let loaded = load_device_preferences(second).unwrap();
+        assert!(!loaded.startup_overview);
+        assert!(!loaded.record_input_enabled);
+        assert_eq!(loaded.osc52_policy, "deny");
+        assert!(load_sidebar(Some(second)));
+        merge_vault_policy(&mut prefs, &loaded);
+        assert!(!prefs.record_input_enabled);
+        assert_eq!(prefs.osc52_policy, "deny");
+    }
 
     #[test]
     fn device_scheme_round_trips_and_replaces_previous_value() {

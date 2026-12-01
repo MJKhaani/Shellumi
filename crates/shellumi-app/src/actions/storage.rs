@@ -139,9 +139,14 @@ impl Shellumi {
                 let tunnels = store.list_tunnels().await.unwrap_or_default();
                 let cloud_providers = store.list_cloud_providers().await.unwrap_or_default();
                 let groups = store.list_groups().await.map_err(|e| e.to_string());
-                let preferences = shellumi_storage::desktop::Preferences::load(
-                    std::path::Path::new(&path),
-                );
+                let preferences = crate::app_appearance::load_device_preferences(&base_db)
+                    .and_then(|mut device| {
+                        let vault = shellumi_storage::desktop::Preferences::load(
+                            std::path::Path::new(&path),
+                        )?;
+                        crate::app_appearance::merge_vault_policy(&mut device, &vault);
+                        Ok(device)
+                    });
                 let team = async {
                     let members = store.list_team_members(&active_vault_id_task).await?;
                     let devices = store
