@@ -176,7 +176,13 @@ impl Shellumi {
     pub(crate) fn trigger_quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page = None;
         self.select_tab(None, window, cx);
-        window.focus(&self.quick_connect_input.read(cx).focus_handle(cx));
+        self.quick_connect_popover_open = self.quick_connect_is_compact(window);
+        // The compact input is mounted by the next render.
+        cx.on_next_frame(window, |app, window, cx| {
+            if app.page.is_none() && app.active_tab_idx.is_none() {
+                window.focus(&app.quick_connect_input.read(cx).focus_handle(cx));
+            }
+        });
         cx.notify();
     }
 
