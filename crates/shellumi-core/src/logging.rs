@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Once;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::Layer;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{fmt as sub_fmt, EnvFilter};
 
@@ -191,6 +192,20 @@ impl fmt::Display for LoggingInitError {
 
 impl std::error::Error for LoggingInitError {}
 
+/// Credential-bearing dependency targets must never enter either log sink.
+fn safe_dependency_log(metadata: &tracing::Metadata<'_>) -> bool {
+    let target = metadata.target();
+    // SSPI emits serialized cleartext credentials and security buffers.
+    // CredSSP protocol dumps may contain authentication material.
+    if target == "sspi" || target.starts_with("sspi::") {
+        return false;
+    }
+    if target == "ironrdp_connector" || target.starts_with("ironrdp_connector::") {
+        return false;
+    }
+    true
+}
+
 /// Initializes the global logging system with the specified configuration.
 ///
 /// Thread-safe and idempotent: subsequent calls will return `Ok(())` without panicking,
@@ -209,6 +224,7 @@ pub fn init_logging(config: &LoggingConfig) -> Result<(), LoggingInitError> {
         // Handled gracefully: returns None if the backend is unavailable.
         let os_layer = if config.enable_os_log {
             tracing_os_layer::OsLogLayer::try_new(&config.subsystem, &config.category)
+                .map(|layer| layer.with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log)))
         } else {
             None
         };
@@ -221,7 +237,8 @@ pub fn init_logging(config: &LoggingConfig) -> Result<(), LoggingInitError> {
                     .with_target(true)
                     .with_thread_ids(false)
                     .with_file(false)
-                    .with_line_number(false),
+                    .with_line_number(false)
+                    .with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log)),
             )
         } else {
             None
@@ -261,6 +278,39 @@ pub fn is_logging_initialized() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_dependency_targets_are_excluded_even_at_debug() {
+        // Exercise the exact filter shared by the stderr and native log sinks.
+        let filter = tracing_subscriber::filter::filter_fn(safe_dependency_log);
+        let _subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer().with_filter(filter),
+        );
+        // Verify the actual metadata predicate using callsites with distinct targets.
+        struct Probe;
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Probe {
+            fn enabled(
+                &self,
+                metadata: &tracing::Metadata<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) -> bool {
+                if metadata.target().starts_with("sspi")
+                    || metadata.target().starts_with("ironrdp_connector")
+                {
+                    assert!(!safe_dependency_log(metadata));
+                } else if metadata.target() == "shellumi_rdp" {
+                    assert!(safe_dependency_log(metadata));
+                }
+                true
+            }
+        }
+        let subscriber = tracing_subscriber::registry().with(Probe);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "sspi::credssp::ts_request", "synthetic credential");
+            tracing::debug!(target: "ironrdp_connector::credssp", "synthetic protocol");
+            tracing::debug!(target: "shellumi_rdp", "safe status");
+        });
+    }
 
     #[test]
     fn test_default_log_level_is_error() {

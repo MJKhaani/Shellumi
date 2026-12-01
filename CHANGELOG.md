@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Stop RDP automatic retries on explicit graceful server termination, including session takeover. Reject overlapping IronRDP runners for the same endpoint/account until the prior runner exits. Prevent SSPI and IronRDP connector credential-bearing logs from reaching stderr or native logging even with debug enabled. Live Windows session takeover verification pending.
+
 - Consolidate initial vault reads (groups, preferences, team and enrollment metadata) into the existing encrypted store; remove redundant refreshes on startup, unlock and switch. Reuse the active store for Personal registry journal checks. Addresses startup database-open fan-out observed before a macOS SIGILL; native root cause remains unconfirmed. Remove unused OAuth import.
 
 - Repair button contrast across application schemes with paired state palettes, shared legacy/toolbar controls, and theme-aware Hosts invitation banner. Add contrast regression tests; native visual acceptance pending.
