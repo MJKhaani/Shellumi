@@ -51,7 +51,9 @@ fn test_to_ironrdp_config_success() {
     config.password = Some("P@ssw0rd".into());
 
     let rdp_cfg = RdpClientConfig::from_session_config(&config);
-    let iron_cfg = rdp_cfg.to_ironrdp_config().expect("valid RDP configuration");
+    let iron_cfg = rdp_cfg
+        .to_ironrdp_config()
+        .expect("valid RDP configuration");
     assert!(iron_cfg.connector().enable_credssp);
     assert!(iron_cfg.connector().enable_tls);
     assert!(!iron_cfg.connector().autologon);
