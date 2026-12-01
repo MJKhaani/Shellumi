@@ -91,8 +91,18 @@ impl Shellumi {
                         } else {
                             div().into_any_element()
                         })
-                        .child("New host")
-                        .child("⌵"),
+                        .child("New host"),
+                    )
+                    .child(
+                        AppButton::control(
+                            "add-group",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Md,
+                            false,
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| app.inspector_new_group(cx)))
+                        .child(Icon::new(IconName::Groups).size(20.0))
+                        .child("New group"),
                     )
                     .child(self.host_library_actions(cx)),
             )
@@ -367,7 +377,6 @@ impl Shellumi {
                 let mut grid = div().flex().flex_wrap().gap_3();
                 for (idx, group) in groups.iter().enumerate() {
                     let grp_name = group.to_string();
-                    let grp_menu_name = group.to_string();
                     let count = hosts
                         .iter()
                         .filter(|h| h.group_name.as_deref() == Some(*group))
@@ -391,8 +400,7 @@ impl Shellumi {
                                 .border_color(rgb(MacTheme::ACCENT_BLUE))
                         })
                         .on_click(cx.listener(move |app, _, _, cx| {
-                            app.selected_group = Some(grp_name.clone());
-                            cx.notify();
+                            app.inspector_select_group(&grp_name, cx);
                         }))
                         .child(
                             div()
@@ -448,55 +456,12 @@ impl Shellumi {
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                                .child(format!("{count} hosts")),
+                                                .child(format!(
+                                                    "{count} host{}",
+                                                    if count == 1 { "" } else { "s" }
+                                                )),
                                         ),
                                 ),
-                        )
-                        .child(
-                            div()
-                                .id(("group-menu-btn", idx))
-                                .px_1p5()
-                                .py_0p5()
-                                .rounded_md()
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                                .hover(|s| {
-                                    s.text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                        .bg(rgb(MacTheme::INPUT_BG))
-                                })
-                                .on_click(cx.listener(
-                                    move |app, event: &gpui::ClickEvent, window, cx| {
-                                        cx.stop_propagation();
-                                        let position = event.position();
-                                        let size = window.viewport_size();
-                                        let placement =
-                                            crate::ui::components::popover::place_context_menu(
-                                                position.x.to_f64() as f32,
-                                                position.y.to_f64() as f32,
-                                                200.0,
-                                                240.0,
-                                                size.width.to_f64() as f32,
-                                                size.height.to_f64() as f32,
-                                            );
-                                        app.group_context_menu = Some((
-                                            grp_menu_name.clone(),
-                                            placement.left,
-                                            placement.top,
-                                        ));
-                                        cx.notify();
-                                    },
-                                ))
-                                .child(if let Some(p) = resolve_icon_path("more", false, 48) {
-                                    div()
-                                        .w(px(20.0))
-                                        .h(px(20.0))
-                                        .child(gpui::img(p).size_full())
-                                        .into_any_element()
-                                } else {
-                                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::More)
-                                        .size(20.0)
-                                        .into_any_element()
-                                }),
                         );
                     grid = grid.child(card);
                 }
@@ -1018,9 +983,6 @@ impl Shellumi {
         }
         if let Some(modal) = &self.setup_wizard_modal {
             result = result.child(self.render_setup_wizard_modal(modal, cx));
-        }
-        if let Some(ctx_menu) = self.render_group_context_menu(cx) {
-            result = result.child(ctx_menu);
         }
         if self.desktop.editor.is_some() || self.desktop.confirm.is_some() {
             result = self.desktop_overlays(result, cx);

@@ -86,7 +86,7 @@ impl Shellumi {
                     ),
             )
             .child(muted(
-                "Preferences are saved locally for the active vault. Connection changes may require reconnecting.",
+                "Application preferences are device-local. Security, recording consent and synchronization policy remain vault-specific.",
             ));
         let row = |title: &'static str, description: String, control: gpui::AnyElement| {
             div()
@@ -110,7 +110,7 @@ impl Shellumi {
                         .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                         .child(muted(description)),
                 )
-                .child(div().max_w_full().flex_shrink_0().child(control))
+                .child(div().max_w_full().min_w_0().child(control))
         };
         match self.desktop.settings_section {
             "General" => {
@@ -366,10 +366,18 @@ impl Shellumi {
                 ));
             }
             "Synchronization" => {
+                use shellumi_ui::components::status::{status_indicator, StatusKind};
                 let is_remote = self.is_active_vault_remote();
+                let drive_enabled = self.drive_consent.as_ref()
+                    .filter(|(id, _)| id == &self.active_vault_id)
+                    .map(|(_, enabled)| *enabled);
                 let status_label = match &self.sync_status {
                     AppSyncStatus::LocalOnly => {
-                        "Local only (no remote synchronization)".to_string()
+                        match drive_enabled {
+                            Some(true) => "Google Drive enabled · awaiting manual sync".to_string(),
+                            Some(false) => "Google Drive disabled".to_string(),
+                            None => "Synchronization policy unavailable or loading".to_string(),
+                        }
                     }
                     AppSyncStatus::Syncing => "Syncing in progress...".to_string(),
                     AppSyncStatus::UpToDate { last_sync_time } => {
@@ -393,12 +401,21 @@ impl Shellumi {
                     .child(row(
                         "Active Vault Scope",
                         format!("{} (ID: {})", self.active_vault, self.active_vault_id),
-                        muted(if is_remote { "Remote E2EE" } else { "Local Only" }).into_any_element(),
+                        muted(if is_remote { "Remote E2EE" } else { "Personal vault" }).into_any_element(),
                     ))
                     .child(row(
                         "Synchronization Status",
                         status_label,
-                        button("sync-active-vault-btn", "Sync Now")
+                        button(
+                            "sync-active-vault-btn",
+                            if is_remote {
+                                "Sync with Shellumi Server"
+                            } else if self.drive_sync_in_progress {
+                                "Google Drive sync in progress…"
+                            } else {
+                                "Sync with Google Drive now"
+                            },
+                        )
                             .on_click(cx.listener(|app, _, _, cx| {
                                 if app.is_active_vault_remote() {
                                     app.sync_active_vault(cx);
@@ -408,10 +425,9 @@ impl Shellumi {
                             }))
                             .into_any_element(),
                     ))
-                    .child(heading("Shellumi Server"))
-                    .child(muted(
-                        "Connect to a self-hosted server to synchronize encrypted team vaults.",
-                    ))
+                    .when(is_remote, |content| content
+                        .child(heading("Shellumi Server"))
+                        .child(muted("Synchronize encrypted team vaults with a self-hosted server.")))
                     .when(is_remote, |content| content.child(row(
                         "Configured Remote Server",
                         server_url_display.to_string(),
@@ -444,18 +460,33 @@ impl Shellumi {
                             }))
                             .into_any_element(),
                     )))
-                    .when(!is_remote, |content| content.child(muted("This vault is local. Select or add a server-backed vault to manage its server and team.")))
-                    .child(self.google_drive_settings(cx));
+                    .when(!is_remote, |content| content.child(self.google_drive_settings(cx)));
                 if !is_remote {
-                    content = content.child(row(
-                        "Google Drive consent for this vault",
-                        "Enable to permit uploads of this vault's encrypted data. New vaults are disabled until you enable them.".into(),
-                        div().flex().gap_2()
-                            .flex_wrap()
-                            .child(button("enable-drive-for-vault", "Enable Google Drive").on_click(cx.listener(|app, _, _, cx| app.set_active_vault_drive_opt_in(true, cx))))
-                            .child(button("disable-drive-for-vault", "Disable Google Drive").on_click(cx.listener(|app, _, _, cx| app.set_active_vault_drive_opt_in(false, cx))))
-                            .into_any_element(),
-                    ));
+                    let (kind, label) = match drive_enabled {
+                        Some(true) => (StatusKind::Online, "Enabled · Manual sync"),
+                        Some(false) => (StatusKind::Offline, "Disabled"),
+                        None => (StatusKind::Warning, "Unknown · unlock registry or refresh"),
+                    };
+                    let mut controls = div().flex().flex_wrap().items_center().gap_2()
+                        .child(status_indicator(kind, Some(label)));
+                    if let Some(enabled) = drive_enabled {
+                        controls = controls.child(
+                            button("toggle-drive-consent", if enabled { "Disable" } else { "Enable" })
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.set_active_vault_drive_opt_in(!enabled, cx);
+                                })),
+                        );
+                    } else {
+                        controls = controls.child(button("refresh-drive-consent", "Refresh").on_click(
+                            cx.listener(|app, _, _, cx| app.load_vault_list(cx)),
+                        ));
+                    }
+                    content = content.child(
+                        panel().flex().flex_col().gap_3()
+                            .child(heading("Google Drive consent for this vault"))
+                            .child(muted("Allows encrypted uploads for this vault only. Automatic synchronization is not available yet."))
+                            .child(controls),
+                    );
                 }
             }
             "Keyboard Shortcuts" => {

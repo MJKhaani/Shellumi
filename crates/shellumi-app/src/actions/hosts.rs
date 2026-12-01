@@ -272,9 +272,31 @@ impl Shellumi {
     }
 
     pub(crate) fn toggle_sidebar_collapsed(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_collapsed = !self.sidebar_collapsed;
+        if self.sidebar_save_pending {
+            return;
+        }
+        let collapsed = !self.sidebar_collapsed;
+        self.sidebar_collapsed = collapsed;
         self.measured_workspace_width = None;
         self.invalidate_layout();
+        if let Some(database) = self.database.clone() {
+            self.sidebar_save_pending = true;
+            let task = cx.background_executor().spawn(async move {
+                crate::app_appearance::save_sidebar(&database, collapsed)
+            });
+            cx.spawn(async move |app, cx| {
+                let result = task.await;
+                let _ = app.update(cx, |app, cx| {
+                    app.sidebar_save_pending = false;
+                    if result.is_err() {
+                        tracing::warn!("Could not save sidebar preference");
+                        app.desktop.message = Some("Could not save sidebar preference.".into());
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         cx.notify();
     }
 

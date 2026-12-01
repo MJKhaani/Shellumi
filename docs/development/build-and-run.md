@@ -16,11 +16,23 @@ cargo build --locked --workspace
 cargo run --locked -p shellumi-app
 ```
 
-With verbose diagnostics logging:
+With verbose diagnostics logging (use only while troubleshooting; review output before sharing):
+
+**macOS / Linux (sh, Bash, Zsh)**
 
 ```sh
 SHELLUMI_LOG=info,shellumi_storage=debug cargo run --locked -p shellumi-app
 ```
+
+**Windows (PowerShell)**
+
+```powershell
+$env:SHELLUMI_LOG = 'info,shellumi_storage=debug'
+cargo run --locked -p shellumi-app
+Remove-Item Env:SHELLUMI_LOG
+```
+
+For interactive remote-desktop performance testing, use `cargo run --locked --release -p shellumi-app` on all three platforms. Debug-build throughput is not a release-performance measurement.
 
 ## Run CLI
 

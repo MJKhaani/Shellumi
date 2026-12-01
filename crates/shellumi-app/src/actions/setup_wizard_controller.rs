@@ -995,6 +995,13 @@ impl SetupWizardView {
             }
         };
 
+        if config.client_secret.is_none() {
+            self.set_local_validation_error(
+                "Google Desktop OAuth client secret is missing. Use an official build or enter the matching client ID and secret.",
+                cx,
+            );
+            return;
+        }
         let Some((gen, op_id)) = self
             .controller
             .try_start_operation(OperationPhase::WaitingForGoogleSignIn, true)
@@ -1208,6 +1215,13 @@ impl SetupWizardView {
             }
         };
 
+        if config.client_secret.is_none() {
+            self.set_local_validation_error(
+                "Google Desktop OAuth client secret is missing. Use an official build or enter the matching client ID and secret.",
+                cx,
+            );
+            return;
+        }
         let Some((gen, op_id)) = self
             .controller
             .try_start_operation(OperationPhase::DiscoveringCloudVaults, false)
@@ -1318,6 +1332,13 @@ impl SetupWizardView {
             }
         };
 
+        if config.client_secret.is_none() {
+            self.set_local_validation_error(
+                "Google Desktop OAuth client secret is missing. Use an official build or enter the matching client ID and secret.",
+                cx,
+            );
+            return;
+        }
         let Some((gen, op_id)) = self
             .controller
             .try_start_operation(OperationPhase::RestoringCloudVault, false)
@@ -2065,6 +2086,11 @@ impl SetupWizardView {
             .as_secs();
 
         if let Some(ref cfg) = self.cached_oauth_config {
+            if cfg.client_secret.is_none() {
+                self.auth_status = shellumi_core::sync::AuthorizationStatus::Unconfigured;
+                self.cached_google_connected = false;
+                return;
+            }
             match OAuthTokenBundle::load_from_store(cred_store.as_ref()) {
                 Ok(Some(bundle)) => {
                     if bundle.client_id.as_deref() != Some(&cfg.client_id)

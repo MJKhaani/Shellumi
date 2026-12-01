@@ -64,6 +64,8 @@ impl Shellumi {
             return;
         };
         let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
+        let consent_vault = self.active_vault_id.clone();
+        let task_vault = consent_vault.clone();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
@@ -72,14 +74,14 @@ impl Shellumi {
                 let mut store = match HostStore::open_with_key(&reg_path, default_key.as_ref()).await {
                     Ok(s) => s,
                     Err(_) => {
-                        return Ok(vec![VaultContextSummary {
+                        return Ok((vec![VaultContextSummary {
                             id: shellumi_storage::LEGACY_LOCAL_VAULT_ID.to_string(),
                             name: "Personal".to_string(),
                             is_remote: false,
                             server_url: None,
                             server_vault_id: None,
                             is_locked: true,
-                        }]);
+                        }], None));
                     }
                 };
                 let contexts = store
@@ -147,18 +149,22 @@ impl Shellumi {
                     }
                 }
 
-                Ok::<_, String>(summaries)
+                let consent = store.is_vault_sync_enabled(&task_vault).await.ok();
+                Ok::<_, String>((summaries, consent))
             })
         });
 
         cx.spawn(async move |app, cx| {
             let result = task.await;
             let _ = app.update(cx, |app, cx| {
-                if let Ok(summaries) = result {
+                if let Ok((summaries, consent)) = result {
                     app.available_vaults = summaries;
-                    if !app.is_active_vault_remote() {
-                        app.sync_status = AppSyncStatus::LocalOnly;
-                    } else if matches!(app.sync_status, AppSyncStatus::LocalOnly) {
+                    if app.active_vault_id == consent_vault {
+                        app.drive_consent = consent.map(|enabled| (consent_vault.clone(), enabled));
+                    }
+                    if app.is_active_vault_remote()
+                        && matches!(app.sync_status, AppSyncStatus::LocalOnly)
+                    {
                         app.sync_active_vault(cx);
                     }
                     cx.notify();
@@ -208,6 +214,10 @@ impl Shellumi {
         self.finalize_all_active_recordings("Vault switched", cx);
         self.invalidate_invitation_scope();
         self.active_vault_id = vault_id;
+        self.drive_consent = None;
+        self.selected_group = None;
+        self.conflict_modal = None;
+        self.sync_status = AppSyncStatus::LocalOnly;
         self.enforce_sftp_vault_scope(true);
         self.active_vault = vault_name;
         self.vault_dropdown_open = false;
@@ -241,8 +251,6 @@ impl Shellumi {
     /// Triggers a delta synchronization with the remote Shellumi Server for the active vault.
     pub(crate) fn sync_active_vault(&mut self, cx: &mut Context<Self>) {
         if !self.is_active_vault_remote() {
-            self.sync_status = AppSyncStatus::LocalOnly;
-            cx.notify();
             return;
         }
 

@@ -310,3 +310,7 @@ Before submitting code changes, verify:
 - [ ] Structured field keys follow conventions (`host`, `port`, `error`, `session_id`).
 - [ ] Default log level remains `ERROR` unless overridden.
 - [ ] Tests and builds compile cleanly with `cargo clippy --workspace --all-targets -- -D warnings`.
+
+### HTTP diagnostic boundary
+
+`HttpRequest` and `HttpResponse` Debug output must contain only counts, sizes and response status, never request URLs, authorization headers, cookies, or payload bytes. This is defense in depth; it does not sanitize generic error strings or other call sites. Verify all sinks with sentinel-secret tests before treating diagnostic output as safe to share.

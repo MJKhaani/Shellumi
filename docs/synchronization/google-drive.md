@@ -48,6 +48,12 @@ sequenceDiagram
 
 ---
 
+## Manual and automatic synchronization
+
+For a personal vault, open **Settings → Synchronization**, connect Google Drive, explicitly enable consent for the active vault, and select **Sync with Google Drive now**. Both the vault and the default registry must be unlocked. Authentication alone does not enable uploads. Manual sync is experimental until the applicable data-integrity and live acceptance gates pass.
+
+Automatic synchronization is not currently enabled. The core debounce/periodic scheduler is not integrated into a safe per-vault production coordinator. See [Known Issues](../project/known-issues.md) and [Release Candidate Checklist](../qa/release-candidate-checklist.md).
+
 ## Authenticated Revision Protocol & Cryptography
 
 - **AEAD Envelopes:** Published records are encrypted with `AES-256-GCM` under the vault DEK, with AAD bound to vault, entity type, and object ID.
@@ -81,3 +87,7 @@ sequenceDiagram
   2. Update `~/.config/shellumi/google-oauth.json` (`chmod 600`) for local builds.
   3. Update `SHELLUMI_GOOGLE_OAUTH_CLIENT_ID` (via `gh variable set`) and `SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET` (via `gh secret set`) in GitHub Actions.
   4. Rebuild/release so `crates/shellumi-app/build.rs` (`rerun-if-env-changed`) recompiles with the updated `option_env!` values, then revoke the retired secret in Google Cloud Console after rollout.
+
+### Desktop OAuth client distribution
+
+Official builds use the release workflow's matching Desktop client ID and secret on all platforms. Users authorize with their own Google accounts; no personal developer OAuth JSON is required. Desktop client secrets are recoverable from binaries; never embed a web-client secret, service-account key, user access token or refresh token. For source builds without the packaged pair, supply both credentials through advanced configuration. Legacy ID-only configurations must be repaired or replaced with the matching official pair before sign-in or refresh. The synchronization settings show the persisted per-vault consent independently of account authentication.

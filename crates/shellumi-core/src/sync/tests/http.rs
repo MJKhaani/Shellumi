@@ -100,3 +100,37 @@ fn verifies_system_http_transport_over_loopback_socket() {
     let _ = server_thread.join();
     let _ = rx.recv_timeout(std::time::Duration::from_millis(50));
 }
+
+#[test]
+fn http_debug_format_does_not_expose_credentials_or_payloads() {
+    let secret = "SHELLUMI_TEST_SECRET_DO_NOT_PRINT";
+    let request = HttpRequest::post(
+        format!("https://example.invalid/?code={secret}"),
+        secret.as_bytes().to_vec(),
+    )
+    .with_header("Authorization", secret);
+    let response = HttpResponse {
+        status_code: 200,
+        headers: vec![("Set-Cookie".into(), secret.into())],
+        body: secret.as_bytes().to_vec(),
+    };
+    assert!(!format!("{request:?}").contains(secret));
+    assert!(!format!("{response:?}").contains(secret));
+    assert!(format!("{response:?}").contains("200"));
+}
+
+#[test]
+fn oauth_token_bundle_debug_is_redacted() {
+    let sentinel = "SHELLUMI_TEST_OAUTH_SENTINEL";
+    let bundle = OAuthTokenBundle::new(
+        sentinel,
+        Some(sentinel.into()),
+        Some(3600),
+        Some(sentinel.into()),
+        123,
+    )
+    .with_client_id(sentinel);
+    let output = format!("{bundle:?}");
+    assert!(!output.contains(sentinel));
+    assert!(output.contains("has_refresh_token"));
+}

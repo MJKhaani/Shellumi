@@ -891,6 +891,8 @@ struct Shellumi {
     broadcast_manager: BroadcastManager,
     broadcast_warning: Option<String>,
     sync_status: AppSyncStatus,
+    drive_sync_in_progress: bool,
+    drive_consent: Option<(String, bool)>,
     conflict_modal: Option<ConflictModalState>,
     snippet_modal: Option<SnippetModalState>,
     batch_modal: Option<BatchModalState>,
@@ -908,6 +910,7 @@ struct Shellumi {
     pub(crate) setup_wizard_modal: Option<SetupWizardModalState>,
     sidebar_visible: bool,
     sidebar_collapsed: bool,
+    sidebar_save_pending: bool,
     vault_dropdown_open: bool,
     active_vault: String,
     active_vault_id: String,
@@ -933,7 +936,6 @@ struct Shellumi {
     profile_menu_open: bool,
     invite_modal: Option<InviteTeamModalState>,
     group_inspector: Option<GroupInspectorState>,
-    group_context_menu: Option<(String, f32, f32)>,
     identity_modal: Option<IdentityModalState>,
     sftp_context_menu: Option<SftpContextMenuState>,
     sftp_modal: Option<SftpModalState>,
@@ -2359,6 +2361,7 @@ impl Shellumi {
         cx.observe(&search_input, |_, _, cx| cx.notify()).detach();
         cx.observe(&quick_connect_input, |_, _, cx| cx.notify())
             .detach();
+        let sidebar_collapsed = app_appearance::load_sidebar(database.as_deref());
         Self {
             sftp_jobs: std::collections::HashMap::new(),
             connection_ops: ConnectionOpRegistry {
@@ -2406,6 +2409,8 @@ impl Shellumi {
             broadcast_manager: BroadcastManager::new(0),
             broadcast_warning: None,
             sync_status: AppSyncStatus::LocalOnly,
+            drive_sync_in_progress: false,
+            drive_consent: None,
             conflict_modal: None,
             snippet_modal: None,
             batch_modal: None,
@@ -2422,7 +2427,8 @@ impl Shellumi {
             unlock_vault_modal: None,
             setup_wizard_modal: None,
             sidebar_visible: true,
-            sidebar_collapsed: false,
+            sidebar_collapsed,
+            sidebar_save_pending: false,
             vault_dropdown_open: false,
             active_vault: vault_name.clone(),
             active_vault_id: vault_id.clone(),
@@ -2468,7 +2474,6 @@ impl Shellumi {
             profile_menu_open: false,
             invite_modal: None,
             group_inspector: None,
-            group_context_menu: None,
             identity_modal: None,
             sftp_context_menu: None,
             sftp_modal: None,

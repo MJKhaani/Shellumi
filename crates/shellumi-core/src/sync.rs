@@ -872,7 +872,7 @@ impl OAuthCallbackListener {
 }
 
 /// Token bundle containing OAuth 2.0 access and refresh tokens.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OAuthTokenBundle {
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -882,6 +882,16 @@ pub struct OAuthTokenBundle {
     pub acquired_at: u64,
     #[serde(default)]
     pub client_id: Option<String>,
+}
+
+impl fmt::Debug for OAuthTokenBundle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthTokenBundle")
+            .field("expires_in", &self.expires_in)
+            .field("acquired_at", &self.acquired_at)
+            .field("has_refresh_token", &self.refresh_token.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl OAuthTokenBundle {
@@ -1071,14 +1081,13 @@ impl OAuthTokenBundle {
                             );
                             return Ok(refreshed.access_token);
                         }
-                        Err(e) => {
+                        Err(_) => {
                             tracing::error!(
-                                error = %e,
                                 "Failed to refresh expired Google Drive OAuth token; refusing to use expired token"
                             );
-                            return Err(SyncError::Api(format!(
-                                "Google Drive authentication token has expired and refresh failed: {e}. Please re-authenticate in Settings or the Setup Wizard."
-                            )));
+                            return Err(SyncError::Api(
+                                "Google Drive authentication token has expired and refresh failed. Please re-authenticate in Settings or the Setup Wizard.".into()
+                            ));
                         }
                     }
                 } else {
@@ -1453,7 +1462,17 @@ pub fn resolve_google_oauth_config(
     }
 
     if let Ok(Some(custom)) = load_custom_google_oauth_config(store) {
-        return Ok(Some(custom));
+        if custom.client_secret.is_some() {
+            return Ok(Some(custom));
+        }
+        // Do not let a legacy incomplete override hide a complete packaged
+        // configuration for the same OAuth client. Never mix different IDs.
+        if option_env!("SHELLUMI_GOOGLE_OAUTH_CLIENT_ID") != Some(custom.client_id.as_str())
+            || option_env!("SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET")
+                .is_none_or(|secret| secret.trim().is_empty())
+        {
+            return Ok(Some(custom));
+        }
     }
 
     if let Some(pkg_id) = option_env!("SHELLUMI_GOOGLE_OAUTH_CLIENT_ID") {
@@ -2079,12 +2098,23 @@ pub fn url_encode(input: &str) -> String {
 }
 
 /// Representation of an outgoing HTTP request decoupled from any specific network runtime.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+// The request may carry OAuth authorization codes, tokens, and private
+// headers. Debug formatting must be safe even outside the tracing subscriber.
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("header_count", &self.headers.len())
+            .field("body_len", &self.body.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl HttpRequest {
@@ -2136,11 +2166,21 @@ impl HttpRequest {
 }
 
 /// Representation of an incoming HTTP response.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status_code: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+impl std::fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpResponse")
+            .field("status_code", &self.status_code)
+            .field("header_count", &self.headers.len())
+            .field("body_len", &self.body.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl HttpResponse {
