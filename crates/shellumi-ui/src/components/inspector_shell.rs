@@ -1,9 +1,9 @@
 #![allow(dead_code, clippy::new_ret_no_self)]
 //! Reusable InspectorShell container providing stable header, scrollable body, and sticky footer.
 
-use crate::theme::{sidebar_bg, text_primary, text_secondary, ShellumiTheme};
+use crate::theme::{rgb, sidebar_bg, text_primary, text_secondary, ShellumiTheme};
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
+    div, prelude::*, px, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
 };
 
 /// The primary shell container for the Unified Inspector.
@@ -103,7 +103,7 @@ impl InspectorShell {
             left_content = left_content.child(b);
         }
 
-        let mut title_column = div().flex().flex_col().min_w_0();
+        let mut title_column = div().flex_1().flex().flex_col().min_w_0();
         title_column = title_column.child(
             div()
                 .text_sm()
@@ -144,7 +144,7 @@ impl InspectorShell {
             .items_center()
             .justify_between()
             .gap_2()
-            .bg(rgb(0x202023))
+            .bg(rgb(ShellumiTheme::SURFACE))
             .child(left_content)
             .child(right_content)
     }
@@ -174,7 +174,7 @@ impl InspectorShell {
             .flex()
             .items_center()
             .justify_between()
-            .bg(rgb(0x202023))
+            .bg(rgb(ShellumiTheme::SURFACE))
             .child(left)
             .child(right)
     }

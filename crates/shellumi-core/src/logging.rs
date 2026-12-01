@@ -20,6 +20,7 @@ use std::sync::Once;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::Layer;
 use tracing_subscriber::{fmt as sub_fmt, EnvFilter};
 
 /// Standard redaction placeholder used across all log outputs.
@@ -191,6 +192,35 @@ impl fmt::Display for LoggingInitError {
 
 impl std::error::Error for LoggingInitError {}
 
+/// Only application-owned tracing targets are permitted in user diagnostics.
+/// Never allow protocol, crypto, database or HTTP dependencies to dump payloads,
+/// even when RUST_LOG or SHELLUMI_LOG explicitly requests trace logging.
+fn safe_dependency_log(metadata: &tracing::Metadata<'_>) -> bool {
+    let target = metadata.target();
+    let crate_name = target.split("::").next().unwrap_or_default();
+    if crate_name != "shellumi" && !crate_name.starts_with("shellumi_") {
+        return false;
+    }
+    // Also reject structured secret fields in our own events.
+    !metadata.fields().iter().any(|field| {
+        matches!(
+            field.name(),
+            "password"
+                | "passphrase"
+                | "private_key"
+                | "access_token"
+                | "refresh_token"
+                | "client_secret"
+                | "authorization"
+                | "credentials"
+                | "secret"
+                | "vault_key"
+                | "session_key"
+                | "api_key"
+        )
+    })
+}
+
 /// Initializes the global logging system with the specified configuration.
 ///
 /// Thread-safe and idempotent: subsequent calls will return `Ok(())` without panicking,
@@ -208,7 +238,11 @@ pub fn init_logging(config: &LoggingConfig) -> Result<(), LoggingInitError> {
         // 1. Native OS Layer (Apple Unified Logging / journald / Windows Event Log)
         // Handled gracefully: returns None if the backend is unavailable.
         let os_layer = if config.enable_os_log {
-            tracing_os_layer::OsLogLayer::try_new(&config.subsystem, &config.category)
+            tracing_os_layer::OsLogLayer::try_new(&config.subsystem, &config.category).map(
+                |layer| {
+                    layer.with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log))
+                },
+            )
         } else {
             None
         };
@@ -221,7 +255,8 @@ pub fn init_logging(config: &LoggingConfig) -> Result<(), LoggingInitError> {
                     .with_target(true)
                     .with_thread_ids(false)
                     .with_file(false)
-                    .with_line_number(false),
+                    .with_line_number(false)
+                    .with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log)),
             )
         } else {
             None
@@ -261,6 +296,46 @@ pub fn is_logging_initialized() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_dependency_targets_are_excluded_even_at_debug() {
+        use std::sync::{Arc, Mutex};
+
+        struct Probe(Arc<Mutex<Vec<String>>>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Probe {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(event.metadata().target().into());
+            }
+        }
+        let targets = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry()
+            .with(EnvFilter::new("trace,sspi=trace,ironrdp_connector=trace"))
+            .with(
+                Probe(targets.clone())
+                    .with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log)),
+            );
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "sspi::credssp::ts_request", "synthetic credential");
+            tracing::debug!(target: "ironrdp_connector::credssp", "synthetic protocol");
+            tracing::debug!(target: "ironrdp_async::framed", "synthetic packet");
+            tracing::debug!(target: "russh", "synthetic SSH credential");
+            tracing::debug!(target: "russh_sftp", "synthetic SFTP payload");
+            tracing::debug!(target: "vnc", "synthetic VNC credential");
+            tracing::debug!(target: "turso_core", "synthetic SQL payload");
+            tracing::debug!(target: "reqwest", "synthetic OAuth token");
+            tracing::error!(target: "sspi", "synthetic secret at error level");
+            tracing::debug!(target: "shellumi_app", password = "synthetic", "unsafe field");
+            tracing::debug!(target: "shellumi_rdp", "safe status");
+        });
+        assert_eq!(*targets.lock().unwrap(), vec!["shellumi_rdp".to_owned()]);
+    }
 
     #[test]
     fn test_default_log_level_is_error() {

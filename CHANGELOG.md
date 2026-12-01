@@ -2,6 +2,26 @@
 
 ## 0.0.1-alpha
 
+- Clear the redundant RDP Client Info auto-logon flag while retaining CredSSP and TLS; mitigate the Windows disconnected-session logon hang at the blue Please wait screen. Add safe frame-progress diagnostics and verify the effective connector settings in a regression test. TLS-only hosts may require interactive Windows sign-in. Live verification pending.
+
+- Start RDP at the configured resolution with local Fit scaling; live automatic resolution changes are opt-in for each transport. Quarantine unacknowledged resize requests and show a reconnect hint instead of queuing more negotiations. Log confirmed framebuffer dimensions without packet or credential dumps. Live Windows login/resize acceptance remains pending.
+
+- Prevent third-party protocol, storage and HTTP tracing from reaching diagnostic sinks at any verbosity; reject structured secret fields in application tracing. Disable IronRDP bulk compression as a compatibility workaround for upstream #1193 and stop retrying FastPath decode errors. Avoid startup Hosts flash and late navigation on refresh. Normalize RDP/VNC connection cards and SFTP host picker styling; use the existing infrastructure icon pair for Overview. Native and live RDP acceptance pending.
+
+- Repair clipped combo labels, inspector header/footer colors, SFTP empty CTA and tab/endpoint styling. Add responsive settings rows, scoped scroll positions, one save-status surface, grouped steppers, and hide server-only actions for local vaults. Replace terminal split list with a searchable, bounded host picker and pinned local shell; use one RDP reconnect surface. Native UI acceptance pending.
+
+- Stop RDP automatic retries on explicit graceful server termination, including session takeover. Reject overlapping IronRDP runners for the same endpoint/account until the prior runner exits. Prevent SSPI and IronRDP connector credential-bearing logs from reaching stderr or native logging even with debug enabled. Live Windows session takeover verification pending.
+
+- Consolidate initial vault reads (groups, preferences, team and enrollment metadata) into the existing encrypted store; remove redundant refreshes on startup, unlock and switch. Reuse the active store for Personal registry journal checks. Addresses startup database-open fan-out observed before a macOS SIGILL; native root cause remains unconfirmed. Remove unused OAuth import.
+
+- Repair button contrast across application schemes with paired state palettes, shared legacy/toolbar controls, and theme-aware Hosts invitation banner. Add contrast regression tests; native visual acceptance pending.
+
+- Add device-wide application color scheme selector (system, graphite, light, midnight) through the shared theme presentation layer. Native visual acceptance pending.
+
+- Restore Overview and Workspaces sidebar navigation, default new preferences to Overview, add icon-based settings groups and terminal ANSI palettes, move font notices to About Shellumi, and expose direct Google Drive PKCE authentication. Native acceptance pending.
+
+- Settings foundation: category search, isolated category reset, separate security and recording pages, terminal Nerd Font family selector and line-height preference; use one effective family for rendering and cell measurement. CI and native verification pending.
+
 - Align crate versions and packaging defaults with the initial alpha release.
 
 ## 0.0.8-alpha

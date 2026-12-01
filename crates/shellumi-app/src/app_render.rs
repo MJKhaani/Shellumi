@@ -1,8 +1,13 @@
 //! Main application rendering.
 use super::*;
+use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 
 impl Render for Shellumi {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        shellumi_ui::theme::AppScheme::set_system_light(matches!(
+            cx.window_appearance(),
+            gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight
+        ));
         let viewport = window.viewport_size();
         let scale = window.scale_factor();
         let window_geom = (f32::from(viewport.width), f32::from(viewport.height), scale);
@@ -122,12 +127,12 @@ impl Render for Shellumi {
             }))
             .on_action(cx.listener(|app, _: &ZoomIn, _, cx| {
                 app.desktop.preferences.terminal_font_size =
-                    (app.desktop.preferences.terminal_font_size + 1).min(32);
+                    (app.desktop.preferences.terminal_font_size + 1).min(24);
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &ZoomOut, _, cx| {
                 app.desktop.preferences.terminal_font_size =
-                    (app.desktop.preferences.terminal_font_size.saturating_sub(1)).max(8);
+                    (app.desktop.preferences.terminal_font_size.saturating_sub(1)).max(10);
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &ResetZoom, _, cx| {
@@ -196,7 +201,7 @@ impl Render for Shellumi {
                 cx.quit();
             }))
             .on_action(cx.listener(|app, _: &AboutApp, window, cx| {
-                app.navigate_page("Settings", Some(window), cx);
+                app.navigate_page("About", Some(window), cx);
             }))
             .on_action(cx.listener(|app, _: &OpenVaultsMenu, _, cx| {
                 app.vault_dropdown_open = true;
@@ -214,6 +219,19 @@ impl Render for Shellumi {
             .on_action(cx.listener(|app, _: &RunSetupWizard, _, cx| {
                 app.open_setup_wizard(cx);
             }));
+
+        // Do not render Hosts before the startup preference has been read.
+        if !self.startup_view_resolved && matches!(&self.hosts, HostState::Loading) {
+            return root.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child("Opening vault…"),
+            );
+        }
 
         root = root.child(self.render_unified_top_bar(window, cx));
 
@@ -435,66 +453,45 @@ impl Render for Shellumi {
                                 if !is_sftp && tab.kind != SessionKind::RemoteDesktop {
                                     actions_bar = actions_bar
                                         .child(
-                                            div()
-                                                .id("split-vertical")
-                                                .px_3()
-                                                .py_2()
-                                                .rounded_md()
-                                                .bg(rgb(MacTheme::INPUT_BG))
-                                                .text_sm()
-                                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.split_pane(
-                                                        SplitDirection::Vertical,
-                                                        window,
-                                                        cx,
-                                                    )
-                                                }))
-                                                .child("Split vertical"),
+                                            AppButton::control(
+                                                "split-vertical",
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Md,
+                                                false,
+                                            )
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.split_pane(SplitDirection::Vertical, window, cx)
+                                            }))
+                                            .child("Split vertical"),
                                         )
                                         .child(
-                                            div()
-                                                .id("split-horizontal")
-                                                .px_3()
-                                                .py_2()
-                                                .rounded_md()
-                                                .bg(rgb(MacTheme::INPUT_BG))
-                                                .text_sm()
-                                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.split_pane(
-                                                        SplitDirection::Horizontal,
-                                                        window,
-                                                        cx,
-                                                    )
-                                                }))
-                                                .child("Split horizontal"),
+                                            AppButton::control(
+                                                "split-horizontal",
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Md,
+                                                false,
+                                            )
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.split_pane(
+                                                    SplitDirection::Horizontal,
+                                                    window,
+                                                    cx,
+                                                )
+                                            }))
+                                            .child("Split horizontal"),
                                         )
                                         .child(
-                                            div()
-                                                .id("toggle-snippets")
-                                                .p_2()
-                                                .rounded_md()
-                                                .bg(if self.snippets_panel_open {
-                                                    rgb(MacTheme::ACCENT_BLUE)
-                                                } else {
-                                                    rgb(MacTheme::INPUT_BG)
-                                                })
-                                                .text_sm()
-                                                .text_color(if self.snippets_panel_open {
-                                                    rgb(0xffffff)
-                                                } else {
-                                                    rgb(MacTheme::TEXT_PRIMARY)
-                                                })
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|app, _, _, cx| {
-                                                    app.snippets_panel_open =
-                                                        !app.snippets_panel_open;
-                                                    cx.notify();
-                                                }))
-                                                .child("Snippets"),
+                                            AppButton::control(
+                                                "toggle-snippets",
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Md,
+                                                self.snippets_panel_open,
+                                            )
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.snippets_panel_open = !app.snippets_panel_open;
+                                                cx.notify();
+                                            }))
+                                            .child("Snippets"),
                                         );
                                 }
 
@@ -514,41 +511,34 @@ impl Render for Shellumi {
                                         0
                                     };
                                     actions_bar = actions_bar.child(
-                                        div()
-                                            .id("toggle-broadcast-input")
-                                            .px_3()
-                                            .py_2()
-                                            .rounded_md()
-                                            .bg(if is_on {
-                                                rgb(MacTheme::DANGER)
+                                        AppButton::control(
+                                            "toggle-broadcast-input",
+                                            if is_on {
+                                                ButtonVariant::Danger
                                             } else {
-                                                rgb(MacTheme::INPUT_BG)
-                                            })
-                                            .text_sm()
-                                            .text_color(if is_on {
-                                                rgb(0xffffff)
-                                            } else {
-                                                rgb(MacTheme::TEXT_PRIMARY)
-                                            })
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                let total = app
-                                                    .active_tab_idx
-                                                    .and_then(|i| app.tabs.get(i))
-                                                    .map(|t| t.panes.len())
-                                                    .unwrap_or(0);
-                                                app.broadcast_manager.set_total_panes(total);
-                                                let on = app.broadcast_manager.toggle();
-                                                if !on {
-                                                    app.broadcast_warning = None;
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child(if is_on {
-                                                format!("📡 Broadcast: ON ({count}/{total})")
-                                            } else {
-                                                "📡 Broadcast: Off".to_string()
-                                            }),
+                                                ButtonVariant::Secondary
+                                            },
+                                            ButtonSize::Md,
+                                            is_on,
+                                        )
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            let total = app
+                                                .active_tab_idx
+                                                .and_then(|i| app.tabs.get(i))
+                                                .map(|t| t.panes.len())
+                                                .unwrap_or(0);
+                                            app.broadcast_manager.set_total_panes(total);
+                                            let on = app.broadcast_manager.toggle();
+                                            if !on {
+                                                app.broadcast_warning = None;
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(if is_on {
+                                            format!("📡 Broadcast: ON ({count}/{total})")
+                                        } else {
+                                            "📡 Broadcast: Off".to_string()
+                                        }),
                                     );
                                 }
 
@@ -958,7 +948,7 @@ impl Render for Shellumi {
                         .gap_2()
                         .p_2()
                         .rounded_md()
-                        .bg(rgb(MacTheme::TERMINAL_BG))
+                        .bg(rgb(MacTheme::SURFACE))
                         .border_1()
                         .border_color(if is_active_pane {
                             rgb(MacTheme::ACCENT_BLUE)
@@ -1092,143 +1082,109 @@ impl Render for Shellumi {
                     };
 
                     pane_btn_group = pane_btn_group.child(
-                        div()
-                            .id(("toggle-pane-recording", pane_id))
-                            .px_2()
-                            .py_0p5()
-                            .rounded_sm()
-                            .text_xs()
-                            .cursor_pointer()
-                            .bg(if is_recording {
-                                rgb(MacTheme::DANGER)
+                        AppButton::control(
+                            ("toggle-pane-recording", pane_id),
+                            if is_recording {
+                                ButtonVariant::Danger
                             } else {
-                                rgb(MacTheme::INPUT_BG)
-                            })
-                            .text_color(rgb(0xffffff))
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.toggle_pane_recording(pane_id, cx);
-                                cx.stop_propagation();
-                            }))
-                            .child(record_btn_label),
+                                ButtonVariant::Secondary
+                            },
+                            ButtonSize::Sm,
+                            false,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.toggle_pane_recording(pane_id, cx);
+                            cx.stop_propagation();
+                        }))
+                        .child(record_btn_label),
                     );
                     if is_recording {
                         pane_btn_group = pane_btn_group
                             .child(
-                                div()
-                                    .id(("pause-pane-recording", pane_id))
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .bg(if is_rec_paused {
-                                        rgb(MacTheme::ACCENT_BLUE)
-                                    } else {
-                                        rgb(MacTheme::INPUT_BG)
-                                    })
-                                    .text_color(rgb(0xffffff))
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.toggle_pause_pane_recording(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child(if is_rec_paused {
-                                        "▶ Resume"
-                                    } else {
-                                        "⏸ Pause"
-                                    }),
+                                AppButton::control(
+                                    ("pause-pane-recording", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    is_rec_paused,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.toggle_pause_pane_recording(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child(if is_rec_paused {
+                                    "▶ Resume"
+                                } else {
+                                    "⏸ Pause"
+                                }),
                             )
                             .child(
-                                div()
-                                    .id(("toggle-rec-input", pane_id))
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .bg(if is_rec_input {
-                                        rgb(0x9a3412)
-                                    } else {
-                                        rgb(MacTheme::INPUT_BG)
-                                    })
-                                    .text_color(rgb(0xffffff))
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.toggle_pane_recording_input(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child(if is_rec_input {
-                                        "Keys: ON"
-                                    } else {
-                                        "Keys: OFF"
-                                    }),
+                                AppButton::control(
+                                    ("toggle-rec-input", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    is_rec_input,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.toggle_pane_recording_input(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child(if is_rec_input {
+                                    "Keys: ON"
+                                } else {
+                                    "Keys: OFF"
+                                }),
                             );
                     }
 
                     pane_btn_group = pane_btn_group.child(
-                        div()
-                            .id(("toggle-search", pane_id))
-                            .px_2()
-                            .py_0p5()
-                            .rounded_sm()
-                            .text_xs()
-                            .cursor_pointer()
-                            .bg(if pane.search_open {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(MacTheme::INPUT_BG)
-                            })
-                            .text_color(rgb(0xffffff))
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.toggle_search(pane_id, cx);
-                                cx.stop_propagation();
-                            }))
-                            .child("Search"),
+                        AppButton::control(
+                            ("toggle-search", pane_id),
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            pane.search_open,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.toggle_search(pane_id, cx);
+                            cx.stop_propagation();
+                        }))
+                        .child("Search"),
                     );
 
                     if tab.panes.len() > 1 && self.broadcast_manager.is_enabled() {
                         let is_excluded = self.broadcast_manager.is_pane_excluded(pane_id);
                         pane_btn_group = pane_btn_group.child(
-                            div()
-                                .id(("toggle-pane-broadcast", pane_id))
-                                .px_2()
-                                .py_0p5()
-                                .rounded_sm()
-                                .text_xs()
-                                .cursor_pointer()
-                                .bg(if is_excluded {
-                                    rgb(MacTheme::SURFACE_HOVER)
-                                } else {
-                                    rgb(MacTheme::SUCCESS)
-                                })
-                                .text_color(rgb(0xffffff))
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.broadcast_manager.toggle_pane_exclusion(pane_id);
-                                    cx.notify();
-                                    cx.stop_propagation();
-                                }))
-                                .child(if is_excluded {
-                                    "🔇 Excluded"
-                                } else {
-                                    "📡 Broadcast"
-                                }),
+                            AppButton::control(
+                                ("toggle-pane-broadcast", pane_id),
+                                ButtonVariant::Secondary,
+                                ButtonSize::Sm,
+                                !is_excluded,
+                            )
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.broadcast_manager.toggle_pane_exclusion(pane_id);
+                                cx.notify();
+                                cx.stop_propagation();
+                            }))
+                            .child(if is_excluded {
+                                "🔇 Excluded"
+                            } else {
+                                "📡 Broadcast"
+                            }),
                         );
                     }
 
                     if tab.panes.len() > 1 {
                         pane_btn_group = pane_btn_group.child(
-                            div()
-                                .id(("close-pane", pane_id))
-                                .px_2()
-                                .py_0p5()
-                                .rounded_sm()
-                                .text_xs()
-                                .cursor_pointer()
-                                .bg(rgb(MacTheme::DANGER))
-                                .text_color(rgb(0xffffff))
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.close_pane(pane_id, window, cx);
-                                    cx.stop_propagation();
-                                }))
-                                .child("✕ Close"),
+                            AppButton::control(
+                                ("close-pane", pane_id),
+                                ButtonVariant::Danger,
+                                ButtonSize::Sm,
+                                false,
+                            )
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.close_pane(pane_id, window, cx);
+                                cx.stop_propagation();
+                            }))
+                            .child("✕ Close"),
                         );
                     }
                     pane_controls = pane_controls.child(pane_btn_group);
@@ -1253,92 +1209,69 @@ impl Render for Shellumi {
                             .border_color(rgb(MacTheme::SEPARATOR))
                             .child(div().flex_1().child(pane.search_input.clone()))
                             .child(
-                                div()
-                                    .id(("exec-search", pane_id))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(rgb(MacTheme::ACCENT_BLUE))
-                                    .text_xs()
-                                    .text_color(rgb(0xffffff))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.execute_search(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child("Find"),
+                                AppButton::control(
+                                    ("exec-search", pane_id),
+                                    ButtonVariant::Primary,
+                                    ButtonSize::Sm,
+                                    false,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.execute_search(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child("Find"),
                             )
                             .child(
-                                div()
-                                    .id(("prev-search", pane_id))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(rgb(MacTheme::INPUT_BG))
-                                    .text_xs()
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.search_prev(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child("↑"),
+                                AppButton::control(
+                                    ("prev-search", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    false,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.search_prev(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child("↑"),
                             )
                             .child(
-                                div()
-                                    .id(("next-search", pane_id))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(rgb(MacTheme::INPUT_BG))
-                                    .text_xs()
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.search_next(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child("↓"),
+                                AppButton::control(
+                                    ("next-search", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    false,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.search_next(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child("↓"),
                             )
                             .child(
-                                div()
-                                    .id(("case-search", pane_id))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(if pane.search_case_sensitive {
-                                        rgb(MacTheme::ACCENT_BLUE)
-                                    } else {
-                                        rgb(MacTheme::INPUT_BG)
-                                    })
-                                    .text_xs()
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.toggle_search_case_sensitive(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child("Aa"),
+                                AppButton::control(
+                                    ("case-search", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    pane.search_case_sensitive,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.toggle_search_case_sensitive(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child("Aa"),
                             )
                             .child(
-                                div()
-                                    .id(("regex-search", pane_id))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(if pane.search_regex {
-                                        rgb(MacTheme::ACCENT_BLUE)
-                                    } else {
-                                        rgb(MacTheme::INPUT_BG)
-                                    })
-                                    .text_xs()
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.toggle_search_regex(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child(".*"),
+                                AppButton::control(
+                                    ("regex-search", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    pane.search_regex,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.toggle_search_regex(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child(".*"),
                             )
                             .child(
                                 div()
@@ -1366,7 +1299,11 @@ impl Render for Shellumi {
 
                     // Terminal screen rendering with viewport virtualization & search highlights
                     let font_size = self.desktop.preferences.terminal_font_size as f32;
-                    let line_height = font_size * 1.5;
+                    let line_height = self.desktop.preferences.terminal_line_height();
+                    let palette =
+                        terminal_theme::Palette::from(self.desktop.preferences.terminal_theme);
+                    let terminal_font =
+                        crate::terminal_fonts::effective(self.desktop.preferences.terminal_font);
                     let is_bell_flashing = pane
                         .bell_flash_until
                         .is_some_and(|until| until > std::time::Instant::now());
@@ -1387,12 +1324,13 @@ impl Render for Shellumi {
                         .min_w_0()
                         .flex_1()
                         .overflow_y_scroll()
-                        .font_family(MONOSPACE_FONT)
+                        .font_family(terminal_font)
                         .bg(if is_bell_flashing {
                             rgb(0x282038)
                         } else {
-                            rgb(MacTheme::TERMINAL_BG)
+                            gpui::rgb(palette.background)
                         })
+                        .text_color(gpui::rgb(palette.foreground))
                         .p_3()
                         .flex()
                         .flex_col()
@@ -1595,7 +1533,11 @@ impl Render for Shellumi {
                                 pane.terminal
                                     .scrollback_row_spans_highlighted(i, &highlight_ranges)
                             } {
-                                screen = screen.child(render_terminal_spans(spans, line_height));
+                                screen = screen.child(render_themed_terminal_spans(
+                                    spans,
+                                    line_height,
+                                    palette,
+                                ));
                             }
                         } else {
                             let r = abs_row - scrollback_len;
@@ -1615,7 +1557,8 @@ impl Render for Shellumi {
                             } else {
                                 pane.terminal.row_spans_highlighted(r, &highlight_ranges)
                             } {
-                                let mut row_el = render_terminal_spans(spans, line_height);
+                                let mut row_el =
+                                    render_themed_terminal_spans(spans, line_height, palette);
                                 if grid.cursor().visible && grid.cursor().row == r {
                                     let cursor_left = grid.cursor().col as f32 * pane_cell_w;
                                     let cursor_indicator = match pane.terminal.modes().cursor_shape
@@ -1626,21 +1569,21 @@ impl Render for Shellumi {
                                             .left(px(cursor_left))
                                             .w(px(pane_cell_w))
                                             .h(px(line_height))
-                                            .bg(rgba(0x38bdf866)),
+                                            .bg(rgba((palette.cursor << 8) | 0x66)),
                                         shellumi_terminal::CursorShape::Underline => div()
                                             .absolute()
                                             .top(px(line_height - 2.0))
                                             .left(px(cursor_left))
                                             .w(px(pane_cell_w))
                                             .h(px(2.0))
-                                            .bg(rgb(0x38bdf8)),
+                                            .bg(gpui::rgb(palette.cursor)),
                                         shellumi_terminal::CursorShape::Beam => div()
                                             .absolute()
                                             .top_0()
                                             .left(px(cursor_left))
                                             .w(px(2.0))
                                             .h(px(line_height))
-                                            .bg(rgb(0x38bdf8)),
+                                            .bg(gpui::rgb(palette.cursor)),
                                     };
                                     row_el = row_el.relative().child(cursor_indicator);
                                 }
@@ -1661,7 +1604,7 @@ impl Render for Shellumi {
                     let old_dimensions = (grid.rows(), grid.cols());
                     let resize_sensor = gpui::canvas(
                         move |bounds, window, cx| {
-                            let font = gpui::font(MONOSPACE_FONT);
+                            let font = gpui::font(terminal_font);
                             let font_id = window.text_system().resolve_font(&font);
                             let width = window
                                 .text_system()

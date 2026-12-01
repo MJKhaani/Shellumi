@@ -1,6 +1,7 @@
 //! Hosts inventory page and editor rendering.
 use super::*;
 use crate::ui::icon::{Icon, IconName};
+use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 
 impl Shellumi {
     pub(crate) fn render_hosts_view(
@@ -74,34 +75,24 @@ impl Shellumi {
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .id("add-host")
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .py_1p5()
-                            .rounded(px(MacTheme::CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(rgb(MacTheme::SEPARATOR))
-                            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE)).text_color(rgb(0xffffff)))
-                            .on_click(cx.listener(|app, _, _, cx| app.inspector_new_host(cx)))
-                            .child(if let Some(p) = resolve_icon_path("add_host", false, 48) {
-                                div()
-                                    .w(px(20.0))
-                                    .h(px(20.0))
-                                    .child(gpui::img(p).size_full())
-                                    .into_any_element()
-                            } else {
-                                div().into_any_element()
-                            })
-                            .child("New host")
-                            .child("⌵"),
+                        AppButton::control(
+                            "add-host",
+                            ButtonVariant::Primary,
+                            ButtonSize::Md,
+                            false,
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| app.inspector_new_host(cx)))
+                        .child(if let Some(p) = resolve_icon_path("add_host", false, 48) {
+                            div()
+                                .w(px(20.0))
+                                .h(px(20.0))
+                                .child(gpui::img(p).size_full())
+                                .into_any_element()
+                        } else {
+                            div().into_any_element()
+                        })
+                        .child("New host")
+                        .child("⌵"),
                     )
                     .child(self.host_library_actions(cx)),
             )
@@ -112,208 +103,147 @@ impl Shellumi {
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .id("hosts-view-mode")
-                            .w(px(32.0))
-                            .h(px(32.0))
-                            .rounded_md()
-                            .bg(if self.view_mode_menu_open {
-                                rgb(MacTheme::SURFACE_HOVER)
+                        AppButton::control(
+                            "hosts-view-mode",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Md,
+                            self.view_mode_menu_open,
+                        )
+                        .w(px(32.0))
+                        .px_0()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.view_mode_menu_open = !app.view_mode_menu_open;
+                            app.tag_filter_popover_open = false;
+                            app.sort_menu_open = false;
+                            app.profile_menu_open = false;
+                            cx.notify();
+                        }))
+                        .child(
+                            if let Some(p) = resolve_icon_path(
+                                if self.view_mode == HostViewMode::Grid {
+                                    "grid_view"
+                                } else {
+                                    "list_view"
+                                },
+                                self.view_mode_menu_open,
+                                48,
+                            ) {
+                                div()
+                                    .w(px(20.0))
+                                    .h(px(20.0))
+                                    .child(gpui::img(p).size_full())
+                                    .into_any_element()
                             } else {
-                                rgb(MacTheme::SURFACE)
-                            })
-                            .border_1()
-                            .border_color(rgb(MacTheme::BORDER))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .hover(|s| {
-                                s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            })
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.view_mode_menu_open = !app.view_mode_menu_open;
-                                app.tag_filter_popover_open = false;
-                                app.sort_menu_open = false;
-                                app.profile_menu_open = false;
-                                cx.notify();
-                            }))
-                            .child(
-                                if let Some(p) = resolve_icon_path(
-                                    if self.view_mode == HostViewMode::Grid {
-                                        "grid_view"
+                                div()
+                                    .child(if self.view_mode == HostViewMode::Grid {
+                                        "▦"
                                     } else {
-                                        "list_view"
-                                    },
-                                    self.view_mode_menu_open,
-                                    48,
-                                ) {
-                                    div()
-                                        .w(px(20.0))
-                                        .h(px(20.0))
-                                        .child(gpui::img(p).size_full())
-                                        .into_any_element()
-                                } else {
-                                    div()
-                                        .child(if self.view_mode == HostViewMode::Grid {
-                                            "▦"
-                                        } else {
-                                            "≡"
-                                        })
-                                        .into_any_element()
-                                },
-                            ),
+                                        "≡"
+                                    })
+                                    .into_any_element()
+                            },
+                        ),
                     )
                     .child(
-                        div()
-                            .id("hosts-tags-filter")
-                            .w(px(32.0))
-                            .h(px(32.0))
-                            .rounded_md()
-                            .bg(if self.active_tag_filter.is_some() {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else if self.tag_filter_popover_open {
-                                rgb(MacTheme::SURFACE_HOVER)
+                        AppButton::control(
+                            "hosts-tags-filter",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Md,
+                            self.active_tag_filter.is_some() || self.tag_filter_popover_open,
+                        )
+                        .w(px(32.0))
+                        .px_0()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.tag_filter_popover_open = !app.tag_filter_popover_open;
+                            app.view_mode_menu_open = false;
+                            app.sort_menu_open = false;
+                            app.profile_menu_open = false;
+                            cx.notify();
+                        }))
+                        .child(
+                            if let Some(p) = resolve_icon_path(
+                                "tag",
+                                self.active_tag_filter.is_some() || self.tag_filter_popover_open,
+                                48,
+                            ) {
+                                div()
+                                    .w(px(20.0))
+                                    .h(px(20.0))
+                                    .child(gpui::img(p).size_full())
+                                    .into_any_element()
                             } else {
-                                rgb(MacTheme::SURFACE)
-                            })
-                            .border_1()
-                            .border_color(rgb(MacTheme::BORDER))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .text_color(if self.active_tag_filter.is_some() {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(MacTheme::TEXT_SECONDARY)
-                            })
-                            .cursor_pointer()
-                            .hover(|s| {
-                                s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            })
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.tag_filter_popover_open = !app.tag_filter_popover_open;
-                                app.view_mode_menu_open = false;
-                                app.sort_menu_open = false;
-                                app.profile_menu_open = false;
-                                cx.notify();
-                            }))
-                            .child(
-                                if let Some(p) = resolve_icon_path(
-                                    "tag",
-                                    self.active_tag_filter.is_some()
-                                        || self.tag_filter_popover_open,
-                                    48,
-                                ) {
-                                    div()
-                                        .w(px(20.0))
-                                        .h(px(20.0))
-                                        .child(gpui::img(p).size_full())
-                                        .into_any_element()
-                                } else {
-                                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Tag)
-                                        .size(20.0)
-                                        .active(self.tag_filter_popover_open)
-                                        .into_any_element()
-                                },
-                            ),
+                                crate::ui::icon::Icon::new(crate::ui::icon::IconName::Tag)
+                                    .size(20.0)
+                                    .active(self.tag_filter_popover_open)
+                                    .into_any_element()
+                            },
+                        ),
                     )
                     .child(
-                        div()
-                            .id("hosts-sort")
-                            .w(px(32.0))
-                            .h(px(32.0))
-                            .rounded_md()
-                            .bg(if self.sort_menu_open {
-                                rgb(MacTheme::SURFACE_HOVER)
+                        AppButton::control(
+                            "hosts-sort",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Md,
+                            self.sort_menu_open,
+                        )
+                        .w(px(32.0))
+                        .px_0()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.sort_menu_open = !app.sort_menu_open;
+                            app.view_mode_menu_open = false;
+                            app.tag_filter_popover_open = false;
+                            app.profile_menu_open = false;
+                            cx.notify();
+                        }))
+                        .child(
+                            if let Some(p) =
+                                resolve_icon_path("calendar_sort", self.sort_menu_open, 48)
+                            {
+                                div()
+                                    .w(px(20.0))
+                                    .h(px(20.0))
+                                    .child(gpui::img(p).size_full())
+                                    .into_any_element()
                             } else {
-                                rgb(MacTheme::SURFACE)
-                            })
-                            .border_1()
-                            .border_color(rgb(MacTheme::BORDER))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .hover(|s| {
-                                s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            })
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.sort_menu_open = !app.sort_menu_open;
-                                app.view_mode_menu_open = false;
-                                app.tag_filter_popover_open = false;
-                                app.profile_menu_open = false;
-                                cx.notify();
-                            }))
-                            .child(
-                                if let Some(p) =
-                                    resolve_icon_path("calendar_sort", self.sort_menu_open, 48)
-                                {
-                                    div()
-                                        .w(px(20.0))
-                                        .h(px(20.0))
-                                        .child(gpui::img(p).size_full())
-                                        .into_any_element()
-                                } else {
-                                    crate::ui::icon::Icon::new(
-                                        crate::ui::icon::IconName::CalendarSort,
-                                    )
+                                crate::ui::icon::Icon::new(crate::ui::icon::IconName::CalendarSort)
                                     .size(20.0)
                                     .active(self.sort_menu_open)
                                     .into_any_element()
-                                },
-                            ),
+                            },
+                        ),
                     )
                     .child(
-                        div()
-                            .id("hosts-team-invite")
-                            .w(px(32.0))
-                            .h(px(32.0))
-                            .rounded_md()
-                            .bg(if self.profile_menu_open {
-                                rgb(MacTheme::SURFACE_HOVER)
+                        AppButton::control(
+                            "hosts-team-invite",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Md,
+                            self.profile_menu_open,
+                        )
+                        .w(px(32.0))
+                        .px_0()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.profile_menu_open = !app.profile_menu_open;
+                            app.view_mode_menu_open = false;
+                            app.tag_filter_popover_open = false;
+                            app.sort_menu_open = false;
+                            cx.notify();
+                        }))
+                        .child(
+                            if let Some(p) =
+                                resolve_icon_path("profile", self.profile_menu_open, 48)
+                            {
+                                div()
+                                    .w(px(22.0))
+                                    .h(px(22.0))
+                                    .child(gpui::img(p).size_full())
+                                    .into_any_element()
                             } else {
-                                rgb(MacTheme::SURFACE)
-                            })
-                            .border_1()
-                            .border_color(rgb(MacTheme::BORDER))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.profile_menu_open = !app.profile_menu_open;
-                                app.view_mode_menu_open = false;
-                                app.tag_filter_popover_open = false;
-                                app.sort_menu_open = false;
-                                cx.notify();
-                            }))
-                            .child(
-                                if let Some(p) =
-                                    resolve_icon_path("profile", self.profile_menu_open, 48)
-                                {
-                                    div()
-                                        .w(px(22.0))
-                                        .h(px(22.0))
-                                        .child(gpui::img(p).size_full())
-                                        .into_any_element()
-                                } else {
-                                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Profile)
-                                        .size(22.0)
-                                        .active(self.profile_menu_open)
-                                        .into_any_element()
-                                },
-                            ),
+                                crate::ui::icon::Icon::new(crate::ui::icon::IconName::Profile)
+                                    .size(22.0)
+                                    .active(self.profile_menu_open)
+                                    .into_any_element()
+                            },
+                        ),
                     ),
             );
 
@@ -355,9 +285,9 @@ impl Shellumi {
             .id("team-invite-banner")
             .p_3()
             .rounded_lg()
-            .bg(rgb(0x18202d))
+            .bg(rgb(MacTheme::SURFACE))
             .border_1()
-            .border_color(rgb(0x24344d))
+            .border_color(rgb(MacTheme::BORDER))
             .flex()
             .items_center()
             .justify_between()
@@ -399,21 +329,14 @@ impl Shellumi {
                     ),
             )
             .child(
-                div()
-                    .id("invite-members-btn")
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .bg(rgb(0x252a36))
-                    .border_1()
-                    .border_color(rgb(0x384154))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x323a4b)).border_color(rgb(MacTheme::ACCENT_BLUE)))
-                    .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx)))
-                    .child("Invite members"),
+                AppButton::control(
+                    "invite-members-btn",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Md,
+                    false,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx)))
+                .child("Invite members"),
             );
 
         let sidebar_width = if !self.sidebar_visible {

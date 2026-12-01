@@ -121,7 +121,7 @@ impl Shellumi {
         let mut body = div().flex().flex_col().gap_4();
 
         // Action buttons row
-        let mut actions_row = div().flex().gap_2();
+        let mut actions_row = div().flex().flex_wrap().gap_2();
 
         // Connect button
         let connect_label = if host.protocol().is_graphical() {
@@ -153,11 +153,14 @@ impl Shellumi {
 
         // Duplicate button
         actions_row = actions_row.child(
-            AppButton::new("inspector-duplicate-btn", "Duplicate", ButtonVariant::Ghost).on_click(
-                cx.listener(move |app, _, _, cx| {
-                    app.duplicate_host(&dup_host, cx);
-                }),
-            ),
+            AppButton::new(
+                "inspector-duplicate-btn",
+                "Duplicate",
+                ButtonVariant::Secondary,
+            )
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.duplicate_host(&dup_host, cx);
+            })),
         );
 
         body = body.child(actions_row);
@@ -374,9 +377,12 @@ impl Shellumi {
                     cx.notify();
                 })),
             );
-        body = body.child(delete_row);
-
-        InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
+        InspectorShell::new(
+            header,
+            body,
+            Some(delete_row.px_4().pb_3()),
+            self.active_inspector_width(),
+        )
     }
 
     /// Render host inspector in Edit or Create mode.
@@ -1468,17 +1474,20 @@ impl Shellumi {
     pub(crate) fn render_detail_row(&self, label: &str, value: String) -> Div {
         div()
             .flex()
-            .items_center()
+            .items_start()
             .justify_between()
+            .gap_2()
             .py_1()
             .child(
                 div()
+                    .flex_shrink_0()
                     .text_xs()
                     .text_color(text_secondary())
                     .child(label.to_string()),
             )
             .child(
                 div()
+                    .min_w_0()
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(text_primary())

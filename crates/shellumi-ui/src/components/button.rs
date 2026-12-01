@@ -1,10 +1,10 @@
 #![allow(dead_code, clippy::new_ret_no_self)]
 //! Standard button primitives using shared cross-platform design tokens.
 
-use crate::theme::{accent_blue, accent_blue_hover, danger, surface, surface_hover, ShellumiTheme};
+use crate::theme::{rgb, AppScheme, ShellumiTheme};
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, Div, ElementId, IntoElement, ParentElement,
-    Render, SharedString, Stateful, Window,
+    div, prelude::*, px, AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Render,
+    SharedString, Stateful, Window,
 };
 
 /// A reusable tooltip component for icon buttons and actions.
@@ -44,7 +44,105 @@ pub enum ButtonSize {
     Lg,
 }
 
-/// A standard design-system button.
+/// Explicit foreground/background pairs. Never resolve literal button colors through
+/// the legacy RGB theme adapter: foreground and background must change together.
+#[derive(Clone, Copy)]
+struct ButtonColors {
+    background: u32,
+    hover: u32,
+    pressed: u32,
+    foreground: u32,
+    border: u32,
+    focus: u32,
+}
+
+#[derive(Clone, Copy)]
+struct ButtonPalette {
+    secondary: ButtonColors,
+    selected: ButtonColors,
+    disabled: ButtonColors,
+}
+
+impl ButtonPalette {
+    fn for_scheme(scheme: AppScheme) -> Self {
+        let (base, hover, pressed, fg, border, selected, sh, sp, sf, disabled, df, focus) =
+            match scheme.effective() {
+                AppScheme::Light => (
+                    0xffffff, 0xeaf0f7, 0xdce5f0, 0x182333, 0x8492a3, 0xdceafd, 0xcbdff8, 0xb9d3f3,
+                    0x123f76, 0xe9edf2, 0x596879, 0x0759b5,
+                ),
+                AppScheme::Midnight => (
+                    0x243249, 0x31415a, 0x3e4f69, 0xe7edf8, 0x8192ab, 0x284b73, 0x335a83, 0x3a638e,
+                    0xffffff, 0x1a2537, 0x99a9c1, 0x8cc1ff,
+                ),
+                _ => (
+                    0x323236, 0x404047, 0x4b4c54, 0xf5f5f7, 0x777b86, 0x243d58, 0x304c6d, 0x395879,
+                    0xeaf3ff, 0x242426, 0x989ba5, 0x78b5ff,
+                ),
+            };
+        Self {
+            secondary: ButtonColors {
+                background: base,
+                hover,
+                pressed,
+                foreground: fg,
+                border,
+                focus,
+            },
+            selected: ButtonColors {
+                background: selected,
+                hover: sh,
+                pressed: sp,
+                foreground: sf,
+                border: focus,
+                focus,
+            },
+            disabled: ButtonColors {
+                background: disabled,
+                hover: disabled,
+                pressed: disabled,
+                foreground: df,
+                border,
+                focus,
+            },
+        }
+    }
+
+    fn colors(self, variant: ButtonVariant, selected: bool) -> ButtonColors {
+        match (variant, selected) {
+            (ButtonVariant::Primary, _) => ButtonColors {
+                background: 0x0969d3,
+                hover: 0x0759b5,
+                pressed: 0x064b98,
+                foreground: 0xffffff,
+                border: 0x0969d3,
+                focus: self.secondary.focus,
+            },
+            (ButtonVariant::Danger, _) => ButtonColors {
+                background: 0xb4232b,
+                hover: 0x9e1b24,
+                pressed: 0x85151d,
+                foreground: 0xffffff,
+                border: 0xb4232b,
+                focus: self.secondary.focus,
+            },
+            (_, true) => self.selected,
+            _ => self.secondary,
+        }
+    }
+}
+
+impl ButtonSize {
+    fn metrics(self) -> (f32, f32, f32) {
+        match self {
+            Self::Sm => (26.0, 8.0, 0.75),
+            Self::Md => (32.0, 12.0, 0.875),
+            Self::Lg => (38.0, 16.0, 1.0),
+        }
+    }
+}
+
+/// A standard design-system button. Feature owners attach the action.
 pub struct AppButton;
 
 impl AppButton {
@@ -62,106 +160,76 @@ impl AppButton {
         variant: ButtonVariant,
         size: ButtonSize,
     ) -> Stateful<Div> {
-        let (py, px_val, font_size, height) = match size {
-            ButtonSize::Sm => (1.0, 2.0, gpui::rems(0.75), 26.0),
-            ButtonSize::Md => (1.5, 3.0, gpui::rems(0.875), 32.0),
-            ButtonSize::Lg => (2.0, 4.0, gpui::rems(1.0), 38.0),
-        };
+        Self::control(id, variant, size, false).child(label.into())
+    }
 
-        let mut el = div()
+    /// Shared surface for text, icon+text, icon-only, and selected toolbar controls.
+    pub fn control(
+        id: impl Into<ElementId>,
+        variant: ButtonVariant,
+        size: ButtonSize,
+        selected: bool,
+    ) -> Stateful<Div> {
+        let (height, padding, font_size) = size.metrics();
+        let colors = ButtonPalette::for_scheme(AppScheme::current()).colors(variant, selected);
+        let ghost = variant == ButtonVariant::Ghost && !selected;
+        let background = if ghost {
+            gpui::rgba(0x00000000)
+        } else {
+            gpui::rgb(colors.background)
+        };
+        let border = if ghost {
+            gpui::rgba(0x00000000)
+        } else {
+            gpui::rgb(colors.border)
+        };
+        div()
             .id(id)
             .h(px(height))
-            .py(px(py * 4.0))
-            .px(px(px_val * 4.0))
+            .flex_shrink_0()
+            .px(px(padding))
             .rounded(px(ShellumiTheme::CONTROL_RADIUS))
-            .text_size(font_size)
+            .border_1()
+            .border_color(border)
+            .bg(background)
+            .text_color(gpui::rgb(colors.foreground))
+            .text_size(gpui::rems(font_size))
             .font_weight(gpui::FontWeight::MEDIUM)
             .flex()
             .items_center()
             .justify_center()
+            .gap_1p5()
             .cursor_pointer()
-            .child(label.into());
-
-        match variant {
-            ButtonVariant::Primary => {
-                el = el
-                    .bg(accent_blue())
-                    .text_color(rgb(0xffffff))
-                    .border_1()
-                    .border_color(accent_blue())
-                    .hover(|s| s.bg(accent_blue_hover()));
-            }
-            ButtonVariant::Secondary => {
-                el = el
-                    .bg(surface())
-                    .text_color(rgb(ShellumiTheme::TEXT_PRIMARY))
-                    .border_1()
-                    .border_color(rgb(ShellumiTheme::SEPARATOR))
-                    .hover(|s| s.bg(surface_hover()));
-            }
-            ButtonVariant::Danger => {
-                el = el
-                    .bg(danger())
-                    .text_color(rgb(0xffffff))
-                    .border_1()
-                    .border_color(danger())
-                    .hover(|s| s.bg(rgb(0xff6961)));
-            }
-            ButtonVariant::Ghost => {
-                el = el
-                    .bg(gpui::transparent_black())
-                    .text_color(rgb(ShellumiTheme::TEXT_SECONDARY))
-                    .hover(|s| {
-                        s.bg(surface_hover())
-                            .text_color(rgb(ShellumiTheme::TEXT_PRIMARY))
-                    });
-            }
-        }
-
-        el
+            .hover(move |s| {
+                s.bg(gpui::rgb(colors.hover))
+                    .border_color(gpui::rgb(colors.border))
+                    .text_color(gpui::rgb(colors.foreground))
+            })
+            .active(move |s| {
+                s.bg(gpui::rgb(colors.pressed))
+                    .border_color(gpui::rgb(colors.focus))
+                    .text_color(gpui::rgb(colors.foreground))
+            })
+            .focus(move |s| s.border_color(gpui::rgb(colors.focus)))
     }
 
-    /// Uniform toolbar control; callers supply the action and optional icon/label children.
     pub fn toolbar(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
-        div()
-            .id(id)
-            .h(px(ShellumiTheme::CONTROL_HEIGHT))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .px_2()
-            .rounded(px(ShellumiTheme::CONTROL_RADIUS))
-            .bg(if selected { accent_blue() } else { surface() })
-            .text_xs()
-            .text_color(rgb(if selected {
-                0xffffff
-            } else {
-                ShellumiTheme::TEXT_PRIMARY
-            }))
-            .cursor_pointer()
-            .hover(|s| s.bg(surface_hover()))
+        Self::control(id, ButtonVariant::Secondary, ButtonSize::Md, selected).px_2()
     }
 
-    /// Render a disabled representation of an action button.
+    /// Disabled actions have no click listener, hover, or pressed styling.
     pub fn disabled(label: impl Into<SharedString>, size: ButtonSize) -> Div {
-        let (py, px_val, font_size, height) = match size {
-            ButtonSize::Sm => (1.0, 2.0, gpui::rems(0.75), 26.0),
-            ButtonSize::Md => (1.5, 3.0, gpui::rems(0.875), 32.0),
-            ButtonSize::Lg => (2.0, 4.0, gpui::rems(1.0), 38.0),
-        };
-
+        let (height, padding, font_size) = size.metrics();
+        let colors = ButtonPalette::for_scheme(AppScheme::current()).disabled;
         div()
             .h(px(height))
-            .py(px(py * 4.0))
-            .px(px(px_val * 4.0))
+            .px(px(padding))
             .rounded(px(ShellumiTheme::CONTROL_RADIUS))
             .border_1()
-            .border_color(rgb(ShellumiTheme::SEPARATOR_SUBTLE))
-            .bg(rgb(0x242426))
-            .text_color(rgb(ShellumiTheme::TEXT_TERTIARY))
-            .text_size(font_size)
+            .border_color(gpui::rgb(colors.border))
+            .bg(gpui::rgb(colors.background))
+            .text_color(gpui::rgb(colors.foreground))
+            .text_size(gpui::rems(font_size))
             .flex()
             .items_center()
             .justify_center()
@@ -170,7 +238,7 @@ impl AppButton {
     }
 }
 
-/// A compact icon-only action button with accessible title/tooltip.
+/// Compact icon-only button with the same palette and interaction styles.
 pub struct IconButton;
 
 impl IconButton {
@@ -182,7 +250,6 @@ impl IconButton {
         Self::styled(id, icon, tooltip, ButtonVariant::Ghost, false)
     }
 
-    /// Uniform icon-only button, with an explicit selected or action style.
     pub fn styled(
         id: impl Into<ElementId>,
         icon: impl Into<AnyElement>,
@@ -191,32 +258,60 @@ impl IconButton {
         selected: bool,
     ) -> Stateful<Div> {
         let tt: SharedString = tooltip.into();
-        let background = match (variant, selected) {
-            (ButtonVariant::Danger, _) => danger(),
-            (ButtonVariant::Primary, _) | (_, true) => accent_blue(),
-            (ButtonVariant::Ghost, false) => gpui::rgba(0x00000000),
-            _ => surface(),
-        };
-        let hover = match variant {
-            ButtonVariant::Danger => rgb(0xff6961),
-            ButtonVariant::Primary => accent_blue_hover(),
-            _ if selected => accent_blue_hover(),
-            _ => surface_hover(),
-        };
-        div()
-            .id(id)
-            .flex_shrink_0()
+        AppButton::control(id, variant, ButtonSize::Md, selected)
             .w(px(32.0))
-            .h(px(32.0))
-            .rounded(px(ShellumiTheme::CONTROL_RADIUS))
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(background)
-            .text_color(rgb(ShellumiTheme::TEXT_PRIMARY))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
+            .px_0()
             .tooltip(move |_, cx| cx.new(|_| AppTooltip(tt.clone())).into())
             .child(icon.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(rgb: u32) -> f64 {
+        let channel = |shift| {
+            let value = f64::from((rgb >> shift) & 255_u32) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    fn contrast(a: u32, b: u32) -> f64 {
+        let a = luminance(a);
+        let b = luminance(b);
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn button_text_contrast_is_at_least_4_5_for_every_state_and_theme() {
+        for scheme in AppScheme::ALL {
+            let palette = ButtonPalette::for_scheme(scheme);
+            for variant in [
+                ButtonVariant::Primary,
+                ButtonVariant::Secondary,
+                ButtonVariant::Danger,
+                ButtonVariant::Ghost,
+            ] {
+                for selected in [false, true] {
+                    let colors = palette.colors(variant, selected);
+                    for bg in [colors.background, colors.hover, colors.pressed] {
+                        assert!(
+                            contrast(bg, colors.foreground) >= 4.5,
+                            "{scheme:?} {variant:?} selected={selected}"
+                        );
+                    }
+                }
+            }
+            assert!(contrast(palette.disabled.background, palette.disabled.foreground) >= 4.5);
+            assert!(contrast(palette.secondary.background, palette.secondary.border) >= 3.0);
+            assert_ne!(palette.secondary.background, palette.secondary.hover);
+            assert_ne!(palette.secondary.hover, palette.secondary.pressed);
+        }
     }
 }

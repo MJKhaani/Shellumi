@@ -4,10 +4,74 @@ use serde::{Deserialize, Serialize};
 use shellumi_core::{Snippet, WorkspaceSession};
 use std::path::{Path, PathBuf};
 
+/// Independent terminal color schemes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalTheme {
+    #[default]
+    Shellumi,
+    Dracula,
+    Nord,
+    SolarizedDark,
+    SolarizedLight,
+}
+
+impl TerminalTheme {
+    pub const ALL: [Self; 5] = [
+        Self::Shellumi,
+        Self::Dracula,
+        Self::Nord,
+        Self::SolarizedDark,
+        Self::SolarizedLight,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Shellumi => "Shellumi Dark",
+            Self::Dracula => "Dracula",
+            Self::Nord => "Nord",
+            Self::SolarizedDark => "Solarized Dark",
+            Self::SolarizedLight => "Solarized Light",
+        }
+    }
+}
+
+/// Terminal families have stable serialized identifiers, not platform-dependent names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalFont {
+    #[default]
+    JetBrainsMono,
+    FiraCode,
+    Hack,
+    System,
+}
+
+impl TerminalFont {
+    pub const ALL: [Self; 4] = [
+        Self::JetBrainsMono,
+        Self::FiraCode,
+        Self::Hack,
+        Self::System,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::JetBrainsMono => "JetBrainsMono Nerd Font Mono",
+            Self::FiraCode => "FiraCode Nerd Font Mono",
+            Self::Hack => "Hack Nerd Font Mono",
+            Self::System => "System monospace",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub terminal_theme: TerminalTheme,
     pub terminal_font_size: u16,
+    pub terminal_font: TerminalFont,
+    pub terminal_line_height_percent: u16,
     pub scrollback_lines: usize,
     pub ui_font_size: u16,
     pub show_hidden_files: bool,
@@ -24,11 +88,14 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            terminal_theme: TerminalTheme::default(),
             terminal_font_size: 14,
+            terminal_font: TerminalFont::default(),
+            terminal_line_height_percent: 150,
             scrollback_lines: 5000,
             ui_font_size: 13,
             show_hidden_files: false,
-            startup_overview: false,
+            startup_overview: true,
             bell_mode: "both".to_string(),
             bell_volume: 70,
             copy_on_select: false,
@@ -48,6 +115,9 @@ impl Preferences {
         }
         if !(100..=50000).contains(&self.scrollback_lines) {
             return Err("Scrollback must be between 100 and 50,000 lines.".into());
+        }
+        if !(100..=200).contains(&self.terminal_line_height_percent) {
+            return Err("Terminal line height must be between 100 and 200 percent.".into());
         }
         if self.bell_volume > 100 {
             return Err("Bell volume must be between 0 and 100.".into());
@@ -69,6 +139,37 @@ impl Preferences {
         }
         Ok(())
     }
+    /// Reset only the selected category; vaults and credentials are unaffected.
+    pub fn reset_category(&mut self, category: &str) -> bool {
+        let defaults = Self::default();
+        match category {
+            "General" => self.startup_overview = defaults.startup_overview,
+            "Appearance" => self.ui_font_size = defaults.ui_font_size,
+            "Terminal" => {
+                self.terminal_theme = defaults.terminal_theme;
+                self.terminal_font_size = defaults.terminal_font_size;
+                self.terminal_font = defaults.terminal_font;
+                self.terminal_line_height_percent = defaults.terminal_line_height_percent;
+                self.scrollback_lines = defaults.scrollback_lines;
+                self.bell_mode = defaults.bell_mode;
+                self.bell_volume = defaults.bell_volume;
+                self.copy_on_select = defaults.copy_on_select;
+                self.cursor_shape = defaults.cursor_shape;
+                self.cursor_blink = defaults.cursor_blink;
+                self.font_ligatures = defaults.font_ligatures;
+            }
+            "Files" => self.show_hidden_files = defaults.show_hidden_files,
+            "Security" => self.osc52_policy = defaults.osc52_policy,
+            "Session Recording" => self.record_input_enabled = defaults.record_input_enabled,
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn terminal_line_height(&self) -> f32 {
+        f32::from(self.terminal_font_size) * f32::from(self.terminal_line_height_percent) / 100.0
+    }
+
     fn path(database: &Path) -> PathBuf {
         database.with_extension("preferences.json")
     }
@@ -1654,5 +1755,46 @@ mod connection_tests {
             .unwrap();
         assert_eq!(rdp_ask_resolved.source, ResolvedAuthSource::AskOnConnect);
         assert!(rdp_ask_resolved.identity.is_none());
+    }
+}
+
+#[cfg(test)]
+mod settings_rebuild_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_preferences_default_new_fields_and_preserve_values() {
+        let prefs: Preferences =
+            serde_json::from_str(r#"{"terminal_font_size":18,"show_hidden_files":true}"#)
+                .expect("legacy preferences");
+        assert_eq!(prefs.terminal_font, TerminalFont::JetBrainsMono);
+        assert_eq!(prefs.terminal_theme, TerminalTheme::Shellumi);
+        assert!(prefs.startup_overview);
+        assert_eq!(prefs.terminal_line_height_percent, 150);
+        assert_eq!(prefs.terminal_font_size, 18);
+        assert!(prefs.show_hidden_files);
+        assert!(prefs.validate().is_ok());
+    }
+
+    #[test]
+    fn terminal_settings_round_trip_and_scoped_reset() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = dir.path().join("vault.db");
+        let mut prefs = Preferences {
+            terminal_font: TerminalFont::Hack,
+            terminal_line_height_percent: 175,
+            show_hidden_files: true,
+            record_input_enabled: true,
+            ..Preferences::default()
+        };
+        prefs.save(&db).expect("save");
+        assert_eq!(Preferences::load(&db).expect("load"), prefs);
+        assert!(prefs.reset_category("Terminal"));
+        assert_eq!(prefs.terminal_font, TerminalFont::JetBrainsMono);
+        assert_eq!(prefs.terminal_line_height_percent, 150);
+        assert!(prefs.show_hidden_files);
+        assert!(prefs.record_input_enabled);
+        prefs.terminal_line_height_percent = 201;
+        assert!(prefs.validate().is_err());
     }
 }

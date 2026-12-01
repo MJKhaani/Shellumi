@@ -6,7 +6,7 @@
 
 use crate::actions::setup_wizard_controller::{inspect_onboarding, wizard_window_bounds};
 use crate::text_input::TextInput;
-use crate::theme::MacTheme;
+use crate::theme::{rgb, MacTheme};
 use crate::ui::components::{
     error_notice, inline_notice, notice_card, toggle_switch, AppButton, ButtonSize, ButtonVariant,
     NoticeKind, PasswordField, TextField,
@@ -14,7 +14,7 @@ use crate::ui::components::{
 use crate::ui::icon::{Icon, IconName};
 use crate::ui::window_chrome::{shellumi_titlebar, ChromeMetrics};
 use gpui::{
-    div, prelude::*, px, rgb, rgba, size, AnyElement, App, ClipboardItem, Context, Div, Entity,
+    div, prelude::*, px, rgba, size, AnyElement, App, ClipboardItem, Context, Div, Entity,
     FontWeight, Render, SharedString, Stateful, Styled, Window, WindowBounds, WindowOptions,
 };
 use shellumi_core::onboarding::{

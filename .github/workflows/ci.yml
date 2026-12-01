@@ -34,6 +34,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Provision pinned terminal fonts
+        run: python scripts/provision-terminal-fonts.py
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -103,6 +106,9 @@ jobs:
             libasound2-dev desktop-file-utils xvfb xauth \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri vulkan-tools \
             vulkan-validationlayers libvulkan-dev x11-apps x11-utils openbox
+
+      - name: Provision pinned terminal fonts
+        run: python scripts/provision-terminal-fonts.py
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -192,6 +198,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Provision pinned terminal fonts
+        run: python scripts/provision-terminal-fonts.py
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

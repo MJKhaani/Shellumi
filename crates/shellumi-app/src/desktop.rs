@@ -1,6 +1,6 @@
 //! Desktop pages and editors; persistence is delegated to shellumi-storage.
 use super::*;
-use shellumi_storage::desktop::{Command, Preferences};
+use shellumi_storage::desktop::{Command, Preferences, TerminalFont, TerminalTheme};
 
 mod backup;
 mod files;
@@ -8,6 +8,7 @@ mod overview;
 mod public_inventory;
 mod sessions;
 mod settings;
+mod settings_drive;
 mod snippets;
 mod workspaces;
 
@@ -26,6 +27,15 @@ pub(super) struct DesktopUi {
     pub editor: Option<Editor>,
     pub confirm: Option<(String, Command)>,
     pub settings_section: &'static str,
+    pub settings_search: Entity<TextInput>,
+    pub settings_font_menu: bool,
+    pub settings_theme_menu: bool,
+    pub settings_scheme_menu: bool,
+    pub drive_client_id: Entity<TextInput>,
+    pub drive_client_secret: Entity<TextInput>,
+    pub drive_advanced: bool,
+    pub drive_connecting: bool,
+    pub drive_notice: Option<(bool, String)>,
 }
 pub(super) struct Editor {
     pub kind: EditorKind,
@@ -53,6 +63,9 @@ impl DesktopUi {
     pub fn new(cx: &mut Context<Shellumi>) -> Self {
         let search = cx.new(|cx| TextInput::new(cx, "", "Search snippets…"));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let settings_search = cx.new(|cx| TextInput::new(cx, "", "Search settings…"));
+        cx.observe(&settings_search, |_, _, cx| cx.notify())
+            .detach();
         Self {
             local_entries: Vec::new(),
             file_path: cx.new(|cx| {
@@ -76,6 +89,15 @@ impl DesktopUi {
             editor: None,
             confirm: None,
             settings_section: "General",
+            settings_search,
+            settings_font_menu: false,
+            settings_theme_menu: false,
+            settings_scheme_menu: false,
+            drive_client_id: cx.new(|cx| TextInput::new(cx, "", "Google Desktop OAuth client ID")),
+            drive_client_secret: cx.new(|cx| TextInput::new(cx, "", "Client secret").masked()),
+            drive_advanced: false,
+            drive_connecting: false,
+            drive_notice: None,
         }
     }
 }
@@ -99,116 +121,50 @@ fn heading(text: impl Into<gpui::SharedString>) -> gpui::Div {
         .text_color(rgb(MacTheme::TEXT_PRIMARY))
         .child(text.into())
 }
-fn button_base(
-    id: impl Into<gpui::ElementId>,
-    text: impl Into<gpui::SharedString>,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .px_3()
-        .py_1p5()
-        .rounded(px(MacTheme::CONTROL_RADIUS))
-        .border_1()
-        .text_sm()
-        .cursor_pointer()
-        .child(text.into())
-}
 fn button(
     id: impl Into<gpui::ElementId>,
     text: impl Into<gpui::SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    button_base(id, text)
-        .border_color(rgb(MacTheme::SEPARATOR))
-        .bg(rgb(0x323236))
-        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-        .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
+    shellumi_ui::components::button::AppButton::new(
+        id,
+        text,
+        shellumi_ui::components::button::ButtonVariant::Secondary,
+    )
+    .justify_start()
 }
+
 pub(crate) fn button_icon(
     id: impl Into<gpui::ElementId>,
     icon_name: &str,
     text: impl Into<gpui::SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    let icon_el = if let Some(p) = crate::resolve_icon_path(icon_name, false, 48) {
-        div()
-            .w(px(22.0))
-            .h(px(22.0))
-            .child(gpui::img(p).size_full())
-            .into_any_element()
-    } else {
-        div().into_any_element()
-    };
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_1p5()
-        .rounded(px(MacTheme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(rgb(MacTheme::SEPARATOR))
-        .bg(rgb(0x323236))
-        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-        .text_sm()
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
-        .child(icon_el)
+    use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+    AppButton::control(id, ButtonVariant::Secondary, ButtonSize::Md, false)
+        .child(crate::ui::icon::render_icon(icon_name, false, 20.0))
         .child(text.into())
-}
-struct IconTooltip(&'static str);
-
-impl Render for IconTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgb(MacTheme::SURFACE_HOVER))
-            .text_sm()
-            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .child(self.0)
-    }
 }
 
 fn icon_button(id: &'static str, icon: &str, hint: &'static str) -> gpui::Stateful<gpui::Div> {
-    let mut button = div()
-        .id(id)
-        .w(px(36.0))
-        .h(px(36.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(MacTheme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(rgb(MacTheme::SEPARATOR))
-        .bg(rgb(MacTheme::SURFACE))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
-        .tooltip(move |_, cx| cx.new(|_| IconTooltip(hint)).into());
-    if let Some(path) = crate::resolve_icon_path(icon, false, 48) {
-        button = button.child(
-            div()
-                .w(px(32.0))
-                .h(px(32.0))
-                .child(gpui::img(path).size_full()),
-        );
-    }
-    button
+    use shellumi_ui::components::button::{ButtonVariant, IconButton};
+    IconButton::styled(
+        id,
+        crate::ui::icon::render_icon(icon, false, 22.0),
+        hint,
+        ButtonVariant::Secondary,
+        false,
+    )
 }
 
 fn primary(
     id: impl Into<gpui::ElementId>,
     text: impl Into<gpui::SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    button_base(id, text)
-        .border_color(rgb(MacTheme::ACCENT_BLUE))
-        .bg(rgb(MacTheme::ACCENT_BLUE))
-        .text_color(rgb(0xffffff))
-        .hover(|style| {
-            style
-                .bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                .border_color(rgb(MacTheme::ACCENT_BLUE_HOVER))
-        })
+    shellumi_ui::components::button::AppButton::new(
+        id,
+        text,
+        shellumi_ui::components::button::ButtonVariant::Primary,
+    )
+    .justify_start()
 }
 fn empty(title: &str, text: &str) -> gpui::Div {
     panel()
@@ -222,6 +178,29 @@ fn empty(title: &str, text: &str) -> gpui::Div {
 }
 
 impl Shellumi {
+    pub(super) fn apply_loaded_preferences(&mut self, saving_preferences: bool) {
+        let prefs = &self.desktop.preferences;
+        let shape = match prefs.cursor_shape.as_str() {
+            "underline" => shellumi_terminal::CursorShape::Underline,
+            "beam" => shellumi_terminal::CursorShape::Beam,
+            _ => shellumi_terminal::CursorShape::Block,
+        };
+        for tab in &mut self.tabs {
+            for pane in &mut tab.panes {
+                pane.terminal.set_scrollback_limit(prefs.scrollback_lines);
+                if saving_preferences {
+                    pane.terminal
+                        .set_recording_input_enabled(prefs.record_input_enabled);
+                    pane.terminal.grid_mut().modes_mut().cursor_shape = shape;
+                    pane.terminal.grid_mut().modes_mut().cursor_blink = prefs.cursor_blink;
+                }
+            }
+            if let Some(browser) = &mut tab.sftp_state {
+                browser.show_hidden = self.desktop.preferences.show_hidden_files;
+            }
+        }
+    }
+
     pub(super) fn desktop_command(&mut self, command: Command, cx: &mut Context<Self>) {
         if self.desktop.busy {
             return;
@@ -232,6 +211,7 @@ impl Shellumi {
             return;
         };
         let refreshing = matches!(command, Command::Refresh);
+        let saving_preferences = matches!(command, Command::SavePreferences(_));
         self.desktop.busy = true;
         self.desktop.message = None;
         let active_vault_id = self.active_vault_id.clone();
@@ -259,22 +239,7 @@ impl Shellumi {
                         app.workspaces = snapshot.workspaces;
                         app.identities = snapshot.identities;
                         app.desktop.preferences = snapshot.preferences;
-                        for tab in &mut app.tabs {
-                            for pane in &mut tab.panes {
-                                pane.terminal
-                                    .set_scrollback_limit(app.desktop.preferences.scrollback_lines);
-                            }
-                            if let Some(browser) = &mut tab.sftp_state {
-                                browser.show_hidden = app.desktop.preferences.show_hidden_files;
-                            }
-                        }
-                        if refreshing
-                            && app.desktop.preferences.startup_overview
-                            && app.tabs.is_empty()
-                            && app.page.is_none()
-                        {
-                            app.page = Some("Overview");
-                        }
+                        app.apply_loaded_preferences(saving_preferences);
                         if !refreshing
                             && (app.page == Some("Known Hosts") || app.page == Some("Keychain"))
                         {
@@ -283,7 +248,9 @@ impl Shellumi {
                         if !refreshing && app.page == Some("SFTP Files") {
                             app.refresh_local_files(cx);
                         }
-                        if !refreshing {
+                        if saving_preferences {
+                            app.desktop.message = Some("Preferences saved locally.".into());
+                        } else if !refreshing {
                             app.desktop.editor = None;
                             app.desktop.confirm = None;
                             app.desktop.message = Some("Saved locally.".into());
@@ -341,6 +308,13 @@ impl Shellumi {
         self.desktop.editor = None;
         self.desktop.confirm = None;
         self.desktop.message = None;
+        self.desktop.settings_font_menu = false;
+        self.desktop.settings_theme_menu = false;
+        self.desktop.settings_scheme_menu = false;
+        self.desktop.drive_advanced = false;
+        self.desktop
+            .drive_client_secret
+            .update(cx, |input, cx| input.set_value("", cx));
         self.active_tab_idx = None;
         self.pending_terminal_split = None;
         self.measured_workspace_width = None;
@@ -600,6 +574,9 @@ impl Shellumi {
         delta: i32,
         cx: &mut Context<Self>,
     ) {
+        if self.desktop.busy {
+            return;
+        }
         let mut preferences = self.desktop.preferences.clone();
         match key {
             "font" => {
@@ -607,6 +584,11 @@ impl Shellumi {
                     (i32::from(preferences.terminal_font_size) + delta).clamp(10, 24) as u16
             }
             "font_reset" => preferences.terminal_font_size = 14,
+            "line_height" => {
+                preferences.terminal_line_height_percent =
+                    (i32::from(preferences.terminal_line_height_percent) + delta).clamp(100, 200)
+                        as u16;
+            }
             "ui" => {
                 preferences.ui_font_size =
                     (i32::from(preferences.ui_font_size) + delta).clamp(11, 18) as u16
@@ -648,26 +630,39 @@ impl Shellumi {
             }
             "cursor_blink" => preferences.cursor_blink = !preferences.cursor_blink,
             "ligatures" => preferences.font_ligatures = !preferences.font_ligatures,
-            "reset" => preferences = Preferences::default(),
-            _ => return,
-        }
-        let shape = match preferences.cursor_shape.as_str() {
-            "underline" => shellumi_terminal::CursorShape::Underline,
-            "beam" => shellumi_terminal::CursorShape::Beam,
-            _ => shellumi_terminal::CursorShape::Block,
-        };
-        for tab in &mut self.tabs {
-            for pane in &mut tab.panes {
-                pane.terminal
-                    .set_scrollback_limit(preferences.scrollback_lines);
-                pane.terminal
-                    .set_recording_input_enabled(preferences.record_input_enabled);
-                pane.terminal.grid_mut().modes_mut().cursor_shape = shape;
-                pane.terminal.grid_mut().modes_mut().cursor_blink = preferences.cursor_blink;
+            "reset" => {
+                if !preferences.reset_category(self.desktop.settings_section) {
+                    return;
+                }
             }
+            _ => return,
         }
         self.desktop_command(Command::SavePreferences(preferences), cx);
     }
+    pub(super) fn set_terminal_font(&mut self, font: TerminalFont, cx: &mut Context<Self>) {
+        self.desktop.settings_font_menu = false;
+        if self.desktop.busy || !crate::terminal_fonts::available(font) {
+            cx.notify();
+            return;
+        }
+        let mut preferences = self.desktop.preferences.clone();
+        preferences.terminal_font = font;
+        self.desktop_command(Command::SavePreferences(preferences), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_terminal_theme(&mut self, theme: TerminalTheme, cx: &mut Context<Self>) {
+        self.desktop.settings_theme_menu = false;
+        if self.desktop.busy {
+            cx.notify();
+            return;
+        }
+        let mut preferences = self.desktop.preferences.clone();
+        preferences.terminal_theme = theme;
+        self.desktop_command(Command::SavePreferences(preferences), cx);
+        cx.notify();
+    }
+
     pub(super) fn render_desktop_page(
         &self,
         page: &'static str,
@@ -680,6 +675,7 @@ impl Shellumi {
             "Keychain" | "Known Hosts" => (self.public_inventory_page(page, cx), true),
             "Snippets" => (self.snippets_page(cx), true),
             "Settings" => (self.settings_page(cx), true),
+            "About" => (self.about_page(cx), false),
             "Workspaces" => (self.workspaces_page(cx), true),
             "Port Forwarding" | "Session Logs" => (self.tools_page(page, cx), true),
             "Overview" => (self.overview_page(cx), false),
@@ -716,7 +712,7 @@ impl Shellumi {
                     .px_6()
                     .py_2()
                     .text_sm()
-                    .text_color(rgb(MacTheme::WARNING))
+                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
                     .child(message.clone()),
             );
         }
@@ -1083,23 +1079,19 @@ impl Shellumi {
                 let mut layouts = div().flex().gap_2();
                 for layout in ["single", "vertical", "horizontal", "grid"] {
                     layouts = layouts.child(
-                        button(gpui::SharedString::from(format!("layout-{layout}")), layout)
-                            .bg(if editor.layout == layout {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(0x323236)
-                            })
-                            .text_color(if editor.layout == layout {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(MacTheme::TEXT_PRIMARY)
-                            })
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                if let Some(editor) = &mut app.desktop.editor {
-                                    editor.layout = layout;
-                                }
-                                cx.notify();
-                            })),
+                        shellumi_ui::components::button::AppButton::control(
+                            gpui::SharedString::from(format!("layout-{layout}")),
+                            shellumi_ui::components::button::ButtonVariant::Secondary,
+                            shellumi_ui::components::button::ButtonSize::Md,
+                            editor.layout == layout,
+                        )
+                        .child(layout)
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if let Some(editor) = &mut app.desktop.editor {
+                                editor.layout = layout;
+                            }
+                            cx.notify();
+                        })),
                     );
                 }
                 body = body.child(heading("Layout")).child(layouts);

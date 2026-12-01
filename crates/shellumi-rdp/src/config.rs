@@ -138,9 +138,16 @@ impl RdpClientConfig {
             .with_desktop_width(self.width)
             .with_desktop_height(self.height)
             .with_color_depth(32)
+            // IronRDP #1193: reactivation can lose the FastPath bulk decompressor.
+            // Keep TLS/NLA and display control; disable bulk compression until the
+            // compatible upstream fix is integrated and tested.
+            .with_compression(false)
             .with_tls(true)
             .with_credssp(true)
-            .with_autologon(self.password.is_some())
+            // CredSSP already authenticates the user. The extra Client Info
+            // auto-logon flag can leave Windows reconnects stuck at "Please wait".
+            // TLS-only servers may instead present their interactive login screen.
+            .with_autologon(false)
             .with_sound(self.enable_audio);
 
         password.zeroize();

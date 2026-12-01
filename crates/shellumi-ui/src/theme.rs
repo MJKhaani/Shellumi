@@ -1,6 +1,108 @@
 #![allow(dead_code)]
 
-use gpui::{div, px, rgb, Div, FontWeight, IntoElement, ParentElement, Rgba, SharedString, Styled};
+use gpui::{div, px, Div, FontWeight, IntoElement, ParentElement, Rgba, SharedString, Styled};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AppScheme {
+    System,
+    #[default]
+    Dark,
+    Light,
+    Midnight,
+}
+
+static APP_SCHEME: AtomicU8 = AtomicU8::new(AppScheme::Dark as u8);
+static SYSTEM_LIGHT: AtomicBool = AtomicBool::new(false);
+
+impl AppScheme {
+    pub const ALL: [Self; 4] = [Self::System, Self::Dark, Self::Light, Self::Midnight];
+
+    pub fn current() -> Self {
+        match APP_SCHEME.load(Ordering::Relaxed) {
+            0 => Self::System,
+            2 => Self::Light,
+            3 => Self::Midnight,
+            _ => Self::Dark,
+        }
+    }
+
+    pub fn set(self) {
+        APP_SCHEME.store(self as u8, Ordering::Relaxed);
+    }
+
+    pub fn set_system_light(light: bool) {
+        SYSTEM_LIGHT.store(light, Ordering::Relaxed);
+    }
+
+    pub(crate) fn effective(self) -> Self {
+        match self {
+            Self::System if SYSTEM_LIGHT.load(Ordering::Relaxed) => Self::Light,
+            Self::System => Self::Dark,
+            other => other,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::Midnight => "midnight",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|scheme| scheme.id() == id)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "Follow system",
+            Self::Dark => "Graphite Dark",
+            Self::Light => "Light",
+            Self::Midnight => "Midnight Blue",
+        }
+    }
+}
+
+/// Resolve legacy graphite semantic colors at the presentation boundary.
+/// Use gpui::rgb directly for literal protocol colors and terminal ANSI palettes.
+pub fn rgb(color: u32) -> Rgba {
+    gpui::rgb(resolve_app_color(AppScheme::current().effective(), color))
+}
+
+fn resolve_app_color(scheme: AppScheme, color: u32) -> u32 {
+    let (light, midnight) = match color {
+        ShellumiTheme::WINDOW_BG => (0xf7f8fa, 0x101623),
+        ShellumiTheme::CONTENT_BG => (0xf3f5f8, 0x0c1220),
+        ShellumiTheme::SIDEBAR_BG => (0xe8edf3, 0x151e30),
+        ShellumiTheme::SURFACE => (0xffffff, 0x1b263b),
+        ShellumiTheme::SURFACE_HOVER => (0xe4eaf1, 0x28364c),
+        ShellumiTheme::SURFACE_ACTIVE => (0xd6e5f6, 0x324760),
+        ShellumiTheme::INPUT_BG => (0xf8fafc, 0x202d43),
+        ShellumiTheme::SEPARATOR_SUBTLE => (0xdbe2eb, 0x293a51),
+        ShellumiTheme::BADGE_NAVY => (0x174a76, 0x205780),
+        ShellumiTheme::BADGE_DEEP_BLUE => (0x15385b, 0x1c416a),
+        ShellumiTheme::CODE_BG => (0xe9eef4, 0x101928),
+        ShellumiTheme::TEXT_PRIMARY => (0x182333, 0xe7edf8),
+        ShellumiTheme::TEXT_SECONDARY => (0x48596c, 0xa9b7ce),
+        ShellumiTheme::TEXT_TERTIARY => (0x617387, 0x8798b3),
+        ShellumiTheme::ACCENT_BLUE => (0x0969d3, 0x438df0),
+        ShellumiTheme::ACCENT_BLUE_HOVER => (0x0759b5, 0x68a6fc),
+        ShellumiTheme::ACCENT_BLUE_MUTED => (0x28649a, 0x296ac0),
+        ShellumiTheme::SUCCESS => (0x137b39, 0x52d684),
+        ShellumiTheme::WARNING => (0x946200, 0xffd166),
+        ShellumiTheme::DANGER => (0xc12828, 0xff6666),
+        _ => return color,
+    };
+    match scheme {
+        AppScheme::Light => light,
+        AppScheme::Midnight => midnight,
+        _ => color,
+    }
+}
 
 /// Shared cross-platform graphite and blue visual design tokens.
 pub struct ShellumiTheme;
@@ -222,3 +324,24 @@ pub fn glyph_badge(glyph: impl Into<SharedString>, bg: u32, fg: u32) -> Div {
 
 /// Compatibility name for existing feature views during migration.
 pub type MacTheme = ShellumiTheme;
+
+#[cfg(test)]
+mod scheme_tests {
+    use super::*;
+
+    #[test]
+    fn theme_palette_resolves_semantic_colors_and_preserves_other_rgb() {
+        assert_eq!(
+            resolve_app_color(AppScheme::Light, ShellumiTheme::TEXT_PRIMARY),
+            0x182333
+        );
+        assert_eq!(
+            resolve_app_color(AppScheme::Dark, ShellumiTheme::CONTENT_BG),
+            ShellumiTheme::CONTENT_BG
+        );
+        assert_eq!(resolve_app_color(AppScheme::Midnight, 0x123456), 0x123456);
+        for scheme in AppScheme::ALL {
+            assert_eq!(AppScheme::from_id(scheme.id()), Some(scheme));
+        }
+    }
+}

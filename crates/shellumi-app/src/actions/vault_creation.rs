@@ -89,7 +89,6 @@ impl Shellumi {
                 return;
             }
             self.create_vault_modal = None;
-            self.load_vault_list(cx);
             self.start_storage(false, cx);
             cx.notify();
         }

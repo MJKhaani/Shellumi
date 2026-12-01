@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 //! Anchored popovers, action menus, and dropdown primitives.
 
-use crate::theme::{danger, separator, surface, text_primary, text_secondary, ShellumiTheme};
-use gpui::{div, prelude::*, px, rgb, AnyElement, Div, ElementId, ParentElement, SharedString};
+use crate::theme::{danger, rgb, separator, surface, text_primary, text_secondary, ShellumiTheme};
+use gpui::{div, prelude::*, px, AnyElement, Div, ElementId, ParentElement, SharedString};
 
 /// Alignment anchor for popover positioning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

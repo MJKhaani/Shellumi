@@ -3,84 +3,114 @@ use super::*;
 
 impl Shellumi {
     pub(super) fn settings_page(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let mut categories = panel()
-            .w(px(190.0))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(muted("PREFERENCES"));
-        for section in [
-            "General",
-            "Appearance",
-            "Terminal",
-            "Connections",
-            "Files",
-            "Security",
-            "Synchronization",
-            "Keyboard Shortcuts",
-            "Advanced",
+        let mut categories = div().flex().flex_col().gap_1().child(muted("APPLICATION"));
+        let query = self
+            .desktop
+            .settings_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        for (section, icon, group) in [
+            ("General", "settings", ""),
+            ("Appearance", "display_resolution", ""),
+            ("Keyboard Shortcuts", "remote_keyboard", ""),
+            ("Connections", "connect", "CONNECTIONS"),
+            ("Terminal", "terminal", ""),
+            ("Files", "sftp", ""),
+            ("Security", "security_audit", "DATA & SECURITY"),
+            ("Session Recording", "session_record", ""),
+            ("Synchronization", "cloud_sync", ""),
+            ("Diagnostics", "diagnostics", "SYSTEM"),
         ] {
-            let is_active = self.desktop.settings_section == section;
+            if !query.is_empty() && !settings_keywords(section).contains(&query) {
+                continue;
+            }
+            if !group.is_empty() {
+                categories = categories.child(div().pt_3().px_2().child(muted(group)));
+            }
+            let selected = self.desktop.settings_section == section;
             categories = categories.child(
-                button(
+                shellumi_ui::components::button::AppButton::control(
                     gpui::SharedString::from(format!("setting-section-{section}")),
-                    section,
+                    shellumi_ui::components::button::ButtonVariant::Ghost,
+                    shellumi_ui::components::button::ButtonSize::Md,
+                    selected,
                 )
-                .bg(if is_active {
-                    rgb(MacTheme::ACCENT_BLUE)
-                } else {
-                    rgb(MacTheme::SURFACE)
-                })
-                .text_color(if is_active {
-                    rgb(0xffffff)
-                } else {
-                    rgb(MacTheme::TEXT_PRIMARY)
-                })
+                .w_full()
+                .justify_start()
+                .px_2()
+                .child(crate::ui::icon::render_icon(icon, selected, 20.0))
+                .child(div().text_sm().child(section))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.desktop.settings_section = section;
+                    app.desktop.settings_font_menu = false;
+                    app.desktop.settings_theme_menu = false;
+                    app.desktop.settings_scheme_menu = false;
                     cx.notify();
                 })),
             );
         }
+        categories = categories.child(div().pt_3().child(
+            button("settings-about", "About Shellumi").on_click(
+                cx.listener(|app, _, window, cx| app.navigate_page("About", Some(window), cx)),
+            ),
+        ));
         let prefs = &self.desktop.preferences;
-        let mut content = panel()
+        let mut content = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
-            .gap_4()
+            .w_full()
+            .gap_3()
+            .px_4()
+            .py_3()
             .child(
                 div()
                     .flex()
                     .justify_between()
                     .child(heading(self.desktop.settings_section))
-                    .child(button("reset-prefs", "Reset preferences").on_click(
-                        cx.listener(|app, _, _, cx| app.change_preference("reset", 0, cx)),
-                    )),
+                    .when(
+                        matches!(
+                            self.desktop.settings_section,
+                            "General" | "Appearance" | "Terminal" | "Files" | "Security" | "Session Recording"
+                        ),
+                        |header| {
+                            header.child(shellumi_ui::components::button::AppButton::new(
+                                "reset-prefs", "Reset category", shellumi_ui::components::button::ButtonVariant::Ghost,
+                            ).on_click(
+                                cx.listener(|app, _, _, cx| app.change_preference("reset", 0, cx)),
+                            ))
+                        },
+                    ),
             )
             .child(muted(
-                "Changes are saved on this device and apply immediately.",
+                "Preferences are saved locally for the active vault. Connection changes may require reconnecting.",
             ));
         let row = |title: &'static str, description: String, control: gpui::AnyElement| {
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap_4()
-                .py_3()
-                .border_b_1()
+                .flex_wrap()
+                .gap_3()
+                .p_3()
+                .rounded_lg()
+                .bg(rgb(MacTheme::SURFACE))
+                .border_1()
                 .border_color(rgb(MacTheme::SEPARATOR))
                 .child(
                     div()
                         .flex_1()
+                        .min_w(px(200.0))
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(heading(title))
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                         .child(muted(description)),
                 )
-                .child(control)
+                .child(div().max_w_full().flex_shrink_0().child(control))
         };
         match self.desktop.settings_section {
             "General" => {
@@ -108,7 +138,7 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Setup Wizard",
-                        "Re-open the Setup Wizard to configure Google Drive sync or add vaults without modifying existing vaults.".into(),
+                        "Re-open setup for recovery and onboarding. Google Drive is configured independently in Synchronization.".into(),
                         button("run-setup-wizard-settings", "Run Setup Wizard Again")
                             .on_click(cx.listener(|app, _, _, cx| app.open_setup_wizard(cx)))
                             .into_any_element(),
@@ -124,12 +154,50 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Color scheme",
-                        "The current desktop design uses the supplied dark navy palette.".into(),
-                        muted("Dark").into_any_element(),
+                        "Changes application colors across every window. The terminal palette is independent.".into(),
+                        self.app_scheme_picker(cx).into_any_element(),
                     ));
             }
             "Terminal" => {
+                let palette = crate::terminal_theme::Palette::from(prefs.terminal_theme);
                 content = content
+                    .child(row(
+                        "Terminal theme",
+                        "Choose a terminal palette independently of the application appearance.".into(),
+                        self.terminal_theme_picker(cx).into_any_element(),
+                    ))
+                    .child(row(
+                        "Font family",
+                        format!(
+                            "Effective font: {}. The same family is used for glyphs and cell geometry.",
+                            crate::terminal_fonts::effective(prefs.terminal_font)
+                        ),
+                        self.terminal_font_picker(cx).into_any_element(),
+                    ))
+                    .child(
+                        div()
+                            .font_family(crate::terminal_fonts::effective(prefs.terminal_font))
+                            .text_size(px(f32::from(prefs.terminal_font_size)))
+                            .bg(gpui::rgb(palette.background))
+                            .text_color(gpui::rgb(palette.foreground))
+                            .rounded_md()
+                            .p_3()
+                            .child("admin@server:~$  ls -la  \u{e0b0} \u{f07b}  0123456789")
+                            .child(div().flex().gap_1().children(palette.ansi.map(|color| {
+                                div().size(px(14.0)).rounded_sm().bg(gpui::rgb(color))
+                            }))),
+                    )
+                    .child(row(
+                        "Line height",
+                        "Vertical spacing as a percentage of font size.".into(),
+                        self.preference_stepper(
+                            "line_height",
+                            format!("{}%", prefs.terminal_line_height_percent),
+                            5,
+                            cx,
+                        )
+                        .into_any_element(),
+                    ))
                     .child(row(
                         "Font size",
                         "Applies to terminal text; SSH and local shell use the same setting."
@@ -215,23 +283,6 @@ impl Shellumi {
                         .into_any_element(),
                     ))
                     .child(row(
-                        "Record input (opt-in)",
-                        "Disabled by default. Sensitive credential inputs are still suppressed."
-                            .into(),
-                        button(
-                            "record-input-pref",
-                            if prefs.record_input_enabled {
-                                "On"
-                            } else {
-                                "Off"
-                            },
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.change_preference("record_input", 0, cx)
-                        }))
-                        .into_any_element(),
-                    ))
-                    .child(row(
                         "Font ligatures",
                         "Enable programming font ligatures in terminal panes.".into(),
                         button(
@@ -241,15 +292,6 @@ impl Shellumi {
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.change_preference("font_ligatures", 0, cx)
                         }))
-                        .into_any_element(),
-                    ))
-                    .child(row(
-                        "OSC 52 clipboard policy",
-                        "Controls remote escape-sequence clipboard writes (reads are always denied)."
-                            .into(),
-                        button("osc52-pref", prefs.osc52_policy.clone()).on_click(cx.listener(
-                            |app, _, _, cx| app.change_preference("osc52", 0, cx),
-                        ))
                         .into_any_element(),
                     ))
                     .child(
@@ -274,8 +316,54 @@ impl Shellumi {
                     .into_any_element(),
                 ));
             }
-            "Connections" | "Security" => {
-                content=content.child(row("SSH host-key verification","Unknown servers require an explicit decision. Changed keys are rejected by OpenSSH.".into(),muted("Required").into_any_element())).child(row("Agent forwarding","SSH sessions do not forward your authentication agent.".into(),muted("Disabled").into_any_element())).child(row("Authentication","System OpenSSH uses your local SSH config, agent and interactive authentication prompts.".into(),muted("OpenSSH").into_any_element()));
+            "Connections" => {
+                content = content
+                    .child(row(
+                        "Authentication",
+                        "System OpenSSH uses local SSH configuration, agent and interactive authentication.".into(),
+                        muted("OpenSSH").into_any_element(),
+                    ))
+                    .child(row(
+                        "Agent forwarding",
+                        "SSH sessions do not forward your authentication agent.".into(),
+                        muted("Disabled").into_any_element(),
+                    ))
+                    .child(muted("RDP, VNC, SSH and other connection-specific options are configured in the host inspector. Global protocol defaults are not implemented yet."));
+            }
+            "Security" => {
+                content = content
+                    .child(row(
+                        "SSH host-key verification",
+                        "Unknown servers require an explicit decision. Changed keys are rejected.".into(),
+                        muted("Required").into_any_element(),
+                    ))
+                    .child(row(
+                        "OSC 52 clipboard policy",
+                        "Controls remote escape-sequence clipboard writes (reads are always denied)."
+                            .into(),
+                        button("osc52-pref", prefs.osc52_policy.clone()).on_click(cx.listener(
+                            |app, _, _, cx| app.change_preference("osc52", 0, cx),
+                        ))
+                        .into_any_element(),
+                    ));
+            }
+            "Session Recording" => {
+                content = content.child(row(
+                    "Record input (opt-in)",
+                    "Disabled by default. Sensitive credential inputs are still suppressed.".into(),
+                    button(
+                        "record-input-pref",
+                        if prefs.record_input_enabled {
+                            "On"
+                        } else {
+                            "Off"
+                        },
+                    )
+                    .on_click(
+                        cx.listener(|app, _, _, cx| app.change_preference("record_input", 0, cx)),
+                    )
+                    .into_any_element(),
+                ));
             }
             "Synchronization" => {
                 let is_remote = self.is_active_vault_remote();
@@ -320,11 +408,11 @@ impl Shellumi {
                             }))
                             .into_any_element(),
                     ))
-                    .child(heading("Shellumi Server Protocol v1 Integration"))
+                    .child(heading("Shellumi Server"))
                     .child(muted(
-                        "Zero-knowledge End-to-End Encryption with signed CAS commits, Ed25519 device signatures, X25519 key agreement, and Phase 11 WebSocket change notifications.",
+                        "Connect to a self-hosted server to synchronize encrypted team vaults.",
                     ))
-                    .child(row(
+                    .when(is_remote, |content| content.child(row(
                         "Configured Remote Server",
                         server_url_display.to_string(),
                         button("enroll-device-btn", "Enroll Device")
@@ -335,7 +423,7 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Real-time WebSocket Notifications",
-                        "Live change feeds via Phase 11 events broker (/api/v1/events/ws)".into(),
+                        "Receive live change notifications from the configured server.".into(),
                         muted(match &self.server_ws_status {
                             Some(shellumi_core::server::WsConnectionStatus::Connected) => "Connected",
                             Some(shellumi_core::server::WsConnectionStatus::Connecting) => "Connecting...",
@@ -355,40 +443,19 @@ impl Shellumi {
                                 );
                             }))
                             .into_any_element(),
-                    ))
-                    .child(heading("Direct Google Drive Synchronization"))
-                    .child(muted(
-                        "Direct client-side synchronization to your private Google Drive appDataFolder. Compatible with local and offline vaults.",
-                    ))
-                    .child(row(
-                        "Google Drive OAuth",
-                        {
-                            let cred_store = shellumi_core::default_credential_store();
-                            match shellumi_core::sync::resolve_google_oauth_config(
-                                cred_store.as_ref(),
-                                None,
-                            ) {
-                                Ok(Some(cfg)) => format!("Configured ({:?}).", cfg.source),
-                                Ok(None) => "Not configured in this build. Use Setup Wizard → Advanced OAuth Configuration or build with Google OAuth.".to_string(),
-                                Err(e) => format!("Configuration error: {e}"),
-                            }
-                        },
-                        button("open-wizard-drive-settings", "Configure in Setup Wizard")
-                            .on_click(cx.listener(|app, _, _, cx| app.open_setup_wizard(cx)))
-                            .into_any_element(),
-                    ));
+                    )))
+                    .when(!is_remote, |content| content.child(muted("This vault is local. Select or add a server-backed vault to manage its server and team.")))
+                    .child(self.google_drive_settings(cx));
                 if !is_remote {
                     content = content.child(row(
                         "Google Drive consent for this vault",
                         "Enable to permit uploads of this vault's encrypted data. New vaults are disabled until you enable them.".into(),
                         div().flex().gap_2()
+                            .flex_wrap()
                             .child(button("enable-drive-for-vault", "Enable Google Drive").on_click(cx.listener(|app, _, _, cx| app.set_active_vault_drive_opt_in(true, cx))))
                             .child(button("disable-drive-for-vault", "Disable Google Drive").on_click(cx.listener(|app, _, _, cx| app.set_active_vault_drive_opt_in(false, cx))))
                             .into_any_element(),
                     ));
-                }
-                if let Some(message) = &self.desktop.message {
-                    content = content.child(muted(message.clone()));
                 }
             }
             "Keyboard Shortcuts" => {
@@ -414,22 +481,23 @@ impl Shellumi {
             .py_3()
             .border_b_1()
             .border_color(rgb(MacTheme::BORDER))
-            .child(heading("Settings"));
+            .child(heading("Settings"))
+            .child(
+                div()
+                    .w(px(240.0))
+                    .child(self.desktop.settings_search.clone()),
+            );
 
         let content_scroll = div()
-            .id("settings-content-scroll")
+            .id(gpui::SharedString::from(format!(
+                "settings-content-scroll-{}",
+                self.desktop.settings_section
+            )))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p_6()
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_4()
-                    .child(categories)
-                    .child(content),
-            );
+            .min_w_0()
+            .child(content);
 
         div()
             .flex_1()
@@ -439,8 +507,134 @@ impl Shellumi {
             .flex_col()
             .bg(rgb(MacTheme::CONTENT_BG))
             .child(action_bar)
-            .child(content_scroll)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_4()
+                    .p_4()
+                    .child(
+                        div()
+                            .id("settings-navigation-scroll")
+                            .w(px(190.0))
+                            .flex_shrink_0()
+                            .overflow_y_scroll()
+                            .child(categories),
+                    )
+                    .child(content_scroll),
+            )
     }
+
+    pub(super) fn about_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(heading("About Shellumi"))
+            .child(muted(format!(
+                "Version {} · MIT license",
+                env!("CARGO_PKG_VERSION")
+            )))
+            .child(button("about-repository", "Source code").on_click(
+                cx.listener(|_, _, _, cx| cx.open_url("https://github.com/MJKhaani/Shellumi")),
+            ))
+            .child(heading("Third-party notices"));
+        for (name, license) in crate::terminal_fonts::NOTICES {
+            body = body.child(heading(*name)).child(muted(*license));
+        }
+        body
+    }
+
+    fn app_scheme_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        use shellumi_ui::theme::AppScheme;
+        let selected = AppScheme::current();
+        let expanded = self.desktop.settings_scheme_menu;
+        let trigger = combo_box_trigger("app-scheme-trigger", selected.label(), expanded).on_click(
+            cx.listener(|app, _, _, cx| {
+                app.desktop.settings_scheme_menu = !app.desktop.settings_scheme_menu;
+                cx.notify();
+            }),
+        );
+        let menu = expanded.then(|| {
+            let mut menu = div().id("app-scheme-options").flex().flex_col();
+            for (index, scheme) in AppScheme::ALL.into_iter().enumerate() {
+                let option = combo_box_option(
+                    ("app-scheme-option", index),
+                    scheme.label(),
+                    selected == scheme,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.set_app_scheme(scheme, cx);
+                }));
+                menu = menu.child(option);
+            }
+            menu
+        });
+        div().w(px(220.0)).child(combo_box(trigger, menu, 240.0))
+    }
+
+    fn terminal_theme_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        let selected = self.desktop.preferences.terminal_theme;
+        let expanded = self.desktop.settings_theme_menu;
+        let trigger = combo_box_trigger("terminal-theme-trigger", selected.label(), expanded)
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.desktop.settings_theme_menu = !app.desktop.settings_theme_menu;
+                app.desktop.settings_font_menu = false;
+                cx.notify();
+            }));
+        let menu = expanded.then(|| {
+            let mut menu = div().id("terminal-theme-options").flex().flex_col();
+            for (index, theme) in TerminalTheme::ALL.into_iter().enumerate() {
+                let option = combo_box_option(
+                    ("terminal-theme-option", index),
+                    theme.label(),
+                    selected == theme,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| app.set_terminal_theme(theme, cx)));
+                menu = menu.child(option);
+            }
+            menu
+        });
+        div().w(px(220.0)).child(combo_box(trigger, menu, 240.0))
+    }
+
+    fn terminal_font_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        let selected = self.desktop.preferences.terminal_font;
+        let expanded = self.desktop.settings_font_menu;
+        let trigger = combo_box_trigger("terminal-font-trigger", selected.label(), expanded)
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.desktop.settings_font_menu = !app.desktop.settings_font_menu;
+                app.desktop.settings_theme_menu = false;
+                cx.notify();
+            }));
+        let menu = expanded.then(|| {
+            let mut menu = div().id("terminal-font-options").flex().flex_col();
+            for (index, font) in TerminalFont::ALL.into_iter().enumerate() {
+                let available = crate::terminal_fonts::available(font);
+                let label = if available {
+                    font.label().to_owned()
+                } else {
+                    format!("{} (unavailable)", font.label())
+                };
+                let option =
+                    combo_box_option(("terminal-font-option", index), label, selected == font);
+                menu = if available {
+                    menu.child(option.on_click(cx.listener(move |app, _, _, cx| {
+                        app.set_terminal_font(font, cx);
+                    })))
+                } else {
+                    menu.child(option)
+                };
+            }
+            menu
+        });
+        div().w(px(260.0)).child(combo_box(trigger, menu, 300.0))
+    }
+
     pub(super) fn preference_stepper(
         &self,
         key: &'static str,
@@ -451,17 +645,44 @@ impl Shellumi {
         div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap_1()
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(MacTheme::BORDER))
             .child(
                 button(gpui::SharedString::from(format!("pref-minus-{key}")), "−").on_click(
                     cx.listener(move |app, _, _, cx| app.change_preference(key, -step, cx)),
                 ),
             )
-            .child(muted(value))
+            .child(
+                div()
+                    .min_w(px(42.0))
+                    .flex()
+                    .justify_center()
+                    .text_sm()
+                    .child(value),
+            )
             .child(
                 button(gpui::SharedString::from(format!("pref-plus-{key}")), "+").on_click(
                     cx.listener(move |app, _, _, cx| app.change_preference(key, step, cx)),
                 ),
             )
+    }
+}
+
+fn settings_keywords(section: &str) -> &'static str {
+    match section {
+        "General" => "general startup overview hosts local data setup wizard",
+        "Appearance" => "appearance interface ui font size color scheme theme",
+        "Terminal" => "terminal theme dracula nord solarized font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection autocomplete shell integration",
+        "Connections" => "connections ssh rdp vnc mosh telnet serial open ssh agent forwarding protocol",
+        "Files" => "files sftp hidden files browser",
+        "Security" => "security privacy host key verification osc 52 clipboard",
+        "Session Recording" => "session recording record keyboard input logs",
+        "Synchronization" => "synchronization google drive oauth shellumi server websocket vault sharing",
+        "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
+        "Diagnostics" => "diagnostics logs errors report",
+        _ => "",
     }
 }

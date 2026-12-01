@@ -7,6 +7,8 @@ use shellumi_remote_desktop::{
     Framebuffer, Rect, SessionCommand, SessionConfig, SessionEvent, SessionMetrics, SessionState,
     SessionWorkerHandle,
 };
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 use tokio::sync::mpsc;
@@ -29,8 +31,62 @@ pub enum RdpError {
     #[error("Session terminated: {0}")]
     Terminated(String),
 
+    #[error("The server ended the RDP session: {0}. Reconnect manually when ready.")]
+    ServerEnded(String),
+
+    #[error("An RDP connection to this endpoint and account is still active. Close it before reconnecting.")]
+    AlreadyActive,
+
     #[error("Connection timed out after {0:?}")]
     Timeout(Duration),
+}
+
+// A lease is held by the actual IronRDP runner thread, not the UI tab.
+type EndpointKey = (String, u16, String, String);
+static ACTIVE_ENDPOINTS: OnceLock<Mutex<HashSet<EndpointKey>>> = OnceLock::new();
+
+struct EndpointLease(EndpointKey);
+
+impl EndpointLease {
+    fn acquire(key: EndpointKey) -> Result<Self, RdpError> {
+        let mut active = ACTIVE_ENDPOINTS
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !active.insert(key.clone()) {
+            return Err(RdpError::AlreadyActive);
+        }
+        Ok(Self(key))
+    }
+}
+
+impl Drop for EndpointLease {
+    fn drop(&mut self) {
+        if let Some(active) = ACTIVE_ENDPOINTS.get() {
+            active
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&self.0);
+        }
+    }
+}
+
+fn requires_manual_reconnect(err: &RdpError) -> bool {
+    let err_msg = err.to_string();
+
+    matches!(
+        err,
+        RdpError::Config(_)
+            | RdpError::Certificate(_)
+            | RdpError::ServerEnded(_)
+            | RdpError::AlreadyActive
+    ) || err_msg.contains("CredSSP")
+        || err_msg.contains("authentication rejected")
+        || err_msg.contains("Authentication")
+        || err_msg.contains("Certificate")
+        || err_msg.contains("protocol negotiation failed")
+        || err_msg.contains("Configuration error")
+        || err_msg.contains("[Fast-Path]")
 }
 
 fn connection_was_stable(connected_since: Option<Instant>) -> bool {
@@ -100,14 +156,7 @@ pub async fn run_rdp_session(
                 }
 
                 // Authentication/CredSSP/Certificate errors or explicit protocol negotiation errors must not be retried blindly!
-                let is_auth_or_fatal =
-                    matches!(err, RdpError::Config(_) | RdpError::Certificate(_))
-                        || err_msg.contains("CredSSP")
-                        || err_msg.contains("authentication rejected")
-                        || err_msg.contains("Authentication")
-                        || err_msg.contains("Certificate")
-                        || err_msg.contains("protocol negotiation failed")
-                        || err_msg.contains("Configuration error");
+                let is_auth_or_fatal = requires_manual_reconnect(&err);
 
                 if is_auth_or_fatal || !policy.enabled || attempt >= policy.max_attempts {
                     let _ = worker
@@ -241,6 +290,24 @@ async fn run_rdp_session_attempt(
         Err(e) => return (Err(e.into()), false),
     };
 
+    let endpoint = (
+        config.host.trim().to_ascii_lowercase(),
+        config.port,
+        config
+            .username
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+        config
+            .domain
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+    );
+    let lease = match EndpointLease::acquire(endpoint) {
+        Ok(lease) => lease,
+        Err(error) => return (Err(error), false),
+    };
     let (out_tx, mut out_rx) = mpsc::channel(64);
     let client = RdpClient::new(ironrdp_cfg, out_tx);
     let input_sender = client.input_sender();
@@ -253,6 +320,7 @@ async fn run_rdp_session_attempt(
     let rdp_thread = match std::thread::Builder::new()
         .name("shellumi-rdp-runner".into())
         .spawn(move || {
+            let _lease = lease;
             let rt = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -300,6 +368,8 @@ async fn run_rdp_session_attempt(
     let mut metrics_interval = tokio::time::interval(Duration::from_millis(1000));
     let mut connected = false;
     let mut connected_since: Option<Instant> = None;
+    let mut last_frame_at: Option<Instant> = None;
+    let mut last_progress_log = Instant::now();
     let mut failure: Option<RdpError> = None;
     let mut ledger = shellumi_remote_desktop::SubmittedInputLedger::new();
     let mut worker_min_input_epoch: u64 = 0;
@@ -658,7 +728,18 @@ async fn run_rdp_session_attempt(
 
             // Periodic metrics reporting
             _ = metrics_interval.tick() => {
-                let snap = metrics.snapshot(Instant::now());
+                let now = Instant::now();
+                let snap = metrics.snapshot(now);
+                if connected && last_progress_log.elapsed() >= Duration::from_secs(10) {
+                    tracing::debug!(
+                        transport_epoch,
+                        frames_decoded = snap.frames_decoded,
+                        sequence = framebuffer.sequence(),
+                        frame_idle_ms = last_frame_at.map(|at| at.elapsed().as_millis() as u64),
+                        "RDP frame progress (idle can mean an unchanged desktop)"
+                    );
+                    last_progress_log = now;
+                }
                 let _ = worker.send_event(SessionEvent::Metrics(snap)).await;
             }
 
@@ -710,6 +791,12 @@ async fn run_rdp_session_attempt(
                                 }
                                 let _ = worker.send_event(microphone_control.status_snapshot()).await;
                             } else if dimensions_changed {
+                                tracing::info!(
+                                    transport_epoch,
+                                    width = w,
+                                    height = h,
+                                    "RDP received framebuffer at new resolution"
+                                );
                                 let _ = worker.send_event(SessionEvent::RemoteResize { width: w, height: h }).await;
                             }
 
@@ -727,7 +814,9 @@ async fn run_rdp_session_attempt(
                             if let Ok(()) = framebuffer.update_rect(Rect::new(0, 0, w, h), &rgba_buf) {
                                 let dirty = framebuffer.take_dirty();
                                 let decode_dur = decode_start.elapsed();
-                                metrics.record_frame_decoded(decode_dur, Instant::now());
+                                let now = Instant::now();
+                                last_frame_at = Some(now);
+                                metrics.record_frame_decoded(decode_dur, now);
                                 // Note: IronRDP does not expose raw encrypted wire byte counts here;
                                 // do not count decoded RGBA framebuffer bytes as network traffic.
 
@@ -756,15 +845,15 @@ async fn run_rdp_session_attempt(
                             break;
                         }
                         RdpOutputEvent::Terminated(res) => {
-                            let reason = match res {
-                                Ok(r) => format!("Session terminated gracefully: {r:?}"),
-                                Err(e) => format!("Session terminated with error: {e}"),
+                            let error = match res {
+                                Ok(reason) => RdpError::ServerEnded(format!("{reason:?}")),
+                                Err(error) => RdpError::Terminated(error.to_string()),
                             };
-                            tracing::info!(reason = %reason, "IronRDP client reported termination");
+                            tracing::info!(transport_epoch, reason = %error, "IronRDP client reported termination");
                             sound_control.set_active(false);
                             microphone_control.set_recording(false);
                             let _ = input_sender.send(RdpInputEvent::Close);
-                            failure = Some(RdpError::Terminated(reason));
+                            failure = Some(error);
                             break;
                         }
                         _ => {}
@@ -846,5 +935,36 @@ mod tests {
         let reconnect = RdpClientConfig::from_session_config(&session);
         assert!(!reconnect.enable_microphone);
         assert!(reconnect.shared_folder.is_none());
+    }
+}
+
+#[cfg(test)]
+mod endpoint_lease_tests {
+    use super::*;
+
+    #[test]
+    fn server_session_termination_is_not_a_network_retry() {
+        assert!(requires_manual_reconnect(&RdpError::ServerEnded(
+            "Another user connected to the server".into()
+        )));
+        assert!(requires_manual_reconnect(&RdpError::AlreadyActive));
+        assert!(requires_manual_reconnect(&RdpError::Terminated(
+            "[Fast-Path] custom error".into()
+        )));
+        assert!(!requires_manual_reconnect(&RdpError::Connection(
+            "connection reset by peer".into()
+        )));
+    }
+
+    #[test]
+    fn rejects_overlapping_runner_and_allows_retry_after_release() {
+        let key = ("lease-test.invalid".into(), 3389, "user".into(), "".into());
+        let lease = EndpointLease::acquire(key.clone()).expect("first runner");
+        assert!(matches!(
+            EndpointLease::acquire(key.clone()),
+            Err(RdpError::AlreadyActive)
+        ));
+        drop(lease);
+        assert!(EndpointLease::acquire(key).is_ok());
     }
 }

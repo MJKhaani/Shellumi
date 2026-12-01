@@ -54,7 +54,7 @@ mod vault_rotation;
 pub use theme::{caption, card, glyph_badge, heading, item, pill, subheader, MacTheme};
 
 use gpui::{
-    actions, div, prelude::*, px, rgb, rgba, size, App, Application, Bounds, Context, Entity,
+    actions, div, prelude::*, px, rgba, size, App, Application, Bounds, Context, Entity,
     FocusHandle, Focusable, FontWeight, KeyBinding, KeyDownEvent, Window,
 };
 #[cfg(target_os = "macos")]
@@ -92,6 +92,11 @@ use shellumi_storage::{
 };
 use shellumi_terminal::{Color, SearchBuffer, SearchMatch, StyledSpan, Terminal, TerminalCommand};
 use text_input::TextInput;
+use theme::rgb;
+
+mod app_appearance;
+mod terminal_fonts;
+mod terminal_theme;
 
 #[cfg(target_os = "macos")]
 pub(crate) const MONOSPACE_FONT: &str = "Menlo";
@@ -853,6 +858,7 @@ struct Shellumi {
     selected_host_id: Option<i64>,
     selected_group: Option<String>,
     page: Option<&'static str>,
+    startup_view_resolved: bool,
     focus: FocusHandle,
     form: Option<HostForm>,
     form_error: Option<String>,
@@ -958,6 +964,7 @@ struct Shellumi {
     pub(crate) team_form: Option<TeamFormState>,
     pub(crate) pending_window_action: Option<PendingWindowAction>,
     pending_terminal_split: Option<TerminalSplitRequest>,
+    terminal_split_search: Entity<TextInput>,
     pub(crate) approved_close_once: bool,
     rd_canvas_submitted: std::collections::HashMap<u64, (u64, u64)>,
     pub(crate) rd_canvas_measurements: std::collections::HashMap<u64, CanvasMeasurement>,
@@ -1131,10 +1138,10 @@ impl RdAutoResizeState {
         layout_generation: u64,
         origin: ResizeOrigin,
     ) -> ResizeRequestOutcome {
+        if self.settling_after_timeout {
+            return ResizeRequestOutcome::Skipped;
+        }
         if origin == ResizeOrigin::Automatic {
-            if self.settling_after_timeout {
-                return ResizeRequestOutcome::Skipped;
-            }
             // Explicit manual requests take precedence over automatic resizes.
             if matches!(
                 self.desired,
@@ -1171,7 +1178,6 @@ impl RdAutoResizeState {
                 auto_cancel_gen: self.auto_cancel_generation,
             }
         } else {
-            self.settling_after_timeout = false;
             self.layout_generation = layout_generation;
             self.pending_manual_recalc = false;
             self.desired = Some(PendingResizeRequest {
@@ -1200,7 +1206,7 @@ impl RdAutoResizeState {
         current_layout_epoch: u64,
         dynamic_resize_enabled: bool,
     ) -> Option<PendingResizeRequest> {
-        if self.in_flight.is_some() {
+        if self.in_flight.is_some() || self.settling_after_timeout {
             return None;
         }
         let mut req = self.desired.take()?;
@@ -1252,52 +1258,22 @@ impl RdAutoResizeState {
     pub fn timeout_request(
         &mut self,
         request_id: u64,
-        current_layout_epoch: u64,
-        dynamic_resize_enabled: bool,
+        _current_layout_epoch: u64,
+        _dynamic_resize_enabled: bool,
     ) -> Option<PendingResizeRequest> {
         let in_flight = self.in_flight?;
         if in_flight.request_id != request_id {
             return None;
         }
+        // A timeout does not cancel a server-side activation sequence. Drop
+        // queued work and quarantine further requests until the requested size
+        // is confirmed or the transport is reset.
         self.in_flight = None;
-        if let Some(next) = self.desired {
-            if next.origin != ResizeOrigin::Preset && next.layout_generation != current_layout_epoch
-            {
-                if next.origin == ResizeOrigin::Manual {
-                    self.pending_manual_recalc = true;
-                }
-                self.desired = None;
-                return None;
-            }
-            if next.origin == ResizeOrigin::Automatic
-                && (!dynamic_resize_enabled
-                    || next.auto_cancel_generation != self.auto_cancel_generation)
-            {
-                self.desired = None;
-                return None;
-            }
-            return self.take_ready_to_dispatch(current_layout_epoch, dynamic_resize_enabled);
-        }
-        if in_flight.origin != ResizeOrigin::Preset
-            && in_flight.layout_generation != current_layout_epoch
-        {
-            if in_flight.origin == ResizeOrigin::Manual {
-                self.pending_manual_recalc = true;
-            }
-            return None;
-        }
-        if in_flight.origin == ResizeOrigin::Automatic
-            && (!dynamic_resize_enabled
-                || in_flight.auto_cancel_generation != self.auto_cancel_generation)
-        {
-            return None;
-        }
-        self.in_flight = None;
+        self.desired = None;
+        self.pending_manual_recalc = false;
         self.settling_after_timeout = true;
-        self.last_error = Some(
-            "Display resize acknowledgement timed out; waiting for remote settle or manual resize"
-                .into(),
-        );
+        self.last_rejected = Some(in_flight.dimensions);
+        self.last_error = Some("Display resize acknowledgement timed out".into());
         None
     }
 
@@ -1308,7 +1284,14 @@ impl RdAutoResizeState {
         dynamic_resize_enabled: bool,
     ) -> Option<PendingResizeRequest> {
         self.last_confirmed = Some(size);
-        self.settling_after_timeout = false;
+        if self.settling_after_timeout {
+            if self.last_rejected != Some(size) {
+                return None;
+            }
+            self.settling_after_timeout = false;
+            self.last_rejected = None;
+            self.last_error = None;
+        }
         if self.in_flight.map(|r| r.dimensions) == Some(size) {
             self.in_flight = None;
             self.last_error = None;
@@ -1936,6 +1919,14 @@ fn format_endpoint(username: &str, hostname: &str, port: u16) -> String {
 }
 
 pub(crate) fn render_terminal_spans(spans: Vec<StyledSpan>, line_height: f32) -> gpui::Div {
+    render_themed_terminal_spans(spans, line_height, terminal_theme::Palette::default())
+}
+
+fn render_themed_terminal_spans(
+    spans: Vec<StyledSpan>,
+    line_height: f32,
+    palette: terminal_theme::Palette,
+) -> gpui::Div {
     let mut line = div()
         .flex()
         .flex_row()
@@ -1946,9 +1937,8 @@ pub(crate) fn render_terminal_spans(spans: Vec<StyledSpan>, line_height: f32) ->
         return line.child(" ");
     }
     for span in spans {
-        let (r, g, b) = span.fg.to_rgb((0xf5, 0xf5, 0xf7));
-        let color_u32 = ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
-        let mut el = div().text_color(rgb(color_u32));
+        let color_u32 = palette.resolve(span.fg, palette.foreground);
+        let mut el = div().text_color(gpui::rgb(color_u32));
         if span.attrs.bold {
             el = el.font_weight(FontWeight::BOLD);
         }
@@ -1962,9 +1952,8 @@ pub(crate) fn render_terminal_spans(spans: Vec<StyledSpan>, line_height: f32) ->
             el = el.line_through();
         }
         if span.bg != Color::Default {
-            let (br, bg_val, bb) = span.bg.to_rgb((0x18, 0x18, 0x1a));
-            let bg_u32 = ((br as u32) << 16) | ((bg_val as u32) << 8) | (bb as u32);
-            el = el.bg(rgb(bg_u32));
+            let bg_u32 = palette.resolve(span.bg, palette.background);
+            el = el.bg(gpui::rgb(bg_u32));
         }
         el = el.child(span.text);
         line = line.child(el);
@@ -2363,6 +2352,10 @@ impl Shellumi {
             cx.new(|cx| TextInput::new(cx, "", "Filter hosts by name, host, group, or tag…"));
         let quick_connect_input =
             cx.new(|cx| TextInput::new(cx, "", "Find a host or ssh user@hostname...").bare());
+        let terminal_split_search =
+            cx.new(|cx| TextInput::new(cx, "", "Search name, address, group, tag or protocol…"));
+        cx.observe(&terminal_split_search, |_, _, cx| cx.notify())
+            .detach();
         cx.observe(&search_input, |_, _, cx| cx.notify()).detach();
         cx.observe(&quick_connect_input, |_, _, cx| cx.notify())
             .detach();
@@ -2380,6 +2373,7 @@ impl Shellumi {
             selected_host_id: None,
             selected_group: None,
             page: None,
+            startup_view_resolved: false,
             focus,
             form: None,
             form_error: None,
@@ -2496,6 +2490,7 @@ impl Shellumi {
             team_form: None,
             pending_window_action: None,
             pending_terminal_split: None,
+            terminal_split_search,
             approved_close_once: false,
             rd_canvas_submitted: std::collections::HashMap::new(),
             rd_canvas_measurements: std::collections::HashMap::new(),
@@ -2819,10 +2814,12 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let nav_items = [
+            ("Overview", "infrastructure", "⌂"),
             ("Hosts", "hosts", "🖧"),
             ("Keychain", "keychain", "🔑"),
             ("Port Forwarding", "port_forwarding", "⇄"),
             ("Snippets", "snippets", "{ }"),
+            ("Workspaces", "workspaces", "▦"),
             ("Known Hosts", "known_hosts", "◉"),
             ("Session Logs", "log", "⏱"),
         ];
@@ -3296,7 +3293,7 @@ impl Shellumi {
                 rgb(MacTheme::SURFACE)
             })
             .text_color(if is_sftp_active {
-                rgb(0xffffff)
+                rgb(MacTheme::TEXT_PRIMARY)
             } else {
                 rgb(MacTheme::TEXT_SECONDARY)
             })
@@ -3741,36 +3738,25 @@ impl Shellumi {
                             .child(self.quick_connect_input.clone()),
                     )
                     .child(
-                        div()
-                            .id("topbar-connect-btn")
-                            .px_3()
-                            .py_1()
-                            .h(px(26.0))
-                            .rounded_md()
-                            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE)).text_color(rgb(0xffffff)))
-                            .on_click(
-                                cx.listener(|app, _, window, cx| app.quick_connect(window, cx)),
-                            )
-                            .child(
-                                if let Some(icon_path) = resolve_icon_path("connect", false, 48) {
-                                    div()
-                                        .w(px(18.0))
-                                        .h(px(18.0))
-                                        .child(gpui::img(icon_path).size_full())
-                                        .into_any_element()
-                                } else {
-                                    div().into_any_element()
-                                },
-                            )
-                            .child("Connect"),
+                        shellumi_ui::components::button::AppButton::control(
+                            "topbar-connect-btn",
+                            shellumi_ui::components::button::ButtonVariant::Primary,
+                            shellumi_ui::components::button::ButtonSize::Sm,
+                            false,
+                        )
+                        .on_click(cx.listener(|app, _, window, cx| app.quick_connect(window, cx)))
+                        .child(
+                            if let Some(icon_path) = resolve_icon_path("connect", false, 48) {
+                                div()
+                                    .w(px(18.0))
+                                    .h(px(18.0))
+                                    .child(gpui::img(icon_path).size_full())
+                                    .into_any_element()
+                            } else {
+                                div().into_any_element()
+                            },
+                        )
+                        .child("Connect"),
                     ),
             )
         } else {
@@ -4464,9 +4450,11 @@ pub fn run_app() {
     if let Some(ref err) = startup_error {
         tracing::error!(error = %err, "Data path initialization failed");
     }
+    app_appearance::load(database.as_deref());
     Application::new()
         .with_assets(crate::ui::icon::ShellumiAssetSource::new())
         .run(move |cx: &mut App| {
+            terminal_fonts::register(cx);
             cx.on_action(|_: &Quit, cx: &mut App| {
                 cx.quit();
             });

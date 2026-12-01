@@ -67,6 +67,12 @@ impl Shellumi {
         let active_vault_id = self.active_vault_id.clone();
         let active_vault_id_task = active_vault_id.clone();
         let in_memory_key = self.active_vault_key();
+        let registry_path = self.registry_db_path();
+        let registry_key = if registry_path.as_deref() == Some(path.as_str()) {
+            in_memory_key.clone()
+        } else {
+            self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID)
+        };
         self.hosts = HostState::Loading;
         cx.notify();
         let task = cx.background_executor().spawn(async move {
@@ -132,8 +138,48 @@ impl Shellumi {
                     .map_err(|error| error.to_string())?;
                 let tunnels = store.list_tunnels().await.unwrap_or_default();
                 let cloud_providers = store.list_cloud_providers().await.unwrap_or_default();
-                let team_members = store.list_team_members(&active_vault_id_task).await.unwrap_or_default();
-                Ok::<_, String>((hosts, snippets, workspaces, identities, tunnels, cloud_providers, team_members, key))
+                let groups = store.list_groups().await.map_err(|e| e.to_string());
+                let preferences = shellumi_storage::desktop::Preferences::load(
+                    std::path::Path::new(&path),
+                );
+                let team = async {
+                    let members = store.list_team_members(&active_vault_id_task).await?;
+                    let devices = store
+                        .list_enrolled_devices_for_vault(&active_vault_id_task)
+                        .await?;
+                    let incomplete = store
+                        .list_incomplete_enrollment_operations(&active_vault_id_task)
+                        .await?;
+                    Ok::<_, shellumi_storage::StorageError>((members, devices, incomplete))
+                }
+                .await;
+                // Personal is both the active vault and the registry. Reuse the
+                // already-open store instead of opening the same encrypted file.
+                let mut replacement_pending = false;
+                if registry_path.as_deref() == Some(path.as_str()) {
+                    match store.has_pending_device_replacements(&active_vault_id_task).await {
+                        Ok(pending) => replacement_pending = pending,
+                        Err(error) => tracing::warn!(%error, "Unable to read device replacement journal"),
+                    }
+                }
+                drop(store);
+                // For another vault, read registry metadata only after releasing
+                // the active database. Registry access may legitimately be locked.
+                if let Some(registry_path) = registry_path.filter(|p| p != &path) {
+                    match HostStore::open_with_key(&registry_path, registry_key.as_ref()).await {
+                        Ok(registry) => {
+                            match registry.has_pending_device_replacements(&active_vault_id_task).await {
+                                Ok(pending) => replacement_pending = pending,
+                                Err(error) => tracing::warn!(%error, "Unable to read device replacement journal"),
+                            }
+                        }
+                        Err(error) => tracing::warn!(%error, "Unable to open device replacement journal"),
+                    }
+                }
+                Ok::<_, String>((
+                    hosts, snippets, workspaces, identities, tunnels, cloud_providers,
+                    groups, preferences, team, replacement_pending, key,
+                ))
             })
         });
         cx.spawn(async move |app, cx| {
@@ -160,7 +206,10 @@ impl Shellumi {
                         identities,
                         tunnels,
                         cloud_providers,
-                        team_members,
+                        groups,
+                        preferences,
+                        team,
+                        replacement_pending,
                         key,
                     )) => {
                         if let Some(k) = key {
@@ -173,10 +222,55 @@ impl Shellumi {
                         app.identities = identities;
                         app.tunnels = tunnels;
                         app.cloud_providers = cloud_providers;
-                        app.team_members = team_members;
-                        app.desktop_command(shellumi_storage::desktop::Command::Refresh, cx);
+                        match groups {
+                            Ok(groups) => app.desktop.groups = groups,
+                            Err(error) => {
+                                app.desktop.groups.clear();
+                                tracing::warn!(%error, "Unable to load vault groups");
+                                app.desktop.message = Some(error);
+                            }
+                        }
+                        match preferences {
+                            Ok(preferences) => {
+                                app.desktop.preferences = preferences;
+                                app.apply_loaded_preferences(false);
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "Unable to load vault preferences");
+                                app.desktop.preferences = shellumi_storage::desktop::Preferences::default();
+                                app.apply_loaded_preferences(false);
+                                app.desktop.message = Some(error);
+                            }
+                        }
+                        if !app.startup_view_resolved {
+                            app.startup_view_resolved = true;
+                            if app.page.is_none() && app.tabs.is_empty() {
+                                app.page = app.desktop.preferences.startup_overview.then_some("Overview");
+                            }
+                        }
+                        let mut recover_enrollment = replacement_pending;
+                        match team {
+                            Ok((members, devices, incomplete)) => {
+                                app.team_members = members;
+                                app.enrolled_devices = devices;
+                                recover_enrollment |= incomplete.iter().any(
+                                    shellumi_storage::EnrollmentOperationRecord::can_attempt_reconciliation,
+                                );
+                                app.incomplete_enrollments = incomplete;
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "Unable to load vault team state");
+                                app.team_members.clear();
+                                app.enrolled_devices.clear();
+                                app.incomplete_enrollments.clear();
+                            }
+                        }
+                        app.has_pending_device_replacements = replacement_pending;
+                        tracing::debug!(vault_id = %active_vault_id, "Initial vault snapshot loaded; refreshing registry");
                         app.load_vault_list(cx);
-                        app.load_team_members(cx);
+                        if recover_enrollment {
+                            app.resume_incomplete_enrollments(cx);
+                        }
                         if let Some(tx) = app.startup_ready_tx.take() {
                             tracing::info!(vault_id = %active_vault_id, "Startup storage initialized successfully");
                             let _ = tx.try_send(Ok(()));
@@ -358,7 +452,14 @@ impl Shellumi {
                     .await
                     .map_err(|e| e.to_string())?;
                 let mut replacement_pending = false;
-                if let Some(registry_path) = registry_path {
+                if registry_path.as_deref() == Some(path.as_str()) {
+                    match store.has_pending_device_replacements(&active_vault_id_task).await {
+                        Ok(pending) => replacement_pending = pending,
+                        Err(error) => tracing::warn!(%error, "Unable to read device replacement journal"),
+                    }
+                }
+                drop(store);
+                if let Some(registry_path) = registry_path.filter(|p| p != &path) {
                     match HostStore::open_with_key(&registry_path, registry_key.as_ref()).await {
                         Ok(registry) => {
                             match registry.has_pending_device_replacements(&active_vault_id_task).await {

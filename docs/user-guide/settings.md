@@ -12,6 +12,9 @@ The following preferences are stored per vault database in `database.with_extens
 
 | Setting | Default | Valid Range | Applies |
 | --- | --- | --- | --- |
+| **Terminal Font Family** | JetBrainsMono Nerd Font Mono | JetBrainsMono / FiraCode / Hack / System | Immediate on open terminals |
+| **Terminal Line Height** | 150% | 100..=200% | Immediate on open terminals |
+| **Font Ligatures** | Off | Boolean | Stored preference; renderer support must be verified |
 | **Terminal Font Size** | `14` px | `10..=24` | Immediate on open terminals |
 | **UI Font Size** | `13` px | `11..=18` | Immediate across UI |
 | **Scrollback Lines** | `5000` | `100..=50000` | New / active terminal buffers |
@@ -36,3 +39,29 @@ The following preferences are stored per vault database in `database.with_extens
 
 - Runtime environment variables (`SHELLUMI_VAULT_PATH`, `SHELLUMI_CREDENTIAL_STORE`, `SHELLUMI_CREDENTIAL_VAULT_PASSPHRASE`, `SHELLUMI_LOG`, `SHELLUMI_DEVICE_ID`) take effect at process startup and are documented in [Environment Variables](../reference/environment-variables.md).
 - Shellumi never phones home, collects telemetry, or forces automatic updates (`REQ-ARCH-001`, `REQ-SET-002`).
+
+## Terminal font selection and navigation
+
+Settings includes a category search, independently scrolling navigation, a terminal font selector and preview, and category-specific reset. Font names unavailable on the platform are labeled unavailable. Official builds are configured to embed the three pinned Nerd Font Mono families; see [font provisioning](../../resources/fonts/README.md). The platform fallback is used when the selected family is not registered. Font notices are available in About Shellumi.
+
+The active-vault preference file is still the persistence authority in this increment. The global settings migration and full protocol/default/provider settings redesign are not yet implemented; see [the roadmap](../project/roadmap.md).
+
+### Navigation, terminal themes and Google Drive
+
+Overview is the default for new preference files; explicit existing Hosts preferences are retained. Overview and Workspaces are available in both sidebar modes. Settings has icon navigation, groups and cards. Terminal themes include Shellumi Dark, Dracula, Nord and Solarized Dark/Light; these apply to live terminal rendering independently of application colors. About Shellumi contains third-party font notices.
+
+In Settings → Synchronization → Google Drive, select Connect / Reauthenticate. Official builds use packaged credentials; self-built clients can expand Custom OAuth configuration. Authentication uses the system browser and secure credential store without rerunning onboarding. It does not change vault synchronization consent. Live Google OAuth and native rendering acceptance remain NOT TESTED.
+
+Appearance → Color scheme offers Follow system, Graphite Dark (default), Light, and Midnight Blue. The preference is device-wide and saved separately from vault settings. The terminal palette remains independent. Legacy literal styling and platform chrome still require native visual/contrast acceptance; NOT TESTED.
+
+Button styling uses explicit foreground/background pairs for primary, secondary, danger, ghost, selected and disabled controls. Hover and pressed states keep their matching foreground colors. The shared buttons, Overview, Hosts invitation banner and terminal toolbars use this palette. Native keyboard and visual acceptance remains pending.
+
+### Terminal split selection and connection status
+
+The split-host picker filters the unlocked active vault by host name, destination address, username, port, group, tag and protocol. It excludes graphical hosts and always offers Local Terminal. Results scroll within a bounded dialog; a single matching saved host can be selected with Enter, and Escape cancels. Native keyboard acceptance is pending. RDP explicitly terminated by the server is not automatically retried; use manual reconnect after resolving a competing session. Do not share raw logs produced by older builds with SSPI debug logging; rotate credentials if a log contains serialized authentication material.
+
+Diagnostics accept application-owned tracing targets only; dependency packet, SQL and authentication traces are blocked independently of log level. This is not a guarantee that arbitrary application-authored message strings or explicit terminal recordings are secret-free. RDP bulk compression is disabled as a compatibility workaround for IronRDP issue #1193; TLS/NLA and dynamic display control remain enabled. Live resize acceptance is pending.
+
+RDP now opens at the configured remote resolution and scales the image locally (Fit). Automatic live resolution changes are off at each new transport; enable them explicitly after Windows has finished logging in. If a live resize is not acknowledged within ten seconds, further resize requests are paused until the requested size arrives or the transport is reconnected. This is a compatibility mitigation, not a verified upstream reactivation fix.
+
+For RDP, CredSSP remains enabled, but redundant Client Info auto-logon is disabled to avoid a Windows session-unlock hang. TLS-only hosts may show an interactive sign-in screen. Debug logs report decoded frame totals and idle duration every ten seconds; trace logs also report the UI's accepted framebuffer sequence. These counters contain no image contents or credentials. An idle frame counter is not proof of a dead connection.

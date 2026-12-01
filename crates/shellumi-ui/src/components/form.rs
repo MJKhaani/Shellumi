@@ -1,9 +1,9 @@
 #![allow(dead_code)]
 //! Standard form controls and structured field containers.
 
-use crate::theme::{danger, text_primary, text_secondary, ShellumiTheme};
+use crate::theme::{danger, rgb, text_primary, text_secondary, ShellumiTheme};
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
+    div, prelude::*, px, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
     Stateful,
 };
 
@@ -127,15 +127,9 @@ pub fn combo_box_option(
             rgb(ShellumiTheme::SURFACE)
         })
         .hover(|style| style.bg(rgb(ShellumiTheme::SURFACE_HOVER)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .text_sm()
-                .child(label.into()),
-        )
+        .justify_between()
+        .text_color(text_primary())
+        .child(div().text_sm().child(label.into()))
         .child(div().flex_shrink_0().child(if selected { "✓" } else { "" }))
 }
 

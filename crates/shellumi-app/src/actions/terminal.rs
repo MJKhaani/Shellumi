@@ -1,6 +1,14 @@
 //! Terminal actions.
 use super::*;
 
+fn split_search_matches(searchable: &str, query: &str) -> bool {
+    let searchable = searchable.to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|term| searchable.contains(term))
+}
+
 impl Shellumi {
     pub(crate) fn quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.quick_connect_input.read(cx).value().trim().to_string();
@@ -344,7 +352,7 @@ impl Shellumi {
     pub(crate) fn split_pane(
         &mut self,
         direction: SplitDirection,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.active_tab_idx.and_then(|index| self.tabs.get(index)) else {
@@ -367,6 +375,9 @@ impl Shellumi {
             vault_id: self.active_vault_id.clone(),
             vault_generation: self.vault_load_generation,
         });
+        self.terminal_split_search
+            .update(cx, |input, cx| input.set_value("", cx));
+        window.focus(&self.terminal_split_search.read(cx).focus_handle(cx));
         cx.notify();
     }
 
@@ -515,6 +526,42 @@ impl Shellumi {
         self.bind_pane_events(tab_id, pane_id, events, cx);
     }
 
+    fn filtered_terminal_split_hosts(&self, cx: &Context<Self>) -> Vec<&SavedHost> {
+        let query = self
+            .terminal_split_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let HostState::Loaded(hosts) = &self.hosts else {
+            return Vec::new();
+        };
+        let mut results: Vec<_> = hosts
+            .iter()
+            .filter(|host| {
+                if matches!(
+                    host.protocol(),
+                    ConnectionProtocol::Rdp | ConnectionProtocol::Vnc
+                ) {
+                    return false;
+                }
+                let searchable = format!(
+                    "{} {} {} {} {} {} {}",
+                    host.name,
+                    host.destination.host(),
+                    host.destination.username(),
+                    host.destination.port(),
+                    host.group_name.as_deref().unwrap_or_default(),
+                    host.tags.join(" "),
+                    host.protocol().display_name(),
+                );
+                split_search_matches(&searchable, &query)
+            })
+            .collect();
+        results.sort_by_key(|host| host.name.to_lowercase());
+        results
+    }
+
     pub(crate) fn render_terminal_split_picker(
         &self,
         cx: &mut Context<Self>,
@@ -523,44 +570,90 @@ impl Shellumi {
         if !self.terminal_split_is_current(request) {
             return None;
         }
+        let results = self.filtered_terminal_split_hosts(cx);
+        let count = results.len();
         let mut choices = div()
             .id("terminal-split-host-list")
             .w_full()
+            .h(px(360.0))
             .min_h_0()
-            .max_h(px(320.0))
+            .max_h(px(360.0))
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_1()
-            .child(
-                ui::components::AppButton::new(
-                    "split-local-terminal",
-                    "Local Terminal",
-                    ui::components::ButtonVariant::Secondary,
-                )
-                .on_click(cx.listener(|app, _, window, cx| {
-                    app.choose_terminal_split_host(None, window, cx);
-                })),
+            .gap_1();
+        for host in results {
+            let id = host.id;
+            let details = format!(
+                "{} · {}",
+                format_endpoint(
+                    host.destination.username(),
+                    host.destination.host(),
+                    host.destination.port().get(),
+                ),
+                host.group_name.as_deref().unwrap_or("Ungrouped"),
             );
-        if let HostState::Loaded(hosts) = &self.hosts {
-            for host in hosts.iter().filter(|host| {
-                !matches!(
-                    host.protocol(),
-                    ConnectionProtocol::Rdp | ConnectionProtocol::Vnc
-                )
-            }) {
-                let id = host.id;
-                choices = choices.child(
-                    ui::components::AppButton::new(
-                        ("split-host", id as u64),
-                        format!("{} · {}", host.name, host.protocol().display_name()),
-                        ui::components::ButtonVariant::Secondary,
+            choices = choices.child(
+                div()
+                    .id(("split-host", id as u64))
+                    .w_full()
+                    .min_w_0()
+                    .min_h(px(48.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(MacTheme::BORDER))
+                    .bg(rgb(MacTheme::SURFACE))
+                    .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
+                    .cursor_pointer()
+                    .child(crate::ui::icon::render_icon(
+                        resolve_host_os_icon(host),
+                        false,
+                        26.0,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(host.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                    .child(details),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child(host.protocol().display_name()),
                     )
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.choose_terminal_split_host(Some(id), window, cx);
                     })),
-                );
-            }
+            );
+        }
+        if count == 0 {
+            choices = choices.child(
+                div()
+                    .p_3()
+                    .text_sm()
+                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child("No matching terminal hosts."),
+            );
         }
         Some(
             div()
@@ -572,9 +665,33 @@ impl Shellumi {
                 .flex()
                 .items_center()
                 .justify_center()
+                .p_4()
+                .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "escape" => {
+                            cx.stop_propagation();
+                            app.pending_terminal_split = None;
+                            window.focus(&app.focus);
+                            cx.notify();
+                        }
+                        "enter" => {
+                            let matches = app.filtered_terminal_split_hosts(cx);
+                            let id = if matches.len() == 1 {
+                                Some(matches[0].id)
+                            } else {
+                                None
+                            };
+                            if let Some(id) = id {
+                                cx.stop_propagation();
+                                app.choose_terminal_split_host(Some(id), window, cx);
+                            }
+                        }
+                        _ => {}
+                    }
+                }))
                 .child(
                     div()
-                        .w(px(440.0))
+                        .w(px(600.0))
                         .max_w_full()
                         .min_h_0()
                         .max_h_full()
@@ -586,11 +703,37 @@ impl Shellumi {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(div().text_lg().child("Split terminal · Select host"))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Split terminal"),
+                        )
                         .child(
                             div()
                                 .text_sm()
-                                .child("Choose a saved terminal host or a local shell."),
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child("Choose a host in this vault or open a local shell."),
+                        )
+                        .child(self.terminal_split_search.clone())
+                        .child(
+                            ui::components::AppButton::new(
+                                "split-local-terminal",
+                                "Local Terminal",
+                                ui::components::ButtonVariant::Secondary,
+                            )
+                            .justify_start()
+                            .on_click(cx.listener(
+                                |app, _, window, cx| {
+                                    app.choose_terminal_split_host(None, window, cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child(format!("{count} matching saved hosts")),
                         )
                         .child(choices)
                         .child(
@@ -601,8 +744,9 @@ impl Shellumi {
                                     ui::components::ButtonVariant::Ghost,
                                 )
                                 .on_click(cx.listener(
-                                    |app, _, _, cx| {
+                                    |app, _, window, cx| {
                                         app.pending_terminal_split = None;
+                                        window.focus(&app.focus);
                                         cx.notify();
                                     },
                                 )),
@@ -717,8 +861,7 @@ impl Shellumi {
     }
 
     fn scroll_pane_to_search_match(&mut self, pane_id: u64) {
-        let font_size = self.desktop.preferences.terminal_font_size as f32;
-        let line_height = font_size * 1.5;
+        let line_height = self.desktop.preferences.terminal_line_height();
         if let Some(tab) = self.active_tab_idx.and_then(|i| self.tabs.get_mut(i)) {
             if let Some(pane) = tab.panes.iter_mut().find(|p| p.id == pane_id) {
                 if let Some(idx) = pane.current_match_idx {
@@ -1208,5 +1351,31 @@ mod tests {
             .expect("should include --ssh bootstrap flag");
         assert!(ssh_flag.contains("'/tmp/my '\\''key'\\''/id_ed25519'"));
         assert!(ssh_flag.contains("'CertificateFile=/tmp/my '\\''cert'\\''/id_ed25519-cert.pub'"));
+    }
+}
+
+#[cfg(test)]
+mod split_search_tests {
+    use super::split_search_matches;
+
+    #[test]
+    fn filters_large_inventory_by_multiple_case_insensitive_terms() {
+        let hosts: Vec<_> = (0..150)
+            .map(|i| format!("Host-{i:03} 10.0.0.{i} root production ssh"))
+            .collect();
+        assert_eq!(
+            hosts
+                .iter()
+                .filter(|host| split_search_matches(host, ""))
+                .count(),
+            150
+        );
+        let matches: Vec<_> = hosts
+            .iter()
+            .filter(|host| split_search_matches(host, "HOST-127 SSH"))
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert!(matches[0].contains("10.0.0.127"));
+        assert!(!hosts.iter().any(|host| split_search_matches(host, "RDP")));
     }
 }
