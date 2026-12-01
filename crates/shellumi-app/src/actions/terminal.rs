@@ -9,31 +9,6 @@ fn split_search_matches(searchable: &str, query: &str) -> bool {
         .all(|term| searchable.contains(term))
 }
 
-#[cfg(test)]
-mod split_search_tests {
-    use super::split_search_matches;
-
-    #[test]
-    fn filters_large_inventory_by_multiple_case_insensitive_terms() {
-        let hosts: Vec<_> = (0..150)
-            .map(|i| format!("Host-{i:03} 10.0.0.{i} root production ssh"))
-            .collect();
-        assert_eq!(
-            hosts
-                .iter()
-                .filter(|host| split_search_matches(host, ""))
-                .count(),
-            150
-        );
-        let matches: Vec<_> = hosts
-            .iter()
-            .filter(|host| split_search_matches(host, "HOST-127 SSH"))
-            .collect();
-        assert_eq!(matches.len(), 1);
-        assert!(matches[0].contains("10.0.0.127"));
-        assert!(!hosts.iter().any(|host| split_search_matches(host, "RDP")));
-    }
-}
 
 impl Shellumi {
     pub(crate) fn quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1379,3 +1354,30 @@ mod tests {
         assert!(ssh_flag.contains("'CertificateFile=/tmp/my '\\''cert'\\''/id_ed25519-cert.pub'"));
     }
 }
+
+#[cfg(test)]
+mod split_search_tests {
+    use super::split_search_matches;
+
+    #[test]
+    fn filters_large_inventory_by_multiple_case_insensitive_terms() {
+        let hosts: Vec<_> = (0..150)
+            .map(|i| format!("Host-{i:03} 10.0.0.{i} root production ssh"))
+            .collect();
+        assert_eq!(
+            hosts
+                .iter()
+                .filter(|host| split_search_matches(host, ""))
+                .count(),
+            150
+        );
+        let matches: Vec<_> = hosts
+            .iter()
+            .filter(|host| split_search_matches(host, "HOST-127 SSH"))
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert!(matches[0].contains("10.0.0.127"));
+        assert!(!hosts.iter().any(|host| split_search_matches(host, "RDP")));
+    }
+}
+

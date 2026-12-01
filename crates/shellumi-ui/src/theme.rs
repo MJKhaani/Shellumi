@@ -104,26 +104,6 @@ fn resolve_app_color(scheme: AppScheme, color: u32) -> u32 {
     }
 }
 
-#[cfg(test)]
-mod scheme_tests {
-    use super::*;
-
-    #[test]
-    fn theme_palette_resolves_semantic_colors_and_preserves_other_rgb() {
-        assert_eq!(
-            resolve_app_color(AppScheme::Light, ShellumiTheme::TEXT_PRIMARY),
-            0x182333
-        );
-        assert_eq!(
-            resolve_app_color(AppScheme::Dark, ShellumiTheme::CONTENT_BG),
-            ShellumiTheme::CONTENT_BG
-        );
-        assert_eq!(resolve_app_color(AppScheme::Midnight, 0x123456), 0x123456);
-        for scheme in AppScheme::ALL {
-            assert_eq!(AppScheme::from_id(scheme.id()), Some(scheme));
-        }
-    }
-}
 
 /// Shared cross-platform graphite and blue visual design tokens.
 pub struct ShellumiTheme;
@@ -345,3 +325,25 @@ pub fn glyph_badge(glyph: impl Into<SharedString>, bg: u32, fg: u32) -> Div {
 
 /// Compatibility name for existing feature views during migration.
 pub type MacTheme = ShellumiTheme;
+
+#[cfg(test)]
+mod scheme_tests {
+    use super::*;
+
+    #[test]
+    fn theme_palette_resolves_semantic_colors_and_preserves_other_rgb() {
+        assert_eq!(
+            resolve_app_color(AppScheme::Light, ShellumiTheme::TEXT_PRIMARY),
+            0x182333
+        );
+        assert_eq!(
+            resolve_app_color(AppScheme::Dark, ShellumiTheme::CONTENT_BG),
+            ShellumiTheme::CONTENT_BG
+        );
+        assert_eq!(resolve_app_color(AppScheme::Midnight, 0x123456), 0x123456);
+        for scheme in AppScheme::ALL {
+            assert_eq!(AppScheme::from_id(scheme.id()), Some(scheme));
+        }
+    }
+}
+

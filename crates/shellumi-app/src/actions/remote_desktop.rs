@@ -266,7 +266,7 @@ impl Shellumi {
             display_control_ready: false,
             max_monitor_area: None,
             connection_generation: 0,
-            dynamic_resize_enabled: matches!(protocol, RemoteDesktopProtocol::Rdp),
+            dynamic_resize_enabled: false,
             shared_folder: None,
             drive_name: None,
             drive_mounted: false,
@@ -566,7 +566,7 @@ impl Shellumi {
             display_control_ready: false,
             max_monitor_area: None,
             connection_generation: 0,
-            dynamic_resize_enabled: matches!(protocol, RemoteDesktopProtocol::Rdp),
+            dynamic_resize_enabled: false,
             shared_folder: None,
             drive_name: None,
             drive_mounted: false,
@@ -951,6 +951,9 @@ impl Shellumi {
                 rd.error = None;
                 rd.connection_generation = rd.connection_generation.wrapping_add(1);
                 rd.display_control_ready = false;
+                // A new transport starts at the configured resolution. Do not
+                // interrupt Windows logon with a display reactivation.
+                rd.dynamic_resize_enabled = false;
                 let session_key = crate::RemoteSessionKey {
                     tab_id,
                     connection_generation: rd.connection_generation,
@@ -1268,6 +1271,7 @@ impl Shellumi {
                                             }
                                             rd.framebuffer = None;
                                             rd.display_control_ready = false;
+                                            rd.dynamic_resize_enabled = false;
                                             ctrl.connected = false;
                                             app.rd_canvas_submitted.remove(&session_key.tab_id);
                                             app.rd_pan_state.remove(&session_key.tab_id);
@@ -1560,10 +1564,10 @@ impl Shellumi {
                                 } => {
                                     rd.display_control_ready = true;
                                     rd.max_monitor_area = Some(max_area);
-                                    rd.last_action_note = Some(
-                                        "Dynamic display resizing (MS-RDPEDISP) ready".into(),
-                                    );
-                                    trigger_auto_resize = true;
+                                    // Capability readiness is not proof that Windows has
+                                    // finished logging in. Only explicit user opt-in permits
+                                    // automatic remote resolution changes.
+                                    trigger_auto_resize = rd.dynamic_resize_enabled;
                                 }
                                 shellumi_remote_desktop::SessionEvent::DriveStatus {
                                     drive_name,
@@ -2535,7 +2539,9 @@ impl Shellumi {
         }
         let target = req.dimensions;
         let req_id = req.request_id;
-        let backoff_ms = 2000u64.saturating_mul(u64::from(req.retry_count) + 1);
+        // Reactivation can legitimately take several seconds. Never start
+        // another negotiation while the previous one is unacknowledged.
+        let backoff_ms = 10_000u64;
         tracing::debug!(
             tab_id = session_key.tab_id,
             connection_generation = session_key.connection_generation,
@@ -2588,30 +2594,36 @@ impl Shellumi {
                 {
                     return;
                 }
-                let dynamic_enabled = rd.dynamic_resize_enabled;
                 let current_epoch = app.layout_epoch;
-                let next_dispatch = {
-                    let Some(state) = app.rd_resize_state.get_mut(&session_key.tab_id) else {
-                        return;
-                    };
-                    if state.connection_generation != session_key.connection_generation {
-                        return;
-                    }
-                    let next = state.timeout_request(req_id, current_epoch, dynamic_enabled);
-                    if next.is_none() && state.last_error.is_some() {
-                        tracing::warn!(
-                            tab_id = session_key.tab_id,
-                            request_id = req_id,
-                            width = target.0,
-                            height = target.1,
-                            "RDP display resize acknowledgement timed out after retries"
-                        );
-                    }
-                    next
+                let dynamic_enabled = rd.dynamic_resize_enabled;
+                let Some(state) = app.rd_resize_state.get_mut(&session_key.tab_id) else {
+                    return;
                 };
-                if let Some(next_req) = next_dispatch {
-                    app.dispatch_rd_resize(session_key, next_req, cx);
+                if state.connection_generation != session_key.connection_generation
+                    || state.in_flight.map(|r| r.request_id) != Some(req_id)
+                {
+                    return;
                 }
+                let _ = state.timeout_request(req_id, current_epoch, dynamic_enabled);
+                tracing::warn!(
+                    tab_id = session_key.tab_id,
+                    request_id = req_id,
+                    width = target.0,
+                    height = target.1,
+                    "RDP resize acknowledgement timed out; further resizing paused"
+                );
+                if let Some(rd) = app
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == session_key.tab_id)
+                    .and_then(|t| t.remote_desktop_state.as_mut())
+                {
+                    rd.dynamic_resize_enabled = false;
+                    rd.last_action_note = Some(
+                        "Resize unconfirmed. Reconnect if the remote screen is frozen.".into(),
+                    );
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -2623,6 +2635,10 @@ impl Shellumi {
         size: (u32, u32),
         cx: &mut Context<Self>,
     ) {
+        let was_waiting = self
+            .rd_resize_state
+            .get(&session_key.tab_id)
+            .is_some_and(|state| state.in_flight.is_some() || state.settling_after_timeout);
         let dynamic_enabled = self
             .tabs
             .iter()
@@ -2640,6 +2656,21 @@ impl Shellumi {
             }
             state.acknowledge(size, current_epoch, dynamic_enabled)
         };
+        if was_waiting
+            && self.rd_resize_state.get(&session_key.tab_id).is_some_and(|state| {
+                state.in_flight.is_none() && !state.settling_after_timeout
+            })
+        {
+            if let Some(rd) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == session_key.tab_id)
+                .and_then(|t| t.remote_desktop_state.as_mut())
+            {
+                rd.last_action_note = Some(format!("Resolution confirmed: {}×{}", size.0, size.1));
+            }
+            cx.notify();
+        }
         if let Some(next_req) = next {
             self.dispatch_rd_resize(session_key, next_req, cx);
         }
@@ -2659,6 +2690,16 @@ impl Shellumi {
         else {
             return;
         };
+        if self
+            .rd_resize_state
+            .get(&tab_id)
+            .is_some_and(|state| state.settling_after_timeout)
+        {
+            rd.last_action_note =
+                Some("Waiting for prior resize; reconnect if the screen is frozen.".into());
+            cx.notify();
+            return;
+        }
         rd.dynamic_resize_enabled = !rd.dynamic_resize_enabled;
         let enabled = rd.dynamic_resize_enabled;
         rd.last_action_note = Some(if enabled {
@@ -3572,6 +3613,15 @@ mod tests {
         assert_eq!(state.timeout_request(auto_req.request_id, 3, true), None);
         assert_eq!(state.in_flight, None);
 
+        // The canceled request may still be executing on the server.
+        assert_eq!(
+            state.request_resize((1920, 1080), 4, crate::ResizeOrigin::Manual),
+            crate::ResizeRequestOutcome::Skipped
+        );
+        assert_eq!(state.acknowledge((1280, 720), 4, true), None);
+        assert!(state.settling_after_timeout);
+        assert_eq!(state.acknowledge((1600, 1000), 4, true), None);
+        assert!(!state.settling_after_timeout);
         // Pending manual requests are preserved when automatic resizing is canceled.
         state.request_resize((1920, 1080), 4, crate::ResizeOrigin::Manual);
         state.cancel_automatic();
@@ -3580,7 +3630,27 @@ mod tests {
             .expect("manual request should survive cancel_automatic");
         assert_eq!(manual_req.origin, crate::ResizeOrigin::Manual);
         assert_eq!(manual_req.dimensions, (1920, 1080));
-        assert_eq!(state.last_confirmed, Some((1280, 720)));
+        assert_eq!(state.last_confirmed, Some((1600, 1000)));
+    }
+
+    #[test]
+    fn timed_out_resize_drops_queued_work_until_transport_reset() {
+        let mut state = crate::RdAutoResizeState::default();
+        state.request_resize((1256, 811), 1, crate::ResizeOrigin::Automatic);
+        let request = state.take_ready_to_dispatch(1, true).unwrap();
+        state.request_resize((1920, 1080), 1, crate::ResizeOrigin::Preset);
+        assert_eq!(state.timeout_request(request.request_id, 1, true), None);
+        assert!(state.settling_after_timeout);
+        assert!(state.desired.is_none());
+        assert_eq!(
+            state.request_resize((1920, 1080), 1, crate::ResizeOrigin::Preset),
+            crate::ResizeRequestOutcome::Skipped
+        );
+        state.reset_for_connection(2);
+        assert_eq!(
+            state.request_resize((1920, 1080), 1, crate::ResizeOrigin::Preset),
+            crate::ResizeRequestOutcome::DispatchNow
+        );
     }
 
     #[test]

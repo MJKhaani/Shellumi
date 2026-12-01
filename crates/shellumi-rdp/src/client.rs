@@ -778,6 +778,12 @@ async fn run_rdp_session_attempt(
                                 }
                                 let _ = worker.send_event(microphone_control.status_snapshot()).await;
                             } else if dimensions_changed {
+                                tracing::info!(
+                                    transport_epoch,
+                                    width = w,
+                                    height = h,
+                                    "RDP received framebuffer at new resolution"
+                                );
                                 let _ = worker.send_event(SessionEvent::RemoteResize { width: w, height: h }).await;
                             }
 

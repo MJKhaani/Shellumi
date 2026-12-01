@@ -1138,10 +1138,10 @@ impl RdAutoResizeState {
         layout_generation: u64,
         origin: ResizeOrigin,
     ) -> ResizeRequestOutcome {
+        if self.settling_after_timeout {
+            return ResizeRequestOutcome::Skipped;
+        }
         if origin == ResizeOrigin::Automatic {
-            if self.settling_after_timeout {
-                return ResizeRequestOutcome::Skipped;
-            }
             // Explicit manual requests take precedence over automatic resizes.
             if matches!(
                 self.desired,
@@ -1178,7 +1178,6 @@ impl RdAutoResizeState {
                 auto_cancel_gen: self.auto_cancel_generation,
             }
         } else {
-            self.settling_after_timeout = false;
             self.layout_generation = layout_generation;
             self.pending_manual_recalc = false;
             self.desired = Some(PendingResizeRequest {
@@ -1207,7 +1206,7 @@ impl RdAutoResizeState {
         current_layout_epoch: u64,
         dynamic_resize_enabled: bool,
     ) -> Option<PendingResizeRequest> {
-        if self.in_flight.is_some() {
+        if self.in_flight.is_some() || self.settling_after_timeout {
             return None;
         }
         let mut req = self.desired.take()?;
@@ -1259,52 +1258,22 @@ impl RdAutoResizeState {
     pub fn timeout_request(
         &mut self,
         request_id: u64,
-        current_layout_epoch: u64,
-        dynamic_resize_enabled: bool,
+        _current_layout_epoch: u64,
+        _dynamic_resize_enabled: bool,
     ) -> Option<PendingResizeRequest> {
         let in_flight = self.in_flight?;
         if in_flight.request_id != request_id {
             return None;
         }
+        // A timeout does not cancel a server-side activation sequence. Drop
+        // queued work and quarantine further requests until the requested size
+        // is confirmed or the transport is reset.
         self.in_flight = None;
-        if let Some(next) = self.desired {
-            if next.origin != ResizeOrigin::Preset && next.layout_generation != current_layout_epoch
-            {
-                if next.origin == ResizeOrigin::Manual {
-                    self.pending_manual_recalc = true;
-                }
-                self.desired = None;
-                return None;
-            }
-            if next.origin == ResizeOrigin::Automatic
-                && (!dynamic_resize_enabled
-                    || next.auto_cancel_generation != self.auto_cancel_generation)
-            {
-                self.desired = None;
-                return None;
-            }
-            return self.take_ready_to_dispatch(current_layout_epoch, dynamic_resize_enabled);
-        }
-        if in_flight.origin != ResizeOrigin::Preset
-            && in_flight.layout_generation != current_layout_epoch
-        {
-            if in_flight.origin == ResizeOrigin::Manual {
-                self.pending_manual_recalc = true;
-            }
-            return None;
-        }
-        if in_flight.origin == ResizeOrigin::Automatic
-            && (!dynamic_resize_enabled
-                || in_flight.auto_cancel_generation != self.auto_cancel_generation)
-        {
-            return None;
-        }
-        self.in_flight = None;
+        self.desired = None;
+        self.pending_manual_recalc = false;
         self.settling_after_timeout = true;
-        self.last_error = Some(
-            "Display resize acknowledgement timed out; waiting for remote settle or manual resize"
-                .into(),
-        );
+        self.last_rejected = Some(in_flight.dimensions);
+        self.last_error = Some("Display resize acknowledgement timed out".into());
         None
     }
 
@@ -1315,7 +1284,14 @@ impl RdAutoResizeState {
         dynamic_resize_enabled: bool,
     ) -> Option<PendingResizeRequest> {
         self.last_confirmed = Some(size);
-        self.settling_after_timeout = false;
+        if self.settling_after_timeout {
+            if self.last_rejected != Some(size) {
+                return None;
+            }
+            self.settling_after_timeout = false;
+            self.last_rejected = None;
+            self.last_error = None;
+        }
         if self.in_flight.map(|r| r.dimensions) == Some(size) {
             self.in_flight = None;
             self.last_error = None;

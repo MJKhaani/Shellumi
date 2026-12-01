@@ -591,12 +591,12 @@ impl Shellumi {
                 if dynamic_resize_enabled {
                     "Auto-Resize: On (waiting caps)"
                 } else {
-                    "Auto-Resize: Off"
+                    "Auto-Resize: Off (recommended)"
                 }
             } else if dynamic_resize_enabled {
                 "Auto-Resize: On"
             } else {
-                "Auto-Resize: Off"
+                "Auto-Resize: Off (recommended)"
             });
 
         let res_indicator = if state.display_control_ready {

@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Start RDP at the configured resolution with local Fit scaling; live automatic resolution changes are opt-in for each transport. Quarantine unacknowledged resize requests and show a reconnect hint instead of queuing more negotiations. Log confirmed framebuffer dimensions without packet or credential dumps. Live Windows login/resize acceptance remains pending.
+
 - Prevent third-party protocol, storage and HTTP tracing from reaching diagnostic sinks at any verbosity; reject structured secret fields in application tracing. Disable IronRDP bulk compression as a compatibility workaround for upstream #1193 and stop retrying FastPath decode errors. Avoid startup Hosts flash and late navigation on refresh. Normalize RDP/VNC connection cards and SFTP host picker styling; use the existing infrastructure icon pair for Overview. Native and live RDP acceptance pending.
 
 - Repair clipped combo labels, inspector header/footer colors, SFTP empty CTA and tab/endpoint styling. Add responsive settings rows, scoped scroll positions, one save-status surface, grouped steppers, and hide server-only actions for local vaults. Replace terminal split list with a searchable, bounded host picker and pinned local shell; use one RDP reconnect surface. Native UI acceptance pending.
