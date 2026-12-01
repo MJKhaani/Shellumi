@@ -140,27 +140,13 @@ impl Shellumi {
             for (idx, mat) in matches.iter().enumerate() {
                 let is_selected = idx == palette.selected_idx;
                 let (bg_color, border_left) = if is_selected {
-                    (rgb(MacTheme::ACCENT_BLUE), rgb(MacTheme::ACCENT_BLUE_HOVER))
+                    (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::ACCENT_BLUE))
                 } else {
                     (rgb(MacTheme::SURFACE), rgb(MacTheme::SURFACE))
                 };
 
                 let cat = mat.command.category;
-                let (cat_bg, cat_fg) = match cat {
-                    PaletteCategory::Host => (rgb(0x064e3b), rgb(0xa7f3d0)),
-                    PaletteCategory::Snippet => (rgb(0x581c87), rgb(0xe9d5ff)),
-                    PaletteCategory::Terminal => (rgb(0x1e3a8a), rgb(0xbfdbfe)),
-                    PaletteCategory::Sync => (rgb(0x78350f), rgb(0xfde68a)),
-                    PaletteCategory::Tunnel => (rgb(0x831843), rgb(0xfbcfe8)),
-                    PaletteCategory::Sftp => (rgb(0x14532d), rgb(0xbbf7d0)),
-                    PaletteCategory::Navigation => (rgb(0x374151), rgb(0xf3f4f6)),
-                    PaletteCategory::Workspace => (rgb(0x312e81), rgb(0xc7d2fe)),
-                    PaletteCategory::Collaboration => (rgb(0x4338ca), rgb(0xe0e7ff)),
-                    PaletteCategory::Infrastructure => (rgb(0x0e7490), rgb(0xcffafe)),
-                    PaletteCategory::Diagnostics => (rgb(0x0f766e), rgb(0xccfbf1)),
-                    PaletteCategory::Mobile => (rgb(0x831843), rgb(0xfce7f3)),
-                    PaletteCategory::Vault => (rgb(0x4c1d95), rgb(0xede9fe)),
-                };
+                let (cat_bg, cat_fg) = shellumi_ui::theme::neutral_badge_colors();
 
                 let action = mat.command.action.clone();
                 let action_icon_name = match &action {
@@ -224,7 +210,7 @@ impl Shellumi {
                             .bg(if is_selected {
                                 rgb(MacTheme::SURFACE_ACTIVE)
                             } else {
-                                rgb(0x232733)
+                                rgb(MacTheme::INPUT_BG)
                             })
                             .flex()
                             .items_center()
@@ -241,7 +227,7 @@ impl Shellumi {
                             .w(px(26.0))
                             .h(px(26.0))
                             .rounded_md()
-                            .bg(rgb(0x232733))
+                            .bg(rgb(MacTheme::INPUT_BG))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -290,6 +276,7 @@ impl Shellumi {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
                             .gap_0p5()
@@ -297,25 +284,17 @@ impl Shellumi {
                                 div()
                                     .text_sm()
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(if is_selected {
-                                        rgb(0xffffff)
-                                    } else {
-                                        rgb(0xe5e7eb)
-                                    })
-                                    .overflow_hidden()
-                                    .text_ellipsis()
+                                    .text_color(shellumi_ui::theme::text_primary())
+                                    .w_full()
+                                    .truncate()
                                     .child(mat.command.title.clone()),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(if is_selected {
-                                        rgb(0xd1d5db)
-                                    } else {
-                                        rgb(0x9ca3af)
-                                    })
-                                    .overflow_hidden()
-                                    .text_ellipsis()
+                                    .text_color(shellumi_ui::theme::text_secondary())
+                                    .w_full()
+                                    .truncate()
                                     .child(mat.command.description.clone()),
                             ),
                     );
@@ -344,7 +323,7 @@ impl Shellumi {
                             .px_2()
                             .py_0p5()
                             .rounded_md()
-                            .bg(rgb(0x323236))
+                            .bg(rgb(MacTheme::INPUT_BG))
                             .border_1()
                             .border_color(rgb(MacTheme::SEPARATOR))
                             .text_xs()

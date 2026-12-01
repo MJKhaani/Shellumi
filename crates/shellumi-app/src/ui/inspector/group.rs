@@ -2,7 +2,7 @@
 //! Group inspector rendering and actions for View, Edit, and Create modes.
 
 use crate::theme::{
-    accent_blue, caption, danger, subheader, surface, text_primary, text_secondary, MacTheme,
+    accent_blue, caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
 use crate::ui::components::form::{inline_notice, simple_field, simple_section};
@@ -12,7 +12,7 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{SavedHost, Shellumi};
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
     Styled, Window,
 };
 
@@ -81,29 +81,20 @@ impl Shellumi {
             .px_2()
             .py_0p5()
             .rounded_md()
-            .bg(rgb(0x2d2518))
+            .bg(rgb(MacTheme::SURFACE_ACTIVE))
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(0xf5a623))
+            .text_color(text_primary())
             .child("Group");
 
-        let edit_btn = div()
-            .id("inspector-edit-group-btn")
-            .px_2p5()
-            .py_1()
-            .rounded_md()
-            .bg(surface())
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text_primary())
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.open_group_inspector_mode(&name_for_edit, InspectorMode::Edit, cx);
-            }))
-            .child("Edit");
+        let edit_btn = AppButton::new(
+            "inspector-edit-group-btn",
+            "Edit",
+            ButtonVariant::Secondary,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.open_group_inspector_mode(&name_for_edit, InspectorMode::Edit, cx);
+        }));
 
         let close_btn = InspectorShell::close_button(
             "close-group-inspector-btn",
@@ -128,35 +119,6 @@ impl Shellumi {
 
         let mut body = div().flex().flex_col().gap_4();
 
-        // Action buttons
-        let actions_row = div()
-            .flex()
-            .gap_2()
-            .child(
-                AppButton::new(
-                    "group-view-edit-btn",
-                    "Edit Group",
-                    ButtonVariant::Secondary,
-                )
-                .on_click(cx.listener({
-                    let name_for_edit = name_str.clone();
-                    move |app, _, _, cx| {
-                        app.open_group_inspector_mode(&name_for_edit, InspectorMode::Edit, cx);
-                    }
-                })),
-            )
-            .child(
-                AppButton::new(
-                    "group-view-delete-btn",
-                    "Remove Group",
-                    ButtonVariant::Danger,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.delete_confirm = Some(crate::DeleteTarget::Group(name_for_delete.clone()));
-                    cx.notify();
-                })),
-            );
-        body = body.child(actions_row);
         if member_count > 0 {
             body = body.child(
                 AppButton::new(
@@ -178,6 +140,21 @@ impl Shellumi {
                 ButtonVariant::Secondary,
             )
             .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx))),
+        );
+
+        body = body.child(
+            AppButton::new(
+                "group-show-hosts-btn",
+                "View group hosts",
+                ButtonVariant::Secondary,
+            )
+            .on_click(cx.listener({
+                let group = name_str.clone();
+                move |app, _, _, cx| {
+                    app.selected_group = Some(group.clone());
+                    cx.notify();
+                }
+            })),
         );
 
         // Group inheritance and defaults section
@@ -268,7 +245,14 @@ impl Shellumi {
             member_items,
         ));
 
-        InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
+        let footer = div().p_3().child(
+            AppButton::new("group-view-delete-btn", "Remove group", ButtonVariant::Danger)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.delete_confirm = Some(crate::DeleteTarget::Group(name_for_delete.clone()));
+                    cx.notify();
+                })),
+        );
+        InspectorShell::new(header, body, Some(footer), self.active_inspector_width())
     }
 
     /// Render group inspector in Edit or Create mode.
@@ -406,7 +390,7 @@ impl Shellumi {
                 .on_click(cx.listener(|app, _, _, cx| {
                     if let Some(ins) = &mut app.group_inspector {
                         ins.identity_id = None;
-                        cx.notify();
+                        app.inspector_mark_dirty(cx);
                     }
                 }))
                 .child(if none_sel {
@@ -441,7 +425,7 @@ impl Shellumi {
                     .on_click(cx.listener(move |app, _, _, cx| {
                         if let Some(ins) = &mut app.group_inspector {
                             ins.identity_id = Some(id_val);
-                            cx.notify();
+                            app.inspector_mark_dirty(cx);
                         }
                     }))
                     .child(format!("{} {}", if is_sel { "✓" } else { " " }, id.name)),

@@ -260,7 +260,6 @@ impl Shellumi {
         // Breadcrumbs if a group is currently filtered
         let breadcrumbs = if let Some(selected_grp) = &self.selected_group {
             let grp_clone = selected_grp.clone();
-            let grp_details = selected_grp.clone();
             Some(
                 div()
                     .flex()
@@ -285,16 +284,6 @@ impl Shellumi {
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(MacTheme::TEXT_PRIMARY))
                             .child(grp_clone),
-                    )
-                    .child(
-                        AppButton::new(
-                            "group-breadcrumb-details",
-                            "Group details",
-                            ButtonVariant::Secondary,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.inspector_select_group(&grp_details, cx);
-                        })),
                     ),
             )
         } else {
@@ -388,7 +377,6 @@ impl Shellumi {
                 let mut grid = div().flex().flex_wrap().gap_3();
                 for (idx, group) in groups.iter().enumerate() {
                     let grp_name = group.to_string();
-                    let grp_details_name = group.to_string();
                     let count = hosts
                         .iter()
                         .filter(|h| h.group_name.as_deref() == Some(*group))
@@ -412,8 +400,7 @@ impl Shellumi {
                                 .border_color(rgb(MacTheme::ACCENT_BLUE))
                         })
                         .on_click(cx.listener(move |app, _, _, cx| {
-                            app.selected_group = Some(grp_name.clone());
-                            cx.notify();
+                            app.inspector_select_group(&grp_name, cx);
                         }))
                         .child(
                             div()
@@ -469,20 +456,12 @@ impl Shellumi {
                                             div()
                                                 .text_xs()
                                                 .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                                .child(format!("{count} hosts")),
+                                                .child(format!(
+                                                    "{count} host{}",
+                                                    if count == 1 { "" } else { "s" }
+                                                )),
                                         ),
                                 ),
-                        )
-                        .child(
-                            AppButton::new(
-                                ("group-details-btn", idx),
-                                "Details",
-                                ButtonVariant::Secondary,
-                            )
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                cx.stop_propagation();
-                                app.inspector_select_group(&grp_details_name, cx);
-                            })),
                         );
                     grid = grid.child(card);
                 }

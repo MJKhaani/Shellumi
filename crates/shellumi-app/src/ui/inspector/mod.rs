@@ -86,6 +86,11 @@ impl Shellumi {
     /// Select a group, replacing whatever inspector was open.
     pub(crate) fn inspector_select_group(&mut self, group_name: &str, cx: &mut Context<Self>) {
         let target = InspectorTarget::Group(Some(group_name.to_string()));
+        if self.inspector_coordinator.active().map(|state| &state.target) == Some(&target) {
+            self.inspector_close(cx);
+            self.invalidate_layout();
+            return;
+        }
         let vault_id = self.active_vault_id.clone();
         if self
             .inspector_coordinator
@@ -93,6 +98,7 @@ impl Shellumi {
         {
             self.selected_host_id = None;
             self.open_group_inspector(group_name, cx);
+            self.invalidate_layout();
         }
         cx.notify();
     }

@@ -156,6 +156,10 @@ impl ShellumiTheme {
 
 // Convenient helper constructors
 #[inline]
+pub fn neutral_badge_colors() -> (Rgba, Rgba) {
+    (rgb(ShellumiTheme::SURFACE_HOVER), text_primary())
+}
+
 pub fn window_bg() -> Rgba {
     rgb(ShellumiTheme::WINDOW_BG)
 }
