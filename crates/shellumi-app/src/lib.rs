@@ -3174,6 +3174,7 @@ impl Shellumi {
         };
         let branding = div()
             .id("titlebar-branding")
+            .h_full()
             .flex()
             .items_center()
             .flex_shrink_0()
@@ -3779,6 +3780,7 @@ impl Shellumi {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .h_full()
                     .flex_1()
                     .min_w_0()
                     .overflow_x_hidden()
@@ -3787,7 +3789,11 @@ impl Shellumi {
                         branding,
                         chrome.mode,
                     ))
-                    .child(tabs_row),
+                    .child(tabs_row)
+                    .child(ui::window_chrome::configure_topbar_drag(
+                        div().id("titlebar-drag-grip").h_full().flex_1(),
+                        chrome.mode,
+                    )),
             )
             .child(
                 div()
