@@ -996,6 +996,8 @@ impl Shellumi {
         }
         if self.desktop.editor.is_some() || self.desktop.confirm.is_some() {
             result = self.desktop_overlays(result, cx);
+        } else if let Some(modal) = &self.invite_modal {
+            result = result.child(self.render_invite_team_modal(modal, cx));
         }
         if let Some(message) = &self.desktop.message {
             result = result.child(
@@ -1004,7 +1006,10 @@ impl Shellumi {
                     .bottom_0()
                     .right_0()
                     .p_3()
-                    .bg(rgb(0x141e2c))
+                    .bg(rgb(MacTheme::SURFACE))
+                    .border_1()
+                    .border_color(rgb(MacTheme::BORDER))
+                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
                     .text_sm()
                     .child(message.clone()),
             );
