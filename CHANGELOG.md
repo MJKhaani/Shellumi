@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Encode Space even when the platform omits printable key text; preserve Ctrl+Space. Focus the command palette input and observe query changes. Keep the inspector docked on compact supported windows and use an icon-only Quick Connect popup with focus-loss dismissal. Regression tests added; compilation and native acceptance pending.
+
 - Open group inspectors directly on card selection; use shared semantic theme colors for group controls and command palette. Persist sidebar collapse and device-wide application preferences independently from vault security policies. Display persisted Drive consent and reject incomplete Desktop OAuth configuration before authentication. CI and native acceptance pending.
 
 - Expose New group and Group details in Hosts, replace the legacy group context menu, preserve group tags and selection on rename, and reject invalid ports and duplicate group creation. Harden HTTP/OAuth Debug formatting and move manual Drive OAuth refresh off the UI thread. Automated and native acceptance pending; automatic Drive scheduling is not enabled.
