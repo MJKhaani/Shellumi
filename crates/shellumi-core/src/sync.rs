@@ -1433,6 +1433,15 @@ pub fn load_custom_google_oauth_config(
     }))
 }
 
+/// Checks the embedded Desktop OAuth configuration without accessing a vault or
+/// credential store, and without exposing the embedded values.
+pub fn has_packaged_google_oauth_config() -> bool {
+    option_env!("SHELLUMI_GOOGLE_OAUTH_CLIENT_ID")
+        .is_some_and(|id| validate_google_client_id(id.trim()).is_ok())
+        && option_env!("SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET")
+            .is_some_and(|secret| !secret.trim().is_empty())
+}
+
 /// Canonical Google OAuth configuration resolver shared by wizard, Settings, restore, sync, and refresh.
 ///
 /// Precedence:
