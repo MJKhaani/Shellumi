@@ -141,29 +141,21 @@ impl Shellumi {
                     ),
             )
             .child(
-                div()
-                    .id(if is_left {
+                shellumi_ui::components::button::AppButton::control(
+                    if is_left {
                         "sftp-left-local-btn"
                     } else {
                         "sftp-right-local-btn"
-                    })
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .bg(rgb(MacTheme::ACCENT_BLUE))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(0xffffff))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
+                    },
+                    shellumi_ui::components::button::ButtonVariant::Primary,
+                    shellumi_ui::components::button::ButtonSize::Md,
+                    false,
+                )
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.sftp_select_host(is_left, SftpPaneHost::Local, cx);
                     }))
                     .child(
-                        if let Some(p) = resolve_icon_path("cloud_sync", false, 32) {
+                        if let Some(p) = resolve_icon_path("hosts", false, 32) {
                             div()
                                 .w(px(16.0))
                                 .h(px(16.0))
@@ -223,52 +215,6 @@ impl Shellumi {
                                 .text_xs()
                                 .text_color(rgb(MacTheme::TEXT_TERTIARY))
                                 .child("Search SSH hosts…")
-                                .into_any_element()
-                        },
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .rounded_md()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(rgb(MacTheme::SURFACE))
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .cursor_pointer()
-                    .child(if let Some(p) = resolve_icon_path("tags", false, 32) {
-                        div()
-                            .w(px(16.0))
-                            .h(px(16.0))
-                            .child(gpui::img(p).size_full())
-                            .into_any_element()
-                    } else {
-                        Icon::new(IconName::Tag).size(16.0).into_any_element()
-                    }),
-            )
-            .child(
-                div()
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .rounded_md()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(rgb(MacTheme::SURFACE))
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .cursor_pointer()
-                    .child(
-                        if let Some(p) = resolve_icon_path("calendar_sort", false, 32) {
-                            div()
-                                .w(px(16.0))
-                                .h(px(16.0))
-                                .child(gpui::img(p).size_full())
-                                .into_any_element()
-                        } else {
-                            Icon::new(IconName::CalendarSort)
-                                .size(16.0)
                                 .into_any_element()
                         },
                     ),
@@ -466,7 +412,7 @@ impl Shellumi {
                                 .w(px(32.0))
                                 .h(px(32.0))
                                 .rounded_md()
-                                .bg(if is_ssh { rgb(0x432818) } else { rgb(0x1e293b) })
+                                .bg(rgb(MacTheme::BADGE_NAVY))
                                 .flex()
                                 .items_center()
                                 .justify_center()

@@ -233,13 +233,19 @@ impl Shellumi {
                         match preferences {
                             Ok(preferences) => {
                                 app.desktop.preferences = preferences;
-                                app.apply_loaded_preferences(true, false);
+                                app.apply_loaded_preferences(false);
                             }
                             Err(error) => {
                                 tracing::warn!(%error, "Unable to load vault preferences");
                                 app.desktop.preferences = shellumi_storage::desktop::Preferences::default();
-                                app.apply_loaded_preferences(true, false);
+                                app.apply_loaded_preferences(false);
                                 app.desktop.message = Some(error);
+                            }
+                        }
+                        if !app.startup_view_resolved {
+                            app.startup_view_resolved = true;
+                            if app.page.is_none() && app.tabs.is_empty() {
+                                app.page = app.desktop.preferences.startup_overview.then_some("Overview");
                             }
                         }
                         let mut recover_enrollment = replacement_pending;

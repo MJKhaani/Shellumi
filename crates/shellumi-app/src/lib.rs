@@ -858,6 +858,7 @@ struct Shellumi {
     selected_host_id: Option<i64>,
     selected_group: Option<String>,
     page: Option<&'static str>,
+    startup_view_resolved: bool,
     focus: FocusHandle,
     form: Option<HostForm>,
     form_error: Option<String>,
@@ -2396,6 +2397,7 @@ impl Shellumi {
             selected_host_id: None,
             selected_group: None,
             page: None,
+            startup_view_resolved: false,
             focus,
             form: None,
             form_error: None,
@@ -2836,7 +2838,7 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let nav_items = [
-            ("Overview", "overview", "⌂"),
+            ("Overview", "infrastructure", "⌂"),
             ("Hosts", "hosts", "🖧"),
             ("Keychain", "keychain", "🔑"),
             ("Port Forwarding", "port_forwarding", "⇄"),

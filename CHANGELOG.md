@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Prevent third-party protocol, storage and HTTP tracing from reaching diagnostic sinks at any verbosity; reject structured secret fields in application tracing. Disable IronRDP bulk compression as a compatibility workaround for upstream #1193 and stop retrying FastPath decode errors. Avoid startup Hosts flash and late navigation on refresh. Normalize RDP/VNC connection cards and SFTP host picker styling; use the existing infrastructure icon pair for Overview. Native and live RDP acceptance pending.
+
 - Repair clipped combo labels, inspector header/footer colors, SFTP empty CTA and tab/endpoint styling. Add responsive settings rows, scoped scroll positions, one save-status surface, grouped steppers, and hide server-only actions for local vaults. Replace terminal split list with a searchable, bounded host picker and pinned local shell; use one RDP reconnect surface. Native UI acceptance pending.
 
 - Stop RDP automatic retries on explicit graceful server termination, including session takeover. Reject overlapping IronRDP runners for the same endpoint/account until the prior runner exits. Prevent SSPI and IronRDP connector credential-bearing logs from reaching stderr or native logging even with debug enabled. Live Windows session takeover verification pending.

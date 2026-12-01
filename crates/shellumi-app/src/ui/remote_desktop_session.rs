@@ -46,15 +46,15 @@ impl Shellumi {
         // 1. Top control toolbar
         let (status_bg, status_color, status_text) = match state.status {
             RemoteDesktopStatus::Connected if has_desktop => {
-                (rgb(0x0e3b2e), rgb(0x3dd68c), "Connected".to_string())
+                (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::SUCCESS), "Connected".to_string())
             }
             RemoteDesktopStatus::Connected => (
-                rgb(0x1a2e3b),
+                rgb(MacTheme::SURFACE_ACTIVE),
                 rgb(MacTheme::ACCENT_BLUE),
                 "Waiting for desktop…".to_string(),
             ),
             RemoteDesktopStatus::Connecting => (
-                rgb(0x1a2e3b),
+                rgb(MacTheme::SURFACE_ACTIVE),
                 rgb(MacTheme::ACCENT_BLUE),
                 "Connecting…".to_string(),
             ),
@@ -62,18 +62,18 @@ impl Shellumi {
                 attempt,
                 max_attempts,
             } => (
-                rgb(0x3d2800),
-                rgb(0xf2a900),
+                rgb(MacTheme::SURFACE_ACTIVE),
+                rgb(MacTheme::WARNING),
                 format!("Reconnecting ({attempt}/{max_attempts})…"),
             ),
             RemoteDesktopStatus::NotConnected => {
-                (rgb(0x282338), rgb(0xbb86fc), "Offline".to_string())
+                (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::TEXT_SECONDARY), "Offline".to_string())
             }
             RemoteDesktopStatus::Disconnected => {
-                (rgb(0x3e1717), rgb(0xeb5757), "Disconnected".to_string())
+                (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::DANGER), "Disconnected".to_string())
             }
             RemoteDesktopStatus::Error => {
-                (rgb(0x3e1717), rgb(MacTheme::DANGER), "Error".to_string())
+                (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::DANGER), "Error".to_string())
             }
         };
 
@@ -195,9 +195,9 @@ impl Shellumi {
         let (audio_icon, audio_label, audio_color) = if !state.enable_audio {
             ("🔇", "Audio Off", rgb(MacTheme::TEXT_TERTIARY))
         } else if state.audio_muted {
-            ("🔇", "Muted", rgb(0xeb5757))
+            ("🔇", "Muted", rgb(MacTheme::DANGER))
         } else if state.audio_active {
-            ("🔊", "Audio (active)", rgb(0x3dd68c))
+            ("🔊", "Audio (active)", rgb(MacTheme::SUCCESS))
         } else {
             ("🔊", "Audio", rgb(MacTheme::TEXT_PRIMARY))
         };
@@ -280,9 +280,9 @@ impl Shellumi {
         let (mic_icon, mic_label, mic_color) = if !state.enable_microphone {
             ("🎙️", "Mic Off", rgb(MacTheme::TEXT_TERTIARY))
         } else if state.mic_muted {
-            ("🎙️❌", "Mic Muted", rgb(0xeb5757))
+            ("🎙️❌", "Mic Muted", rgb(MacTheme::DANGER))
         } else if state.mic_active {
-            ("🎙️", "Mic (active)", rgb(0x3dd68c))
+            ("🎙️", "Mic (active)", rgb(MacTheme::SUCCESS))
         } else {
             ("🎙️", "Mic", rgb(MacTheme::TEXT_PRIMARY))
         };
@@ -599,9 +599,9 @@ impl Shellumi {
                 .px_2()
                 .py_1()
                 .rounded_sm()
-                .bg(rgb(0x103d3d))
+                .bg(rgb(MacTheme::SURFACE_ACTIVE))
                 .text_xs()
-                .text_color(rgb(0x3de0d8))
+                .text_color(rgb(MacTheme::TEXT_PRIMARY))
                 .child(format!("⚡ {}×{} (Dynamic)", state.width, state.height))
         } else {
             div()
@@ -771,7 +771,9 @@ impl Shellumi {
                 }))
             };
 
-        let action_note = state.last_action_note.as_ref().map(|note| {
+        let action_note = state.last_action_note.as_ref().filter(|note| {
+            note.as_str() != "Connection initiated"
+        }).map(|note| {
             div()
                 .px_2()
                 .py_0p5()
@@ -790,7 +792,7 @@ impl Shellumi {
                 .active(self.rd_display_menu_open)
                 .into_any_element(),
             "Display settings",
-            ButtonVariant::Ghost,
+            ButtonVariant::Secondary,
             self.rd_display_menu_open,
         )
         .on_click(cx.listener(move |app, _, _, cx| {
@@ -807,7 +809,7 @@ impl Shellumi {
                 .active(self.rd_keyboard_menu_open)
                 .into_any_element(),
             "Keyboard and shortcuts",
-            ButtonVariant::Ghost,
+            ButtonVariant::Secondary,
             self.rd_keyboard_menu_open,
         )
         .on_click(cx.listener(move |app, _, _, cx| {
@@ -824,7 +826,7 @@ impl Shellumi {
                 .active(self.rd_more_menu_open)
                 .into_any_element(),
             "More session actions",
-            ButtonVariant::Ghost,
+            ButtonVariant::Secondary,
             self.rd_more_menu_open,
         )
         .on_click(cx.listener(move |app, _, _, cx| {
@@ -853,9 +855,9 @@ impl Shellumi {
                             .w_full()
                             .max_w(px(280.0))
                             .rounded_lg()
-                            .bg(rgb(0x181a24))
+                            .bg(rgb(MacTheme::SURFACE))
                             .border_1()
-                            .border_color(rgb(0x2d3245))
+                            .border_color(rgb(MacTheme::BORDER))
                             .p_3()
                             .shadow_2xl()
                             .flex()
@@ -957,9 +959,9 @@ impl Shellumi {
                             .right(px(240.0))
                             .w(px(220.0))
                             .rounded_lg()
-                            .bg(rgb(0x181a24))
+                            .bg(rgb(MacTheme::SURFACE))
                             .border_1()
-                            .border_color(rgb(0x2d3245))
+                            .border_color(rgb(MacTheme::BORDER))
                             .p_3()
                             .shadow_2xl()
                             .flex()
@@ -1011,9 +1013,9 @@ impl Shellumi {
                             .right(px(160.0))
                             .w(px(260.0))
                             .rounded_lg()
-                            .bg(rgb(0x181a24))
+                            .bg(rgb(MacTheme::SURFACE))
                             .border_1()
-                            .border_color(rgb(0x2d3245))
+                            .border_color(rgb(MacTheme::BORDER))
                             .p_3()
                             .shadow_2xl()
                             .flex()
@@ -1433,7 +1435,7 @@ impl Shellumi {
                 );
                 let (status_badge_bg, status_badge_color, status_badge_text) = match state.status {
                     RemoteDesktopStatus::Connecting => (
-                        rgb(0x1a2e3b),
+                        rgb(MacTheme::SURFACE_ACTIVE),
                         rgb(MacTheme::ACCENT_BLUE),
                         "Connecting…".to_string(),
                     ),
@@ -1441,11 +1443,11 @@ impl Shellumi {
                         attempt,
                         max_attempts,
                     } => (
-                        rgb(0x3d2800),
-                        rgb(0xf2a900),
+                        rgb(MacTheme::SURFACE_ACTIVE),
+                        rgb(MacTheme::WARNING),
                         format!("Reconnecting ({attempt}/{max_attempts})…"),
                     ),
-                    _ => (rgb(0x282338), rgb(0xbb86fc), "○ Not Connected".to_string()),
+                    _ => (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::TEXT_SECONDARY), "○ Not Connected".to_string()),
                 };
                 div()
                     .flex_1()
@@ -1455,7 +1457,7 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .when(is_connecting, |view| view.justify_center())
+                    .justify_center()
                     .p_3()
                     .bg(rgb(MacTheme::CONTENT_BG))
                     .on_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, window, cx| {
@@ -1509,7 +1511,7 @@ impl Shellumi {
                                             .flex()
                                             .items_center()
                                             .gap_3()
-                                            .child(div().text_2xl().child(if is_vnc { "🖥️" } else { "🪟" }))
+                                            .child(Icon::new(IconName::DisplayResolution).size(28.0).into_any_element())
                                             .child(
                                                 div()
                                                     .flex()
@@ -1553,7 +1555,7 @@ impl Shellumi {
                                 div()
                                     .p_3()
                                     .rounded_md()
-                                    .bg(rgb(MacTheme::SURFACE_ACTIVE))
+                                    .bg(rgb(MacTheme::INPUT_BG))
                                     .border_1()
                                     .border_color(rgb(MacTheme::BORDER))
                                     .flex()
@@ -1872,8 +1874,8 @@ impl Shellumi {
                     crate::RdTransferPhase::Transferring => {
                         ("Transferring", rgb(MacTheme::ACCENT_BLUE))
                     }
-                    crate::RdTransferPhase::Completed => ("Completed", rgb(0x3dd68c)),
-                    crate::RdTransferPhase::Failed => ("Failed", rgb(0xeb5757)),
+                    crate::RdTransferPhase::Completed => ("Completed", rgb(MacTheme::SUCCESS)),
+                    crate::RdTransferPhase::Failed => ("Failed", rgb(MacTheme::DANGER)),
                     crate::RdTransferPhase::Cancelled => ("Cancelled", rgb(0xf2c94c)),
                 };
                 let tid = job.transfer_id;
@@ -1982,7 +1984,7 @@ impl Shellumi {
             .flex()
             .flex_col()
             .bg(rgb(MacTheme::CONTENT_BG))
-            .children((!is_reconnecting && state.status != RemoteDesktopStatus::Connecting).then_some(toolbar))
+            .children(is_connected.then_some(toolbar))
             .child(content_container)
             .children(transfer_inspector)
     }

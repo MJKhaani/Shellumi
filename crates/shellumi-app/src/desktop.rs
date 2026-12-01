@@ -178,7 +178,7 @@ fn empty(title: &str, text: &str) -> gpui::Div {
 }
 
 impl Shellumi {
-    pub(super) fn apply_loaded_preferences(&mut self, refreshing: bool, saving_preferences: bool) {
+    pub(super) fn apply_loaded_preferences(&mut self, saving_preferences: bool) {
         let prefs = &self.desktop.preferences;
         let shape = match prefs.cursor_shape.as_str() {
             "underline" => shellumi_terminal::CursorShape::Underline,
@@ -198,13 +198,6 @@ impl Shellumi {
             if let Some(browser) = &mut tab.sftp_state {
                 browser.show_hidden = self.desktop.preferences.show_hidden_files;
             }
-        }
-        if refreshing
-            && self.desktop.preferences.startup_overview
-            && self.tabs.is_empty()
-            && self.page.is_none()
-        {
-            self.page = Some("Overview");
         }
     }
 
@@ -246,7 +239,7 @@ impl Shellumi {
                         app.workspaces = snapshot.workspaces;
                         app.identities = snapshot.identities;
                         app.desktop.preferences = snapshot.preferences;
-                        app.apply_loaded_preferences(refreshing, saving_preferences);
+                        app.apply_loaded_preferences(saving_preferences);
                         if !refreshing
                             && (app.page == Some("Known Hosts") || app.page == Some("Keychain"))
                         {

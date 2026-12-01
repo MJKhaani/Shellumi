@@ -87,6 +87,7 @@ fn requires_manual_reconnect(err: &RdpError) -> bool {
             || err_msg.contains("Certificate")
             || err_msg.contains("protocol negotiation failed")
             || err_msg.contains("Configuration error")
+            || err_msg.contains("[Fast-Path]")
 }
 
 fn connection_was_stable(connected_since: Option<Instant>) -> bool {
@@ -919,6 +920,9 @@ mod endpoint_lease_tests {
             "Another user connected to the server".into()
         )));
         assert!(requires_manual_reconnect(&RdpError::AlreadyActive));
+        assert!(requires_manual_reconnect(&RdpError::Terminated(
+            "[Fast-Path] custom error".into()
+        )));
         assert!(!requires_manual_reconnect(&RdpError::Connection(
             "connection reset by peer".into()
         )));

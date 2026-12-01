@@ -192,18 +192,33 @@ impl fmt::Display for LoggingInitError {
 
 impl std::error::Error for LoggingInitError {}
 
-/// Credential-bearing dependency targets must never enter either log sink.
+/// Only application-owned tracing targets are permitted in user diagnostics.
+/// Never allow protocol, crypto, database or HTTP dependencies to dump payloads,
+/// even when RUST_LOG or SHELLUMI_LOG explicitly requests trace logging.
 fn safe_dependency_log(metadata: &tracing::Metadata<'_>) -> bool {
     let target = metadata.target();
-    // SSPI emits serialized cleartext credentials and security buffers.
-    // CredSSP protocol dumps may contain authentication material.
-    if target == "sspi" || target.starts_with("sspi::") {
+    let crate_name = target.split("::").next().unwrap_or_default();
+    if crate_name != "shellumi" && !crate_name.starts_with("shellumi_") {
         return false;
     }
-    if target == "ironrdp_connector" || target.starts_with("ironrdp_connector::") {
-        return false;
-    }
-    true
+    // Also reject structured secret fields in our own events.
+    !metadata.fields().iter().any(|field| {
+        matches!(
+            field.name(),
+            "password"
+                | "passphrase"
+                | "private_key"
+                | "access_token"
+                | "refresh_token"
+                | "client_secret"
+                | "authorization"
+                | "credentials"
+                | "secret"
+                | "vault_key"
+                | "session_key"
+                | "api_key"
+        )
+    })
 }
 
 /// Initializes the global logging system with the specified configuration.
@@ -304,6 +319,14 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             tracing::debug!(target: "sspi::credssp::ts_request", "synthetic credential");
             tracing::debug!(target: "ironrdp_connector::credssp", "synthetic protocol");
+            tracing::debug!(target: "ironrdp_async::framed", "synthetic packet");
+            tracing::debug!(target: "russh", "synthetic SSH credential");
+            tracing::debug!(target: "russh_sftp", "synthetic SFTP payload");
+            tracing::debug!(target: "vnc", "synthetic VNC credential");
+            tracing::debug!(target: "turso_core", "synthetic SQL payload");
+            tracing::debug!(target: "reqwest", "synthetic OAuth token");
+            tracing::error!(target: "sspi", "synthetic secret at error level");
+            tracing::debug!(target: "shellumi_app", password = "synthetic", "unsafe field");
             tracing::debug!(target: "shellumi_rdp", "safe status");
         });
         assert_eq!(*targets.lock().unwrap(), vec!["shellumi_rdp".to_owned()]);

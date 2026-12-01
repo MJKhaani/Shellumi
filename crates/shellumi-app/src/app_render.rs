@@ -220,6 +220,19 @@ impl Render for Shellumi {
                 app.open_setup_wizard(cx);
             }));
 
+        // Do not render Hosts before the startup preference has been read.
+        if !self.startup_view_resolved && matches!(&self.hosts, HostState::Loading) {
+            return root.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child("Opening vault…"),
+            );
+        }
+
         root = root.child(self.render_unified_top_bar(window, cx));
 
         if let Some(page) = self.page {
