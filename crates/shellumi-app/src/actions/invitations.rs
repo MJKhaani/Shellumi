@@ -12,29 +12,39 @@ impl Shellumi {
         cx.notify();
     }
 
-    pub(crate) fn invite_modal_add_row(&mut self, cx: &mut Context<Self>) {
-        if let Some(modal) = &mut self.invite_modal {
-            let new_email = cx.new(|cx| TextInput::new(cx, "", "Email"));
-            modal.emails.push(new_email);
-            cx.notify();
-        }
-    }
-
     pub(crate) fn invite_modal_submit(&mut self, cx: &mut Context<Self>) {
-        if let Some(modal) = &self.invite_modal {
-            let count = modal
-                .emails
-                .iter()
-                .filter(|e| !e.read(cx).value().trim().is_empty())
-                .count();
-            if count == 0 {
-                return;
+        let Some(modal) = &self.invite_modal else {
+            return;
+        };
+        let email = modal
+            .emails
+            .iter()
+            .map(|input| input.read(cx).value().trim().to_string())
+            .find(|email| !email.is_empty());
+        let Some(email) = email else {
+            return;
+        };
+        if !self.is_active_vault_remote() {
+            if let Some(modal) = &mut self.invite_modal {
+                modal.status_message = Some("Select a server-backed team vault to invite members. No invitation has been sent.".into());
             }
-            self.desktop.message = Some(format!(
-                "Team invitations successfully dispatched to {count} recipient(s)."
-            ));
-            self.invite_modal = None;
             cx.notify();
+            return;
         }
+        if self.inspector_coordinator.is_dirty() {
+            if let Some(modal) = &mut self.invite_modal {
+                modal.status_message = Some("Finish the current inspector draft first.".into());
+            }
+            cx.notify();
+            return;
+        }
+        self.invite_modal = None;
+        self.open_team_inspector_mode(None, crate::ui::inspector::InspectorMode::Create, cx);
+        if let Some(form) = &self.team_form {
+            let input = form.email.clone();
+            input.update(cx, |input, cx| input.set_value(&email, cx));
+        }
+        self.invalidate_layout();
+        cx.notify();
     }
 }

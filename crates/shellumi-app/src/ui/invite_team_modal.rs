@@ -26,9 +26,9 @@ impl Shellumi {
                 div()
                     .w_full()
                     .rounded_lg()
-                    .bg(rgb(0x161820))
+                    .bg(rgb(MacTheme::INPUT_BG))
                     .border_1()
-                    .border_color(rgb(0x2d3245))
+                    .border_color(rgb(MacTheme::BORDER))
                     .px_3()
                     .py_2()
                     .child(email_in.clone()),
@@ -37,11 +37,14 @@ impl Shellumi {
 
         let modal_box = div()
             .id("invite-modal-box")
-            .w(px(480.0))
+            .w_full()
+            .max_w(px(480.0))
+            .max_h_full()
+            .overflow_y_scroll()
             .rounded_2xl()
-            .bg(rgb(0x1c1e28))
+            .bg(rgb(MacTheme::SURFACE))
             .border_1()
-            .border_color(rgb(0x2d3245))
+            .border_color(rgb(MacTheme::BORDER))
             .p_6()
             .shadow_xl()
             .flex()
@@ -53,9 +56,9 @@ impl Shellumi {
                     .w(px(52.0))
                     .h(px(52.0))
                     .rounded_full()
-                    .bg(rgb(0x1a2942))
+                    .bg(rgb(MacTheme::SURFACE_ACTIVE))
                     .border_1()
-                    .border_color(rgb(0x284775))
+                    .border_color(rgb(MacTheme::BORDER))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -72,7 +75,7 @@ impl Shellumi {
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .child("Invite members to join your team"),
+                            .child("Invite a member to join your team"),
                     )
                     .child(
                         div()
@@ -83,22 +86,9 @@ impl Shellumi {
                     ),
             )
             .child(emails_col)
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_start()
-                    .child(
-                        div()
-                            .id("invite-modal-add-another")
-                            .text_xs()
-                            .text_color(rgb(MacTheme::ACCENT_BLUE))
-                            .cursor_pointer()
-                            .hover(|s| s.underline())
-                            .on_click(cx.listener(|app, _, _, cx| app.invite_modal_add_row(cx)))
-                            .child("+ Add another"),
-                    ),
-            )
+            .when_some(modal.status_message.clone(), |body, message| {
+                body.child(div().text_sm().text_color(rgb(MacTheme::TEXT_SECONDARY)).child(message))
+            })
             .child(
                 div()
                     .w_full()
@@ -108,36 +98,19 @@ impl Shellumi {
                     .gap_3()
                     .mt_2()
                     .child(
-                        div()
-                            .id("invite-modal-cancel")
-                            .px_4()
-                            .py_2()
-                            .rounded_md()
-                            .bg(rgb(0x252a36))
-                            .text_xs()
-                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x323a4b)).text_color(rgb(MacTheme::TEXT_PRIMARY)))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.invite_modal = None;
-                                cx.notify();
-                            }))
-                            .child("Later"),
+                        shellumi_ui::components::button::AppButton::new(
+                            "invite-modal-cancel", "Cancel",
+                            shellumi_ui::components::button::ButtonVariant::Secondary,
+                        ).on_click(cx.listener(|app, _, _, cx| {
+                            app.invite_modal = None;
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        div()
-                            .id("invite-modal-submit")
-                            .px_5()
-                            .py_2()
-                            .rounded_md()
-                            .bg(rgb(MacTheme::ACCENT_BLUE))
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xffffff))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x4098ff)))
-                            .on_click(cx.listener(|app, _, _, cx| app.invite_modal_submit(cx)))
-                            .child("Invite"),
+                        shellumi_ui::components::button::AppButton::new(
+                            "invite-modal-submit", "Continue",
+                            shellumi_ui::components::button::ButtonVariant::Primary,
+                        ).on_click(cx.listener(|app, _, _, cx| app.invite_modal_submit(cx))),
                     ),
             );
 

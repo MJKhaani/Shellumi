@@ -331,7 +331,9 @@ impl Shellumi {
                                 );
                                 return;
                             }
-                            app.start_session_with_startup(
+                            let previous_tab_count = app.tabs.len();
+                            app.start_saved_terminal_session_with_startup(
+                                host.id,
                                 host.name.clone(),
                                 if sftp {
                                     SessionKind::Sftp
@@ -343,7 +345,7 @@ impl Shellumi {
                                 window,
                                 cx,
                             );
-                            if sftp {
+                            if sftp && app.tabs.len() > previous_tab_count {
                                 if let Some(browser) =
                                     app.tabs.last_mut().and_then(|tab| tab.sftp_state.as_mut())
                                 {

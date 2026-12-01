@@ -35,47 +35,121 @@ fn main() {
             }
         }
     }
-    #[cfg(windows)]
-    {
-        use std::path::Path;
-        use std::process::Command;
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_windows_icon();
+    }
+}
 
-        let out_dir = match std::env::var("OUT_DIR") {
-            Ok(dir) => dir,
-            Err(_) => return,
+fn embed_windows_icon() {
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    println!("cargo:rerun-if-env-changed=RC");
+    println!("cargo:rerun-if-env-changed=WINDRES");
+    println!("cargo:rerun-if-env-changed=WindowsSdkDir");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo OUT_DIR"));
+    // Keep an ordinary SDK-compatible absolute path (canonicalize on
+    // Windows can return a verbatim \\?\ path).
+    let icon = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/shellumi.ico");
+    assert!(
+        icon.is_file(),
+        "Required Windows application icon is missing"
+    );
+    let rc = out.join("shellumi.rc");
+    std::fs::write(
+        &rc,
+        format!(
+            "1 ICON \"{}\"\n",
+            icon.to_string_lossy().replace('\\', "\\\\")
+        ),
+    )
+    .expect("Write Windows icon resource script");
+
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let resource = if target_env == "msvc" {
+        let res = out.join("shellumi.res");
+        let mut candidates = Vec::new();
+        if let Some(path) = std::env::var_os("RC") {
+            candidates.push(PathBuf::from(path));
+        }
+        candidates.push(PathBuf::from("rc.exe"));
+        let mut sdk_roots = Vec::new();
+        if let Some(root) = std::env::var_os("WindowsSdkDir") {
+            sdk_roots.push(PathBuf::from(root));
+        }
+        if let Some(root) = std::env::var_os("ProgramFiles(x86)") {
+            sdk_roots.push(PathBuf::from(root).join("Windows Kits").join("10"));
+        }
+        let host = std::env::var("HOST").unwrap_or_default();
+        let arch = if host.starts_with("aarch64") {
+            "arm64"
+        } else if host.starts_with("i686") {
+            "x86"
+        } else {
+            "x64"
         };
-        let ico_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/shellumi.ico");
-
-        if ico_path.exists() {
-            let rc_content = format!(
-                "1 ICON \"{}\"\n",
-                ico_path.to_string_lossy().replace('\\', "\\\\")
-            );
-            let rc_file = Path::new(&out_dir).join("shellumi.rc");
-            let res_file = Path::new(&out_dir).join("shellumi.res");
-            if std::fs::write(&rc_file, rc_content).is_ok() {
-                let status = Command::new("rc.exe")
-                    .arg("/fo")
-                    .arg(&res_file)
-                    .arg(&rc_file)
-                    .status()
-                    .or_else(|_| {
-                        Command::new("windres")
-                            .arg("-i")
-                            .arg(&rc_file)
-                            .arg("-o")
-                            .arg(&res_file)
-                            .status()
-                    });
-
-                if let Ok(s) = status {
-                    if s.success() {
-                        println!("cargo:rustc-link-arg={}", res_file.display());
+        for root in sdk_roots {
+            let bin = root.join("bin");
+            if let Ok(entries) = std::fs::read_dir(&bin) {
+                let mut versions: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+                versions.sort();
+                for version in versions.into_iter().rev() {
+                    let compiler = version.join(arch).join("rc.exe");
+                    if compiler.is_file() {
+                        candidates.push(compiler);
                     }
                 }
             }
+            candidates.push(bin.join(arch).join("rc.exe"));
         }
-    }
+        let mut compiled = false;
+        for compiler in candidates {
+            let _ = std::fs::remove_file(&res);
+            match Command::new(&compiler)
+                .arg(format!("/fo{}", res.display()))
+                .arg(&rc)
+                .status()
+            {
+                Ok(status) if status.success() && res.is_file() => {
+                    compiled = true;
+                    break;
+                }
+                Ok(status) => println!(
+                    "cargo:warning=Windows resource compiler {} failed: {status}",
+                    compiler.display()
+                ),
+                Err(_) => continue,
+            }
+        }
+        assert!(
+            compiled,
+            "Could not embed Shellumi's Windows icon. Install the Windows SDK resource compiler (rc.exe), or set RC to its path."
+        );
+        res
+    } else if target_env == "gnu" {
+        let object = out.join("shellumi-icon.o");
+        let compiler = std::env::var_os("WINDRES").unwrap_or_else(|| "windres".into());
+        let status = Command::new(compiler)
+            .arg("-i")
+            .arg(&rc)
+            .arg("-O")
+            .arg("coff")
+            .arg("-o")
+            .arg(&object)
+            .status()
+            .expect("Windows GNU builds require windres");
+        assert!(
+            status.success() && object.is_file(),
+            "Could not compile Shellumi's Windows icon with windres"
+        );
+        object
+    } else {
+        panic!("Unsupported Windows resource target environment: {target_env}");
+    };
+    println!(
+        "cargo:rustc-link-arg-bin=shellumi-app={}",
+        resource.display()
+    );
 }
 
 fn generate_terminal_fonts() {

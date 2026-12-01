@@ -69,6 +69,7 @@ impl TerminalFont {
 #[serde(default)]
 pub struct Preferences {
     pub terminal_theme: TerminalTheme,
+    pub local_shell: String,
     pub terminal_font_size: u16,
     pub terminal_font: TerminalFont,
     pub terminal_line_height_percent: u16,
@@ -89,6 +90,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             terminal_theme: TerminalTheme::default(),
+            local_shell: "auto".into(),
             terminal_font_size: 14,
             terminal_font: TerminalFont::default(),
             terminal_line_height_percent: 150,
@@ -109,6 +111,12 @@ impl Default for Preferences {
 }
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
+        if !matches!(
+            self.local_shell.as_str(),
+            "auto" | "pwsh" | "powershell" | "cmd" | "git-bash" | "bash" | "zsh" | "fish"
+        ) {
+            return Err("Unsupported local shell profile.".into());
+        }
         if !(10..=24).contains(&self.terminal_font_size) || !(11..=18).contains(&self.ui_font_size)
         {
             return Err("Font size is outside the supported range.".into());
@@ -147,6 +155,7 @@ impl Preferences {
             "Appearance" => self.ui_font_size = defaults.ui_font_size,
             "Terminal" => {
                 self.terminal_theme = defaults.terminal_theme;
+                self.local_shell = defaults.local_shell;
                 self.terminal_font_size = defaults.terminal_font_size;
                 self.terminal_font = defaults.terminal_font;
                 self.terminal_line_height_percent = defaults.terminal_line_height_percent;
@@ -1054,7 +1063,10 @@ pub async fn resolve_protocol_auth(
     }
     let caps = shellumi_core::ProtocolCapabilities::for_protocol(proto);
     let group = if let Some(name) = &host.group_name {
-        store.get_group(name).await.map_err(|e| e.to_string())?
+        store
+            .effective_group(name)
+            .await
+            .map_err(|e| e.to_string())?
     } else {
         None
     };
@@ -1192,20 +1204,22 @@ pub async fn resolve_protocol_auth(
         ));
     }
 
-    if let Some(ref g) = group {
-        if store
-            .is_group_auth_dependency_unresolved(&g.name)
-            .await
-            .map_err(|e| e.to_string())?
-        {
-            return Err(format!(
-                "Group '{}' has an unresolved synchronized identity dependency. Sync or assign an identity before connecting.",
-                g.name
-            ));
+    if let Some(name) = &host.group_name {
+        for ancestor in store.group_chain(name).await.map_err(|e| e.to_string())? {
+            if store
+                .is_group_auth_dependency_unresolved(&ancestor.name)
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                return Err("Group has an unresolved synchronized identity dependency. Sync or assign an identity before connecting.".into());
+            }
+            if ancestor.identity_for_protocol(proto).is_some() {
+                break;
+            }
         }
     }
 
-    if let Some(group_identity_id) = group.as_ref().and_then(|g| g.identity_id) {
+    if let Some(group_identity_id) = group.as_ref().and_then(|g| g.identity_for_protocol(proto)) {
         if caps.allows_saved_identity {
             let ident = store
                 .get_identity(group_identity_id)
@@ -1698,7 +1712,9 @@ mod connection_tests {
                 name: "WindowsFleet".into(),
                 default_username: Some("corpuser".into()),
                 default_port: Some(std::num::NonZeroU16::new(3389).unwrap()),
-                identity_id: Some(rdp_ident_id),
+                identity_id: None,
+                parent_group: None,
+                windows_identity_id: Some(rdp_ident_id),
                 tags: Vec::new(),
             })
             .await

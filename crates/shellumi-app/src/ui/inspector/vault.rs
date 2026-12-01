@@ -3,7 +3,7 @@
 
 use crate::data_path;
 use crate::theme::{
-    accent_blue, caption, danger, subheader, surface, text_primary, text_secondary, MacTheme,
+    accent_blue, caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
 use crate::ui::components::form::{error_notice, simple_field, simple_section};
@@ -12,8 +12,8 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout::{self, InspectorPresentation};
 use crate::{Shellumi, TextInput, VaultFormState};
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
-    Styled, Window,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
+    Window,
 };
 use shellumi_core::{VaultContext, VaultId, VaultLocation, VaultManifest};
 use shellumi_storage::HostStore;
@@ -76,10 +76,10 @@ impl Shellumi {
             .px_2()
             .py_0p5()
             .rounded_md()
-            .bg(rgb(0x332800))
+            .bg(rgb(MacTheme::SURFACE_ACTIVE))
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(0xf5a623))
+            .text_color(rgb(MacTheme::WARNING))
             .child(mode_str);
 
         let edit_btn = div()
@@ -387,9 +387,9 @@ impl Shellumi {
                 let recovery_box = div()
                     .p_4()
                     .rounded_lg()
-                    .bg(rgb(0x1e1500))
+                    .bg(rgb(MacTheme::SURFACE_ACTIVE))
                     .border_1()
-                    .border_color(rgb(0x8a6d1b))
+                    .border_color(rgb(MacTheme::WARNING))
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -397,7 +397,7 @@ impl Shellumi {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(0xf5a623))
+                            .text_color(rgb(MacTheme::WARNING))
                             .child("Emergency Recovery Code (Save This Now)"),
                     )
                     .child(

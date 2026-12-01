@@ -94,3 +94,15 @@ shellumi-cli ~/vault.db export-csv
 ### Host editor layout
 
 Select the protocol from the compact selector and fill the essential connection fields. Expand Authentication, Organization, Serial Settings, Proxy / Jump Host or Advanced Settings as available for that protocol. Collapsing a section does not remove its settings. Use **Copy full error** if a save fails, then review the corresponding fields before retrying.
+
+## Nested groups and group identities (Schema 33)
+
+Select a group to open its inspector. The inspector displays the parent, direct child groups, hosts, and separate Linux/SSH and Windows/RDP identities. Use **New child group** or select a parent in the group editor, and use **View group hosts** to browse the group's direct children and members. Group names remain unique per vault; rename updates child and host associations transactionally. Move or delete children before deleting a parent. The nearest applicable group identity is inherited after explicit host authentication, and the two identity types are never substituted for each other. Existing identities are preserved in the SSH/Linux slot; existing RDP groups require explicit Windows identity selection. VNC uses explicit compatible credentials rather than either group slot.
+
+**Current limitation:** extended groups are local-only. Encrypted portable backup/import and Google Drive export are refused for vaults containing these links, rather than silently losing metadata. Server-backed and Drive-enabled vaults cannot configure extended groups in the inspector. Portable identity remapping and server synchronization remain release blockers. Native acceptance pending.
+
+### Local OpenSSH key discovery
+
+The default vault discovers OpenSSH/PEM private-key files in the OS user profile's `.ssh` directory. Windows uses `USERPROFILE` (or home drive/path) and `USERNAME`; macOS/Linux use `HOME` and the login username. A matching `.pub` file is no longer required. The Keychain refresh also discovers keys in the active vault. Discovery registers the file path only, not the private key contents, and never overwrites an existing identity. PuTTY PPK conversion, SSH-agent-only keys and arbitrary key directories are not automatically discovered. Native Windows acceptance pending.
+
+Click the body of a group card to inspect it. Use its **Open group** icon button to browse direct hosts and child groups without opening an inspector. Click a host card or list row to inspect it, or use its **Connect to host** icon button to connect directly through the normal protocol-specific authentication pipeline. Double-click is not required. Unsaved inspector edits remain protected; resolve a dirty draft and retry a connection if necessary. The inspector's View group hosts action follows the same group navigation path.

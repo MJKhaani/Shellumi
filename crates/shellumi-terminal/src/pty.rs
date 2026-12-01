@@ -43,6 +43,75 @@ impl TerminalCommand {
         }
     }
 
+    /// Available shell profiles use explicit executable paths where possible.
+    /// The automatic profile prefers PowerShell on Windows and the login
+    /// shell on Unix. WSL is not offered until distro discovery is implemented.
+    pub fn local_shell_profiles() -> Vec<(&'static str, &'static str, Self)> {
+        let mut profiles = Vec::new();
+        #[cfg(windows)]
+        {
+            let root = std::env::var_os("SystemRoot")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+            let system = root.join("System32");
+            let powershell = system.join(r"WindowsPowerShell\v1.0\powershell.exe");
+            let cmd = system.join("cmd.exe");
+            if let Ok(path) = which::which("pwsh.exe") {
+                profiles.push(("pwsh", "PowerShell 7", Self::new(path.to_string_lossy())));
+            }
+            if powershell.is_file() {
+                profiles.push((
+                    "powershell",
+                    "Windows PowerShell",
+                    Self::new(powershell.to_string_lossy()),
+                ));
+            }
+            if cmd.is_file() {
+                profiles.push(("cmd", "Command Prompt", Self::new(cmd.to_string_lossy())));
+            }
+            if let Some(program_files) = std::env::var_os("ProgramFiles") {
+                let bash = PathBuf::from(program_files).join(r"Git\bin\bash.exe");
+                if bash.is_file() {
+                    profiles.push((
+                        "git-bash",
+                        "Git Bash",
+                        Self::new(bash.to_string_lossy()).arg("--login").arg("-i"),
+                    ));
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        for (id, label) in [("bash", "Bash"), ("zsh", "Zsh"), ("fish", "Fish")] {
+            if let Ok(path) = which::which(id) {
+                profiles.push((id, label, Self::new(path.to_string_lossy())));
+            }
+        }
+
+        #[cfg(windows)]
+        let automatic = profiles
+            .iter()
+            .find(|(id, _, _)| matches!(*id, "pwsh" | "powershell"))
+            .map(|(_, _, command)| command.clone())
+            .unwrap_or_else(Self::default_shell);
+        #[cfg(not(windows))]
+        let automatic = Self::default_shell();
+
+        profiles.insert(0, ("auto", "Automatic", automatic));
+        profiles
+    }
+
+    /// Resolve a persisted profile. If it has been removed from the device,
+    /// use the automatic profile instead of starting an unavailable program.
+    pub fn configured_local_shell(profile: &str) -> Self {
+        let profiles = Self::local_shell_profiles();
+        profiles
+            .iter()
+            .find(|(id, _, _)| *id == profile)
+            .unwrap_or(&profiles[0])
+            .2
+            .clone()
+    }
+
     pub fn new(program: impl Into<String>) -> Self {
         Self {
             program: program.into(),
@@ -274,5 +343,21 @@ mod tests {
 
         let ssh = resolve_command_program("ssh");
         assert!(!ssh.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod local_shell_profile_tests {
+    use super::*;
+
+    #[test]
+    fn automatic_profile_exists_and_removed_profile_falls_back() {
+        let profiles = TerminalCommand::local_shell_profiles();
+        assert_eq!(profiles[0].0, "auto");
+        let automatic = TerminalCommand::configured_local_shell("auto");
+        let missing = TerminalCommand::configured_local_shell("missing-profile");
+        assert_eq!(automatic.program, missing.program);
+        assert_eq!(automatic.args, missing.args);
+        assert!(!automatic.program.is_empty());
     }
 }

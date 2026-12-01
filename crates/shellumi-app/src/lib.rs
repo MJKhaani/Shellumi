@@ -742,6 +742,8 @@ struct GroupInspectorState {
     default_username: Entity<TextInput>,
     default_port: Entity<TextInput>,
     identity_id: Option<i64>,
+    windows_identity_id: Option<i64>,
+    group_picker: Option<&'static str>,
     cloud_sync: bool,
     error: Option<String>,
 }
@@ -791,6 +793,9 @@ pub(crate) struct TunnelFormState {
 #[allow(dead_code)]
 pub(crate) struct WorkspaceFormState {
     pub(crate) id: Option<i64>,
+    pub(crate) sessions: Vec<WorkspaceSession>,
+    pub(crate) original: Option<SavedWorkspace>,
+    pub(crate) capture_from_terminal: bool,
     pub(crate) name: Entity<TextInput>,
     pub(crate) layout: String,
     pub(crate) description: Entity<TextInput>,
@@ -868,6 +873,7 @@ struct Shellumi {
     next_tab_id: u64,
     search_input: Entity<TextInput>,
     quick_connect_input: Entity<TextInput>,
+    quick_connect_popover_open: bool,
     quick_connect_error: Option<String>,
     snippets: Vec<SavedSnippet>,
     snippets_panel_open: bool,
@@ -2169,6 +2175,7 @@ pub fn key_bytes_for_modes(
     let mod_param = xterm_modifier_param(&key.modifiers);
     let has_mod = mod_param > 1;
     let bytes = match key.key.to_ascii_lowercase().as_str() {
+        "space" | " " => vec![b' '],
         "enter" => vec![b'\r'],
         "backspace" => vec![0x7f],
         "tab" => {
@@ -2332,6 +2339,8 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(target_os = "windows")]
+        ui::window_chrome::set_windows_app_icon(window);
         cx.on_release(|app, _| app.invalidate_invitation_scope())
             .detach();
         cx.on_app_quit(|app, cx| {
@@ -2361,6 +2370,14 @@ impl Shellumi {
         cx.observe(&search_input, |_, _, cx| cx.notify()).detach();
         cx.observe(&quick_connect_input, |_, _, cx| cx.notify())
             .detach();
+        let quick_focus = quick_connect_input.read(cx).focus_handle(cx);
+        cx.on_blur(&quick_focus, window, |app, _, cx| {
+            if app.quick_connect_popover_open {
+                app.quick_connect_popover_open = false;
+                cx.notify();
+            }
+        })
+        .detach();
         let sidebar_collapsed = app_appearance::load_sidebar(database.as_deref());
         Self {
             sftp_jobs: std::collections::HashMap::new(),
@@ -2386,6 +2403,7 @@ impl Shellumi {
             next_tab_id: 0,
             search_input,
             quick_connect_input,
+            quick_connect_popover_open: false,
             quick_connect_error: None,
             snippets: Vec::new(),
             snippets_panel_open: false,
@@ -2690,7 +2708,7 @@ pub(crate) fn resolve_file_icon_path(entry: &FileEntry) -> Option<std::path::Pat
 }
 
 fn resolve_logo_path() -> Option<std::path::PathBuf> {
-    if let Some(logo_icon) = resolve_icon_path("shellumi_logo", false, 64) {
+    if let Some(logo_icon) = resolve_icon_path("shellumi_logo", true, 64) {
         return Some(logo_icon);
     }
     if let Some(terminal_icon) = resolve_icon_path("terminal", false, 64) {
@@ -3158,11 +3176,14 @@ impl Shellumi {
                 .rounded_md()
                 .overflow_hidden()
                 .child(
-                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::ShellumiLogo).size(28.0),
+                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::ShellumiLogo)
+                        .active(true)
+                        .size(28.0),
                 )
         };
         let branding = div()
             .id("titlebar-branding")
+            .h_full()
             .flex()
             .items_center()
             .flex_shrink_0()
@@ -3700,72 +3721,34 @@ impl Shellumi {
                 .child("+"),
         );
 
-        // 4. Quick Connect Box: ONLY visible on Hosts view! Responsive width prevents squeezing tabs
-        let quick_connect_box = if is_hosts_view {
+        // Quick Connect uses the same field in the expanded bar and compact popover.
+        let quick_connect_box = if !is_hosts_view {
+            None
+        } else if topbar_geom.quick_connect_collapsed {
             Some(
-                div()
-                    .id("topbar-quick-connect-container")
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .w(px(340.0))
-                    .min_w(px(180.0))
-                    .max_w(px(460.0))
-                    .flex_1()
-                    .h(px(36.0))
-                    .px_3()
-                    .rounded_lg()
-                    .bg(rgb(MacTheme::INPUT_BG))
-                    .border_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .child(
-                        if let Some(icon_path) = resolve_icon_path("search", false, 48) {
-                            div()
-                                .w(px(18.0))
-                                .h(px(18.0))
-                                .child(gpui::img(icon_path).size_full())
-                                .into_any_element()
-                        } else {
-                            div()
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                                .child("🔍")
-                                .into_any_element()
-                        },
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .child(self.quick_connect_input.clone()),
-                    )
-                    .child(
-                        shellumi_ui::components::button::AppButton::control(
-                            "topbar-connect-btn",
-                            shellumi_ui::components::button::ButtonVariant::Primary,
-                            shellumi_ui::components::button::ButtonSize::Sm,
-                            false,
-                        )
-                        .on_click(cx.listener(|app, _, window, cx| app.quick_connect(window, cx)))
-                        .child(
-                            if let Some(icon_path) = resolve_icon_path("connect", false, 48) {
-                                div()
-                                    .w(px(18.0))
-                                    .h(px(18.0))
-                                    .child(gpui::img(icon_path).size_full())
-                                    .into_any_element()
-                            } else {
-                                div().into_any_element()
-                            },
-                        )
-                        .child("Connect"),
-                    ),
+                shellumi_ui::components::button::IconButton::new(
+                    "quick-connect-compact",
+                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Search)
+                        .size(18.0)
+                        .into_any_element(),
+                    "Quick Connect",
+                )
+                .on_click(cx.listener(|app, _, window, cx| {
+                    if app.quick_connect_popover_open {
+                        app.quick_connect_popover_open = false;
+                        window.focus(&app.focus);
+                        cx.notify();
+                    } else {
+                        app.trigger_quick_connect(window, cx);
+                    }
+                }))
+                .into_any_element(),
             )
         } else {
-            None
+            Some(
+                self.render_quick_connect_field(topbar_geom.quick_connect_width, cx)
+                    .into_any_element(),
+            )
         };
 
         let right_actions = div().flex().items_center().gap_2().child(
@@ -3808,6 +3791,7 @@ impl Shellumi {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .h_full()
                     .flex_1()
                     .min_w_0()
                     .overflow_x_hidden()
@@ -3816,7 +3800,11 @@ impl Shellumi {
                         branding,
                         chrome.mode,
                     ))
-                    .child(tabs_row),
+                    .child(tabs_row)
+                    .child(ui::window_chrome::configure_topbar_drag(
+                        div().id("titlebar-drag-grip").h_full().flex_1(),
+                        chrome.mode,
+                    )),
             )
             .child(
                 div()
@@ -3828,6 +3816,143 @@ impl Shellumi {
                     .child(right_actions)
                     .children(client_controls),
             )
+    }
+
+    fn quick_connect_is_compact(&self, window: &Window) -> bool {
+        let chrome = ui::window_chrome::ChromeMetrics::for_workspace(window);
+        ui::layout::calculate_topbar_geometry_with_chrome(
+            window.bounds().size.width.to_f64() as f32,
+            self.tabs.len(),
+            true,
+            chrome.total_reserved_width() + 110.0,
+        )
+        .quick_connect_collapsed
+    }
+
+    fn render_quick_connect_field(
+        &self,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id("topbar-quick-connect-container")
+            .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "enter" => {
+                        app.quick_connect(window, cx);
+                        cx.stop_propagation();
+                    }
+                    "escape" if app.quick_connect_popover_open => {
+                        app.quick_connect_popover_open = false;
+                        window.focus(&app.focus);
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }))
+            .flex()
+            .items_center()
+            .gap_2()
+            .w(px(width))
+            .flex_shrink_0()
+            .h(px(36.0))
+            .px_3()
+            .rounded_lg()
+            .bg(rgb(MacTheme::INPUT_BG))
+            .border_1()
+            .border_color(rgb(MacTheme::BORDER))
+            .child(
+                if let Some(icon_path) = resolve_icon_path("search", false, 48) {
+                    div()
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .child(gpui::img(icon_path).size_full())
+                        .into_any_element()
+                } else {
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MacTheme::TEXT_TERTIARY))
+                        .child("🔍")
+                        .into_any_element()
+                },
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .child(self.quick_connect_input.clone()),
+            )
+            .child(
+                shellumi_ui::components::button::AppButton::control(
+                    "topbar-connect-btn",
+                    shellumi_ui::components::button::ButtonVariant::Primary,
+                    shellumi_ui::components::button::ButtonSize::Sm,
+                    false,
+                )
+                .on_click(cx.listener(|app, _, window, cx| app.quick_connect(window, cx)))
+                .child(
+                    if let Some(icon_path) = resolve_icon_path("connect", false, 48) {
+                        div()
+                            .w(px(18.0))
+                            .h(px(18.0))
+                            .child(gpui::img(icon_path).size_full())
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    },
+                )
+                .child("Connect"),
+            )
+    }
+
+    fn render_quick_connect_popover(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        if !self.quick_connect_popover_open || !self.quick_connect_is_compact(window) {
+            return None;
+        }
+        let chrome = ui::window_chrome::ChromeMetrics::for_workspace(window);
+        Some(
+            div()
+                .id("quick-connect-dismiss-layer")
+                .absolute()
+                .inset_0()
+                .on_click(cx.listener(|app, _, window, cx| {
+                    app.quick_connect_popover_open = false;
+                    window.focus(&app.focus);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("quick-connect-popover")
+                        .absolute()
+                        .top(px(48.0))
+                        .right(px(chrome.right_reserved_width + 72.0))
+                        .w(px(360.0))
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(MacTheme::BORDER))
+                        .bg(rgb(MacTheme::SURFACE))
+                        .shadow_lg()
+                        .p_2()
+                        .occlude()
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(self.render_quick_connect_field(340.0, cx))
+                        .children(self.quick_connect_error.as_ref().map(|error| {
+                            div()
+                                .pt_2()
+                                .text_xs()
+                                .text_color(rgb(MacTheme::DANGER))
+                                .child(error.clone())
+                        })),
+                ),
+        )
     }
 
     fn render_vault_dropdown_overlay(

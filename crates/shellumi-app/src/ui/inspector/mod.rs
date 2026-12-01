@@ -108,6 +108,20 @@ impl Shellumi {
         cx.notify();
     }
 
+    /// Enter a group without bypassing the unified inspector's unsaved-edit guard.
+    pub(crate) fn browse_host_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        if !self.inspector_coordinator.request_navigation(
+            crate::ui::inspector::NavigationRequest::BrowseGroup(group.to_owned()),
+        ) {
+            cx.notify();
+            return;
+        }
+        self.inspector_close(cx);
+        self.selected_group = Some(group.to_owned());
+        self.invalidate_layout();
+        cx.notify();
+    }
+
     /// Open inspector to create a new host.
     pub(crate) fn inspector_new_host(&mut self, cx: &mut Context<Self>) {
         let target = InspectorTarget::Host(None);
@@ -132,6 +146,24 @@ impl Shellumi {
         {
             self.selected_host_id = None;
             self.open_group_inspector("", cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn inspector_new_child_group(&mut self, parent: &str, cx: &mut Context<Self>) {
+        let target = InspectorTarget::Group(None);
+        let vault_id = self.active_vault_id.clone();
+        if self
+            .inspector_coordinator
+            .open(vault_id, target, InspectorMode::Create, None)
+        {
+            self.selected_host_id = None;
+            self.open_group_inspector("", cx);
+            if let Some(ins) = &self.group_inspector {
+                let input = ins.parent_group.clone();
+                input.update(cx, |input, cx| input.set_value(parent, cx));
+            }
+            self.invalidate_layout();
         }
         cx.notify();
     }
@@ -496,6 +528,9 @@ impl Shellumi {
                     _ => "Hosts",
                 };
                 self.navigate_page(canonical, window, cx);
+            }
+            crate::ui::inspector::NavigationRequest::BrowseGroup(group) => {
+                self.browse_host_group(&group, cx);
             }
             crate::ui::inspector::NavigationRequest::SwitchTab(idx) => {
                 if let Some(win) = window {

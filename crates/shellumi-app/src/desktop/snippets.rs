@@ -8,6 +8,8 @@ impl Shellumi {
             .flex()
             .items_center()
             .justify_between()
+            .flex_wrap()
+            .gap_2()
             .px_6()
             .py_3()
             .border_b_1()
@@ -74,7 +76,7 @@ impl Shellumi {
                     .bg(if self.desktop.snippet_tag.is_none() {
                         rgb(MacTheme::ACCENT_BLUE)
                     } else {
-                        rgb(0x323236)
+                        rgb(MacTheme::INPUT_BG)
                     })
                     .text_color(if self.desktop.snippet_tag.is_none() {
                         rgb(0xffffff)
@@ -98,7 +100,7 @@ impl Shellumi {
                     .bg(if is_sel {
                         rgb(MacTheme::ACCENT_BLUE)
                     } else {
-                        rgb(0x323236)
+                        rgb(MacTheme::INPUT_BG)
                     })
                     .text_color(if is_sel {
                         rgb(0xffffff)
@@ -301,6 +303,7 @@ impl Shellumi {
                 div()
                     .flex()
                     .items_start()
+                    .flex_wrap()
                     .gap_3()
                     .child(packages)
                     .child(list)

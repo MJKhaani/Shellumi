@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.0.2-alpha
+
+- Use the hover Shellumi logo in workspace chrome. Require and verify Windows executable icon embedding and assign the resource to native workspace windows. Add dedicated group browse and host connect icon buttons in grid/list inventory without opening the inspector. Native acceptance pending.
+
+- Close unrelated inspectors on new terminal/workspace launch while protecting unsaved drafts. Live workspace capture preserves the captured layout and membership without a preset selector. Restore encrypted local backup controls in Synchronization settings instead of retaining an unused backup page.
+
+- Open Session Logs directly as a responsive full-page recording browser/replay viewer, removing the intermediate Open recordings screen and preserving vault lock behavior.
+
+- Route all active entity inspectors through shared theme resolution; use measured shared inspector composition on desktop pages and bound header text and footer layout. Native visual acceptance pending.
+
+- Wire previously inert Keychain and Known Hosts view controls, implement independent alphabetical sorting and direct search, and separate refresh from sort. Use wrapping toolbars and bounded cards for smaller windows. Native acceptance pending.
+
+- Use shared responsive terminal toolbar controls, expose named workspace capture from active terminals, apply theme tokens to host menus and invite dialog, and render invitation overlays immediately in Hosts and Terminal. Invitation entry no longer claims email dispatch without server confirmation.
+
+- Capture live terminal layouts in a named workspace inspector, preserve portable split trees and ratios, and retain saved host IDs/protocols for SSH, Mosh, Telnet and serial restoration. Native acceptance and cross-version portability pending.
+
+- Fix Windows OpenSSH key discovery using the native user profile and login username; recognize private-key headers without requiring a public-key sidecar. Never copy or log key material. Native acceptance pending.
+
+- Add local nested host groups, parent selection, child navigation and distinct SSH/Linux and Windows/RDP group identities with transactional cycle checking and inherited defaults (schema 33). Portable backup and cloud sync for extended groups remain gated until safe identity remapping is implemented; CI and native acceptance pending.
+
+- Add device-local default shell selection for local terminals, splits and workspace restoration; prefer PowerShell on Windows in Automatic mode. Native acceptance pending.
+
+- Fix compact Quick Connect icon conversion and workspace inspector membership persistence, launch wiring, saved-host ID capture and stale-vault launch completion. Workspace native acceptance and exact arbitrary split-tree restoration remain pending.
+
+- Route Windows custom titlebar drag grips through a queued native move command, keeping interactive controls separate. Accept the release OAuth client ID from a repository variable or secret and verify complete embedded Desktop OAuth configuration by running the built executable before packaging. Native drag and release packaging acceptance pending.
+
+- Encode Space even when the platform omits printable key text; preserve Ctrl+Space. Focus the command palette input and observe query changes. Keep the inspector docked on compact supported windows and use an icon-only Quick Connect popup with focus-loss dismissal. Regression tests added; compilation and native acceptance pending.
+
 ## 0.0.1-alpha
 
 - Open group inspectors directly on card selection; use shared semantic theme colors for group controls and command palette. Persist sidebar collapse and device-wide application preferences independently from vault security policies. Display persisted Drive consent and reject incomplete Desktop OAuth configuration before authentication. CI and native acceptance pending.

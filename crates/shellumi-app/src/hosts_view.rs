@@ -4,6 +4,42 @@ use crate::ui::icon::{Icon, IconName};
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 
 impl Shellumi {
+    /// Use the same connection pipeline as the inspector, without selecting a host.
+    fn connect_inventory_host(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let host = match &self.hosts {
+            HostState::Loaded(hosts) => hosts.iter().find(|host| host.id == id).cloned(),
+            _ => None,
+        };
+        let Some(host) = host else {
+            self.desktop.message = Some("The saved host is no longer available.".into());
+            cx.notify();
+            return;
+        };
+        if self.prepare_new_session_view(cx) {
+            self.connect(&host, window, cx);
+        }
+    }
+
+    fn inventory_connect_button(
+        &self,
+        id: i64,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        AppButton::responsive_toolbar(
+            ("inventory-connect", id as u64),
+            Icon::new(IconName::Connect).size(18.0),
+            "Connect to host",
+            ButtonVariant::Secondary,
+            false,
+            true,
+        )
+        .flex_shrink_0()
+        .on_click(cx.listener(move |app, _, window, cx| {
+            cx.stop_propagation();
+            app.connect_inventory_host(id, window, cx);
+        }))
+    }
+
     pub(crate) fn render_hosts_view(
         &mut self,
         root: gpui::Stateful<gpui::Div>,
@@ -260,6 +296,12 @@ impl Shellumi {
         // Breadcrumbs if a group is currently filtered
         let breadcrumbs = if let Some(selected_grp) = &self.selected_group {
             let grp_clone = selected_grp.clone();
+            let parent = self
+                .desktop
+                .groups
+                .iter()
+                .find(|group| &group.name == selected_grp)
+                .and_then(|group| group.parent_group.clone());
             Some(
                 div()
                     .flex()
@@ -272,11 +314,11 @@ impl Shellumi {
                             .text_color(rgb(MacTheme::ACCENT_BLUE))
                             .cursor_pointer()
                             .hover(|s| s.underline())
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.selected_group = None;
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.selected_group = parent.clone();
                                 cx.notify();
                             }))
-                            .child("← All hosts"),
+                            .child("← Parent / All hosts"),
                     )
                     .child(div().text_color(rgb(MacTheme::TEXT_TERTIARY)).child("/"))
                     .child(
@@ -363,7 +405,7 @@ impl Shellumi {
         let grid_width = (layout_calc.primary_content_width - 48.0).max(1.0);
         let card_width = responsive_card_width(grid_width, 280.0, 12.0);
 
-        // Groups cards section (only shown when no group filter is selected and no search query)
+        // Display root groups or direct children of the selected group.
         let mut groups: Vec<&str> = hosts
             .iter()
             .filter_map(|host| host.group_name.as_deref())
@@ -371,117 +413,142 @@ impl Shellumi {
         groups.extend(self.desktop.groups.iter().map(|group| group.name.as_str()));
         groups.sort_unstable();
         groups.dedup();
+        groups.retain(|name| {
+            let parent = self
+                .desktop
+                .groups
+                .iter()
+                .find(|group| group.name == *name)
+                .and_then(|group| group.parent_group.as_deref());
+            parent == self.selected_group.as_deref()
+        });
 
-        let groups_section =
-            if self.selected_group.is_none() && !groups.is_empty() && query.is_empty() {
-                let mut grid = div().flex().flex_wrap().gap_3();
-                for (idx, group) in groups.iter().enumerate() {
-                    let grp_name = group.to_string();
-                    let count = hosts
-                        .iter()
-                        .filter(|h| h.group_name.as_deref() == Some(*group))
-                        .count();
-                    let card = div()
-                        .id(("group-card", idx))
-                        .w(px(card_width))
-                        .h(px(58.0))
-                        .rounded_lg()
-                        .bg(rgb(MacTheme::SURFACE))
-                        .border_1()
-                        .border_color(rgb(MacTheme::BORDER))
-                        .p_3()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .cursor_pointer()
-                        .hover(|s| {
-                            s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                .border_color(rgb(MacTheme::ACCENT_BLUE))
-                        })
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.inspector_select_group(&grp_name, cx);
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .w(px(32.0))
-                                        .h(px(32.0))
-                                        .rounded_md()
-                                        .bg(rgb(MacTheme::BADGE_NAVY))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_color(rgb(MacTheme::ACCENT_BLUE))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_sm()
-                                        .child(
-                                            if let Some(p) = resolve_icon_path("groups", false, 48)
-                                            {
-                                                div()
-                                                    .w(px(32.0))
-                                                    .h(px(32.0))
-                                                    .child(gpui::img(p).size_full())
-                                                    .into_any_element()
-                                            } else {
-                                                crate::ui::icon::Icon::new(
-                                                    crate::ui::icon::IconName::Groups,
-                                                )
-                                                .size(32.0)
+        let groups_section = if !groups.is_empty() && query.is_empty() {
+            let mut grid = div().flex().flex_wrap().gap_3();
+            for (idx, group) in groups.iter().enumerate() {
+                let grp_name = group.to_string();
+                let browse_name = grp_name.clone();
+                let count = hosts
+                    .iter()
+                    .filter(|h| h.group_name.as_deref() == Some(*group))
+                    .count();
+                let card = div()
+                    .id(("group-card", idx))
+                    .w(px(card_width))
+                    .h(px(58.0))
+                    .rounded_lg()
+                    .bg(rgb(MacTheme::SURFACE))
+                    .border_1()
+                    .border_color(rgb(MacTheme::BORDER))
+                    .p_3()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .cursor_pointer()
+                    .hover(|s| {
+                        s.bg(rgb(MacTheme::SURFACE_HOVER))
+                            .border_color(rgb(MacTheme::ACCENT_BLUE))
+                    })
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.inspector_select_group(&grp_name, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(32.0))
+                                    .h(px(32.0))
+                                    .rounded_md()
+                                    .bg(rgb(MacTheme::BADGE_NAVY))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(rgb(MacTheme::ACCENT_BLUE))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_sm()
+                                    .child(
+                                        if let Some(p) = resolve_icon_path("groups", false, 48) {
+                                            div()
+                                                .w(px(32.0))
+                                                .h(px(32.0))
+                                                .child(gpui::img(p).size_full())
                                                 .into_any_element()
-                                            },
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                                .truncate()
-                                                .child(group.to_string()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                                .child(format!(
-                                                    "{count} host{}",
-                                                    if count == 1 { "" } else { "s" }
-                                                )),
-                                        ),
-                                ),
-                        );
-                    grid = grid.child(card);
-                }
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .child("Groups"),
+                                        } else {
+                                            crate::ui::icon::Icon::new(
+                                                crate::ui::icon::IconName::Groups,
+                                            )
+                                            .size(32.0)
+                                            .into_any_element()
+                                        },
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                            .truncate()
+                                            .child(group.to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                            .child(format!(
+                                                "{count} host{}",
+                                                if count == 1 { "" } else { "s" }
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        AppButton::responsive_toolbar(
+                            ("browse-group", idx),
+                            Icon::new(IconName::Hosts).size(18.0),
+                            "Open group (hosts and child groups)",
+                            ButtonVariant::Secondary,
+                            false,
+                            true,
                         )
-                        .child(grid),
-                )
-            } else {
-                None
-            };
+                        .flex_shrink_0()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            cx.stop_propagation();
+                            app.browse_host_group(&browse_name, cx);
+                        })),
+                    );
+                grid = grid.child(card);
+            }
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child("Groups"),
+                    )
+                    .child(grid),
+            )
+        } else {
+            None
+        };
 
         // Filtering and sorting
         let mut filtered: Vec<&SavedHost> = hosts
@@ -590,6 +657,7 @@ impl Shellumi {
                 }))
                 .child(
                     div()
+                        .flex_shrink_0()
                         .w(px(38.0))
                         .h(px(38.0))
                         .rounded_md()
@@ -643,7 +711,8 @@ impl Shellumi {
                                     }
                                 )),
                         ),
-                );
+                )
+                .child(self.inventory_connect_button(id, cx));
             hosts_grid = hosts_grid.child(card);
         }
 
@@ -710,6 +779,7 @@ impl Shellumi {
                 if show_tags {
                     header_row = header_row.child(div().w(px(120.0)).child("TAGS"));
                 }
+                header_row = header_row.child(div().w(px(40.0)).flex_shrink_0());
                 list_col = list_col.child(header_row);
 
                 for (l_idx, host) in filtered.iter().enumerate() {
@@ -830,6 +900,14 @@ impl Shellumi {
                         ));
                     }
 
+                    row = row.child(
+                        div()
+                            .w(px(40.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .justify_end()
+                            .child(self.inventory_connect_button(id, cx)),
+                    );
                     list_col = list_col.child(row);
                 }
 
@@ -942,6 +1020,9 @@ impl Shellumi {
             row = row.child(sidebar);
         }
         let mut result = root.child(row.child(body));
+        if let Some(popover) = self.render_quick_connect_popover(window, cx) {
+            result = result.child(popover);
+        }
         if let Some(guard) = self.render_unsaved_changes_guard(cx) {
             result = result.child(guard);
         }
@@ -986,6 +1067,8 @@ impl Shellumi {
         }
         if self.desktop.editor.is_some() || self.desktop.confirm.is_some() {
             result = self.desktop_overlays(result, cx);
+        } else if let Some(modal) = &self.invite_modal {
+            result = result.child(self.render_invite_team_modal(modal, cx));
         }
         if let Some(message) = &self.desktop.message {
             result = result.child(
@@ -994,7 +1077,10 @@ impl Shellumi {
                     .bottom_0()
                     .right_0()
                     .p_3()
-                    .bg(rgb(0x141e2c))
+                    .bg(rgb(MacTheme::SURFACE))
+                    .border_1()
+                    .border_color(rgb(MacTheme::BORDER))
+                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
                     .text_sm()
                     .child(message.clone()),
             );

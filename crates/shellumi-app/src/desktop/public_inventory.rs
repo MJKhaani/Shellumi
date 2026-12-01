@@ -4,9 +4,7 @@ use super::*;
 impl Shellumi {
     pub(super) fn refresh_public_inventory(&mut self, cx: &mut Context<Self>) {
         let keys = self.page == Some("Keychain");
-        let home = std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(std::path::PathBuf::from);
+        let home = crate::data_path::user_home_dir();
         let Some(home) = home else {
             self.desktop.message = Some("Home directory is unavailable.".into());
             cx.notify();
@@ -23,6 +21,9 @@ impl Shellumi {
         cx.spawn(async move |app, cx| {
             let result = task.await;
             let _ = app.update(cx, |app, cx| {
+                if app.page != Some(if keys { "Keychain" } else { "Known Hosts" }) {
+                    return;
+                }
                 match result {
                     Ok(records) => app.desktop.public_records = records,
                     Err(error) => app.desktop.message = Some(error),
@@ -38,12 +39,147 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let keys = page == "Keychain";
+        let list_mode = if keys {
+            self.desktop.keychain_list
+        } else {
+            self.desktop.known_hosts_list
+        };
+        let descending = if keys {
+            self.desktop.keychain_descending
+        } else {
+            self.desktop.known_hosts_descending
+        };
+        let query = self
+            .desktop
+            .inventory_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let mut records: Vec<_> = self
+            .desktop
+            .public_records
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| {
+                query.is_empty()
+                    || record.name.to_lowercase().contains(&query)
+                    || record.key_type.to_lowercase().contains(&query)
+            })
+            .collect();
+        records.sort_by_key(|(_, record)| record.name.to_lowercase());
+        if descending {
+            records.reverse();
+        }
+        let mut identities: Vec<_> = self
+            .identities
+            .iter()
+            .enumerate()
+            .filter(|(_, identity)| {
+                query.is_empty()
+                    || identity.name.to_lowercase().contains(&query)
+                    || identity.username.to_lowercase().contains(&query)
+                    || identity
+                        .tags
+                        .iter()
+                        .any(|tag| tag.to_lowercase().contains(&query))
+            })
+            .collect();
+        identities.sort_by_key(|(_, identity)| identity.name.to_lowercase());
+        if descending {
+            identities.reverse();
+        }
+
+        let inventory_controls = {
+            use crate::ui::icon::{Icon, IconName};
+            use shellumi_ui::components::button::{AppButton, ButtonVariant};
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    AppButton::responsive_toolbar(
+                        if keys {
+                            "keychain-grid-btn"
+                        } else {
+                            "known-hosts-grid-btn"
+                        },
+                        Icon::new(if list_mode {
+                            IconName::ListView
+                        } else {
+                            IconName::GridView
+                        })
+                        .size(18.0),
+                        if list_mode {
+                            "List view (switch to grid)"
+                        } else {
+                            "Grid view (switch to list)"
+                        },
+                        ButtonVariant::Secondary,
+                        list_mode,
+                        true,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if keys {
+                            app.desktop.keychain_list = !app.desktop.keychain_list;
+                        } else {
+                            app.desktop.known_hosts_list = !app.desktop.known_hosts_list;
+                        }
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    AppButton::responsive_toolbar(
+                        if keys {
+                            "keychain-sort-btn"
+                        } else {
+                            "known-hosts-sort-btn"
+                        },
+                        Icon::new(IconName::CalendarSort).size(18.0),
+                        if descending {
+                            "Name: Z–A (switch to A–Z)"
+                        } else {
+                            "Name: A–Z (switch to Z–A)"
+                        },
+                        ButtonVariant::Secondary,
+                        descending,
+                        true,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if keys {
+                            app.desktop.keychain_descending = !app.desktop.keychain_descending;
+                        } else {
+                            app.desktop.known_hosts_descending =
+                                !app.desktop.known_hosts_descending;
+                        }
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    AppButton::responsive_toolbar(
+                        if keys {
+                            "keychain-refresh-btn"
+                        } else {
+                            "known-hosts-refresh-btn"
+                        },
+                        Icon::new(IconName::Refresh).size(18.0),
+                        "Refresh inventory",
+                        ButtonVariant::Secondary,
+                        false,
+                        true,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| app.refresh_public_inventory(cx))),
+                )
+        };
         if keys {
             let action_bar = div()
                 .id("keychain-action-bar")
                 .flex()
                 .items_center()
                 .justify_between()
+                .flex_wrap()
+                .gap_2()
                 .px_6()
                 .py_3()
                 .border_b_1()
@@ -52,9 +188,10 @@ impl Shellumi {
                     div()
                         .flex()
                         .items_center()
+                        .flex_wrap()
                         .gap_2()
                         .child(
-                            button_icon("generate-ssh-key", "private_key", "+ New key ⌵")
+                            button_icon("generate-ssh-key", "private_key", "+ New key")
                                 .bg(rgb(MacTheme::ACCENT_BLUE))
                                 .border_color(rgb(MacTheme::ACCENT_BLUE))
                                 .text_color(rgb(0xffffff))
@@ -94,125 +231,21 @@ impl Shellumi {
                             })),
                         ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("keychain-search-btn")
-                                .w(px(32.0))
-                                .h(px(32.0))
-                                .rounded_md()
-                                .bg(rgb(MacTheme::SURFACE))
-                                .border_1()
-                                .border_color(rgb(MacTheme::BORDER))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|s| {
-                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                })
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.open_command_palette(window, cx)
-                                }))
-                                .child(
-                                    if let Some(p) =
-                                        crate::resolve_icon_path("search", false, 48)
-                                    {
-                                        div()
-                                            .w(px(18.0))
-                                            .h(px(18.0))
-                                            .child(gpui::img(p).size_full())
-                                            .into_any_element()
-                                    } else {
-                                        crate::ui::icon::Icon::new(crate::ui::icon::IconName::Search)
-                                            .size(18.0)
-                                            .into_any_element()
-                                    },
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("keychain-grid-btn")
-                                .w(px(32.0))
-                                .h(px(32.0))
-                                .rounded_md()
-                                .bg(rgb(MacTheme::SURFACE))
-                                .border_1()
-                                .border_color(rgb(MacTheme::BORDER))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|s| {
-                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                })
-                                .child(
-                                    if let Some(p) =
-                                        crate::resolve_icon_path("grid_view", false, 48)
-                                    {
-                                        div()
-                                            .w(px(18.0))
-                                            .h(px(18.0))
-                                            .child(gpui::img(p).size_full())
-                                            .into_any_element()
-                                    } else {
-                                        crate::ui::icon::Icon::new(crate::ui::icon::IconName::GridView)
-                                            .size(18.0)
-                                            .into_any_element()
-                                    },
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("keychain-refresh-btn")
-                                .w(px(32.0))
-                                .h(px(32.0))
-                                .rounded_md()
-                                .bg(rgb(MacTheme::SURFACE))
-                                .border_1()
-                                .border_color(rgb(MacTheme::BORDER))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|s| {
-                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                })
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.refresh_public_inventory(cx)
-                                }))
-                                .child(
-                                    if let Some(p) =
-                                        crate::resolve_icon_path("calendar_sort", false, 48)
-                                    {
-                                        div()
-                                            .w(px(18.0))
-                                            .h(px(18.0))
-                                            .child(gpui::img(p).size_full())
-                                            .into_any_element()
-                                    } else {
-                                        crate::ui::icon::Icon::new(crate::ui::icon::IconName::CalendarSort)
-                                            .size(18.0)
-                                            .into_any_element()
-                                    },
-                                ),
-                        ),
-                );
+                .child(inventory_controls);
 
-            let mut keys_grid = div().flex().flex_wrap().gap_3();
-            for (idx, record) in self.desktop.public_records.iter().enumerate() {
+            let mut keys_grid = div()
+                .flex()
+                .gap_3()
+                .when(list_mode, |grid| grid.flex_col())
+                .when(!list_mode, |grid| grid.flex_wrap());
+            let no_records = records.is_empty();
+            for (idx, record) in records.iter().copied() {
                 let is_sel = idx == self.desktop.public_selected;
                 keys_grid = keys_grid.child(
                     div()
                         .id(("key-card", idx))
-                        .w(px(250.0))
+                        .when(list_mode, |card| card.w_full())
+                        .when(!list_mode, |card| card.w(px(250.0)).max_w_full())
                         .p_3p5()
                         .rounded_xl()
                         .bg(rgb(if is_sel {
@@ -287,22 +320,32 @@ impl Shellumi {
                         ),
                 );
             }
-            if self.desktop.public_records.is_empty() {
+            if no_records {
                 keys_grid = keys_grid.child(
                     div()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                        .child("No SSH keys found in ~/.ssh."),
+                        .child(if query.is_empty() {
+                            "No public SSH keys found in ~/.ssh."
+                        } else {
+                            "No matching public keys."
+                        }),
                 );
             }
 
-            let mut identities_grid = div().flex().flex_wrap().gap_3();
-            for (idx, id) in self.identities.iter().enumerate() {
+            let mut identities_grid = div()
+                .flex()
+                .gap_3()
+                .when(list_mode, |grid| grid.flex_col())
+                .when(!list_mode, |grid| grid.flex_wrap());
+            let no_identities = identities.is_empty();
+            for (idx, id) in identities {
                 let edit_id = id.id;
                 identities_grid = identities_grid.child(
                     div()
                         .id(("identity-card", idx))
-                        .w(px(260.0))
+                        .when(list_mode, |card| card.w_full())
+                        .when(!list_mode, |card| card.w(px(260.0)).max_w_full())
                         .p_3p5()
                         .rounded_xl()
                         .bg(rgb(MacTheme::SURFACE))
@@ -404,12 +447,16 @@ impl Shellumi {
                         ),
                 );
             }
-            if self.identities.is_empty() {
+            if no_identities {
                 identities_grid = identities_grid.child(
                     div()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                        .child("No saved reusable identities yet."),
+                        .child(if query.is_empty() {
+                            "No saved reusable identities yet."
+                        } else {
+                            "No matching identities."
+                        }),
                 );
             }
 
@@ -500,6 +547,12 @@ impl Shellumi {
                 .flex_col()
                 .bg(rgb(MacTheme::CONTENT_BG))
                 .child(action_bar)
+                .child(
+                    div()
+                        .px_6()
+                        .py_2()
+                        .child(self.desktop.inventory_search.clone()),
+                )
                 .child(content_scroll)
         } else {
             // Known Hosts view
@@ -508,6 +561,8 @@ impl Shellumi {
                 .flex()
                 .items_center()
                 .justify_between()
+                .flex_wrap()
+                .gap_2()
                 .px_6()
                 .py_3()
                 .border_b_1()
@@ -519,129 +574,20 @@ impl Shellumi {
                         },
                     )),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("known-hosts-search-btn")
-                                .w(px(32.0))
-                                .h(px(32.0))
-                                .rounded_md()
-                                .bg(rgb(MacTheme::SURFACE))
-                                .border_1()
-                                .border_color(rgb(MacTheme::BORDER))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|s| {
-                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                })
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.open_command_palette(window, cx)
-                                }))
-                                .child(
-                                    if let Some(p) = crate::resolve_icon_path("search", false, 48) {
-                                        div()
-                                            .w(px(18.0))
-                                            .h(px(18.0))
-                                            .child(gpui::img(p).size_full())
-                                            .into_any_element()
-                                    } else {
-                                        crate::ui::icon::Icon::new(
-                                            crate::ui::icon::IconName::Search,
-                                        )
-                                        .size(18.0)
-                                        .into_any_element()
-                                    },
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("known-hosts-grid-btn")
-                                .w(px(32.0))
-                                .h(px(32.0))
-                                .rounded_md()
-                                .bg(rgb(MacTheme::SURFACE))
-                                .border_1()
-                                .border_color(rgb(MacTheme::BORDER))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|s| {
-                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                })
-                                .child(
-                                    if let Some(p) =
-                                        crate::resolve_icon_path("grid_view", false, 48)
-                                    {
-                                        div()
-                                            .w(px(18.0))
-                                            .h(px(18.0))
-                                            .child(gpui::img(p).size_full())
-                                            .into_any_element()
-                                    } else {
-                                        crate::ui::icon::Icon::new(
-                                            crate::ui::icon::IconName::GridView,
-                                        )
-                                        .size(18.0)
-                                        .into_any_element()
-                                    },
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("known-hosts-refresh-btn")
-                                .w(px(32.0))
-                                .h(px(32.0))
-                                .rounded_md()
-                                .bg(rgb(MacTheme::SURFACE))
-                                .border_1()
-                                .border_color(rgb(MacTheme::BORDER))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|s| {
-                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                })
-                                .on_click(
-                                    cx.listener(|app, _, _, cx| app.refresh_public_inventory(cx)),
-                                )
-                                .child(
-                                    if let Some(p) =
-                                        crate::resolve_icon_path("calendar_sort", false, 48)
-                                    {
-                                        div()
-                                            .w(px(18.0))
-                                            .h(px(18.0))
-                                            .child(gpui::img(p).size_full())
-                                            .into_any_element()
-                                    } else {
-                                        crate::ui::icon::Icon::new(
-                                            crate::ui::icon::IconName::CalendarSort,
-                                        )
-                                        .size(18.0)
-                                        .into_any_element()
-                                    },
-                                ),
-                        ),
-                );
+                .child(inventory_controls);
 
-            let mut hosts_grid = div().flex().flex_wrap().gap_3();
-            for (idx, record) in self.desktop.public_records.iter().enumerate() {
+            let mut hosts_grid = div()
+                .flex()
+                .gap_3()
+                .when(list_mode, |grid| grid.flex_col())
+                .when(!list_mode, |grid| grid.flex_wrap());
+            let no_records = records.is_empty();
+            for (idx, record) in records {
                 hosts_grid = hosts_grid.child(
                     div()
                         .id(("known-host-card", idx))
-                        .min_w(px(250.0))
-                        .flex_1()
+                        .when(list_mode, |card| card.w_full())
+                        .when(!list_mode, |card| card.w(px(250.0)).max_w_full())
                         .p_3p5()
                         .rounded_xl()
                         .bg(rgb(MacTheme::SURFACE))
@@ -693,12 +639,16 @@ impl Shellumi {
                         ),
                 );
             }
-            if self.desktop.public_records.is_empty() {
+            if no_records {
                 hosts_grid = hosts_grid.child(
                     div()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                        .child("No known-host records found in ~/.ssh/known_hosts."),
+                        .child(if query.is_empty() {
+                            "No known-host records found in ~/.ssh/known_hosts."
+                        } else {
+                            "No matching known hosts."
+                        }),
                 );
             }
 
@@ -728,6 +678,12 @@ impl Shellumi {
                 .flex_col()
                 .bg(rgb(MacTheme::CONTENT_BG))
                 .child(action_bar)
+                .child(
+                    div()
+                        .px_6()
+                        .py_2()
+                        .child(self.desktop.inventory_search.clone()),
+                )
                 .child(content_scroll)
         }
     }

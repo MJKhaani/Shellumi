@@ -19,6 +19,11 @@ pub(super) struct DesktopUi {
     pub preferences: Preferences,
     pub public_records: Vec<shellumi_storage::desktop::PublicSshRecord>,
     pub public_selected: usize,
+    pub keychain_list: bool,
+    pub known_hosts_list: bool,
+    pub keychain_descending: bool,
+    pub known_hosts_descending: bool,
+    pub inventory_search: Entity<TextInput>,
     pub busy: bool,
     pub message: Option<String>,
     pub selected_snippet: Option<i64>,
@@ -63,6 +68,10 @@ impl DesktopUi {
     pub fn new(cx: &mut Context<Shellumi>) -> Self {
         let search = cx.new(|cx| TextInput::new(cx, "", "Search snippets…"));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let inventory_search =
+            cx.new(|cx| TextInput::new(cx, "", "Filter keys, identities or known hosts…"));
+        cx.observe(&inventory_search, |_, _, cx| cx.notify())
+            .detach();
         let settings_search = cx.new(|cx| TextInput::new(cx, "", "Search settings…"));
         cx.observe(&settings_search, |_, _, cx| cx.notify())
             .detach();
@@ -81,6 +90,11 @@ impl DesktopUi {
             preferences: Preferences::default(),
             public_records: Vec::new(),
             public_selected: 0,
+            keychain_list: false,
+            known_hosts_list: false,
+            keychain_descending: false,
+            known_hosts_descending: false,
+            inventory_search,
             busy: false,
             message: None,
             selected_snippet: None,
@@ -347,6 +361,9 @@ impl Shellumi {
                 }
             }
         }
+        if self.page == Some("Session Logs") {
+            self.open_session_replay_modal(cx);
+        }
         if page == "Keychain" || page == "Known Hosts" {
             self.refresh_public_inventory(cx);
         }
@@ -357,6 +374,14 @@ impl Shellumi {
         cx.notify();
     }
     fn edit_library_item(&mut self, kind: EditorKind, id: Option<i64>, cx: &mut Context<Self>) {
+        if matches!(kind, EditorKind::ExportBackup | EditorKind::RestoreBackup)
+            && (self.is_active_vault_remote() || self.active_vault_key().is_none())
+        {
+            self.desktop.message =
+                Some("Unlock a local vault before using encrypted backups.".into());
+            cx.notify();
+            return;
+        }
         let snippet = id.and_then(|id| self.snippets.iter().find(|item| item.id == id));
         let workspace = id.and_then(|id| self.workspaces.iter().find(|item| item.id == id));
         let (name, description, tags, command) = if kind == EditorKind::Snippet {
@@ -525,6 +550,12 @@ impl Shellumi {
                 default_user: name,
             },
             EditorKind::ExportBackup | EditorKind::RestoreBackup => {
+                if self.is_active_vault_remote() || self.active_vault_key().is_none() {
+                    self.desktop.message =
+                        Some("Unlock a local vault before using encrypted backups.".into());
+                    cx.notify();
+                    return;
+                }
                 if name.trim().is_empty() {
                     self.desktop.message = Some("Enter a backup file path.".into());
                     cx.notify();
@@ -659,6 +690,15 @@ impl Shellumi {
         } else {
             self.save_device_preferences(preferences, cx);
         }
+    }
+
+    pub(crate) fn set_local_shell_profile(&mut self, profile: &str, cx: &mut Context<Self>) {
+        if self.desktop.busy {
+            return;
+        }
+        let mut preferences = self.desktop.preferences.clone();
+        preferences.local_shell = profile.to_owned();
+        self.save_device_preferences(preferences, cx);
     }
 
     fn save_device_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
@@ -829,18 +869,21 @@ impl Shellumi {
                         .overflow_y_scroll()
                         .p_6()
                         .child(
-                            empty("Port forwarding", "Create and manage saved SSH tunnel rules.")
-                                .child(
-                                    primary("new-tunnel-empty-btn", "+ New Tunnel").on_click(
-                                        cx.listener(|app, _, _, cx| {
-                                            app.open_tunnel_inspector_mode(
-                                                None,
-                                                crate::ui::inspector::InspectorMode::Create,
-                                                cx,
-                                            );
-                                        }),
-                                    ),
+                            empty(
+                                "Port forwarding",
+                                "Create and manage saved SSH tunnel rules.",
+                            )
+                            .child(
+                                primary("new-tunnel-empty-btn", "+ New Tunnel").on_click(
+                                    cx.listener(|app, _, _, cx| {
+                                        app.open_tunnel_inspector_mode(
+                                            None,
+                                            crate::ui::inspector::InspectorMode::Create,
+                                            cx,
+                                        );
+                                    }),
                                 ),
+                            ),
                         )
                 } else {
                     let mut list = div()
@@ -987,10 +1030,12 @@ impl Shellumi {
                                                 ("tunnel-toggle-btn", tid as usize),
                                                 if is_running { "Stop" } else { "Start" },
                                             )
-                                            .on_click(cx.listener(move |app, _, window, cx| {
-                                                cx.stop_propagation();
-                                                app.toggle_saved_tunnel(tid, window, cx);
-                                            })),
+                                            .on_click(
+                                                cx.listener(move |app, _, window, cx| {
+                                                    cx.stop_propagation();
+                                                    app.toggle_saved_tunnel(tid, window, cx);
+                                                }),
+                                            ),
                                         )
                                         .child(
                                             button(("tunnel-edit-btn", tid as usize), "Edit")
@@ -1007,12 +1052,11 @@ impl Shellumi {
                                             button(("tunnel-del-btn", tid as usize), "Delete")
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     cx.stop_propagation();
-                                                    app.delete_confirm = Some(
-                                                        crate::DeleteTarget::Tunnel(
+                                                    app.delete_confirm =
+                                                        Some(crate::DeleteTarget::Tunnel(
                                                             tid,
                                                             tname_del.clone(),
-                                                        ),
-                                                    );
+                                                        ));
                                                     cx.notify();
                                                 })),
                                         ),
@@ -1032,54 +1076,26 @@ impl Shellumi {
                     .child(content_scroll)
             }
             "Session Logs" => {
-                if let Some(modal) = &self.session_replay_modal {
-                    return div().child(self.render_session_replay_modal(modal, cx));
+                if let Some(viewer) = &self.session_replay_modal {
+                    return div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(self.render_session_replay_modal(viewer, cx));
                 }
-                let action_bar = div()
-                    .id("session-logs-action-bar")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_6()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .child(heading("Session Recordings & Logs"))
-                    .child(
-                        button_icon("open-recordings-btn", "log", "Open recordings")
-                            .bg(rgb(MacTheme::ACCENT_BLUE))
-                            .border_color(rgb(MacTheme::ACCENT_BLUE))
-                            .text_color(rgb(0xffffff))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.open_session_replay_modal(cx);
-                            })),
-                    );
-                let content_scroll = div()
-                    .id("session-logs-content-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_6()
-                    .child(
-                        empty("Session recordings", "Recordings are opt-in and can contain sensitive terminal output.")
-                            .child(primary("open-recordings-page", "Open recordings").on_click(cx.listener(|app, _, _, cx| app.open_session_replay_modal(cx)))),
-                    );
+                // Locking clears all decrypted replay state. Never show a stale
+                // recording or try to reopen a locked vault during rendering.
                 div()
                     .flex_1()
                     .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .bg(rgb(MacTheme::CONTENT_BG))
-                    .child(action_bar)
-                    .child(content_scroll)
+                    .p_6()
+                    .child(heading("Session Recordings & Logs"))
+                    .child(muted(
+                        "Unlock the active vault to access session recordings.",
+                    ))
             }
-            "Vaults"=>empty("Local vault records","Manage vault metadata and local team membership. Network sharing is not connected.").child(primary("vault-records","Manage vaults").on_click(cx.listener(|app,_,_,cx|app.open_vault_inspector_mode(None, crate::ui::inspector::InspectorMode::View, cx)))),
-            "Collaboration"=>empty("Session access","Network terminal sharing is not implemented. Local membership records are available under Vaults."),
-            "Integrations"=>empty("Infrastructure inventory","Manage provider records and inspect inventory with the existing infrastructure tools.").child(primary("integration-records","Manage infrastructure").on_click(cx.listener(|app,_,_,cx|app.open_provider_inspector_mode(None, crate::ui::inspector::InspectorMode::View, cx)))),
-            "Google Drive Sync" => self.backup_page(cx),
-            "Keychain"|"Known Hosts"=>self.public_inventory_page(page,cx),
-            _=>empty("Workspace","Select a section from the navigation."),
+            _ => empty("Workspace", "Select a section from the navigation."),
         }
     }
     pub(super) fn desktop_overlays(

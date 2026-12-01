@@ -4,7 +4,7 @@
 
 ---
 
-Shellumi uses local Turso SQLite databases at **`SCHEMA_VERSION = 32`** (`crates/shellumi-storage/src/lib.rs`).
+Shellumi uses local Turso SQLite databases at **`SCHEMA_VERSION = 33`** (`crates/shellumi-storage/src/lib.rs`).
 
 ## Rules for Schema Changes
 
@@ -16,3 +16,7 @@ Shellumi uses local Turso SQLite databases at **`SCHEMA_VERSION = 32`** (`crates
    - Rollback on injected failure leaving `PRAGMA user_version` and indexes intact.
    - Reopen persistence after migration.
    - Rejection of `SCHEMA_VERSION + 1`.
+
+### Schema 33
+
+Adds nullable `parent_group` and `windows_identity_id` to groups, with a vault/parent index. Existing group identity IDs remain in the SSH/Linux slot; no Windows credential is inferred from a legacy identity. Review existing RDP/VNC groups and explicitly assign compatible credentials. The current portable snapshot format cannot preserve the added links, so extended-group export/import is rejected pending portable identity remapping and server compatibility. The migration and group transaction tests require CI verification.

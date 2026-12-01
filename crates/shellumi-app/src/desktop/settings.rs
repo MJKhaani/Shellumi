@@ -162,6 +162,11 @@ impl Shellumi {
                 let palette = crate::terminal_theme::Palette::from(prefs.terminal_theme);
                 content = content
                     .child(row(
+                        "Default local shell",
+                        "Applies to new local terminals, splits and restored workspaces. Automatic prefers PowerShell on Windows and the login shell on macOS/Linux.".into(),
+                        self.local_shell_profile_picker(cx).into_any_element(),
+                    ))
+                    .child(row(
                         "Terminal theme",
                         "Choose a terminal palette independently of the application appearance.".into(),
                         self.terminal_theme_picker(cx).into_any_element(),
@@ -498,6 +503,7 @@ impl Shellumi {
                             .child(muted("Allows encrypted uploads for this vault only. Automatic synchronization is not available yet."))
                             .child(controls),
                     );
+                    content = content.child(self.encrypted_backup_controls(cx));
                 }
             }
             "Keyboard Shortcuts" => {
@@ -641,6 +647,26 @@ impl Shellumi {
             menu
         });
         div().w(px(220.0)).child(combo_box(trigger, menu, 240.0))
+    }
+
+    fn local_shell_profile_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let selected = self.desktop.preferences.local_shell.as_str();
+        let mut options = div().flex().flex_wrap().gap_2();
+        for (id, label, _) in shellumi_terminal::TerminalCommand::local_shell_profiles() {
+            options = options.child(
+                shellumi_ui::components::button::AppButton::control(
+                    gpui::SharedString::from(format!("local-shell-{id}")),
+                    shellumi_ui::components::button::ButtonVariant::Secondary,
+                    shellumi_ui::components::button::ButtonSize::Sm,
+                    selected == id,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.set_local_shell_profile(id, cx);
+                }))
+                .child(label),
+            );
+        }
+        options
     }
 
     fn terminal_font_picker(&self, cx: &mut Context<Self>) -> gpui::Div {

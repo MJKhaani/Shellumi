@@ -20,6 +20,7 @@ impl Shellumi {
             shellumi_core::parse_graphical_quick_connect(&target)
         {
             self.quick_connect_error = None;
+            self.quick_connect_popover_open = false;
             self.quick_connect_input.update(cx, |input, cx| {
                 input.clear_secret(cx);
             });
@@ -35,6 +36,7 @@ impl Shellumi {
         match shellumi_core::parse_quick_connect_target(&target) {
             Ok(destination) => {
                 self.quick_connect_error = None;
+                self.quick_connect_popover_open = false;
                 let command = TerminalCommand::new("ssh").args(destination.openssh_arguments());
                 self.start_session(target, SessionKind::Ssh, command, window, cx);
             }
@@ -232,6 +234,43 @@ impl Shellumi {
         self.start_session_with_startup(name, kind, command, None, window, cx);
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_saved_terminal_session_with_startup(
+        &mut self,
+        host_id: i64,
+        name: String,
+        kind: SessionKind,
+        command: TerminalCommand,
+        startup: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous_count = self.tabs.len();
+        self.start_session_with_startup(name, kind, command, startup, window, cx);
+        if self.tabs.len() > previous_count {
+            if let Some(pane) = self.tabs.last_mut().and_then(|tab| tab.panes.first_mut()) {
+                pane.host_id = Some(host_id);
+            }
+        }
+    }
+
+    /// Close unrelated inspectors before a new session takes over the workspace.
+    /// A dirty draft must be resolved explicitly; never discard it on connect.
+    pub(crate) fn prepare_new_session_view(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.saving {
+            return false;
+        }
+        self.inspector_close(cx);
+        if self.inspector_coordinator.is_open() {
+            return false;
+        }
+        self.pending_terminal_split = None;
+        self.session_replay_modal = None;
+        self.measured_workspace_width = None;
+        self.invalidate_layout();
+        true
+    }
+
     pub(crate) fn start_session_with_startup(
         &mut self,
         name: String,
@@ -241,10 +280,9 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saving {
+        if !self.prepare_new_session_view(cx) {
             return;
         }
-        self.form = None;
         self.next_tab_id = self.next_tab_id.wrapping_add(1);
         let tab_id = self.next_tab_id;
         self.next_tab_id = self.next_tab_id.wrapping_add(1);
@@ -430,7 +468,7 @@ impl Shellumi {
                 None,
                 "Local terminal".into(),
                 SessionKind::Local,
-                TerminalCommand::default_shell(),
+                TerminalCommand::configured_local_shell(&self.desktop.preferences.local_shell),
                 None,
                 window,
                 cx,
@@ -1130,7 +1168,8 @@ impl Shellumi {
                                             cx,
                                         );
                                     } else {
-                                        app.start_session_with_startup(
+                                        app.start_saved_terminal_session_with_startup(
+                                            host.id,
                                             host.name.clone(),
                                             SessionKind::Mosh,
                                             command,
@@ -1169,7 +1208,8 @@ impl Shellumi {
                         cx,
                     );
                 } else {
-                    self.start_session_with_startup(
+                    self.start_saved_terminal_session_with_startup(
+                        host.id,
                         host.name.clone(),
                         SessionKind::Telnet,
                         command,
@@ -1201,7 +1241,8 @@ impl Shellumi {
                         cx,
                     );
                 } else {
-                    self.start_session_with_startup(
+                    self.start_saved_terminal_session_with_startup(
+                        host.id,
                         host.name.clone(),
                         SessionKind::Serial,
                         command,
@@ -1212,7 +1253,8 @@ impl Shellumi {
                 }
             }
             ConnectionProtocol::Local => {
-                let command = TerminalCommand::default_shell();
+                let command =
+                    TerminalCommand::configured_local_shell(&self.desktop.preferences.local_shell);
                 if let Some(request) = split {
                     self.complete_terminal_split(
                         request,
@@ -1225,7 +1267,8 @@ impl Shellumi {
                         cx,
                     );
                 } else {
-                    self.start_session_with_startup(
+                    self.start_saved_terminal_session_with_startup(
+                        host.id,
                         host.name.clone(),
                         SessionKind::Local,
                         command,

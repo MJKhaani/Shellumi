@@ -3889,3 +3889,16 @@ fn term_layout_t01_recursive_split_tree_and_broadcast_u64() {
     assert!(!bm.is_pane_excluded(10));
     assert!(bm.is_pane_excluded(30));
 }
+
+#[test]
+fn terminal_space_without_key_char_is_forwarded() {
+    let modes = shellumi_terminal::TerminalModes::default();
+    let mut space = gpui::Keystroke::parse("space").unwrap();
+    space.key_char = None;
+    assert_eq!(super::key_bytes_for_modes(&space, &modes), Some(vec![b' ']));
+    space.modifiers.shift = true;
+    assert_eq!(super::key_bytes_for_modes(&space, &modes), Some(vec![b' ']));
+    space.modifiers.shift = false;
+    space.modifiers.control = true;
+    assert_eq!(super::key_bytes_for_modes(&space, &modes), Some(vec![0]));
+}

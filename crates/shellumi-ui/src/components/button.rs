@@ -213,6 +213,28 @@ impl AppButton {
             .focus(move |s| s.border_color(gpui::rgb(colors.focus)))
     }
 
+    /// Shared responsive toolbar control. Compact mode preserves the icon,
+    /// selected state, action and full label as a tooltip.
+    pub fn responsive_toolbar(
+        id: impl Into<ElementId>,
+        icon: impl IntoElement,
+        label: impl Into<SharedString>,
+        variant: ButtonVariant,
+        selected: bool,
+        compact: bool,
+    ) -> Stateful<Div> {
+        let label = label.into();
+        let tooltip = label.clone();
+        let button = Self::control(id, variant, ButtonSize::Md, selected)
+            .tooltip(move |_, cx| cx.new(|_| AppTooltip(tooltip.clone())).into())
+            .child(icon);
+        if compact {
+            button.w(px(32.0)).px_0()
+        } else {
+            button.child(label)
+        }
+    }
+
     pub fn toolbar(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         Self::control(id, ButtonVariant::Secondary, ButtonSize::Md, selected).px_2()
     }

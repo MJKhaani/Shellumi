@@ -267,3 +267,5 @@ jobs:
           Write-Host "shellumi-cli.exe PE subsystem: $cliSub (expected 3 = WINDOWS_CUI)"
           if ($appSub -ne 2) { throw "shellumi-app.exe must use WINDOWS_GUI subsystem (2), got $appSub" }
           if ($cliSub -ne 3) { throw "shellumi-cli.exe must use WINDOWS_CUI subsystem (3), got $cliSub" }
+          python scripts/verify-windows-icon.py target/release/shellumi-app.exe
+          if ($LASTEXITCODE -ne 0) { throw "Windows executable icon verification failed" }

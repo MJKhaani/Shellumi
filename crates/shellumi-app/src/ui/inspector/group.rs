@@ -60,6 +60,25 @@ impl Shellumi {
             "— (None)".into()
         };
 
+        let parent_name = existing.and_then(|g| g.parent_group.clone());
+        let windows_identity_name = existing
+            .and_then(|g| g.windows_identity_id)
+            .map(|id| {
+                self.identities
+                    .iter()
+                    .find(|identity| identity.id == id)
+                    .map(|identity| identity.name.clone())
+                    .unwrap_or_else(|| format!("Missing identity #{id}"))
+            })
+            .unwrap_or_else(|| "Inherit / ask on connect".into());
+        let child_groups: Vec<String> = self
+            .desktop
+            .groups
+            .iter()
+            .filter(|group| group.parent_group.as_deref() == Some(name_str.as_str()))
+            .map(|group| group.name.clone())
+            .collect();
+
         let hosts = match &self.hosts {
             crate::HostState::Loaded(hosts) => hosts.as_slice(),
             _ => &[],
@@ -147,8 +166,7 @@ impl Shellumi {
             .on_click(cx.listener({
                 let group = name_str.clone();
                 move |app, _, _, cx| {
-                    app.selected_group = Some(group.clone());
-                    cx.notify();
+                    app.browse_host_group(&group, cx);
                 }
             })),
         );
@@ -159,11 +177,42 @@ impl Shellumi {
             .child(self.render_detail_row("Group Name", name_str.clone()))
             .child(self.render_detail_row("Default Username", default_user))
             .child(self.render_detail_row("Default Port", default_port))
-            .child(self.render_detail_row("Default Identity", identity_name));
+            .child(self.render_detail_row(
+                "Parent Group",
+                parent_name.clone().unwrap_or_else(|| "Root".into()),
+            ))
+            .child(self.render_detail_row("Linux / SSH Identity", identity_name))
+            .child(self.render_detail_row("Windows / RDP Identity", windows_identity_name));
         body = body.child(simple_section(
             "Default Connection Settings",
             defaults_items,
         ));
+
+        let mut children = div().flex().flex_col().gap_2();
+        for (index, child) in child_groups.into_iter().enumerate() {
+            children = children.child(
+                AppButton::new(
+                    ("group-child", index),
+                    child.clone(),
+                    ButtonVariant::Secondary,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.inspector_select_group(&child, cx);
+                })),
+            );
+        }
+        let parent = name_str.clone();
+        children = children.child(
+            AppButton::new(
+                "group-new-child",
+                "New child group",
+                ButtonVariant::Secondary,
+            )
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.inspector_new_child_group(&parent, cx);
+            })),
+        );
+        body = body.child(simple_section("Child Groups", children));
 
         // Member hosts section
         let mut member_items = div().flex().flex_col().gap_1();
@@ -297,15 +346,17 @@ impl Shellumi {
                 "Group Name",
                 ins.name.clone(),
             ))
+            .child(self.render_group_parent_picker(cx))
             .child(simple_field(
                 "Default Username (optional)",
                 ins.default_username.clone(),
             ))
             .child(simple_field(
-                "Default Port (optional, 22)",
+                "Default Port (blank inherits)",
                 ins.default_port.clone(),
             ))
-            .child(self.render_group_identity_picker(ins.identity_id, cx));
+            .child(self.render_group_identity_picker(ins.identity_id, false, cx))
+            .child(self.render_group_identity_picker(ins.windows_identity_id, true, cx));
 
         let mut footer = div()
             .p_4()
@@ -348,101 +399,189 @@ impl Shellumi {
         )
     }
 
-    /// Render identity picker inside Group Inspector.
+    fn render_group_parent_picker(&self, cx: &mut Context<Self>) -> Div {
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        let Some(ins) = &self.group_inspector else {
+            return div();
+        };
+        let selected = ins.parent_group.read(cx).value().to_string();
+        let expanded = ins.group_picker == Some("parent");
+        let trigger = combo_box_trigger(
+            "group-parent-trigger",
+            if selected.is_empty() {
+                "Root (no parent)".to_string()
+            } else {
+                selected.clone()
+            },
+            expanded,
+        )
+        .on_click(cx.listener(|app, _, _, cx| {
+            if let Some(ins) = &mut app.group_inspector {
+                ins.group_picker = if ins.group_picker == Some("parent") {
+                    None
+                } else {
+                    Some("parent")
+                };
+            }
+            cx.notify();
+        }));
+        let menu = expanded.then(|| {
+            let mut menu = div().id("group-parent-options").flex().flex_col().child(
+                combo_box_option("group-parent-root", "Root (no parent)", selected.is_empty())
+                    .on_click(cx.listener(|app, _, _, cx| app.select_group_parent("", cx))),
+            );
+            for (index, group) in self.desktop.groups.iter().enumerate() {
+                if group.name == ins.original_name {
+                    continue;
+                }
+                let name = group.name.clone();
+                // Do not present descendants as valid parents. Storage also
+                // validates the full chain transactionally.
+                let mut ancestor = group.parent_group.as_deref();
+                let mut cycle = false;
+                for _ in 0..64 {
+                    let Some(current) = ancestor else {
+                        break;
+                    };
+                    if current == ins.original_name {
+                        cycle = true;
+                        break;
+                    }
+                    ancestor = self
+                        .desktop
+                        .groups
+                        .iter()
+                        .find(|candidate| candidate.name == current)
+                        .and_then(|candidate| candidate.parent_group.as_deref());
+                }
+                if cycle {
+                    continue;
+                }
+                menu = menu.child(
+                    combo_box_option(
+                        ("group-parent-option", index),
+                        name.clone(),
+                        selected == name,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| app.select_group_parent(&name, cx))),
+                );
+            }
+            menu
+        });
+        simple_field("Parent Group", combo_box(trigger, menu, 260.0))
+    }
+
+    fn select_group_parent(&mut self, parent: &str, cx: &mut Context<Self>) {
+        if let Some(ins) = &mut self.group_inspector {
+            ins.group_picker = None;
+            let input = ins.parent_group.clone();
+            input.update(cx, |input, cx| input.set_value(parent, cx));
+            self.inspector_mark_dirty(cx);
+        }
+    }
+
+    /// The two identity selectors use the same shared component and only list
+    /// credentials compatible with the target protocol.
     fn render_group_identity_picker(
         &self,
         selected_id: Option<i64>,
+        windows: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let none_sel = selected_id.is_none();
-        let mut list = div()
-            .id("group-inspector-identity-picker")
-            .flex()
-            .flex_col()
-            .gap_1()
-            .max_h(px(120.0))
-            .overflow_y_scroll()
-            .bg(rgb(MacTheme::INPUT_BG))
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .rounded_md()
-            .p_1();
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        let key = if windows { "windows" } else { "linux" };
+        let protocol = if windows {
+            shellumi_core::ConnectionProtocol::Rdp
+        } else {
+            shellumi_core::ConnectionProtocol::Ssh
+        };
+        let capabilities = shellumi_core::ProtocolCapabilities::for_protocol(protocol);
+        let label = if windows {
+            "Windows / RDP Identity"
+        } else {
+            "Linux / SSH Identity"
+        };
+        let selected = selected_id
+            .map(|id| {
+                self.identities
+                    .iter()
+                    .find(|identity| identity.id == id)
+                    .map(|identity| identity.name.clone())
+                    .unwrap_or_else(|| format!("Missing identity #{id}"))
+            })
+            .unwrap_or_else(|| "Inherit / ask on connect".into());
+        let expanded = self
+            .group_inspector
+            .as_ref()
+            .is_some_and(|ins| ins.group_picker == Some(key));
+        let trigger = combo_box_trigger(
+            gpui::SharedString::from(format!("group-{key}-identity-trigger")),
+            selected,
+            expanded,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            if let Some(ins) = &mut app.group_inspector {
+                ins.group_picker = if ins.group_picker == Some(key) {
+                    None
+                } else {
+                    Some(key)
+                };
+            }
+            cx.notify();
+        }));
+        let menu =
+            expanded.then(|| {
+                let mut menu = div()
+                    .id(gpui::SharedString::from(format!(
+                        "group-{key}-identity-options"
+                    )))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        combo_box_option(
+                            gpui::SharedString::from(format!("group-{key}-identity-none")),
+                            "Inherit / ask on connect",
+                            selected_id.is_none(),
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.select_group_identity(windows, None, cx);
+                        })),
+                    );
+                for identity in self.identities.iter().filter(|identity| {
+                    capabilities.is_auth_method_compatible(&identity.auth_method)
+                }) {
+                    let id = identity.id;
+                    menu = menu.child(
+                        combo_box_option(
+                            gpui::SharedString::from(format!("group-{key}-identity-{id}")),
+                            identity.name.clone(),
+                            selected_id == Some(id),
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.select_group_identity(windows, Some(id), cx);
+                        })),
+                    );
+                }
+                menu
+            });
+        simple_field(label, combo_box(trigger, menu, 260.0))
+    }
 
-        list = list.child(
-            div()
-                .id("group-id-opt-none")
-                .px_2()
-                .py_1()
-                .rounded_sm()
-                .text_xs()
-                .bg(if none_sel {
-                    rgb(MacTheme::SURFACE_ACTIVE)
-                } else {
-                    rgb(MacTheme::INPUT_BG)
-                })
-                .text_color(if none_sel {
-                    accent_blue()
-                } else {
-                    text_secondary()
-                })
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                .on_click(cx.listener(|app, _, _, cx| {
-                    if let Some(ins) = &mut app.group_inspector {
-                        ins.identity_id = None;
-                        app.inspector_mark_dirty(cx);
-                    }
-                }))
-                .child(if none_sel {
-                    "✓ None (Inherit defaults)"
-                } else {
-                    "None (Inherit defaults)"
-                }),
-        );
-
-        for (idx, id) in self.identities.iter().enumerate() {
-            let is_sel = selected_id == Some(id.id);
-            let id_val = id.id;
-            list = list.child(
-                div()
-                    .id(("group-id-opt", idx))
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .text_xs()
-                    .bg(if is_sel {
-                        rgb(MacTheme::SURFACE_ACTIVE)
-                    } else {
-                        rgb(MacTheme::INPUT_BG)
-                    })
-                    .text_color(if is_sel {
-                        accent_blue()
-                    } else {
-                        text_primary()
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(ins) = &mut app.group_inspector {
-                            ins.identity_id = Some(id_val);
-                            app.inspector_mark_dirty(cx);
-                        }
-                    }))
-                    .child(format!("{} {}", if is_sel { "✓" } else { " " }, id.name)),
-            );
+    fn select_group_identity(
+        &mut self,
+        windows: bool,
+        identity: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ins) = &mut self.group_inspector {
+            ins.group_picker = None;
+            if windows {
+                ins.windows_identity_id = identity;
+            } else {
+                ins.identity_id = identity;
+            }
+            self.inspector_mark_dirty(cx);
         }
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(text_secondary())
-                    .child("Default Identity"),
-            )
-            .child(list)
     }
 
     /// Helper to open a group inspector in a specific mode.
