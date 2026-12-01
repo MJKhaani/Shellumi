@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Route Windows custom titlebar drag grips through a queued native move command, keeping interactive controls separate. Accept the release OAuth client ID from a repository variable or secret and verify complete embedded Desktop OAuth configuration by running the built executable before packaging. Native drag and release packaging acceptance pending.
+
 - Encode Space even when the platform omits printable key text; preserve Ctrl+Space. Focus the command palette input and observe query changes. Keep the inspector docked on compact supported windows and use an icon-only Quick Connect popup with focus-loss dismissal. Regression tests added; compilation and native acceptance pending.
 
 - Open group inspectors directly on card selection; use shared semantic theme colors for group controls and command palette. Persist sidebar collapse and device-wide application preferences independently from vault security policies. Display persisted Drive consent and reject incomplete Desktop OAuth configuration before authentication. CI and native acceptance pending.
