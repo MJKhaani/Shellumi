@@ -252,7 +252,8 @@ impl Shellumi {
             .iter()
             .enumerate()
             {
-                let is_sel = WorkspaceLayout::parse(&current_layout) == WorkspaceLayout::parse(l_id);
+                let is_sel =
+                    WorkspaceLayout::parse(&current_layout) == WorkspaceLayout::parse(l_id);
                 let l_val = l_id.to_string();
                 layout_selector = layout_selector.child(
                     div()

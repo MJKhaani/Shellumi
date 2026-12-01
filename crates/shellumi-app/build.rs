@@ -48,10 +48,10 @@ fn embed_windows_icon() {
     println!("cargo:rerun-if-env-changed=WINDRES");
     println!("cargo:rerun-if-env-changed=WindowsSdkDir");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo OUT_DIR"));
-    let icon = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../resources/shellumi.ico")
-        .canonicalize()
-        .expect("Required Windows application icon is missing");
+    // Keep an ordinary SDK-compatible absolute path (canonicalize on
+    // Windows can return a verbatim \\?\ path).
+    let icon = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/shellumi.ico");
+    assert!(icon.is_file(), "Required Windows application icon is missing");
     let rc = out.join("shellumi.rc");
     std::fs::write(
         &rc,

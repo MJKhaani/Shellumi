@@ -377,7 +377,8 @@ impl Shellumi {
         if matches!(kind, EditorKind::ExportBackup | EditorKind::RestoreBackup)
             && (self.is_active_vault_remote() || self.active_vault_key().is_none())
         {
-            self.desktop.message = Some("Unlock a local vault before using encrypted backups.".into());
+            self.desktop.message =
+                Some("Unlock a local vault before using encrypted backups.".into());
             cx.notify();
             return;
         }
@@ -550,7 +551,8 @@ impl Shellumi {
             },
             EditorKind::ExportBackup | EditorKind::RestoreBackup => {
                 if self.is_active_vault_remote() || self.active_vault_key().is_none() {
-                    self.desktop.message = Some("Unlock a local vault before using encrypted backups.".into());
+                    self.desktop.message =
+                        Some("Unlock a local vault before using encrypted backups.".into());
                     cx.notify();
                     return;
                 }

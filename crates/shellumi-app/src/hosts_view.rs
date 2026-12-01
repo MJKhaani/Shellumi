@@ -20,7 +20,11 @@ impl Shellumi {
         }
     }
 
-    fn inventory_connect_button(&self, id: i64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn inventory_connect_button(
+        &self,
+        id: i64,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         AppButton::responsive_toolbar(
             ("inventory-connect", id as u64),
             Icon::new(IconName::Connect).size(18.0),

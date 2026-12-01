@@ -15,6 +15,6 @@
   - Windows: `%APPDATA%\Shellumi`
 - **Icons (`crates/shellumi-app/src/ui/icon.rs`):** Loads 168 icons across 5 resolutions (`32`, `48`, `64`, `128`, `256`) and 2 states (`regular`, `hover`) from `resources/icon_pack` (overrideable via `SHELLUMI_ICONS_DIR`).
 
-### Windows executable and workspace window icon
+## Windows executable and workspace window icon
 
 The integrated workspace titlebar uses the hover variant of `shellumi_logo.png` on all platforms. Windows builds must compile `resources/shellumi.ico` as resource ID 1 and link it into `shellumi-app.exe` (not the CLI or test executables). MSVC builds discover the Windows SDK resource compiler or use `RC`; GNU builds use `WINDRES` or `windres`. A missing resource compiler is a build error, not a silently unbranded executable. CI and release packaging use `scripts/verify-windows-icon.py` to validate the actual executable's icon group and extraction. Native workspace windows also receive the embedded icon via `WM_SETICON`. Native Explorer and taskbar appearance still require interactive Windows acceptance; previously published binaries must be rebuilt.
