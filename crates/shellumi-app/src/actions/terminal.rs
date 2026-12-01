@@ -20,6 +20,7 @@ impl Shellumi {
             shellumi_core::parse_graphical_quick_connect(&target)
         {
             self.quick_connect_error = None;
+            self.quick_connect_popover_open = false;
             self.quick_connect_input.update(cx, |input, cx| {
                 input.clear_secret(cx);
             });
@@ -35,6 +36,7 @@ impl Shellumi {
         match shellumi_core::parse_quick_connect_target(&target) {
             Ok(destination) => {
                 self.quick_connect_error = None;
+                self.quick_connect_popover_open = false;
                 let command = TerminalCommand::new("ssh").args(destination.openssh_arguments());
                 self.start_session(target, SessionKind::Ssh, command, window, cx);
             }
