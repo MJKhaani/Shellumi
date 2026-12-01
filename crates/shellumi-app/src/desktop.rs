@@ -867,18 +867,21 @@ impl Shellumi {
                         .overflow_y_scroll()
                         .p_6()
                         .child(
-                            empty("Port forwarding", "Create and manage saved SSH tunnel rules.")
-                                .child(
-                                    primary("new-tunnel-empty-btn", "+ New Tunnel").on_click(
-                                        cx.listener(|app, _, _, cx| {
-                                            app.open_tunnel_inspector_mode(
-                                                None,
-                                                crate::ui::inspector::InspectorMode::Create,
-                                                cx,
-                                            );
-                                        }),
-                                    ),
+                            empty(
+                                "Port forwarding",
+                                "Create and manage saved SSH tunnel rules.",
+                            )
+                            .child(
+                                primary("new-tunnel-empty-btn", "+ New Tunnel").on_click(
+                                    cx.listener(|app, _, _, cx| {
+                                        app.open_tunnel_inspector_mode(
+                                            None,
+                                            crate::ui::inspector::InspectorMode::Create,
+                                            cx,
+                                        );
+                                    }),
                                 ),
+                            ),
                         )
                 } else {
                     let mut list = div()
@@ -1025,10 +1028,12 @@ impl Shellumi {
                                                 ("tunnel-toggle-btn", tid as usize),
                                                 if is_running { "Stop" } else { "Start" },
                                             )
-                                            .on_click(cx.listener(move |app, _, window, cx| {
-                                                cx.stop_propagation();
-                                                app.toggle_saved_tunnel(tid, window, cx);
-                                            })),
+                                            .on_click(
+                                                cx.listener(move |app, _, window, cx| {
+                                                    cx.stop_propagation();
+                                                    app.toggle_saved_tunnel(tid, window, cx);
+                                                }),
+                                            ),
                                         )
                                         .child(
                                             button(("tunnel-edit-btn", tid as usize), "Edit")
@@ -1045,12 +1050,11 @@ impl Shellumi {
                                             button(("tunnel-del-btn", tid as usize), "Delete")
                                                 .on_click(cx.listener(move |app, _, _, cx| {
                                                     cx.stop_propagation();
-                                                    app.delete_confirm = Some(
-                                                        crate::DeleteTarget::Tunnel(
+                                                    app.delete_confirm =
+                                                        Some(crate::DeleteTarget::Tunnel(
                                                             tid,
                                                             tname_del.clone(),
-                                                        ),
-                                                    );
+                                                        ));
                                                     cx.notify();
                                                 })),
                                         ),
@@ -1085,9 +1089,11 @@ impl Shellumi {
                     .min_w_0()
                     .p_6()
                     .child(heading("Session Recordings & Logs"))
-                    .child(muted("Unlock the active vault to access session recordings."))
+                    .child(muted(
+                        "Unlock the active vault to access session recordings.",
+                    ))
             }
-            _=>empty("Workspace","Select a section from the navigation."),
+            _ => empty("Workspace", "Select a section from the navigation."),
         }
     }
     pub(super) fn desktop_overlays(

@@ -31,7 +31,8 @@ impl Shellumi {
             .flex_col()
             .gap_4()
             .when(!embedded, |panel| {
-                panel.max_w(px(880.0))
+                panel
+                    .max_w(px(880.0))
                     .max_h(px(680.0))
                     .rounded_xl()
                     .border_1()

@@ -976,7 +976,12 @@ mod group_navigation_tests {
     #[test]
     fn browsing_group_preserves_dirty_draft_until_confirmed() {
         let mut coordinator = InspectorCoordinator::default();
-        assert!(coordinator.open("local", InspectorTarget::Group(Some("Root".into())), InspectorMode::Edit, None));
+        assert!(coordinator.open(
+            "local",
+            InspectorTarget::Group(Some("Root".into())),
+            InspectorMode::Edit,
+            None
+        ));
         coordinator.set_dirty(true);
         let request = NavigationRequest::BrowseGroup("Child".into());
         assert!(!coordinator.request_navigation(request.clone()));

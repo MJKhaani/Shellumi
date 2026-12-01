@@ -20,7 +20,8 @@ impl Shellumi {
         });
         if self.active_vault_key().is_none() {
             if let Some(viewer) = &mut self.session_replay_modal {
-                viewer.status_notification = Some("Unlock the active vault to access recordings.".into());
+                viewer.status_notification =
+                    Some("Unlock the active vault to access recordings.".into());
             }
         } else {
             self.recover_pending_journals_for_active_vault(cx);

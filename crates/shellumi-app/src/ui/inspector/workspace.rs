@@ -236,63 +236,63 @@ impl Shellumi {
                 )),
             ));
         } else {
-        if custom_layout {
-            body = body.child(simple_section(
-                "Captured split layout",
-                div().text_sm().child("Exact pane arrangement and split ratios are saved. Choose a preset to change membership."),
-            ));
-        }
-        let mut layout_selector = div().flex().flex_wrap().gap_1p5().py_1();
-        for (idx, (l_id, label)) in [
-            ("single", "Single"),
-            ("vertical", "Vertical"),
-            ("horizontal", "Horizontal"),
-            ("grid", "4-Grid"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let is_sel = WorkspaceLayout::parse(&current_layout) == WorkspaceLayout::parse(l_id);
-            let l_val = l_id.to_string();
-            layout_selector = layout_selector.child(
-                div()
-                    .id(("workspace-layout", idx))
-                    .px_2p5()
-                    .py_1()
-                    .rounded_md()
-                    .text_xs()
-                    .font_weight(if is_sel {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .bg(if is_sel {
-                        rgb(MacTheme::SURFACE_ACTIVE)
-                    } else {
-                        surface()
-                    })
-                    .text_color(if is_sel {
-                        accent_blue()
-                    } else {
-                        text_secondary()
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(ref mut f) = app.workspace_form {
-                            if !f.capture_from_terminal {
-                                f.layout = l_val.clone();
-                                app.inspector_mark_dirty(cx);
+            if custom_layout {
+                body = body.child(simple_section(
+                    "Captured split layout",
+                    div().text_sm().child("Exact pane arrangement and split ratios are saved. Choose a preset to change membership."),
+                ));
+            }
+            let mut layout_selector = div().flex().flex_wrap().gap_1p5().py_1();
+            for (idx, (l_id, label)) in [
+                ("single", "Single"),
+                ("vertical", "Vertical"),
+                ("horizontal", "Horizontal"),
+                ("grid", "4-Grid"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let is_sel = WorkspaceLayout::parse(&current_layout) == WorkspaceLayout::parse(l_id);
+                let l_val = l_id.to_string();
+                layout_selector = layout_selector.child(
+                    div()
+                        .id(("workspace-layout", idx))
+                        .px_2p5()
+                        .py_1()
+                        .rounded_md()
+                        .text_xs()
+                        .font_weight(if is_sel {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .bg(if is_sel {
+                            rgb(MacTheme::SURFACE_ACTIVE)
+                        } else {
+                            surface()
+                        })
+                        .text_color(if is_sel {
+                            accent_blue()
+                        } else {
+                            text_secondary()
+                        })
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if let Some(ref mut f) = app.workspace_form {
+                                if !f.capture_from_terminal {
+                                    f.layout = l_val.clone();
+                                    app.inspector_mark_dirty(cx);
+                                }
                             }
-                        }
-                    }))
-                    .child(*label),
-            );
-        }
-        body = body.child(crate::ui::components::form::required_field(
-            "Layout Preset",
-            layout_selector,
-        ));
+                        }))
+                        .child(*label),
+                );
+            }
+            body = body.child(crate::ui::components::form::required_field(
+                "Layout Preset",
+                layout_selector,
+            ));
         }
 
         // Description input
@@ -809,7 +809,10 @@ mod membership_tests {
             second: Box::new(WorkspaceSplitTree::Pane { index: 1 }),
         };
         let layout = tree.encode(sessions.len()).unwrap();
-        assert_eq!(prepare_workspace_sessions(&layout, &sessions).unwrap(), sessions);
+        assert_eq!(
+            prepare_workspace_sessions(&layout, &sessions).unwrap(),
+            sessions
+        );
         assert_eq!(WorkspaceSplitTree::decode(&layout, 2).unwrap(), Some(tree));
     }
 

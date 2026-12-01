@@ -387,120 +387,121 @@ impl Shellumi {
             parent == self.selected_group.as_deref()
         });
 
-        let groups_section =
-            if !groups.is_empty() && query.is_empty() {
-                let mut grid = div().flex().flex_wrap().gap_3();
-                for (idx, group) in groups.iter().enumerate() {
-                    let grp_name = group.to_string();
-                    let count = hosts
-                        .iter()
-                        .filter(|h| h.group_name.as_deref() == Some(*group))
-                        .count();
-                    let card = div()
-                        .id(("group-card", idx))
-                        .w(px(card_width))
-                        .h(px(58.0))
-                        .rounded_lg()
-                        .bg(rgb(MacTheme::SURFACE))
-                        .border_1()
-                        .border_color(rgb(MacTheme::BORDER))
-                        .p_3()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .cursor_pointer()
-                        .hover(|s| {
-                            s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                .border_color(rgb(MacTheme::ACCENT_BLUE))
-                        })
-                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |app, event: &gpui::MouseDownEvent, _, cx| {
+        let groups_section = if !groups.is_empty() && query.is_empty() {
+            let mut grid = div().flex().flex_wrap().gap_3();
+            for (idx, group) in groups.iter().enumerate() {
+                let grp_name = group.to_string();
+                let count = hosts
+                    .iter()
+                    .filter(|h| h.group_name.as_deref() == Some(*group))
+                    .count();
+                let card = div()
+                    .id(("group-card", idx))
+                    .w(px(card_width))
+                    .h(px(58.0))
+                    .rounded_lg()
+                    .bg(rgb(MacTheme::SURFACE))
+                    .border_1()
+                    .border_color(rgb(MacTheme::BORDER))
+                    .p_3()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .cursor_pointer()
+                    .hover(|s| {
+                        s.bg(rgb(MacTheme::SURFACE_HOVER))
+                            .border_color(rgb(MacTheme::ACCENT_BLUE))
+                    })
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |app, event: &gpui::MouseDownEvent, _, cx| {
                             if event.click_count >= 2 {
                                 app.browse_host_group(&grp_name, cx);
                             } else {
                                 app.inspector_select_group(&grp_name, cx);
                             }
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .w(px(32.0))
-                                        .h(px(32.0))
-                                        .rounded_md()
-                                        .bg(rgb(MacTheme::BADGE_NAVY))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_color(rgb(MacTheme::ACCENT_BLUE))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_sm()
-                                        .child(
-                                            if let Some(p) = resolve_icon_path("groups", false, 48)
-                                            {
-                                                div()
-                                                    .w(px(32.0))
-                                                    .h(px(32.0))
-                                                    .child(gpui::img(p).size_full())
-                                                    .into_any_element()
-                                            } else {
-                                                crate::ui::icon::Icon::new(
-                                                    crate::ui::icon::IconName::Groups,
-                                                )
-                                                .size(32.0)
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .w(px(32.0))
+                                    .h(px(32.0))
+                                    .rounded_md()
+                                    .bg(rgb(MacTheme::BADGE_NAVY))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(rgb(MacTheme::ACCENT_BLUE))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_sm()
+                                    .child(
+                                        if let Some(p) = resolve_icon_path("groups", false, 48) {
+                                            div()
+                                                .w(px(32.0))
+                                                .h(px(32.0))
+                                                .child(gpui::img(p).size_full())
                                                 .into_any_element()
-                                            },
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                                .truncate()
-                                                .child(group.to_string()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                                .child(format!(
-                                                    "{count} host{}",
-                                                    if count == 1 { "" } else { "s" }
-                                                )),
-                                        ),
-                                ),
-                        );
-                    grid = grid.child(card);
-                }
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .child("Groups"),
-                        )
-                        .child(grid),
-                )
-            } else {
-                None
-            };
+                                        } else {
+                                            crate::ui::icon::Icon::new(
+                                                crate::ui::icon::IconName::Groups,
+                                            )
+                                            .size(32.0)
+                                            .into_any_element()
+                                        },
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                            .truncate()
+                                            .child(group.to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                            .child(format!(
+                                                "{count} host{}",
+                                                if count == 1 { "" } else { "s" }
+                                            )),
+                                    ),
+                            ),
+                    );
+                grid = grid.child(card);
+            }
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child("Groups"),
+                    )
+                    .child(grid),
+            )
+        } else {
+            None
+        };
 
         // Filtering and sorting
         let mut filtered: Vec<&SavedHost> = hosts
