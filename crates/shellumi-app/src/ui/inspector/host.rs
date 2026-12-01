@@ -374,9 +374,7 @@ impl Shellumi {
                     cx.notify();
                 })),
             );
-        body = body.child(delete_row);
-
-        InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
+        InspectorShell::new(header, body, Some(delete_row.px_4().pb_3()), self.active_inspector_width())
     }
 
     /// Render host inspector in Edit or Create mode.

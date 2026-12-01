@@ -66,24 +66,17 @@ impl Shellumi {
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .id(if is_left {
+                        shellumi_ui::components::button::AppButton::control(
+                            if is_left {
                                 "sftp-left-filter-btn"
                             } else {
                                 "sftp-right-filter-btn"
-                            })
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .text_xs()
-                            .text_color(if pane.filter_active {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(MacTheme::TEXT_SECONDARY)
-                            })
-                            .hover(|s| s.text_color(rgb(MacTheme::TEXT_PRIMARY)))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                            },
+                            shellumi_ui::components::button::ButtonVariant::Secondary,
+                            shellumi_ui::components::button::ButtonSize::Sm,
+                            pane.filter_active,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
                                 let p = if is_left {
                                     &mut app.sftp_left_pane
                                 } else {
@@ -119,26 +112,17 @@ impl Shellumi {
                             .child("Filter"),
                     )
                     .child(
-                        div()
-                            .id(if is_left {
+                        shellumi_ui::components::button::AppButton::control(
+                            if is_left {
                                 "sftp-left-actions-btn"
                             } else {
                                 "sftp-right-actions-btn"
-                            })
-                            .px_2p5()
-                            .py_1()
-                            .rounded_md()
-                            .bg(if actions_open {
-                                rgb(MacTheme::SURFACE_ACTIVE)
-                            } else {
-                                rgb(MacTheme::SURFACE)
-                            })
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                            },
+                            shellumi_ui::components::button::ButtonVariant::Secondary,
+                            shellumi_ui::components::button::ButtonSize::Sm,
+                            actions_open,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
                                 app.sftp_toggle_actions(is_left, cx);
                             }))
                             .child(if actions_open {

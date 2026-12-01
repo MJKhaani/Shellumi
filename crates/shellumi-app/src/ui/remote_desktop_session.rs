@@ -1,6 +1,7 @@
 //! Remote desktop session rendering.
 use super::*;
-use crate::ui::components::{ButtonVariant, IconButton};
+use crate::ui::components::{AppButton, ButtonVariant, IconButton};
+use shellumi_ui::components::button::ButtonSize;
 use crate::ui::icon::{Icon, IconName};
 
 fn format_network_bytes(bytes: u64) -> String {
@@ -1631,18 +1632,14 @@ impl Shellumi {
                                     .gap_2()
                                     .mt_2()
                                     .child(
-                                        div()
-                                            .id(("rd-connect-center", tab_idx))
-                                            .tab_index(0)
-                                            .px_4()
-                                            .py_2()
-                                            .rounded_md()
-                                            .bg(rgb(MacTheme::ACCENT_BLUE))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(0xffffff))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                        AppButton::control(
+                                            ("rd-connect-center", tab_idx),
+                                            if is_connecting { ButtonVariant::Secondary } else { ButtonVariant::Primary },
+                                            ButtonSize::Md,
+                                            false,
+                                        )
+                                        .tab_index(0)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
                                                 if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
                                                     if is_connecting {
                                                         app.remote_desktop_disconnect(idx, cx);
@@ -1668,7 +1665,7 @@ impl Shellumi {
                     .flex_col()
                     .items_center()
                     .p_3()
-                    .bg(rgb(0x0c0f14))
+                    .bg(rgb(MacTheme::CONTENT_BG))
                     .child(
                         div()
                             .w_full()
@@ -1717,15 +1714,28 @@ impl Shellumi {
                                     }),
                             )
                             .children(if let Some(err) = &state.error {
-                                if !is_vnc && (err.contains("authentication rejected") || err.contains("CredSSP")) {
+                                if !is_vnc && err.contains("Another user connected") {
+                                    Some(
+                                        div()
+                                            .w_full()
+                                            .p_3()
+                                            .rounded_md()
+                                            .border_1()
+                                            .border_color(rgb(MacTheme::BORDER))
+                                            .bg(rgb(MacTheme::SURFACE_ACTIVE))
+                                            .text_sm()
+                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                            .child("Windows ended this session because another connection took over. Close any competing Remote Desktop client or check the Windows session policy, then reconnect manually. Automatic retries are stopped."),
+                                    )
+                                } else if !is_vnc && (err.contains("authentication rejected") || err.contains("CredSSP")) {
                                     Some(
                                         div()
                                             .w_full()
                                             .p_2p5()
                                             .rounded_md()
-                                            .bg(rgb(0x1e1b2e))
+                                            .bg(rgb(MacTheme::SURFACE_ACTIVE))
                                             .border_1()
-                                            .border_color(rgb(0x352e4d))
+                                            .border_color(rgb(MacTheme::BORDER))
                                             .flex()
                                             .flex_col()
                                             .gap_1()
@@ -1733,7 +1743,7 @@ impl Shellumi {
                                                 div()
                                                     .text_xs()
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(0xbb86fc))
+                                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
                                                     .child("💡 Troubleshooting Windows NLA Authentication"),
                                             )
                                             .child(
@@ -1753,9 +1763,9 @@ impl Shellumi {
                                             .w_full()
                                             .p_2p5()
                                             .rounded_md()
-                                            .bg(rgb(0x1e1b2e))
+                                            .bg(rgb(MacTheme::SURFACE_ACTIVE))
                                             .border_1()
-                                            .border_color(rgb(0x352e4d))
+                                            .border_color(rgb(MacTheme::BORDER))
                                             .flex()
                                             .flex_col()
                                             .gap_1()
@@ -1763,7 +1773,7 @@ impl Shellumi {
                                                 div()
                                                     .text_xs()
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(0xbb86fc))
+                                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
                                                     .child("💡 Troubleshooting macOS Screen Sharing"),
                                             )
                                             .child(
@@ -1789,18 +1799,14 @@ impl Shellumi {
                                     .gap_2()
                                     .mt_2()
                                     .child(
-                                        div()
-                                            .id(("rd-reconnect-center", tab_idx))
-                                            .tab_index(0)
-                                            .px_4()
-                                            .py_2()
-                                            .rounded_md()
-                                            .bg(rgb(MacTheme::ACCENT_BLUE))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(0xffffff))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, window, cx| {
+                                        AppButton::control(
+                                            ("rd-reconnect-center", tab_idx),
+                                            ButtonVariant::Primary,
+                                            ButtonSize::Md,
+                                            false,
+                                        )
+                                        .tab_index(0)
+                                        .on_click(cx.listener(move |app, _, window, cx| {
                                                 if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
                                                     app.remote_desktop_reconnect(idx, window, cx);
                                                 }
@@ -1820,21 +1826,14 @@ impl Shellumi {
                                             ),
                                     )
                                     .child(
-                                        div()
-                                            .id(("rd-edit-creds-center", tab_idx))
-                                            .tab_index(0)
-                                            .px_4()
-                                            .py_2()
-                                            .rounded_md()
-                                            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                                            .border_1()
-                                            .border_color(rgb(MacTheme::BORDER))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                        AppButton::control(
+                                            ("rd-edit-creds-center", tab_idx),
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Md,
+                                            false,
+                                        )
+                                        .tab_index(0)
+                                        .on_click(cx.listener(move |app, _, _, cx| {
                                                 if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
                                                     app.remote_desktop_edit_credentials(idx, cx);
                                                 }

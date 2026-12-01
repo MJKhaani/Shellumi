@@ -71,6 +71,24 @@ impl Drop for EndpointLease {
     }
 }
 
+fn requires_manual_reconnect(err: &RdpError) -> bool {
+    let err_msg = err.to_string();
+    
+        matches!(
+            err,
+            RdpError::Config(_)
+                | RdpError::Certificate(_)
+                | RdpError::ServerEnded(_)
+                | RdpError::AlreadyActive
+        )
+            || err_msg.contains("CredSSP")
+            || err_msg.contains("authentication rejected")
+            || err_msg.contains("Authentication")
+            || err_msg.contains("Certificate")
+            || err_msg.contains("protocol negotiation failed")
+            || err_msg.contains("Configuration error")
+}
+
 fn connection_was_stable(connected_since: Option<Instant>) -> bool {
     connected_since.is_some_and(|start| start.elapsed() >= Duration::from_secs(30))
 }
@@ -138,20 +156,7 @@ pub async fn run_rdp_session(
                 }
 
                 // Authentication/CredSSP/Certificate errors or explicit protocol negotiation errors must not be retried blindly!
-                let is_auth_or_fatal =
-                    matches!(
-                        err,
-                        RdpError::Config(_)
-                            | RdpError::Certificate(_)
-                            | RdpError::ServerEnded(_)
-                            | RdpError::AlreadyActive
-                    )
-                        || err_msg.contains("CredSSP")
-                        || err_msg.contains("authentication rejected")
-                        || err_msg.contains("Authentication")
-                        || err_msg.contains("Certificate")
-                        || err_msg.contains("protocol negotiation failed")
-                        || err_msg.contains("Configuration error");
+                let is_auth_or_fatal = requires_manual_reconnect(&err);
 
                 if is_auth_or_fatal || !policy.enabled || attempt >= policy.max_attempts {
                     let _ = worker
@@ -907,6 +912,17 @@ mod tests {
 #[cfg(test)]
 mod endpoint_lease_tests {
     use super::*;
+
+    #[test]
+    fn server_session_termination_is_not_a_network_retry() {
+        assert!(requires_manual_reconnect(&RdpError::ServerEnded(
+            "Another user connected to the server".into()
+        )));
+        assert!(requires_manual_reconnect(&RdpError::AlreadyActive));
+        assert!(!requires_manual_reconnect(&RdpError::Connection(
+            "connection reset by peer".into()
+        )));
+    }
 
     #[test]
     fn rejects_overlapping_runner_and_allows_retry_after_release() {

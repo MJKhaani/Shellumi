@@ -1,6 +1,37 @@
 //! Terminal actions.
 use super::*;
 
+fn split_search_matches(searchable: &str, query: &str) -> bool {
+    let searchable = searchable.to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|term| searchable.contains(term))
+}
+
+#[cfg(test)]
+mod split_search_tests {
+    use super::split_search_matches;
+
+    #[test]
+    fn filters_large_inventory_by_multiple_case_insensitive_terms() {
+        let hosts: Vec<_> = (0..150)
+            .map(|i| format!("Host-{i:03} 10.0.0.{i} root production ssh"))
+            .collect();
+        assert_eq!(
+            hosts.iter().filter(|host| split_search_matches(host, "")).count(),
+            150
+        );
+        let matches: Vec<_> = hosts
+            .iter()
+            .filter(|host| split_search_matches(host, "HOST-127 SSH"))
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert!(matches[0].contains("10.0.0.127"));
+        assert!(!hosts.iter().any(|host| split_search_matches(host, "RDP")));
+    }
+}
+
 impl Shellumi {
     pub(crate) fn quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.quick_connect_input.read(cx).value().trim().to_string();
@@ -537,9 +568,8 @@ impl Shellumi {
                     host.group_name.as_deref().unwrap_or_default(),
                     host.tags.join(" "),
                     host.protocol().display_name(),
-                )
-                .to_lowercase();
-                query.split_whitespace().all(|term| searchable.contains(term))
+                );
+                split_search_matches(&searchable, &query)
             })
             .collect();
         results.sort_by_key(|host| host.name.to_lowercase());
@@ -559,7 +589,7 @@ impl Shellumi {
         let mut choices = div()
             .id("terminal-split-host-list")
             .w_full()
-            .flex_1()
+            .h(px(360.0))
             .min_h_0()
             .max_h(px(360.0))
             .overflow_y_scroll()
