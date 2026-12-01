@@ -14,9 +14,11 @@ pub const INSPECTOR_MIN_WIDTH: f32 = 320.0;
 /// Maximum width for the side inspector on ultrawide displays.
 pub const INSPECTOR_MAX_WIDTH: f32 = 440.0;
 
-/// Minimum allowable width for the primary content region (hosts grid, terminal, remote canvas)
-/// to remain in side-by-side split layout.
+/// Preferred minimum primary content width at roomy window sizes.
 pub const MIN_PRIMARY_CONTENT_WIDTH: f32 = 560.0;
+
+/// Compact split layouts retain at least this much primary content.
+pub const MIN_COMPACT_PRIMARY_WIDTH: f32 = 320.0;
 
 /// Width of the application navigation rail / sidebar.
 pub const DEFAULT_SIDEBAR_WIDTH: f32 = 184.0;
@@ -91,35 +93,26 @@ pub fn calculate_layout(
         .unwrap_or(INSPECTOR_PREFERRED_WIDTH)
         .clamp(INSPECTOR_MIN_WIDTH, INSPECTOR_MAX_WIDTH);
 
-    let remaining_primary = available_workspace - target_inspector_width;
-
-    if remaining_primary >= MIN_PRIMARY_CONTENT_WIDTH {
-        // We have enough room for side-by-side presentation!
+    if available_workspace >= INSPECTOR_MIN_WIDTH + MIN_COMPACT_PRIMARY_WIDTH {
+        // Compress the inspector before sacrificing the workspace. Prefer the
+        // normal primary width, but allow a compact split at supported sizes.
+        let primary_cap =
+            (available_workspace - MIN_PRIMARY_CONTENT_WIDTH).max(INSPECTOR_MIN_WIDTH);
+        let proportion_cap = (available_workspace * 0.42).max(INSPECTOR_MIN_WIDTH);
+        let inspector_width = target_inspector_width.min(primary_cap).min(proportion_cap);
         LayoutGeometry {
             presentation: InspectorPresentation::Side,
-            inspector_width: target_inspector_width,
-            primary_content_width: remaining_primary,
+            inspector_width,
+            primary_content_width: available_workspace - inspector_width,
             available_workspace_width: available_workspace,
         }
     } else {
-        // Check if compressing the inspector to its absolute minimum (320px) leaves >= 560px
-        let compressed_remaining = available_workspace - INSPECTOR_MIN_WIDTH;
-        if compressed_remaining >= MIN_PRIMARY_CONTENT_WIDTH {
-            LayoutGeometry {
-                presentation: InspectorPresentation::Side,
-                inspector_width: INSPECTOR_MIN_WIDTH,
-                primary_content_width: compressed_remaining,
-                available_workspace_width: available_workspace,
-            }
-        } else {
-            // Cannot satisfy the 560px primary content guarantee side-by-side;
-            // switch to focused presentation mode!
-            LayoutGeometry {
-                presentation: InspectorPresentation::FocusedContent,
-                inspector_width: available_workspace,
-                primary_content_width: 0.0,
-                available_workspace_width: available_workspace,
-            }
+        // Only use the dedicated editor when neither region can fit safely.
+        LayoutGeometry {
+            presentation: InspectorPresentation::FocusedContent,
+            inspector_width: available_workspace,
+            primary_content_width: 0.0,
+            available_workspace_width: available_workspace,
         }
     }
 }
@@ -215,14 +208,11 @@ mod tests {
     }
 
     #[test]
-    fn test_minimum_window_width_with_inspector_switches_to_focused() {
-        // At 940px total: 940 - 184 = 756px workspace.
-        // If inspector is 320px (min), 756 - 320 = 436px < 560px min primary.
-        // Therefore, it MUST switch to FocusedContent!
+    fn test_minimum_window_width_preserves_primary_workspace() {
         let geom = calculate_layout(MIN_WINDOW_WIDTH, DEFAULT_SIDEBAR_WIDTH, true, None);
-        assert_eq!(geom.presentation, InspectorPresentation::FocusedContent);
-        assert_eq!(geom.primary_content_width, 0.0);
-        assert_eq!(geom.inspector_width, 756.0);
+        assert_eq!(geom.presentation, InspectorPresentation::Side);
+        assert_eq!(geom.primary_content_width, 436.0);
+        assert_eq!(geom.inspector_width, 320.0);
     }
 
     #[test]
@@ -299,9 +289,14 @@ mod tests {
 
     #[test]
     fn test_workspace_layout_thresholds_880_and_960() {
+        let narrow = calculate_workspace_layout(639.0, true, None);
+        assert_eq!(narrow.presentation, InspectorPresentation::FocusedContent);
+        let compact = calculate_workspace_layout(640.0, true, None);
+        assert_eq!(compact.presentation, InspectorPresentation::Side);
+        assert_eq!(compact.primary_content_width, 320.0);
         let below = calculate_workspace_layout(879.0, true, None);
-        assert_eq!(below.presentation, InspectorPresentation::FocusedContent);
-        assert_eq!(below.primary_content_width, 0.0);
+        assert_eq!(below.presentation, InspectorPresentation::Side);
+        assert_eq!(below.primary_content_width, 559.0);
 
         let at_880 = calculate_workspace_layout(880.0, true, None);
         assert_eq!(at_880.presentation, InspectorPresentation::Side);
