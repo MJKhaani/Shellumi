@@ -1,9 +1,9 @@
 #![allow(dead_code)]
 //! Standard form controls and structured field containers.
 
-use crate::theme::{danger, text_primary, text_secondary, ShellumiTheme};
+use crate::theme::{rgb, danger, text_primary, text_secondary, ShellumiTheme};
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
+    div, prelude::*, px, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
     Stateful,
 };
 

@@ -8,14 +8,14 @@
 #[cfg(any(target_os = "macos", test))]
 use gpui::point;
 use gpui::{
-    div, prelude::*, px, rgb, size, Bounds, Context, FontWeight, MouseButton, ParentElement,
+    div, prelude::*, px, size, Bounds, Context, FontWeight, MouseButton, ParentElement,
     Pixels, SharedString, Styled, TitlebarOptions, Window, WindowBounds, WindowControlArea,
     WindowOptions,
 };
 #[cfg(not(target_os = "macos"))]
 use gpui::{Decorations, WindowDecorations};
 
-use crate::theme::MacTheme;
+use crate::theme::{rgb, MacTheme};
 use crate::ui::layout::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
 use crate::Shellumi;
 

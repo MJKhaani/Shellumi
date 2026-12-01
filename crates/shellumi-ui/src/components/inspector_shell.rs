@@ -1,9 +1,9 @@
 #![allow(dead_code, clippy::new_ret_no_self)]
 //! Reusable InspectorShell container providing stable header, scrollable body, and sticky footer.
 
-use crate::theme::{sidebar_bg, text_primary, text_secondary, ShellumiTheme};
+use crate::theme::{rgb, sidebar_bg, text_primary, text_secondary, ShellumiTheme};
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
+    div, prelude::*, px, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
 };
 
 /// The primary shell container for the Unified Inspector.

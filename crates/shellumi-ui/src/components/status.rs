@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 //! Status indicators, empty states, and error presentations.
 
-use crate::theme::{danger, success, text_primary, text_secondary, warning, ShellumiTheme};
-use gpui::{div, px, rgb, AnyElement, Div, IntoElement, ParentElement, SharedString, Styled};
+use crate::theme::{rgb, danger, success, text_primary, text_secondary, warning, ShellumiTheme};
+use gpui::{div, px, AnyElement, Div, IntoElement, ParentElement, SharedString, Styled};
 
 /// Categorized status state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

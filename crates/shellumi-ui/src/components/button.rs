@@ -1,9 +1,9 @@
 #![allow(dead_code, clippy::new_ret_no_self)]
 //! Standard button primitives using shared cross-platform design tokens.
 
-use crate::theme::{accent_blue, accent_blue_hover, danger, surface, surface_hover, ShellumiTheme};
+use crate::theme::{rgb, accent_blue, accent_blue_hover, danger, surface, surface_hover, ShellumiTheme};
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, Div, ElementId, IntoElement, ParentElement,
+    div, prelude::*, px, AnyElement, Context, Div, ElementId, IntoElement, ParentElement,
     Render, SharedString, Stateful, Window,
 };
 
