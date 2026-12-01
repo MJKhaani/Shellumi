@@ -942,6 +942,9 @@ impl Shellumi {
             row = row.child(sidebar);
         }
         let mut result = root.child(row.child(body));
+        if let Some(popover) = self.render_quick_connect_popover(window, cx) {
+            result = result.child(popover);
+        }
         if let Some(guard) = self.render_unsaved_changes_guard(cx) {
             result = result.child(guard);
         }
