@@ -159,7 +159,6 @@ pub fn combo_box(trigger: impl IntoElement, menu: Option<Stateful<Div>>, menu_wi
                             .shadow_lg()
                             .flex()
                             .flex_col()
-                            .items_stretch()
                             .gap_0p5(),
                     ),
             )
