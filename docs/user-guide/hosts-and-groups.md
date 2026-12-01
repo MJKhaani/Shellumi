@@ -54,7 +54,7 @@ Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and V
 
 ## Groups, Inheritance, Tags & Organization
 
-- **Creating & Selecting Groups:** Click **New group** in the Hosts toolbar, enter a unique name and optional username, port and identity, then save. Empty groups do not require a placeholder host. Click a group card to open its Inspector. Use **View group hosts** in the Inspector to filter its members. Use the Inspector for editing, removal, connection and collaboration actions. Existing tags are preserved on editing; this form does not edit tags or parent groups.
+- **Creating & Selecting Groups:** Click **New group** in the Hosts toolbar, enter a unique name and optional username, port and identity, then save. Empty groups do not require a placeholder host. Click a group card to open its Inspector. Use **View group hosts** in the Inspector to filter its members. Use the Inspector for editing, removal, connection and collaboration actions. Existing tags are preserved on editing; the group editor supports choosing a parent and separate protocol identities.
 - **Configuration Inheritance:** Hosts inside a group inherit unset fields (username, port, identity) from their assigned group while displaying per-host overrides clearly.
 - **Tags, Search & Sorting:** Filter hosts by group, tag, or search query in the Hosts toolbar.
 - **Duplicating & Moving Hosts:** Duplicate an existing host to clone its protocol settings, or reassign its **Group** in the Inspector. Moving or copying hosts across *different* vaults requires an explicit cross-vault action so credentials never leak silently.
@@ -99,7 +99,7 @@ Select the protocol from the compact selector and fill the essential connection 
 
 Select a group to open its inspector. The inspector displays the parent, direct child groups, hosts, and separate Linux/SSH and Windows/RDP identities. Use **New child group** or select a parent in the group editor, and use **View group hosts** to browse the group's direct children and members. Group names remain unique per vault; rename updates child and host associations transactionally. Move or delete children before deleting a parent. The nearest applicable group identity is inherited after explicit host authentication, and the two identity types are never substituted for each other. Existing identities are preserved in the SSH/Linux slot; existing RDP groups require explicit Windows identity selection. VNC uses explicit compatible credentials rather than either group slot.
 
-**Current limitation:** extended groups are local-only. Encrypted portable backup/import and Google Drive export are refused for vaults containing these links, rather than silently losing metadata. Server-backed and Drive-enabled vaults cannot configure extended groups in the inspector. Portable identity remapping and server synchronization remain release blockers. Native acceptance pending.
+**Current limitation:** extended groups are local-only. Encrypted portable backup/import and Google Drive export are refused for vaults containing these links, rather than silently losing metadata. Server-backed and Drive-enabled vaults cannot configure extended groups in the inspector. Portable identity remapping and server synchronization remain release blockers. The wizard and Settings reject enabling Drive for an incompatible vault before saving consent. An identity assigned to a group must be explicitly removed or replaced before deletion. Native acceptance pending.
 
 ### Local OpenSSH key discovery
 

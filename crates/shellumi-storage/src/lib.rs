@@ -3696,6 +3696,11 @@ impl HostStore {
         vault_id: &str,
         enabled: bool,
     ) -> Result<bool, StorageError> {
+        // The default registry also holds the default vault's group rows. Never
+        // persist consent for a format that cannot preserve those associations.
+        if enabled && vault_id == self.host_vault_id.as_str() {
+            self.ensure_portable_groups_supported().await?;
+        }
         let rows = self
             .connection
             .execute(
@@ -4728,50 +4733,20 @@ impl HostStore {
     }
 
     pub async fn add_group(&mut self, group: &HostGroup) -> Result<(), StorageError> {
-        if group.parent_group.is_some() || group.windows_identity_id.is_some() {
-            self.save_group_with_links(None, group).await?;
-            return Ok(());
-        }
-        let tags_serialized = validated_tags(&group.tags)?;
-        let default_port = group.default_port.map(|p| i64::from(p.get()));
-        self.connection
-            .execute(
-                "INSERT INTO groups (name, default_username, default_port, tags, identity_id, vault_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                (
-                    group.name.as_str(),
-                    group.default_username.as_deref(),
-                    default_port,
-                    tags_serialized,
-                    group.identity_id,
-                    self.host_vault_id.as_str(),
-                ),
-            )
-            .await?;
+        self.save_group_with_links(None, group).await?;
         Ok(())
     }
 
     pub async fn update_group(&mut self, group: &HostGroup) -> Result<bool, StorageError> {
-        if group.parent_group.is_some() || group.windows_identity_id.is_some() {
-            return self.save_group_with_links(Some(&group.name), group).await;
+        // Legacy metadata-only callers must not clear a group's extended links.
+        let mut group = group.clone();
+        if group.parent_group.is_none() && group.windows_identity_id.is_none() {
+            if let Some(existing) = self.get_group(&group.name).await? {
+                group.parent_group = existing.parent_group;
+                group.windows_identity_id = existing.windows_identity_id;
+            }
         }
-        // Legacy metadata-only callers must not clear a group's new links.
-        let tags_serialized = validated_tags(&group.tags)?;
-        let default_port = group.default_port.map(|p| i64::from(p.get()));
-        let rows = self
-            .connection
-            .execute(
-                "UPDATE groups SET default_username = ?1, default_port = ?2, tags = ?3, identity_id = ?4 WHERE name = ?5 AND vault_id = ?6",
-                (
-                    group.default_username.as_deref(),
-                    default_port,
-                    tags_serialized,
-                    group.identity_id,
-                    group.name.as_str(),
-                    self.host_vault_id.as_str(),
-                ),
-            )
-            .await?;
-        Ok(rows != 0)
+        self.save_group_with_links(Some(&group.name), &group).await
     }
 
     pub async fn get_group(&self, name: &str) -> Result<Option<HostGroup>, StorageError> {
@@ -4861,7 +4836,8 @@ impl HostStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .await?;
 
-        let mut parent = group.parent_group.clone();
+        let parent_group = validated_group(group.parent_group.as_deref())?;
+        let mut parent = parent_group.clone();
         let mut visited = std::collections::HashSet::new();
         while let Some(ancestor) = parent {
             if ancestor == name
@@ -4920,7 +4896,7 @@ impl HostStore {
             let rows = tx.execute(
                 "UPDATE groups SET name = ?1, default_username = ?2, default_port = ?3, tags = ?4, identity_id = ?5, parent_group = ?6, windows_identity_id = ?7 WHERE name = ?8 AND vault_id = ?9",
                 (name, group.default_username.as_deref(), port, tags.as_str(),
-                    group.identity_id, group.parent_group.as_deref(), group.windows_identity_id,
+                    group.identity_id, parent_group.as_deref(), group.windows_identity_id,
                     old, vault),
             ).await?;
             if rows == 0 {
@@ -4942,7 +4918,7 @@ impl HostStore {
             tx.execute(
                 "INSERT INTO groups (name, default_username, default_port, tags, identity_id, parent_group, windows_identity_id, vault_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 (name, group.default_username.as_deref(), port, tags.as_str(),
-                    group.identity_id, group.parent_group.as_deref(), group.windows_identity_id,
+                    group.identity_id, parent_group.as_deref(), group.windows_identity_id,
                     vault),
             ).await?;
         }
@@ -5004,6 +4980,18 @@ impl HostStore {
             (self.host_vault_id.as_str(),),
         ).await?;
         Ok(rows.next().await?.is_some())
+    }
+
+    /// Reject unsupported portable sync before consent or export, not after
+    /// a user has enabled a mode that cannot round-trip their group graph.
+    pub async fn ensure_portable_groups_supported(&self) -> Result<(), StorageError> {
+        if self.has_extended_groups().await? {
+            tracing::warn!("Portable sync refused for extended groups");
+            return Err(StorageError::Serialization(
+                "Nested groups and Windows group identities cannot yet be synchronized. Keep this vault local or remove the extended links before enabling sync.".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub async fn delete_group(&mut self, name: &str) -> Result<bool, StorageError> {
@@ -5660,6 +5648,22 @@ impl HostStore {
 
     /// Atomically delete an identity (clearing host references), record an optional sync deletion
     /// mutation, and mark `credential_operations` as `Committed` inside a single SQLite transaction.
+    /// A group identity is an explicit authentication choice. Refuse deletion
+    /// until all group references have been explicitly reassigned or removed.
+    async fn ensure_group_identity_unreferenced(&self, id: i64) -> Result<(), StorageError> {
+        let mut rows = self.connection.query(
+            "SELECT name FROM groups WHERE vault_id = ?1 AND (identity_id = ?2 OR windows_identity_id = ?2) LIMIT 1",
+            (self.host_vault_id.as_str(), id),
+        ).await?;
+        if rows.next().await?.is_some() {
+            tracing::warn!(identity_id = id, "Refused deletion of a group identity");
+            return Err(StorageError::Serialization(
+                "Identity is assigned to a group. Remove or replace the group identity before deleting it.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn delete_identity_with_journal_tx(
         &mut self,
         identity_id: i64,
@@ -5668,6 +5672,7 @@ impl HostStore {
     ) -> Result<bool, StorageError> {
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result: Result<bool, StorageError> = async {
+            self.ensure_group_identity_unreferenced(identity_id).await?;
             let ident_object_id: Option<String> = if record_sync_mutation {
                 let mut rows = self
                     .connection
@@ -5879,14 +5884,7 @@ impl HostStore {
     }
 
     pub async fn delete_identity(&mut self, id: i64) -> Result<bool, StorageError> {
-        let rows = self
-            .connection
-            .execute(
-                "DELETE FROM identities WHERE id = ?1 AND vault_id = ?2",
-                (id, self.host_vault_id.as_str()),
-            )
-            .await?;
-        Ok(rows != 0)
+        self.delete_identity_with_journal_tx(id, None, false).await
     }
 
     /// Creates an identity, persisting any provided plaintext password or passphrase into the
@@ -5953,6 +5951,7 @@ impl HostStore {
         id: i64,
         store: &dyn shellumi_core::CredentialStore,
     ) -> Result<bool, StorageError> {
+        self.ensure_group_identity_unreferenced(id).await?;
         if let Some(identity) = self.get_identity(id).await? {
             for reference in [identity.password_secret_ref, identity.passphrase_secret_ref]
                 .into_iter()
@@ -8283,11 +8282,7 @@ impl HostStore {
         device_id: &str,
         iterations: u32,
     ) -> Result<shellumi_core::SyncVault, StorageError> {
-        if self.has_extended_groups().await? {
-            return Err(StorageError::Serialization(
-                "Portable backup and sync of nested groups/Windows identities are not supported yet; export refused to protect group links.".into(),
-            ));
-        }
+        self.ensure_portable_groups_supported().await?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -8591,11 +8586,7 @@ impl HostStore {
         passphrase: &str,
         vault: &shellumi_core::SyncVault,
     ) -> Result<ImportVaultSummary, StorageError> {
-        if self.has_extended_groups().await? {
-            return Err(StorageError::Serialization(
-                "Portable import into a vault containing nested groups/Windows identities is not supported yet; import refused to protect group links.".into(),
-            ));
-        }
+        self.ensure_portable_groups_supported().await?;
         let revision_key = self.validate_drive_import(vault, passphrase).await?;
         let encoded_key = revision_key
             .as_ref()
@@ -15437,5 +15428,60 @@ mod nested_group_tests {
             Some("Renamed"),
         );
         assert!(store.has_extended_groups().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn group_identity_deletion_and_sync_consent_fail_closed() {
+        let mut store = HostStore::open(":memory:").await.unwrap();
+        let identity = shellumi_core::NewIdentity::new(
+            "Windows login",
+            "operator",
+            shellumi_core::AuthMethod::Password,
+        )
+        .unwrap();
+        let id = store.create_identity(&identity).await.unwrap();
+        let root = HostGroup::new("Root", None, None, &[])
+            .unwrap()
+            .with_windows_identity_id(Some(id));
+        store.add_group(&root).await.unwrap();
+        let child = HostGroup::new("Child", None, None, &[])
+            .unwrap()
+            .with_parent_group(Some("Root".into()));
+        store.add_group(&child).await.unwrap();
+
+        assert!(store.delete_identity(id).await.is_err());
+        assert!(store
+            .delete_identity_with_journal_tx(id, None, false)
+            .await
+            .is_err());
+        assert!(store.get_identity(id).await.unwrap().is_some());
+        assert_eq!(
+            store
+                .effective_group("Child")
+                .await
+                .unwrap()
+                .unwrap()
+                .identity_for_protocol(shellumi_core::ConnectionProtocol::Rdp),
+            Some(id)
+        );
+        assert!(store
+            .set_vault_sync_enabled(LEGACY_LOCAL_VAULT_ID, true)
+            .await
+            .is_err());
+        assert!(store.ensure_portable_groups_supported().await.is_err());
+
+        let root = root.with_windows_identity_id(None);
+        store
+            .save_group_with_links(Some("Root"), &root)
+            .await
+            .unwrap();
+        assert!(store.delete_identity(id).await.unwrap());
+        assert!(store.ensure_portable_groups_supported().await.is_err());
+        let child = child.with_parent_group(None);
+        store
+            .save_group_with_links(Some("Child"), &child)
+            .await
+            .unwrap();
+        assert!(store.ensure_portable_groups_supported().await.is_ok());
     }
 }

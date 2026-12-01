@@ -260,12 +260,25 @@ impl Shellumi {
         let vault_id = self.active_vault_id.clone();
         let name = self.active_vault.clone();
         let result_vault = vault_id.clone();
+        let active_path = self.active_vault_db_path();
+        let active_key = self.active_vault_key();
         self.desktop.busy = true;
         self.desktop.message = None;
         cx.notify();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread().build().map_err(|e| e.to_string())?;
             runtime.block_on(async {
+                if enabled {
+                    let active_path = active_path.ok_or("Active vault storage is unavailable.")?;
+                    let active_key = active_key.ok_or("Unlock the active vault before enabling sync.")?;
+                    let mut active = HostStore::open_existing_with_key(&active_path, Some(&active_key))
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    active.set_vault_id(
+                        shellumi_core::VaultId::new(&vault_id).map_err(|e| e.to_string())?,
+                    );
+                    active.ensure_portable_groups_supported().await.map_err(|e| e.to_string())?;
+                }
                 let mut registry = HostStore::open_with_key(&path, Some(&key)).await.map_err(|e| e.to_string())?;
                 if !registry.set_vault_sync_enabled(&vault_id, enabled).await.map_err(|e| e.to_string())? {
                     return Err("Active vault is missing from the default registry.".to_string());

@@ -1604,6 +1604,8 @@ mod connection_tests {
                 default_username: Some("groupuser".into()),
                 default_port: Some(std::num::NonZeroU16::new(22).unwrap()),
                 identity_id: Some(group_ident_id),
+                parent_group: None,
+                windows_identity_id: None,
                 tags: vec![],
             })
             .await
