@@ -87,11 +87,11 @@ jobs:
       - name: Validate release Google OAuth configuration
         shell: bash
         env:
-          SHELLUMI_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.SHELLUMI_GOOGLE_OAUTH_CLIENT_ID }}
+          SHELLUMI_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.SHELLUMI_GOOGLE_OAUTH_CLIENT_ID || secrets.SHELLUMI_GOOGLE_OAUTH_CLIENT_ID }}
           SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET }}
         run: |
           if [[ -z "${SHELLUMI_GOOGLE_OAUTH_CLIENT_ID}" || ! "${SHELLUMI_GOOGLE_OAUTH_CLIENT_ID}" == *.apps.googleusercontent.com ]]; then
-            echo "::error::SHELLUMI_GOOGLE_OAUTH_CLIENT_ID repository variable is missing or invalid for official release."
+            echo "::error::SHELLUMI_GOOGLE_OAUTH_CLIENT_ID repository variable or secret is missing or invalid for official release."
             exit 1
           fi
           if [[ -z "${SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET}" ]]; then
@@ -101,9 +101,18 @@ jobs:
           echo "Google OAuth release configuration validated."
       - name: Build release binaries
         env:
-          SHELLUMI_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.SHELLUMI_GOOGLE_OAUTH_CLIENT_ID }}
+          SHELLUMI_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.SHELLUMI_GOOGLE_OAUTH_CLIENT_ID || secrets.SHELLUMI_GOOGLE_OAUTH_CLIENT_ID }}
           SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET }}
         run: cargo build --locked --release -p shellumi-app -p shellumi-cli --target ${{ matrix.target }}
+      - name: Verify OAuth configuration embedded in executable
+        shell: bash
+        run: |
+          app="target/${{ matrix.target }}/release/shellumi-app"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then app="$app.exe"; fi
+          if ! "$app" --verify-packaged-google-oauth; then
+            echo "::error::The release executable does not contain complete Desktop OAuth configuration."
+            exit 1
+          fi
       - name: Package Linux assets
         if: runner.os == 'Linux'
         shell: bash
