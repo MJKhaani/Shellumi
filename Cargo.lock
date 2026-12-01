@@ -7315,6 +7315,7 @@ dependencies = [
  "hex",
  "image",
  "objc",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "shellumi-core",
