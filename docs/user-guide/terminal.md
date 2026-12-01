@@ -49,3 +49,7 @@ Shellumi's GPU-accelerated terminal (`shellumi-terminal` + GPUI) handles interac
   - `AutocompleteEngine` (`shellumi-cli complete`) and `PasswordPromptDetector` (`shellumi-cli prompt-detect`).
   - Session recording/playback/redaction (`.cast` format) in [Session Recording](session-recording.md).
 - **Planned:** Full inline GUI autocomplete popup integration and optional AI command assistant (`REQ-AI-001`..`003`).
+
+### Default local shell
+
+In **Settings → Terminal → Default local shell**, choose an available profile. Automatic prefers PowerShell 7, then Windows PowerShell, on Windows; it uses the login shell on macOS/Linux. Command Prompt and detected Git Bash installations remain selectable on Windows; detected Bash, Zsh and Fish are selectable on macOS/Linux. WSL distribution selection is not implemented. A removed shell profile falls back to Automatic. Preferences are device-local and apply to new local sessions, splits and restored workspaces, not existing PTYs. Windows Command Prompt uses `cd` to print the working directory; PowerShell supports `pwd`. Native acceptance pending.

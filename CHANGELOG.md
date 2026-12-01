@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Add device-local default shell selection for local terminals, splits and workspace restoration; prefer PowerShell on Windows in Automatic mode. Native acceptance pending.
+
 - Fix compact Quick Connect icon conversion and workspace inspector membership persistence, launch wiring, saved-host ID capture and stale-vault launch completion. Workspace native acceptance and exact arbitrary split-tree restoration remain pending.
 
 - Route Windows custom titlebar drag grips through a queued native move command, keeping interactive controls separate. Accept the release OAuth client ID from a repository variable or secret and verify complete embedded Desktop OAuth configuration by running the built executable before packaging. Native drag and release packaging acceptance pending.

@@ -6,7 +6,7 @@ impl Shellumi {
         self.start_session(
             "Local terminal".into(),
             SessionKind::Local,
-            TerminalCommand::default_shell(),
+            TerminalCommand::configured_local_shell(&self.desktop.preferences.local_shell),
             window,
             cx,
         );

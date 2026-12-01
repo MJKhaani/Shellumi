@@ -69,6 +69,7 @@ impl TerminalFont {
 #[serde(default)]
 pub struct Preferences {
     pub terminal_theme: TerminalTheme,
+    pub local_shell: String,
     pub terminal_font_size: u16,
     pub terminal_font: TerminalFont,
     pub terminal_line_height_percent: u16,
@@ -89,6 +90,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             terminal_theme: TerminalTheme::default(),
+            local_shell: "auto".into(),
             terminal_font_size: 14,
             terminal_font: TerminalFont::default(),
             terminal_line_height_percent: 150,
@@ -109,6 +111,12 @@ impl Default for Preferences {
 }
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
+        if !matches!(
+            self.local_shell.as_str(),
+            "auto" | "pwsh" | "powershell" | "cmd" | "git-bash" | "bash" | "zsh" | "fish"
+        ) {
+            return Err("Unsupported local shell profile.".into());
+        }
         if !(10..=24).contains(&self.terminal_font_size) || !(11..=18).contains(&self.ui_font_size)
         {
             return Err("Font size is outside the supported range.".into());
@@ -147,6 +155,7 @@ impl Preferences {
             "Appearance" => self.ui_font_size = defaults.ui_font_size,
             "Terminal" => {
                 self.terminal_theme = defaults.terminal_theme;
+                self.local_shell = defaults.local_shell;
                 self.terminal_font_size = defaults.terminal_font_size;
                 self.terminal_font = defaults.terminal_font;
                 self.terminal_line_height_percent = defaults.terminal_line_height_percent;

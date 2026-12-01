@@ -661,6 +661,15 @@ impl Shellumi {
         }
     }
 
+    pub(crate) fn set_local_shell_profile(&mut self, profile: &str, cx: &mut Context<Self>) {
+        if self.desktop.busy {
+            return;
+        }
+        let mut preferences = self.desktop.preferences.clone();
+        preferences.local_shell = profile.to_owned();
+        self.save_device_preferences(preferences, cx);
+    }
+
     fn save_device_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
         if self.desktop.busy {
             return;

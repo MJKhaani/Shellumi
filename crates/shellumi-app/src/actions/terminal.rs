@@ -432,7 +432,7 @@ impl Shellumi {
                 None,
                 "Local terminal".into(),
                 SessionKind::Local,
-                TerminalCommand::default_shell(),
+                TerminalCommand::configured_local_shell(&self.desktop.preferences.local_shell),
                 None,
                 window,
                 cx,
@@ -1214,7 +1214,8 @@ impl Shellumi {
                 }
             }
             ConnectionProtocol::Local => {
-                let command = TerminalCommand::default_shell();
+                let command =
+                    TerminalCommand::configured_local_shell(&self.desktop.preferences.local_shell);
                 if let Some(request) = split {
                     self.complete_terminal_split(
                         request,

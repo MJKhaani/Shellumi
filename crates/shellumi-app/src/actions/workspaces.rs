@@ -204,6 +204,9 @@ impl Shellumi {
         let active_vault_id = self.active_vault_id.clone();
         let active_key = self.active_vault_key();
         let prepared = ws.clone();
+        let local_shell = TerminalCommand::configured_local_shell(
+            &self.desktop.preferences.local_shell,
+        );
         let handle = window.window_handle();
         self.desktop.message = Some("Resolving workspace identities…".into());
         let task = cx.background_executor().spawn(async move {
@@ -214,7 +217,7 @@ impl Shellumi {
                 let mut commands = Vec::new();
                 for session in &prepared.sessions {
                     if session.kind == WorkspaceSessionKind::Local {
-                        commands.push(TerminalCommand::default_shell());
+                        commands.push(local_shell.clone());
                         continue;
                     }
                     if session.kind == WorkspaceSessionKind::Vnc
@@ -331,7 +334,11 @@ impl Shellumi {
             };
 
             let session = if sess.kind == WorkspaceSessionKind::Local {
-                Some(Session::start(TerminalCommand::default_shell()))
+                Some(Session::start(
+                    commands.get(idx).cloned().unwrap_or_else(|| {
+                        TerminalCommand::configured_local_shell(&self.desktop.preferences.local_shell)
+                    }),
+                ))
             } else if sess.kind == WorkspaceSessionKind::Ssh
                 || sess.kind == WorkspaceSessionKind::Sftp
             {
