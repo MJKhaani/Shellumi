@@ -963,6 +963,7 @@ struct Shellumi {
     pub(crate) team_form: Option<TeamFormState>,
     pub(crate) pending_window_action: Option<PendingWindowAction>,
     pending_terminal_split: Option<TerminalSplitRequest>,
+    terminal_split_search: Entity<TextInput>,
     pub(crate) approved_close_once: bool,
     rd_canvas_submitted: std::collections::HashMap<u64, (u64, u64)>,
     pub(crate) rd_canvas_measurements: std::collections::HashMap<u64, CanvasMeasurement>,
@@ -2374,6 +2375,10 @@ impl Shellumi {
             cx.new(|cx| TextInput::new(cx, "", "Filter hosts by name, host, group, or tag…"));
         let quick_connect_input =
             cx.new(|cx| TextInput::new(cx, "", "Find a host or ssh user@hostname...").bare());
+        let terminal_split_search = cx.new(|cx| {
+            TextInput::new(cx, "", "Search name, address, group, tag or protocol…")
+        });
+        cx.observe(&terminal_split_search, |_, _, cx| cx.notify()).detach();
         cx.observe(&search_input, |_, _, cx| cx.notify()).detach();
         cx.observe(&quick_connect_input, |_, _, cx| cx.notify())
             .detach();
@@ -2507,6 +2512,7 @@ impl Shellumi {
             team_form: None,
             pending_window_action: None,
             pending_terminal_split: None,
+            terminal_split_search,
             approved_close_once: false,
             rd_canvas_submitted: std::collections::HashMap::new(),
             rd_canvas_measurements: std::collections::HashMap::new(),
@@ -3309,7 +3315,7 @@ impl Shellumi {
                 rgb(MacTheme::SURFACE)
             })
             .text_color(if is_sftp_active {
-                rgb(0xffffff)
+                rgb(MacTheme::TEXT_PRIMARY)
             } else {
                 rgb(MacTheme::TEXT_SECONDARY)
             })

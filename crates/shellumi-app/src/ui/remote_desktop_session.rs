@@ -1423,9 +1423,6 @@ impl Shellumi {
             RemoteDesktopStatus::Connected => self
                 .render_remote_desktop_canvas(tab_idx, state, cx)
                 .into_any_element(),
-            RemoteDesktopStatus::Reconnecting { .. } if state.render_image.is_some() => self
-                .render_remote_desktop_canvas(tab_idx, state, cx)
-                .into_any_element(),
             RemoteDesktopStatus::NotConnected
             | RemoteDesktopStatus::Connecting
             | RemoteDesktopStatus::Reconnecting { .. } => {
@@ -1457,8 +1454,9 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .items_center()
+                    .when(is_connecting, |view| view.justify_center())
                     .p_3()
-                    .bg(rgb(0x0c0f14))
+                    .bg(rgb(MacTheme::CONTENT_BG))
                     .on_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, window, cx| {
                         if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
                             match event.keystroke.key.as_str() {
@@ -1501,8 +1499,12 @@ impl Shellumi {
                                     .flex()
                                     .items_center()
                                     .justify_between()
+                                    .flex_wrap()
+                                    .gap_2()
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
                                             .flex()
                                             .items_center()
                                             .gap_3()
@@ -1532,6 +1534,7 @@ impl Shellumi {
                                     )
                                     .child(
                                         div()
+                                            .flex_shrink_0()
                                             .px_2p5()
                                             .py_1()
                                             .rounded_md()
@@ -1980,7 +1983,7 @@ impl Shellumi {
             .flex()
             .flex_col()
             .bg(rgb(MacTheme::CONTENT_BG))
-            .child(toolbar)
+            .children((!is_reconnecting && state.status != RemoteDesktopStatus::Connecting).then_some(toolbar))
             .child(content_container)
             .children(transfer_inspector)
     }

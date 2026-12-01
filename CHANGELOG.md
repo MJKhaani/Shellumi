@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Repair clipped combo labels, inspector header/footer colors, SFTP empty CTA and tab/endpoint styling. Add responsive settings rows, scoped scroll positions, one save-status surface, grouped steppers, and hide server-only actions for local vaults. Replace terminal split list with a searchable, bounded host picker and pinned local shell; use one RDP reconnect surface. Native UI acceptance pending.
+
 - Stop RDP automatic retries on explicit graceful server termination, including session takeover. Reject overlapping IronRDP runners for the same endpoint/account until the prior runner exits. Prevent SSPI and IronRDP connector credential-bearing logs from reaching stderr or native logging even with debug enabled. Live Windows session takeover verification pending.
 
 - Consolidate initial vault reads (groups, preferences, team and enrollment metadata) into the existing encrypted store; remove redundant refreshes on startup, unlock and switch. Reuse the active store for Personal registry journal checks. Addresses startup database-open fan-out observed before a macOS SIGILL; native root cause remains unconfirmed. Remove unused OAuth import.

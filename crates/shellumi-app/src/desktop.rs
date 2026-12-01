@@ -724,7 +724,7 @@ impl Shellumi {
                     .px_6()
                     .py_2()
                     .text_sm()
-                    .text_color(rgb(MacTheme::WARNING))
+                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
                     .child(message.clone()),
             );
         }

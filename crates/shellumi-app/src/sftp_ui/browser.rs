@@ -406,7 +406,7 @@ impl Shellumi {
             .overflow_hidden();
 
         if is_left {
-            pane_box = pane_box.border_r_1().border_color(rgb(MacTheme::BORDER));
+            pane_box = pane_box.border_r_2().border_color(rgb(MacTheme::SEPARATOR));
         }
 
         if pane.is_selecting_host {

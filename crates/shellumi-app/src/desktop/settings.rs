@@ -62,6 +62,7 @@ impl Shellumi {
             .min_w_0()
             .flex()
             .flex_col()
+            .w_full()
             .gap_3()
             .px_4()
             .py_3()
@@ -76,7 +77,9 @@ impl Shellumi {
                             "General" | "Appearance" | "Terminal" | "Files" | "Security" | "Session Recording"
                         ),
                         |header| {
-                            header.child(button("reset-prefs", "Reset category").on_click(
+                            header.child(shellumi_ui::components::button::AppButton::new(
+                                "reset-prefs", "Reset category", shellumi_ui::components::button::ButtonVariant::Ghost,
+                            ).on_click(
                                 cx.listener(|app, _, _, cx| app.change_preference("reset", 0, cx)),
                             ))
                         },
@@ -90,7 +93,8 @@ impl Shellumi {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap_4()
+                .flex_wrap()
+                .gap_3()
                 .p_3()
                 .rounded_lg()
                 .bg(rgb(MacTheme::SURFACE))
@@ -99,13 +103,14 @@ impl Shellumi {
                 .child(
                     div()
                         .flex_1()
+                        .min_w(px(200.0))
                         .flex()
                         .flex_col()
                         .gap_1()
                         .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                         .child(muted(description)),
                 )
-                .child(control)
+                .child(div().max_w_full().flex_shrink_0().child(control))
         };
         match self.desktop.settings_section {
             "General" => {
@@ -403,11 +408,11 @@ impl Shellumi {
                             }))
                             .into_any_element(),
                     ))
-                    .child(heading("Shellumi Server Protocol v1 Integration"))
+                    .child(heading("Shellumi Server"))
                     .child(muted(
-                        "Zero-knowledge End-to-End Encryption with signed CAS commits, Ed25519 device signatures, X25519 key agreement, and Phase 11 WebSocket change notifications.",
+                        "Connect to a self-hosted server to synchronize encrypted team vaults.",
                     ))
-                    .child(row(
+                    .when(is_remote, |content| content.child(row(
                         "Configured Remote Server",
                         server_url_display.to_string(),
                         button("enroll-device-btn", "Enroll Device")
@@ -418,7 +423,7 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Real-time WebSocket Notifications",
-                        "Live change feeds via Phase 11 events broker (/api/v1/events/ws)".into(),
+                        "Receive live change notifications from the configured server.".into(),
                         muted(match &self.server_ws_status {
                             Some(shellumi_core::server::WsConnectionStatus::Connected) => "Connected",
                             Some(shellumi_core::server::WsConnectionStatus::Connecting) => "Connecting...",
@@ -438,20 +443,19 @@ impl Shellumi {
                                 );
                             }))
                             .into_any_element(),
-                    ))
+                    )))
+                    .when(!is_remote, |content| content.child(muted("This vault is local. Select or add a server-backed vault to manage its server and team.")))
                     .child(self.google_drive_settings(cx));
                 if !is_remote {
                     content = content.child(row(
                         "Google Drive consent for this vault",
                         "Enable to permit uploads of this vault's encrypted data. New vaults are disabled until you enable them.".into(),
                         div().flex().gap_2()
+                            .flex_wrap()
                             .child(button("enable-drive-for-vault", "Enable Google Drive").on_click(cx.listener(|app, _, _, cx| app.set_active_vault_drive_opt_in(true, cx))))
                             .child(button("disable-drive-for-vault", "Disable Google Drive").on_click(cx.listener(|app, _, _, cx| app.set_active_vault_drive_opt_in(false, cx))))
                             .into_any_element(),
                     ));
-                }
-                if let Some(message) = &self.desktop.message {
-                    content = content.child(muted(message.clone()));
                 }
             }
             "Keyboard Shortcuts" => {
@@ -467,11 +471,6 @@ impl Shellumi {
             _ => {
                 content=content.child(button("run-diagnostics-settings","Run diagnostics").on_click(cx.listener(|app,_,_,cx|app.open_diagnostics_modal(cx)))).child(muted("No telemetry. No mandatory account. Credentials are not stored in the host database."));
             }
-        }
-        if self.desktop.busy {
-            content = content.child(muted("Saving or loading preferences…"));
-        } else if let Some(message) = &self.desktop.message {
-            content = content.child(muted(message.clone()));
         }
         let action_bar = div()
             .id("settings-action-bar")
@@ -490,7 +489,7 @@ impl Shellumi {
             );
 
         let content_scroll = div()
-            .id("settings-content-scroll")
+            .id(gpui::SharedString::from(format!("settings-content-scroll-{}", self.desktop.settings_section)))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -643,13 +642,17 @@ impl Shellumi {
         div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap_1()
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(MacTheme::BORDER))
             .child(
                 button(gpui::SharedString::from(format!("pref-minus-{key}")), "−").on_click(
                     cx.listener(move |app, _, _, cx| app.change_preference(key, -step, cx)),
                 ),
             )
-            .child(muted(value))
+            .child(div().min_w(px(42.0)).flex().justify_center().text_sm().child(value))
             .child(
                 button(gpui::SharedString::from(format!("pref-plus-{key}")), "+").on_click(
                     cx.listener(move |app, _, _, cx| app.change_preference(key, step, cx)),

@@ -127,15 +127,9 @@ pub fn combo_box_option(
             rgb(ShellumiTheme::SURFACE)
         })
         .hover(|style| style.bg(rgb(ShellumiTheme::SURFACE_HOVER)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .text_sm()
-                .child(label.into()),
-        )
+        .justify_between()
+        .text_color(text_primary())
+        .child(div().text_sm().child(label.into()))
         .child(div().flex_shrink_0().child(if selected { "✓" } else { "" }))
 }
 
@@ -165,6 +159,7 @@ pub fn combo_box(trigger: impl IntoElement, menu: Option<Stateful<Div>>, menu_wi
                             .shadow_lg()
                             .flex()
                             .flex_col()
+                            .items_stretch()
                             .gap_0p5(),
                     ),
             )

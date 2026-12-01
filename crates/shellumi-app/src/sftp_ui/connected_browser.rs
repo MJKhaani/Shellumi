@@ -13,42 +13,32 @@ impl Shellumi {
             &self.sftp_right_pane
         };
 
-        let (badge_bg, badge_fg, host_title) = match &pane.host {
-            Some(SftpPaneHost::Local) => (rgb(0x1a365d), rgb(0x60a5fa), "127.0.0.1".to_string()),
-            Some(SftpPaneHost::Remote(h)) => (rgb(0x432818), rgb(0xfb923c), h.name.clone()),
-            None => (rgb(0x222630), rgb(0x94a3b8), "Disconnected".to_string()),
+        let host_title = match &pane.host {
+            Some(SftpPaneHost::Local) => "Local · 127.0.0.1".to_string(),
+            Some(SftpPaneHost::Remote(h)) => format!("Remote · {}", h.name),
+            None => "Disconnected".to_string(),
         };
 
         // Header
         let actions_open = pane.actions_open;
         let header = div()
-            .h(px(46.0))
+            .min_h(px(46.0))
             .px_3()
+            .py_1()
+            .flex_wrap()
             .border_b_1()
             .border_color(rgb(MacTheme::BORDER))
             .flex()
             .items_center()
             .justify_between()
             .child(
-                div()
-                    .id(if is_left {
-                        "sftp-left-host-pill"
-                    } else {
-                        "sftp-right-host-pill"
-                    })
-                    .px_2p5()
-                    .py_1()
-                    .rounded_md()
-                    .bg(badge_bg)
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(badge_fg)
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
+                shellumi_ui::components::button::AppButton::control(
+                    if is_left { "sftp-left-host-pill" } else { "sftp-right-host-pill" },
+                    shellumi_ui::components::button::ButtonVariant::Secondary,
+                    shellumi_ui::components::button::ButtonSize::Sm,
+                    false,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
                         let p = if is_left {
                             &mut app.sftp_left_pane
                         } else {

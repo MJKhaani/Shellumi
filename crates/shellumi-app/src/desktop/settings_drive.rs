@@ -28,19 +28,17 @@ impl Shellumi {
             )
             .child(muted("Connect your Google account directly. Authentication alone never enables synchronization for a vault."))
             .child(
-                primary(
+                div().flex().flex_wrap().gap_2().child(primary(
                     "drive-connect-settings",
                     if self.desktop.drive_connecting { "Waiting for browser…" } else { "Connect / Reauthenticate" },
                 )
-                .on_click(cx.listener(|app, _, _, cx| app.connect_drive_from_settings(cx))),
-            )
-            .child(
-                button("drive-advanced-settings", "Custom OAuth configuration").on_click(
+                .on_click(cx.listener(|app, _, _, cx| app.connect_drive_from_settings(cx))))
+                .child(button("drive-advanced-settings", "Custom OAuth configuration").on_click(
                     cx.listener(|app, _, _, cx| {
                         app.desktop.drive_advanced = !app.desktop.drive_advanced;
                         cx.notify();
                     }),
-                ),
+                )),
             );
         if self.desktop.drive_advanced {
             content = content

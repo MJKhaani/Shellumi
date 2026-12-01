@@ -21,7 +21,7 @@ impl Shellumi {
                     .w(px(56.0))
                     .h(px(56.0))
                     .rounded_xl()
-                    .bg(rgb(0x232634))
+                    .bg(rgb(MacTheme::SURFACE_ACTIVE))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -60,24 +60,12 @@ impl Shellumi {
                     ),
             )
             .child(
-                div()
-                    .id(if is_left {
-                        "sftp-l-select-host-btn"
-                    } else {
-                        "sftp-r-select-host-btn"
-                    })
-                    .px_4()
-                    .py_2()
-                    .rounded_md()
-                    .bg(rgb(0x2a2e3d))
-                    .border_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x353a4c)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
+                crate::ui::components::AppButton::new(
+                    if is_left { "sftp-l-select-host-btn" } else { "sftp-r-select-host-btn" },
+                    "Select host",
+                    crate::ui::components::ButtonVariant::Primary,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
                         let pane = if is_left {
                             &mut app.sftp_left_pane
                         } else {
@@ -89,8 +77,7 @@ impl Shellumi {
                                 Some(cx.new(|cx| TextInput::new(cx, "", "Search SSH hosts…")));
                         }
                         cx.notify();
-                    }))
-                    .child("Select host"),
+                    })),
             )
     }
 
