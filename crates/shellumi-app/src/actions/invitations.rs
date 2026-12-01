@@ -12,14 +12,6 @@ impl Shellumi {
         cx.notify();
     }
 
-    pub(crate) fn invite_modal_add_row(&mut self, cx: &mut Context<Self>) {
-        if let Some(modal) = &mut self.invite_modal {
-            let new_email = cx.new(|cx| TextInput::new(cx, "", "Email"));
-            modal.emails.push(new_email);
-            cx.notify();
-        }
-    }
-
     pub(crate) fn invite_modal_submit(&mut self, cx: &mut Context<Self>) {
         let Some(modal) = &self.invite_modal else { return; };
         let email = modal.emails.iter().map(|input| input.read(cx).value().trim().to_string())

@@ -75,7 +75,7 @@ impl Shellumi {
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .child("Invite members to join your team"),
+                            .child("Invite a member to join your team"),
                     )
                     .child(
                         div()
@@ -89,22 +89,6 @@ impl Shellumi {
             .when_some(modal.status_message.clone(), |body, message| {
                 body.child(div().text_sm().text_color(rgb(MacTheme::TEXT_SECONDARY)).child(message))
             })
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_start()
-                    .child(
-                        div()
-                            .id("invite-modal-add-another")
-                            .text_xs()
-                            .text_color(rgb(MacTheme::ACCENT_BLUE))
-                            .cursor_pointer()
-                            .hover(|s| s.underline())
-                            .on_click(cx.listener(|app, _, _, cx| app.invite_modal_add_row(cx)))
-                            .child("+ Add another"),
-                    ),
-            )
             .child(
                 div()
                     .w_full()

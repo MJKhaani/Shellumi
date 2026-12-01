@@ -21,6 +21,9 @@ impl Shellumi {
         cx.spawn(async move |app, cx| {
             let result = task.await;
             let _ = app.update(cx, |app, cx| {
+                if app.page != Some(if keys { "Keychain" } else { "Known Hosts" }) {
+                    return;
+                }
                 match result {
                     Ok(records) => app.desktop.public_records = records,
                     Err(error) => app.desktop.message = Some(error),
@@ -53,7 +56,7 @@ impl Shellumi {
         identities.sort_by_key(|(_, identity)| identity.name.to_lowercase());
         if descending { identities.reverse(); }
 
-        let inventory_controls = || {
+        let inventory_controls = {
             use shellumi_ui::components::button::{AppButton, ButtonVariant};
             use crate::ui::icon::{Icon, IconName};
             div().flex().flex_wrap().items_center().gap_2()
@@ -142,8 +145,7 @@ impl Shellumi {
                             })),
                         ),
                 )
-                .child(inventory_controls())
-                );
+                .child(inventory_controls);
 
             let mut keys_grid = div().flex().gap_3()
                 .when(list_mode, |grid| grid.flex_col())
@@ -469,8 +471,7 @@ impl Shellumi {
                         },
                     )),
                 )
-                .child(inventory_controls())
-                );
+                .child(inventory_controls);
 
             let mut hosts_grid = div().flex().gap_3()
                 .when(list_mode, |grid| grid.flex_col())

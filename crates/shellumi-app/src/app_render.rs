@@ -268,7 +268,7 @@ impl Render for Shellumi {
                     - if self.sidebar_visible {
                         if self.sidebar_collapsed { 56.0 } else { MacTheme::SIDEBAR_WIDTH }
                     } else { 0.0 }
-                    - if self.inspector_coordinator.is_open() { self.active_inspector_width() } else { 0.0 };
+                    - if self.inspector_coordinator.is_open() { self.active_inspector_width().unwrap_or(0.0) } else { 0.0 };
                 let compact_toolbar = available_width < 1050.0;
                 let is_sftp = tab.kind == SessionKind::Sftp;
                 let is_sftp_dual_pane = is_sftp
