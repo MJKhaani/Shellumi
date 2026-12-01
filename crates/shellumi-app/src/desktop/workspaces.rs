@@ -73,7 +73,7 @@ impl Shellumi {
                                             format!(
                                                 "{} sessions · {}",
                                                 workspace.sessions.len(),
-                                                workspace.layout
+                                                shellumi_core::workspace::WorkspaceSplitTree::label(&workspace.layout)
                                             )
                                         },
                                     ))),
@@ -83,7 +83,7 @@ impl Shellumi {
                     .child(muted(format!(
                         "{} sessions · {}",
                         workspace.sessions.len(),
-                        workspace.layout
+                        shellumi_core::workspace::WorkspaceSplitTree::label(&workspace.layout)
                     )))
                     .child(
                         div()

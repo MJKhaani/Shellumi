@@ -795,6 +795,7 @@ pub(crate) struct WorkspaceFormState {
     pub(crate) id: Option<i64>,
     pub(crate) sessions: Vec<WorkspaceSession>,
     pub(crate) original: Option<SavedWorkspace>,
+    pub(crate) capture_from_terminal: bool,
     pub(crate) name: Entity<TextInput>,
     pub(crate) layout: String,
     pub(crate) description: Entity<TextInput>,

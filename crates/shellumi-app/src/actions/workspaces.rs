@@ -1,5 +1,6 @@
 //! Workspaces actions.
 use super::*;
+use shellumi_core::workspace::WorkspaceSplitTree;
 
 impl Shellumi {
     pub(crate) fn load_workspaces(&mut self, cx: &mut Context<Self>) {
@@ -38,144 +39,83 @@ impl Shellumi {
         .detach();
     }
 
+    /// Capture the current tab as an editable named workspace draft. No
+    /// database write happens until the user presses Save in the inspector.
     pub(crate) fn save_current_layout_as_workspace(&mut self, cx: &mut Context<Self>) {
-        let Some(active_idx) = self.active_tab_idx else {
-            return;
-        };
-        let Some(tab) = self.tabs.get(active_idx) else {
-            return;
-        };
-        let Some(path) = self.active_vault_db_path() else {
-            return;
-        };
-        let vault_key = self.active_vault_key();
-        if tab.panes.iter().any(|pane| {
-            pane.vault_id != self.active_vault_id
-                || !matches!(pane.kind, SessionKind::Ssh | SessionKind::Local)
-        }) {
-            self.desktop.message = Some(
-                "Workspaces currently support SSH and local terminal panes in the active vault.".into(),
-            );
+        if self.inspector_coordinator.is_dirty() {
+            self.desktop.message = Some("Finish the current inspector draft before saving a workspace.".into());
             cx.notify();
             return;
         }
-
-        let layout = match tab.split {
-            Some(SplitDirection::Vertical) => WorkspaceLayout::SplitVertical,
-            Some(SplitDirection::Horizontal) => WorkspaceLayout::SplitHorizontal,
-            Some(SplitDirection::Grid) => WorkspaceLayout::DualGrid,
-            None => {
-                if tab.panes.len() >= 4 {
-                    WorkspaceLayout::DualGrid
-                } else if tab.panes.len() >= 2 {
-                    WorkspaceLayout::SplitVertical
-                } else {
-                    WorkspaceLayout::Single
-                }
-            }
+        let Some(tab) = self.active_tab_idx.and_then(|index| self.tabs.get(index)) else {
+            return;
         };
-
-        let sessions: Vec<WorkspaceSession> = tab
-            .panes
-            .iter()
-            .enumerate()
-            .map(|(idx, pane)| {
-                let kind = match pane.kind {
-                    SessionKind::Ssh | SessionKind::Mosh | SessionKind::Telnet => {
-                        WorkspaceSessionKind::Ssh
-                    }
-                    SessionKind::Serial | SessionKind::Local => WorkspaceSessionKind::Local,
-                    SessionKind::RemoteDesktop => {
-                        if let Some(rd) = &tab.remote_desktop_state {
-                            match rd.protocol {
-                                RemoteDesktopProtocol::Vnc => WorkspaceSessionKind::Vnc,
-                                RemoteDesktopProtocol::Rdp => WorkspaceSessionKind::Rdp,
-                            }
-                        } else {
-                            WorkspaceSessionKind::Local
-                        }
-                    }
-                    SessionKind::Sftp => WorkspaceSessionKind::Sftp,
-                };
+        if self.active_vault_db_path().is_none() {
+            self.desktop.message = Some("Unlock the active vault before saving a workspace.".into());
+            cx.notify();
+            return;
+        }
+        let mut sessions = Vec::new();
+        for (index, pane) in tab.panes.iter().enumerate() {
+            if pane.vault_id != self.active_vault_id {
+                self.desktop.message = Some("Cannot save panes from another vault.".into());
+                cx.notify();
+                return;
+            }
+            let kind = match pane.kind {
+                SessionKind::Ssh => WorkspaceSessionKind::Ssh,
+                SessionKind::Mosh => WorkspaceSessionKind::Mosh,
+                SessionKind::Telnet => WorkspaceSessionKind::Telnet,
+                SessionKind::Serial => WorkspaceSessionKind::Serial,
+                SessionKind::Local => WorkspaceSessionKind::Local,
+                _ => {
+                    self.desktop.message = Some("Only terminal sessions can be saved as a new workspace.".into());
+                    cx.notify();
+                    return;
+                }
+            };
+            let mut session = WorkspaceSession::new(pane.name.clone(), kind, index)
+                .with_broadcast_excluded(self.broadcast_manager.is_pane_excluded(pane.id));
+            if kind != WorkspaceSessionKind::Local {
                 let host = match &self.hosts {
-                    HostState::Loaded(hosts) if pane.kind == SessionKind::Ssh => pane
-                        .host_id
-                        .and_then(|id| hosts.iter().find(|host| host.id == id && host.is_ssh())),
+                    HostState::Loaded(hosts) => pane.host_id.and_then(|id| hosts.iter().find(|host| host.id == id)),
                     _ => None,
                 };
-                let destination = host.map(|host| host.destination.clone()).or_else(|| {
-                    if let Some(rd) = &tab.remote_desktop_state {
-                        let (h, p) = rd
-                            .target
-                            .split_once(':')
-                            .and_then(|(h, p)| p.parse::<u16>().ok().map(|port| (h, port)))
-                            .unwrap_or((rd.target.as_str(), 5900));
-                        SshDestination::new(h, rd.username.as_deref().unwrap_or(""), p).ok()
-                    } else {
-                        None
-                    }
-                });
-                WorkspaceSession {
-                    name: pane.name.clone(),
-                    kind,
-                    destination,
-                    host_id: host.map(|host| host.id),
-                    startup_command: None,
-                    working_directory: None,
-                    pane_index: idx,
-                    excluded_from_broadcast: self.broadcast_manager.is_pane_excluded(pane.id),
+                let Some(host) = host else {
+                    self.desktop.message = Some("Save each remote connection as a host before capturing its workspace.".into());
+                    cx.notify();
+                    return;
+                };
+                if !workspace_protocol_matches(kind, host.protocol()) {
+                    self.desktop.message = Some("A pane's saved host protocol changed; reconnect before saving.".into());
+                    cx.notify();
+                    return;
                 }
-            })
-            .collect();
-
-        if sessions.iter().any(|session| {
-            session.kind != WorkspaceSessionKind::Local && session.destination.is_none()
-        }) {
-            self.desktop.message = Some(
-                "Save this layout in Workspaces and choose the remote hosts explicitly.".into(),
-            );
-            cx.notify();
-            return;
+                session = session.with_host(host.id).with_destination(host.destination.clone());
+            }
+            sessions.push(session);
         }
-        let ws_name = format!("{} Workspace", tab.name);
-        let layout_str = layout.as_str().to_string();
-        let tags = vec!["workspace".to_string(), layout_str.clone()];
-        let active_vault_id = self.active_vault_id.clone();
-
-        let task = cx.background_executor().spawn(async move {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .build()
-                .map_err(|e| e.to_string())?;
-            runtime.block_on(async {
-                let mut store = HostStore::open_with_key(&path, vault_key.as_ref())
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if let Ok(vid) = shellumi_core::VaultId::new(&active_vault_id) {
-                    store.set_vault_id(vid);
-                }
-                store
-                    .add_workspace(
-                        &ws_name,
-                        Some("Saved from active tab layout"),
-                        &layout_str,
-                        &sessions,
-                        &tags,
-                    )
-                    .await
-                    .map_err(|e| e.to_string())
-            })
-        });
-
-        cx.spawn(async move |app, cx| {
-            let result = task.await;
-            let _ = app.update(cx, |app, cx| {
-                if result.is_ok() {
-                    app.load_workspaces(cx);
-                }
+        let ids: Vec<_> = tab.panes.iter().map(|pane| pane.id).collect();
+        let layout = if tab.split == Some(SplitDirection::Grid) {
+            Ok(WorkspaceLayout::DualGrid.as_str().to_string())
+        } else if let Some(tree) = &tab.layout_tree {
+            capture_split_tree(tree, &ids).and_then(|tree| tree.encode(ids.len()))
+        } else {
+            SplitNode::from_panes(&ids, tab.split)
+                .ok_or_else(|| "No terminal panes to save.".to_string())
+                .and_then(|tree| capture_split_tree(&tree, &ids))
+                .and_then(|tree| tree.encode(ids.len()))
+        };
+        let layout = match layout {
+            Ok(layout) => layout,
+            Err(error) => {
+                self.desktop.message = Some(error);
                 cx.notify();
-            });
-        })
-        .detach();
+                return;
+            }
+        };
+        let default_name = format!("{} Workspace", tab.name);
+        self.open_captured_workspace_draft(default_name, layout, sessions, cx);
     }
 
     pub(crate) fn load_workspace(
@@ -184,7 +124,7 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ws) = self
+        let Some(mut ws) = self
             .workspaces
             .iter()
             .find(|w| w.id == workspace_id)
@@ -200,6 +140,22 @@ impl Shellumi {
             cx.notify();
             return;
         }
+        match WorkspaceSplitTree::decode(&ws.layout, ws.sessions.len()) {
+            Ok(Some(_)) => {
+                ws.sessions.sort_by_key(|session| session.pane_index);
+                if ws.sessions.iter().enumerate().any(|(index, session)| session.pane_index != index) {
+                    self.desktop.message = Some("Workspace pane indices are invalid.".into());
+                    cx.notify();
+                    return;
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.desktop.message = Some(error);
+                cx.notify();
+                return;
+            }
+        }
         let scope = self.current_vault_scope();
         let active_vault_id = self.active_vault_id.clone();
         let active_key = self.active_vault_key();
@@ -214,6 +170,12 @@ impl Shellumi {
                 .build()
                 .map_err(|e| e.to_string())?;
             runtime.block_on(async move {
+                let mut store = HostStore::open_with_key(&database, active_key.as_ref())
+                    .await.map_err(|error| error.to_string())?;
+                store.set_vault_id(shellumi_core::VaultId::new(&active_vault_id)
+                    .map_err(|error| error.to_string())?);
+                let hosts = store.list().await.map_err(|error| error.to_string())?;
+                drop(store);
                 let mut commands = Vec::new();
                 for session in &prepared.sessions {
                     if session.kind == WorkspaceSessionKind::Local {
@@ -224,6 +186,32 @@ impl Shellumi {
                         || session.kind == WorkspaceSessionKind::Rdp
                     {
                         commands.push(TerminalCommand::new(""));
+                        continue;
+                    }
+                    let host = if let Some(id) = session.host_id {
+                        let host = hosts.iter().find(|host| host.id == id)
+                            .ok_or("A saved workspace host no longer exists.")?;
+                        if !workspace_protocol_matches(session.kind, host.protocol()) {
+                            return Err("A saved workspace host changed protocol. Edit the workspace.".into());
+                        }
+                        Some(host)
+                    } else {
+                        None
+                    };
+                    if session.kind == WorkspaceSessionKind::Telnet {
+                        let host = host.ok_or("Telnet workspace session requires a saved host.")?;
+                        let config = host.protocol_config.as_deref()
+                            .and_then(|json| serde_json::from_str::<TelnetConfig>(json).ok())
+                            .unwrap_or_else(|| TelnetConfig::new(host.destination.host(), host.destination.port().get()).unwrap_or_default());
+                        commands.push(TerminalCommand::new("telnet").args(config.build_arguments()));
+                        continue;
+                    }
+                    if session.kind == WorkspaceSessionKind::Serial {
+                        let host = host.ok_or("Serial workspace session requires a saved host.")?;
+                        let config = host.protocol_config.as_deref()
+                            .and_then(|json| serde_json::from_str::<SerialConfig>(json).ok())
+                            .unwrap_or_else(|| SerialConfig::new(host.destination.host(), 115200).unwrap_or_default());
+                        commands.push(TerminalCommand::new("screen").args(config.build_arguments()));
                         continue;
                     }
                     let plan = if let Some(id) = session.host_id {
@@ -244,6 +232,16 @@ impl Shellumi {
                             None,
                         )?
                     };
+                    if session.kind == WorkspaceSessionKind::Mosh {
+                        let host = host.ok_or("Mosh workspace session requires a saved host.")?;
+                        let config = host.protocol_config.as_deref()
+                            .and_then(|json| serde_json::from_str::<MoshConfig>(json).ok())
+                            .unwrap_or_default();
+                        commands.push(super::terminal::build_mosh_terminal_command(
+                            &plan, &config, |plan| crate::askpass::environment(plan).map_err(|error| error.to_string()),
+                        )?);
+                        continue;
+                    }
                     let (program, args) = if session.kind == WorkspaceSessionKind::Sftp {
                         ("sftp", plan.sftp_arguments.clone())
                     } else {
@@ -292,6 +290,14 @@ impl Shellumi {
             cx.notify();
             return;
         }
+        let saved_tree = match WorkspaceSplitTree::decode(&ws.layout, ws.sessions.len()) {
+            Ok(tree) => tree,
+            Err(error) => {
+                self.desktop.message = Some(error);
+                cx.notify();
+                return;
+            }
+        };
         let tab_id = self.next_tab_id.wrapping_add(1);
         self.next_tab_id = tab_id;
 
@@ -329,6 +335,9 @@ impl Shellumi {
             let kind = match sess.kind {
                 WorkspaceSessionKind::Local => SessionKind::Local,
                 WorkspaceSessionKind::Ssh => SessionKind::Ssh,
+                WorkspaceSessionKind::Mosh => SessionKind::Mosh,
+                WorkspaceSessionKind::Telnet => SessionKind::Telnet,
+                WorkspaceSessionKind::Serial => SessionKind::Serial,
                 WorkspaceSessionKind::Sftp => SessionKind::Sftp,
                 WorkspaceSessionKind::Vnc | WorkspaceSessionKind::Rdp => SessionKind::RemoteDesktop,
             };
@@ -339,9 +348,12 @@ impl Shellumi {
                         TerminalCommand::configured_local_shell(&self.desktop.preferences.local_shell)
                     }),
                 ))
-            } else if sess.kind == WorkspaceSessionKind::Ssh
-                || sess.kind == WorkspaceSessionKind::Sftp
-            {
+            } else if matches!(
+                sess.kind,
+                WorkspaceSessionKind::Ssh | WorkspaceSessionKind::Mosh
+                    | WorkspaceSessionKind::Telnet | WorkspaceSessionKind::Serial
+                    | WorkspaceSessionKind::Sftp
+            ) {
                 Some(Session::start(commands[idx].clone()))
             } else {
                 None
@@ -561,7 +573,11 @@ impl Shellumi {
         };
 
         let pane_ids: Vec<u64> = panes.iter().map(|p| p.id).collect();
-        let layout_tree = SplitNode::from_panes(&pane_ids, split);
+        let split = if saved_tree.is_some() { None } else { split };
+        let layout_tree = saved_tree
+            .as_ref()
+            .map(|tree| restore_split_tree(tree, &pane_ids))
+            .or_else(|| SplitNode::from_panes(&pane_ids, split));
         let tab = SessionTab {
             id: tab_id,
             name: ws.name,
@@ -586,5 +602,54 @@ impl Shellumi {
         for (pane_id, events) in events_to_bind {
             self.bind_pane_events(tab_id, pane_id, events, cx);
         }
+    }
+}
+
+
+pub(crate) fn workspace_protocol_matches(
+    kind: WorkspaceSessionKind,
+    protocol: ConnectionProtocol,
+) -> bool {
+    matches!((kind, protocol),
+        (WorkspaceSessionKind::Ssh | WorkspaceSessionKind::Sftp, ConnectionProtocol::Ssh)
+        | (WorkspaceSessionKind::Mosh, ConnectionProtocol::Mosh)
+        | (WorkspaceSessionKind::Telnet, ConnectionProtocol::Telnet)
+        | (WorkspaceSessionKind::Serial, ConnectionProtocol::Serial)
+        | (WorkspaceSessionKind::Local, ConnectionProtocol::Local)
+        | (WorkspaceSessionKind::Rdp, ConnectionProtocol::Rdp)
+        | (WorkspaceSessionKind::Vnc, ConnectionProtocol::Vnc))
+}
+
+fn capture_split_tree(tree: &SplitNode, pane_ids: &[u64]) -> Result<WorkspaceSplitTree, String> {
+    match tree {
+        SplitNode::Leaf(id) => {
+            let index = pane_ids.iter().position(|pane_id| pane_id == id)
+                .ok_or("Split tree references a missing pane.")?;
+            Ok(WorkspaceSplitTree::Pane { index })
+        }
+        SplitNode::Split { direction, ratio, first, second } => {
+            if *direction == SplitDirection::Grid {
+                return Err("Unsupported nested grid split.".into());
+            }
+            Ok(WorkspaceSplitTree::Split {
+                vertical: *direction == SplitDirection::Vertical,
+                ratio: *ratio,
+                first: Box::new(capture_split_tree(first, pane_ids)?),
+                second: Box::new(capture_split_tree(second, pane_ids)?),
+            })
+        }
+    }
+}
+
+/// The portable tree is validated against pane count before any sessions start.
+fn restore_split_tree(tree: &WorkspaceSplitTree, pane_ids: &[u64]) -> SplitNode {
+    match tree {
+        WorkspaceSplitTree::Pane { index } => SplitNode::Leaf(pane_ids[*index]),
+        WorkspaceSplitTree::Split { vertical, ratio, first, second } => SplitNode::Split {
+            direction: if *vertical { SplitDirection::Vertical } else { SplitDirection::Horizontal },
+            ratio: *ratio,
+            first: Box::new(restore_split_tree(first, pane_ids)),
+            second: Box::new(restore_split_tree(second, pane_ids)),
+        },
     }
 }

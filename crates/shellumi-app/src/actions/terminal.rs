@@ -234,6 +234,26 @@ impl Shellumi {
         self.start_session_with_startup(name, kind, command, None, window, cx);
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_saved_terminal_session_with_startup(
+        &mut self,
+        host_id: i64,
+        name: String,
+        kind: SessionKind,
+        command: TerminalCommand,
+        startup: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous_count = self.tabs.len();
+        self.start_session_with_startup(name, kind, command, startup, window, cx);
+        if self.tabs.len() > previous_count {
+            if let Some(pane) = self.tabs.last_mut().and_then(|tab| tab.panes.first_mut()) {
+                pane.host_id = Some(host_id);
+            }
+        }
+    }
+
     pub(crate) fn start_session_with_startup(
         &mut self,
         name: String,
@@ -1132,7 +1152,8 @@ impl Shellumi {
                                             cx,
                                         );
                                     } else {
-                                        app.start_session_with_startup(
+                                        app.start_saved_terminal_session_with_startup(
+                                            host.id,
                                             host.name.clone(),
                                             SessionKind::Mosh,
                                             command,
@@ -1171,7 +1192,8 @@ impl Shellumi {
                         cx,
                     );
                 } else {
-                    self.start_session_with_startup(
+                    self.start_saved_terminal_session_with_startup(
+                        host.id,
                         host.name.clone(),
                         SessionKind::Telnet,
                         command,
@@ -1203,7 +1225,8 @@ impl Shellumi {
                         cx,
                     );
                 } else {
-                    self.start_session_with_startup(
+                    self.start_saved_terminal_session_with_startup(
+                        host.id,
                         host.name.clone(),
                         SessionKind::Serial,
                         command,
@@ -1228,7 +1251,8 @@ impl Shellumi {
                         cx,
                     );
                 } else {
-                    self.start_session_with_startup(
+                    self.start_saved_terminal_session_with_startup(
+                        host.id,
                         host.name.clone(),
                         SessionKind::Local,
                         command,

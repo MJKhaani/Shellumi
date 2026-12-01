@@ -10,6 +10,7 @@ use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout::{self, InspectorPresentation};
 use crate::{HostState, SavedWorkspace, Shellumi, TextInput, WorkspaceFormState};
+use shellumi_core::workspace::WorkspaceSplitTree;
 use shellumi_core::{WorkspaceLayout, WorkspaceSession, WorkspaceSessionKind};
 use gpui::{
     div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
@@ -57,7 +58,7 @@ impl Shellumi {
         let id_val = ws.id;
         let ws_name = ws.name.clone();
         let session_count = ws.sessions.len();
-        let layout_str = ws.layout.clone();
+        let layout_str = WorkspaceSplitTree::label(&ws.layout).to_owned();
         let desc_str = ws.description.clone().unwrap_or_else(|| "—".into());
 
         let badge = div()
@@ -223,6 +224,13 @@ impl Shellumi {
 
         // Layout selector
         let current_layout = form.layout.clone();
+        let custom_layout = WorkspaceSplitTree::is_custom(&current_layout);
+        if custom_layout {
+            body = body.child(simple_section(
+                "Captured split layout",
+                div().text_sm().child("Exact pane arrangement and split ratios are saved. Choose a preset to change membership."),
+            ));
+        }
         let mut layout_selector = div().flex().flex_wrap().gap_1p5().py_1();
         for (idx, (l_id, label)) in [
             ("single", "Single"),
@@ -325,7 +333,7 @@ impl Shellumi {
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             if let Some(form) = &mut app.workspace_form {
-                                if index < form.sessions.len() {
+                                if !WorkspaceSplitTree::is_custom(&form.layout) && index < form.sessions.len() {
                                     form.sessions.remove(index);
                                     app.inspector_mark_dirty(cx);
                                 }
@@ -334,6 +342,7 @@ impl Shellumi {
                     ),
             );
         }
+        if !custom_layout {
         sessions = sessions.child(
             AppButton::new("workspace-add-local", "Add local shell", ButtonVariant::Secondary)
                 .on_click(cx.listener(|app, _, _, cx| {
@@ -349,8 +358,15 @@ impl Shellumi {
                 })),
         );
         if let HostState::Loaded(hosts) = &self.hosts {
-            for host in hosts.iter().filter(|host| host.is_ssh()) {
-                let session = WorkspaceSession::new(&host.name, WorkspaceSessionKind::Ssh, 0)
+            for host in hosts {
+                let kind = match host.protocol() {
+                    shellumi_core::ConnectionProtocol::Ssh => WorkspaceSessionKind::Ssh,
+                    shellumi_core::ConnectionProtocol::Mosh => WorkspaceSessionKind::Mosh,
+                    shellumi_core::ConnectionProtocol::Telnet => WorkspaceSessionKind::Telnet,
+                    shellumi_core::ConnectionProtocol::Serial => WorkspaceSessionKind::Serial,
+                    _ => continue,
+                };
+                let session = WorkspaceSession::new(&host.name, kind, 0)
                     .with_host(host.id)
                     .with_destination(host.destination.clone());
                 sessions = sessions.child(
@@ -367,6 +383,7 @@ impl Shellumi {
                     })),
                 );
             }
+        }
         }
         body = body.child(simple_section("Terminal sessions", sessions));
 
@@ -445,6 +462,7 @@ impl Shellumi {
                     id: workspace_id,
                     sessions: existing.map(|workspace| workspace.sessions.clone()).unwrap_or_default(),
                     original: existing.cloned(),
+                    capture_from_terminal: false,
                     name,
                     layout: layout_val,
                     description,
@@ -456,6 +474,37 @@ impl Shellumi {
             }
         }
         cx.notify();
+    }
+
+    pub(crate) fn open_captured_workspace_draft(
+        &mut self,
+        default_name: String,
+        layout: String,
+        sessions: Vec<WorkspaceSession>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.inspector_coordinator.open(
+            self.active_vault_id.clone(), InspectorTarget::Workspace(None), InspectorMode::Create, None,
+        ) {
+            return;
+        }
+        let name = cx.new(|cx| TextInput::new(cx, &default_name, "Workspace name"));
+        let description = cx.new(|cx| TextInput::new(cx, "", "Description (optional)"));
+        cx.observe(&name, |app, _, cx| app.inspector_mark_dirty(cx)).detach();
+        cx.observe(&description, |app, _, cx| app.inspector_mark_dirty(cx)).detach();
+        self.workspace_form = Some(WorkspaceFormState {
+            id: None,
+            sessions,
+            original: None,
+            capture_from_terminal: true,
+            name,
+            layout,
+            description,
+            error: None,
+            saving: false,
+        });
+        self.invalidate_layout();
+        self.inspector_mark_dirty(cx);
     }
 
     /// Save workspace inspector form data.
@@ -474,6 +523,7 @@ impl Shellumi {
         let layout_str = form.layout.clone();
         let id = form.id;
         let original = form.original.clone();
+        let captured = form.capture_from_terminal;
         let sessions = match prepare_workspace_sessions(&layout_str, &form.sessions) {
             Ok(sessions) => sessions,
             Err(error) => {
@@ -498,6 +548,13 @@ impl Shellumi {
         form.saving = true;
         form.error = None;
         let Some(db_path) = self.active_vault_db_path() else {
+            let error = "Vault storage is unavailable.".to_string();
+            self.inspector_coordinator.fail_save(&active_vid, gen, error.clone());
+            if let Some(form) = &mut self.workspace_form {
+                form.saving = false;
+                form.error = Some(error);
+            }
+            cx.notify();
             return;
         };
         let active_vault_id = self.active_vault_id.clone();
@@ -575,6 +632,9 @@ impl Shellumi {
 
                         if let Some(req) = app.inspector_coordinator.take_pending_guard() {
                             app.apply_navigation_request(req, None, cx);
+                        } else if captured {
+                            app.inspector_coordinator.close();
+                            app.invalidate_layout();
                         } else {
                             app.open_workspace_inspector_mode(
                                 Some(saved_id),
@@ -658,7 +718,11 @@ fn prepare_workspace_sessions(
     sessions: &[WorkspaceSession],
 ) -> Result<Vec<WorkspaceSession>, String> {
     let count = sessions.len();
-    let valid = match WorkspaceLayout::parse(layout) {
+    if !(1..=8).contains(&count) {
+        return Err("A workspace must contain one to eight terminal panes.".into());
+    }
+    let custom = WorkspaceSplitTree::decode(layout, count)?.is_some();
+    let valid = custom || match WorkspaceLayout::parse(layout) {
         Some(WorkspaceLayout::Single) => count == 1,
         Some(WorkspaceLayout::SplitVertical | WorkspaceLayout::SplitHorizontal) => count >= 2,
         Some(WorkspaceLayout::DualGrid) => count >= 2,

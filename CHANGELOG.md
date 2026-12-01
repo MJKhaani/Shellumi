@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Capture live terminal layouts in a named workspace inspector, preserve portable split trees and ratios, and retain saved host IDs/protocols for SSH, Mosh, Telnet and serial restoration. Native acceptance and cross-version portability pending.
+
 - Fix Windows OpenSSH key discovery using the native user profile and login username; recognize private-key headers without requiring a public-key sidecar. Never copy or log key material. Native acceptance pending.
 
 - Add local nested host groups, parent selection, child navigation and distinct SSH/Linux and Windows/RDP group identities with transactional cycle checking and inherited defaults (schema 33). Portable backup and cloud sync for extended groups remain gated until safe identity remapping is implemented; CI and native acceptance pending.

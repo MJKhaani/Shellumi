@@ -331,7 +331,8 @@ impl Shellumi {
                                 );
                                 return;
                             }
-                            app.start_session_with_startup(
+                            app.start_saved_terminal_session_with_startup(
+                                host.id,
                                 host.name.clone(),
                                 if sftp {
                                     SessionKind::Sftp

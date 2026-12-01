@@ -34,6 +34,95 @@ impl WorkspaceLayout {
     }
 }
 
+/// Portable split tree. Leaves refer to saved pane indices, never runtime IDs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "node", rename_all = "snake_case")]
+pub enum WorkspaceSplitTree {
+    Pane { index: usize },
+    Split {
+        vertical: bool,
+        ratio: f32,
+        first: Box<Self>,
+        second: Box<Self>,
+    },
+}
+
+impl WorkspaceSplitTree {
+    const PREFIX: &'static str = "tree-v1:";
+
+    pub fn encode(&self, count: usize) -> Result<String, String> {
+        self.validate(count)?;
+        serde_json::to_string(self)
+            .map(|json| format!("{}{json}", Self::PREFIX))
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn decode(layout: &str, count: usize) -> Result<Option<Self>, String> {
+        let Some(json) = layout.strip_prefix(Self::PREFIX) else {
+            if layout.starts_with("tree-") {
+                return Err("Unsupported workspace layout version.".into());
+            }
+            return Ok(None);
+        };
+        if json.len() > 16_384 {
+            return Err("Workspace split tree is too large.".into());
+        }
+        let tree: Self = serde_json::from_str(json).map_err(|_| "Invalid workspace split tree.")?;
+        tree.validate(count)?;
+        Ok(Some(tree))
+    }
+
+    pub fn is_custom(layout: &str) -> bool {
+        layout.starts_with("tree-")
+    }
+
+    pub fn label(layout: &str) -> &str {
+        if Self::is_custom(layout) {
+            "Custom split layout"
+        } else {
+            layout
+        }
+    }
+
+    fn validate(&self, count: usize) -> Result<(), String> {
+        fn visit(
+            tree: &WorkspaceSplitTree,
+            seen: &mut [bool],
+            depth: usize,
+        ) -> Result<(), String> {
+            if depth > 16 {
+                return Err("Workspace split tree is too deep.".into());
+            }
+            match tree {
+                WorkspaceSplitTree::Pane { index } => {
+                    let slot = seen.get_mut(*index).ok_or("Invalid workspace pane index.")?;
+                    if *slot {
+                        return Err("Duplicate workspace pane index.".into());
+                    }
+                    *slot = true;
+                }
+                WorkspaceSplitTree::Split { ratio, first, second, .. } => {
+                    if !ratio.is_finite() || !(0.0..1.0).contains(ratio) || *ratio == 0.0 {
+                        return Err("Invalid workspace split ratio.".into());
+                    }
+                    visit(first, seen, depth + 1)?;
+                    visit(second, seen, depth + 1)?;
+                }
+            }
+            Ok(())
+        }
+        if !(1..=8).contains(&count) {
+            return Err("A workspace must contain one to eight terminal panes.".into());
+        }
+        let mut seen = vec![false; count];
+        visit(self, &mut seen, 0)?;
+        if seen.iter().any(|present| !present) {
+            return Err("Workspace layout omits a pane.".into());
+        }
+        Ok(())
+    }
+}
+
 /// Type of session running in a workspace pane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,6 +130,9 @@ pub enum WorkspaceSessionKind {
     #[default]
     Ssh,
     Local,
+    Mosh,
+    Telnet,
+    Serial,
     Sftp,
     Vnc,
     Rdp,
@@ -51,6 +143,9 @@ impl WorkspaceSessionKind {
         match self {
             Self::Ssh => "ssh",
             Self::Local => "local",
+            Self::Mosh => "mosh",
+            Self::Telnet => "telnet",
+            Self::Serial => "serial",
             Self::Sftp => "sftp",
             Self::Vnc => "vnc",
             Self::Rdp => "rdp",
@@ -61,6 +156,9 @@ impl WorkspaceSessionKind {
         match s.trim().to_lowercase().as_str() {
             "ssh" => Some(Self::Ssh),
             "local" => Some(Self::Local),
+            "mosh" => Some(Self::Mosh),
+            "telnet" => Some(Self::Telnet),
+            "serial" => Some(Self::Serial),
             "sftp" => Some(Self::Sftp),
             "vnc" => Some(Self::Vnc),
             "rdp" => Some(Self::Rdp),
@@ -559,5 +657,35 @@ mod tests {
         assert_eq!(dup.sessions[0].name, "Web Node");
         assert_eq!(dup.sessions[0].startup_command.as_deref(), Some("htop"));
         assert_eq!(dup.tags, vec!["prod", "ops"]);
+    }
+}
+
+
+#[cfg(test)]
+mod split_tree_tests {
+    use super::*;
+    #[test]
+    fn exact_layout_round_trip_and_duplicate_rejection() {
+        let tree = WorkspaceSplitTree::Split {
+            vertical: true,
+            ratio: 0.63,
+            first: Box::new(WorkspaceSplitTree::Pane { index: 0 }),
+            second: Box::new(WorkspaceSplitTree::Split {
+                vertical: false,
+                ratio: 0.4,
+                first: Box::new(WorkspaceSplitTree::Pane { index: 1 }),
+                second: Box::new(WorkspaceSplitTree::Pane { index: 2 }),
+            }),
+        };
+        let encoded = tree.encode(3).unwrap();
+        assert_eq!(WorkspaceSplitTree::decode(&encoded, 3).unwrap(), Some(tree));
+        assert!(WorkspaceSplitTree::decode(&encoded, 2).is_err());
+        let invalid = WorkspaceSplitTree::Split {
+            vertical: false,
+            ratio: 0.5,
+            first: Box::new(WorkspaceSplitTree::Pane { index: 0 }),
+            second: Box::new(WorkspaceSplitTree::Pane { index: 0 }),
+        };
+        assert!(invalid.encode(2).is_err());
     }
 }

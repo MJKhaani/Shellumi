@@ -51,3 +51,7 @@ Workspaces save multi-session arrangements—associated hosts, split layouts (`s
 ## Related Documentation
 
 - [Terminal](terminal.md) · [Vaults](vaults.md) · [Keyboard Shortcuts](../reference/keyboard-shortcuts.md)
+
+### Save a live terminal layout by name
+
+Split an active terminal vertically or horizontally, select another saved terminal connection or local shell in the split picker, and choose **Save workspace** in the terminal toolbar (or Command Palette). A workspace inspector opens with the captured panes, layout and broadcast exclusions. Enter a name, optionally add a description, and save without leaving the terminal tab. Nested layouts retain their split directions and ratios using versioned pane-index trees. Preset grids retain their preset. Choose a preset before changing the membership of a captured custom layout. New captures support saved SSH, Mosh, Telnet and Serial hosts plus local shells; unsaved quick connections must first be saved as hosts. Restore requires the relevant local protocol tools. No terminal output, credentials or running remote processes are stored by this capture. Older clients do not understand custom tree layouts; cross-version sync/restore remains unverified. Native acceptance pending.
