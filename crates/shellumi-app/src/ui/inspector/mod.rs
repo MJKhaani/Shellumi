@@ -153,7 +153,10 @@ impl Shellumi {
     pub(crate) fn inspector_new_child_group(&mut self, parent: &str, cx: &mut Context<Self>) {
         let target = InspectorTarget::Group(None);
         let vault_id = self.active_vault_id.clone();
-        if self.inspector_coordinator.open(vault_id, target, InspectorMode::Create, None) {
+        if self
+            .inspector_coordinator
+            .open(vault_id, target, InspectorMode::Create, None)
+        {
             self.selected_host_id = None;
             self.open_group_inspector("", cx);
             if let Some(ins) = &self.group_inspector {

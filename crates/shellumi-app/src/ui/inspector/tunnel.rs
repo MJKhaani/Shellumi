@@ -11,8 +11,8 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{SavedTunnel, Shellumi, TextInput, TunnelFormState};
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
-    Styled, Window,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
+    Window,
 };
 use shellumi_core::{ForwardingType, PortForwardRule};
 use shellumi_storage::HostStore;
@@ -296,7 +296,11 @@ impl Shellumi {
             .rounded_md()
             .border_1()
             .border_color(rgb(MacTheme::BORDER))
-            .bg(if is_auto { rgb(MacTheme::SURFACE_ACTIVE) } else { surface() })
+            .bg(if is_auto {
+                rgb(MacTheme::SURFACE_ACTIVE)
+            } else {
+                surface()
+            })
             .text_color(if is_auto {
                 rgb(MacTheme::ACCENT_BLUE)
             } else {

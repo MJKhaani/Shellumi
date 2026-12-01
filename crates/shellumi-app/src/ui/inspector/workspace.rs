@@ -10,12 +10,12 @@ use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout::{self, InspectorPresentation};
 use crate::{HostState, SavedWorkspace, Shellumi, TextInput, WorkspaceFormState};
-use shellumi_core::workspace::WorkspaceSplitTree;
-use shellumi_core::{WorkspaceLayout, WorkspaceSession, WorkspaceSessionKind};
 use gpui::{
     div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
     Window,
 };
+use shellumi_core::workspace::WorkspaceSplitTree;
+use shellumi_core::{WorkspaceLayout, WorkspaceSession, WorkspaceSessionKind};
 use shellumi_storage::HostStore;
 
 impl Shellumi {
@@ -302,22 +302,25 @@ impl Shellumi {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .truncate()
-                            .child(format!("{}. {}", index + 1, session.name)),
-                    )
+                    .child(div().flex_1().min_w_0().text_sm().truncate().child(format!(
+                        "{}. {}",
+                        index + 1,
+                        session.name
+                    )))
                     .child(
                         AppButton::new(
                             ("workspace-broadcast-exclusion", index),
-                            if session.excluded_from_broadcast { "Excluded" } else { "Broadcast" },
+                            if session.excluded_from_broadcast {
+                                "Excluded"
+                            } else {
+                                "Broadcast"
+                            },
                             ButtonVariant::Secondary,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
-                            if let Some(session) = app.workspace_form.as_mut()
+                            if let Some(session) = app
+                                .workspace_form
+                                .as_mut()
                                 .and_then(|form| form.sessions.get_mut(index))
                             {
                                 session.excluded_from_broadcast = !session.excluded_from_broadcast;
@@ -333,7 +336,9 @@ impl Shellumi {
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             if let Some(form) = &mut app.workspace_form {
-                                if !WorkspaceSplitTree::is_custom(&form.layout) && index < form.sessions.len() {
+                                if !WorkspaceSplitTree::is_custom(&form.layout)
+                                    && index < form.sessions.len()
+                                {
                                     form.sessions.remove(index);
                                     app.inspector_mark_dirty(cx);
                                 }
@@ -343,8 +348,12 @@ impl Shellumi {
             );
         }
         if !custom_layout {
-        sessions = sessions.child(
-            AppButton::new("workspace-add-local", "Add local shell", ButtonVariant::Secondary)
+            sessions = sessions.child(
+                AppButton::new(
+                    "workspace-add-local",
+                    "Add local shell",
+                    ButtonVariant::Secondary,
+                )
                 .on_click(cx.listener(|app, _, _, cx| {
                     if let Some(form) = &mut app.workspace_form {
                         let index = form.sessions.len();
@@ -356,34 +365,34 @@ impl Shellumi {
                         app.inspector_mark_dirty(cx);
                     }
                 })),
-        );
-        if let HostState::Loaded(hosts) = &self.hosts {
-            for host in hosts {
-                let kind = match host.protocol() {
-                    shellumi_core::ConnectionProtocol::Ssh => WorkspaceSessionKind::Ssh,
-                    shellumi_core::ConnectionProtocol::Mosh => WorkspaceSessionKind::Mosh,
-                    shellumi_core::ConnectionProtocol::Telnet => WorkspaceSessionKind::Telnet,
-                    shellumi_core::ConnectionProtocol::Serial => WorkspaceSessionKind::Serial,
-                    _ => continue,
-                };
-                let session = WorkspaceSession::new(&host.name, kind, 0)
-                    .with_host(host.id)
-                    .with_destination(host.destination.clone());
-                sessions = sessions.child(
-                    AppButton::new(
-                        ("workspace-add-ssh", host.id as u64),
-                        format!("Add {}", host.name),
-                        ButtonVariant::Secondary,
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(form) = &mut app.workspace_form {
-                            form.sessions.push(session.clone());
-                            app.inspector_mark_dirty(cx);
-                        }
-                    })),
-                );
+            );
+            if let HostState::Loaded(hosts) = &self.hosts {
+                for host in hosts {
+                    let kind = match host.protocol() {
+                        shellumi_core::ConnectionProtocol::Ssh => WorkspaceSessionKind::Ssh,
+                        shellumi_core::ConnectionProtocol::Mosh => WorkspaceSessionKind::Mosh,
+                        shellumi_core::ConnectionProtocol::Telnet => WorkspaceSessionKind::Telnet,
+                        shellumi_core::ConnectionProtocol::Serial => WorkspaceSessionKind::Serial,
+                        _ => continue,
+                    };
+                    let session = WorkspaceSession::new(&host.name, kind, 0)
+                        .with_host(host.id)
+                        .with_destination(host.destination.clone());
+                    sessions = sessions.child(
+                        AppButton::new(
+                            ("workspace-add-ssh", host.id as u64),
+                            format!("Add {}", host.name),
+                            ButtonVariant::Secondary,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if let Some(form) = &mut app.workspace_form {
+                                form.sessions.push(session.clone());
+                                app.inspector_mark_dirty(cx);
+                            }
+                        })),
+                    );
+                }
             }
-        }
         }
         body = body.child(simple_section("Terminal sessions", sessions));
 
@@ -460,7 +469,9 @@ impl Shellumi {
 
                 self.workspace_form = Some(WorkspaceFormState {
                     id: workspace_id,
-                    sessions: existing.map(|workspace| workspace.sessions.clone()).unwrap_or_default(),
+                    sessions: existing
+                        .map(|workspace| workspace.sessions.clone())
+                        .unwrap_or_default(),
                     original: existing.cloned(),
                     capture_from_terminal: false,
                     name,
@@ -484,14 +495,19 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) {
         if !self.inspector_coordinator.open(
-            self.active_vault_id.clone(), InspectorTarget::Workspace(None), InspectorMode::Create, None,
+            self.active_vault_id.clone(),
+            InspectorTarget::Workspace(None),
+            InspectorMode::Create,
+            None,
         ) {
             return;
         }
         let name = cx.new(|cx| TextInput::new(cx, &default_name, "Workspace name"));
         let description = cx.new(|cx| TextInput::new(cx, "", "Description (optional)"));
-        cx.observe(&name, |app, _, cx| app.inspector_mark_dirty(cx)).detach();
-        cx.observe(&description, |app, _, cx| app.inspector_mark_dirty(cx)).detach();
+        cx.observe(&name, |app, _, cx| app.inspector_mark_dirty(cx))
+            .detach();
+        cx.observe(&description, |app, _, cx| app.inspector_mark_dirty(cx))
+            .detach();
         self.workspace_form = Some(WorkspaceFormState {
             id: None,
             sessions,
@@ -528,7 +544,8 @@ impl Shellumi {
             Ok(sessions) => sessions,
             Err(error) => {
                 form.error = Some(error.clone());
-                self.inspector_coordinator.fail_save(&active_vid, gen, error);
+                self.inspector_coordinator
+                    .fail_save(&active_vid, gen, error);
                 cx.notify();
                 return;
             }
@@ -549,7 +566,8 @@ impl Shellumi {
         form.error = None;
         let Some(db_path) = self.active_vault_db_path() else {
             let error = "Vault storage is unavailable.".to_string();
-            self.inspector_coordinator.fail_save(&active_vid, gen, error.clone());
+            self.inspector_coordinator
+                .fail_save(&active_vid, gen, error.clone());
             if let Some(form) = &mut self.workspace_form {
                 form.saving = false;
                 form.error = Some(error);
@@ -581,15 +599,28 @@ impl Shellumi {
                 };
                 let saved_id = match id {
                     Some(existing_id) => {
-                        let existing = store.get_workspace(existing_id).await
+                        let existing = store
+                            .get_workspace(existing_id)
+                            .await
                             .map_err(|e| e.to_string())?
                             .ok_or("Workspace was deleted. Reopen the editor.")?;
                         if original.as_ref() != Some(&existing) {
-                            return Err("Workspace changed while editing. Reopen it before saving.".into());
+                            return Err(
+                                "Workspace changed while editing. Reopen it before saving.".into(),
+                            );
                         }
-                        if !store.update_workspace(
-                            existing_id, &name, desc_opt, &layout_str, &sessions, &existing.tags,
-                        ).await.map_err(|e| e.to_string())? {
+                        if !store
+                            .update_workspace(
+                                existing_id,
+                                &name,
+                                desc_opt,
+                                &layout_str,
+                                &sessions,
+                                &existing.tags,
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?
+                        {
                             return Err("Workspace no longer exists.".into());
                         }
                         existing_id
@@ -710,7 +741,6 @@ impl Shellumi {
     }
 }
 
-
 // Existing unsupported session kinds are preserved rather than silently converted.
 // New membership is limited to SSH and local terminal sessions by the picker.
 fn prepare_workspace_sessions(
@@ -722,12 +752,13 @@ fn prepare_workspace_sessions(
         return Err("A workspace must contain one to eight terminal panes.".into());
     }
     let custom = WorkspaceSplitTree::decode(layout, count)?.is_some();
-    let valid = custom || match WorkspaceLayout::parse(layout) {
-        Some(WorkspaceLayout::Single) => count == 1,
-        Some(WorkspaceLayout::SplitVertical | WorkspaceLayout::SplitHorizontal) => count >= 2,
-        Some(WorkspaceLayout::DualGrid) => count >= 2,
-        None => false,
-    };
+    let valid = custom
+        || match WorkspaceLayout::parse(layout) {
+            Some(WorkspaceLayout::Single) => count == 1,
+            Some(WorkspaceLayout::SplitVertical | WorkspaceLayout::SplitHorizontal) => count >= 2,
+            Some(WorkspaceLayout::DualGrid) => count >= 2,
+            None => false,
+        };
     if !valid {
         return Err("Add terminal sessions matching the selected layout (one for Single, at least two for splits or grid).".into());
     }
@@ -758,7 +789,10 @@ mod membership_tests {
         for (index, session) in saved.iter().enumerate() {
             assert_eq!(session.pane_index, index);
             assert_eq!(session.host_id, sessions[index].host_id);
-            assert_eq!(session.excluded_from_broadcast, sessions[index].excluded_from_broadcast);
+            assert_eq!(
+                session.excluded_from_broadcast,
+                sessions[index].excluded_from_broadcast
+            );
         }
     }
 }

@@ -11,8 +11,8 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout::{self, InspectorPresentation};
 use crate::{ProviderFormState, Shellumi, TextInput};
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
-    Styled, Window,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
+    Window,
 };
 use shellumi_storage::{CloudProviderRecord, HostStore};
 

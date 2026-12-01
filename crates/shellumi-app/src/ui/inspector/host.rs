@@ -14,8 +14,8 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{format_endpoint, ConnectionProtocol, SavedHost, Shellumi};
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
-    Styled, Window,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
+    Window,
 };
 
 impl Shellumi {
