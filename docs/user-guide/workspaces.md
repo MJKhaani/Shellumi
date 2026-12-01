@@ -17,8 +17,8 @@ Workspaces save multi-session arrangements—associated hosts, split layouts (`s
 ## Step-by-Step: Creating & Opening a Workspace
 
 1. Open **Workspaces** and click **New Workspace**.
-2. Enter **Name** (e.g., `incident-triage`), **Layout** (`single`, `vertical`, `horizontal`, or `grid`), optional **Description**, and comma-separated **Tags**.
-3. Associate saved hosts/panes from the current vault and click **Save**.
+2. Enter **Name** (e.g., `incident-triage`), **Layout** (`single`, `vertical`, `horizontal`, or `grid`) and optional **Description**.
+3. Add saved SSH hosts or local shells to the ordered terminal session list, configure broadcast exclusions, and click **Save**. Existing tags are preserved on edit. New workspace membership supports SSH and local shells; exact arbitrary split trees and other terminal protocols are not yet guaranteed.
 4. To launch the workspace, select it and click **Open** (or use **Duplicate** to clone its layout under a new name, or **Delete** to remove it).
 
 ### Saved Layout vs. Live Remote Processes
@@ -38,7 +38,7 @@ Workspaces save multi-session arrangements—associated hosts, split layouts (`s
 ## Vault Isolation, Errors & CLI
 
 - **Vault Isolation:** Workspaces are strictly scoped to their owning vault (`SavedWorkspace`). Hosts from another vault cannot be mixed silently.
-- **Missing or Failed Hosts:** If a host referenced by a workspace was deleted or fails authentication, the affected pane displays a connection error without crashing unrelated panes.
+- **Missing or Failed Hosts:** Missing saved host references or identity resolution errors can stop workspace launch before starting any sessions. Partial-failure recovery remains a planned improvement.
 - **CLI Management:**
   ```bash
   shellumi-cli ~/vault.db workspace add incident-triage --layout grid --tags ops,prod

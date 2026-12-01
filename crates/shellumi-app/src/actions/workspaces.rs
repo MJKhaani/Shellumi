@@ -49,6 +49,16 @@ impl Shellumi {
             return;
         };
         let vault_key = self.active_vault_key();
+        if tab.panes.iter().any(|pane| {
+            pane.vault_id != self.active_vault_id
+                || !matches!(pane.kind, SessionKind::Ssh | SessionKind::Local)
+        }) {
+            self.desktop.message = Some(
+                "Workspaces currently support SSH and local terminal panes in the active vault.".into(),
+            );
+            cx.notify();
+            return;
+        }
 
         let layout = match tab.split {
             Some(SplitDirection::Vertical) => WorkspaceLayout::SplitVertical,
@@ -88,7 +98,9 @@ impl Shellumi {
                     SessionKind::Sftp => WorkspaceSessionKind::Sftp,
                 };
                 let host = match &self.hosts {
-                    HostState::Loaded(hosts) => hosts.iter().find(|host| host.name == pane.name),
+                    HostState::Loaded(hosts) if pane.kind == SessionKind::Ssh => pane
+                        .host_id
+                        .and_then(|id| hosts.iter().find(|host| host.id == id && host.is_ssh())),
                     _ => None,
                 };
                 let destination = host.map(|host| host.destination.clone()).or_else(|| {
@@ -183,6 +195,12 @@ impl Shellumi {
         let Some(database) = self.active_vault_db_path() else {
             return;
         };
+        if ws.sessions.is_empty() {
+            self.desktop.message = Some("This workspace has no saved sessions. Edit it and add terminal panes.".into());
+            cx.notify();
+            return;
+        }
+        let scope = self.current_vault_scope();
         let active_vault_id = self.active_vault_id.clone();
         let active_key = self.active_vault_key();
         let prepared = ws.clone();
@@ -236,7 +254,12 @@ impl Shellumi {
         cx.spawn(async move |app, cx| {
             let result = task.await;
             let _ = handle.update(cx, |_, window, cx| {
-                let _ = app.update(cx, |app, cx| match result {
+                let _ = app.update(cx, |app, cx| {
+                    if app.current_vault_scope() != scope {
+                        tracing::warn!("Discarded stale workspace launch");
+                        return;
+                    }
+                    match result {
                     Ok(commands) => {
                         app.desktop.message = None;
                         app.start_workspace(ws, commands, window, cx);
@@ -244,6 +267,7 @@ impl Shellumi {
                     Err(error) => {
                         app.desktop.message = Some(format!("Workspace could not start: {error}"));
                         cx.notify();
+                    }
                     }
                 });
             });
