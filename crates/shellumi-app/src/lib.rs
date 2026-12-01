@@ -60,7 +60,6 @@ use gpui::{
 #[cfg(target_os = "macos")]
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 use session::{Session, SessionEvent};
-use theme::rgb;
 #[cfg(test)]
 use shellumi_core::ActiveTunnelStatus;
 use shellumi_core::{
@@ -93,10 +92,11 @@ use shellumi_storage::{
 };
 use shellumi_terminal::{Color, SearchBuffer, SearchMatch, StyledSpan, Terminal, TerminalCommand};
 use text_input::TextInput;
+use theme::rgb;
 
+mod app_appearance;
 mod terminal_fonts;
 mod terminal_theme;
-mod app_appearance;
 
 #[cfg(target_os = "macos")]
 pub(crate) const MONOSPACE_FONT: &str = "Menlo";

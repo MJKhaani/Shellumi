@@ -8,9 +8,8 @@
 #[cfg(any(target_os = "macos", test))]
 use gpui::point;
 use gpui::{
-    div, prelude::*, px, size, Bounds, Context, FontWeight, MouseButton, ParentElement,
-    Pixels, SharedString, Styled, TitlebarOptions, Window, WindowBounds, WindowControlArea,
-    WindowOptions,
+    div, prelude::*, px, size, Bounds, Context, FontWeight, MouseButton, ParentElement, Pixels,
+    SharedString, Styled, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowOptions,
 };
 #[cfg(not(target_os = "macos"))]
 use gpui::{Decorations, WindowDecorations};

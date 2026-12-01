@@ -557,19 +557,23 @@ impl Shellumi {
         use shellumi_ui::theme::AppScheme;
         let selected = AppScheme::current();
         let expanded = self.desktop.settings_scheme_menu;
-        let trigger = combo_box_trigger("app-scheme-trigger", selected.label(), expanded)
-            .on_click(cx.listener(|app, _, _, cx| {
+        let trigger = combo_box_trigger("app-scheme-trigger", selected.label(), expanded).on_click(
+            cx.listener(|app, _, _, cx| {
                 app.desktop.settings_scheme_menu = !app.desktop.settings_scheme_menu;
                 cx.notify();
-            }));
+            }),
+        );
         let menu = expanded.then(|| {
             let mut menu = div().id("app-scheme-options").flex().flex_col();
             for (index, scheme) in AppScheme::ALL.into_iter().enumerate() {
-                let option =
-                    combo_box_option(("app-scheme-option", index), scheme.label(), selected == scheme)
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.set_app_scheme(scheme, cx);
-                        }));
+                let option = combo_box_option(
+                    ("app-scheme-option", index),
+                    scheme.label(),
+                    selected == scheme,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.set_app_scheme(scheme, cx);
+                }));
                 menu = menu.child(option);
             }
             menu

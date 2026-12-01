@@ -1,7 +1,7 @@
 //! Semantic inline notices with bounded summaries and explicit diagnostic copying.
 
 use crate::components::button::{AppButton, ButtonSize, ButtonVariant};
-use crate::theme::{rgb, accent_blue, danger, success, text_primary, warning, ShellumiTheme};
+use crate::theme::{accent_blue, danger, rgb, success, text_primary, warning, ShellumiTheme};
 use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Div, SharedString};
 use std::hash::{DefaultHasher, Hash, Hasher};
 

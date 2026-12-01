@@ -33,7 +33,8 @@ fn save(target: &Path, scheme: AppScheme) -> Result<(), String> {
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
     temporary
         .write_all(scheme.id().as_bytes())
         .map_err(|error| error.to_string())?;
@@ -41,7 +42,9 @@ fn save(target: &Path, scheme: AppScheme) -> Result<(), String> {
         .as_file()
         .sync_all()
         .map_err(|error| error.to_string())?;
-    temporary.persist(target).map_err(|error| error.to_string())?;
+    temporary
+        .persist(target)
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -59,7 +62,9 @@ impl Shellumi {
             return;
         }
         let target = path(database);
-        let task = cx.background_executor().spawn(async move { save(&target, scheme) });
+        let task = cx
+            .background_executor()
+            .spawn(async move { save(&target, scheme) });
         cx.spawn(async move |app, cx| {
             let result = task.await;
             SAVING.store(false, Ordering::Release);
