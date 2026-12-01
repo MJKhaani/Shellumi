@@ -260,6 +260,8 @@ impl Shellumi {
         // Breadcrumbs if a group is currently filtered
         let breadcrumbs = if let Some(selected_grp) = &self.selected_group {
             let grp_clone = selected_grp.clone();
+            let parent = self.desktop.groups.iter().find(|group| &group.name == selected_grp)
+                .and_then(|group| group.parent_group.clone());
             Some(
                 div()
                     .flex()
@@ -272,11 +274,11 @@ impl Shellumi {
                             .text_color(rgb(MacTheme::ACCENT_BLUE))
                             .cursor_pointer()
                             .hover(|s| s.underline())
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.selected_group = None;
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.selected_group = parent.clone();
                                 cx.notify();
                             }))
-                            .child("← All hosts"),
+                            .child("← Parent / All hosts"),
                     )
                     .child(div().text_color(rgb(MacTheme::TEXT_TERTIARY)).child("/"))
                     .child(
@@ -363,7 +365,7 @@ impl Shellumi {
         let grid_width = (layout_calc.primary_content_width - 48.0).max(1.0);
         let card_width = responsive_card_width(grid_width, 280.0, 12.0);
 
-        // Groups cards section (only shown when no group filter is selected and no search query)
+        // Display root groups or direct children of the selected group.
         let mut groups: Vec<&str> = hosts
             .iter()
             .filter_map(|host| host.group_name.as_deref())
@@ -371,9 +373,14 @@ impl Shellumi {
         groups.extend(self.desktop.groups.iter().map(|group| group.name.as_str()));
         groups.sort_unstable();
         groups.dedup();
+        groups.retain(|name| {
+            let parent = self.desktop.groups.iter().find(|group| group.name == *name)
+                .and_then(|group| group.parent_group.as_deref());
+            parent == self.selected_group.as_deref()
+        });
 
         let groups_section =
-            if self.selected_group.is_none() && !groups.is_empty() && query.is_empty() {
+            if !groups.is_empty() && query.is_empty() {
                 let mut grid = div().flex().flex_wrap().gap_3();
                 for (idx, group) in groups.iter().enumerate() {
                     let grp_name = group.to_string();

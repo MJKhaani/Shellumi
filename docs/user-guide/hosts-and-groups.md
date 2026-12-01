@@ -94,3 +94,9 @@ shellumi-cli ~/vault.db export-csv
 ### Host editor layout
 
 Select the protocol from the compact selector and fill the essential connection fields. Expand Authentication, Organization, Serial Settings, Proxy / Jump Host or Advanced Settings as available for that protocol. Collapsing a section does not remove its settings. Use **Copy full error** if a save fails, then review the corresponding fields before retrying.
+
+## Nested groups and group identities (Schema 33)
+
+Select a group to open its inspector. The inspector displays the parent, direct child groups, hosts, and separate Linux/SSH and Windows/RDP identities. Use **New child group** or select a parent in the group editor, and use **View group hosts** to browse the group's direct children and members. Group names remain unique per vault; rename updates child and host associations transactionally. Move or delete children before deleting a parent. The nearest applicable group identity is inherited after explicit host authentication, and the two identity types are never substituted for each other. Existing identities are preserved in the SSH/Linux slot; existing RDP groups require explicit Windows identity selection. VNC uses explicit compatible credentials rather than either group slot.
+
+**Current limitation:** extended groups are local-only. Encrypted portable backup/import and Google Drive export are refused for vaults containing these links, rather than silently losing metadata. Server-backed and Drive-enabled vaults cannot configure extended groups in the inspector. Portable identity remapping and server synchronization remain release blockers. Native acceptance pending.

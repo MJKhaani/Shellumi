@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Add local nested host groups, parent selection, child navigation and distinct SSH/Linux and Windows/RDP group identities with transactional cycle checking and inherited defaults (schema 33). Portable backup and cloud sync for extended groups remain gated until safe identity remapping is implemented; CI and native acceptance pending.
+
 - Add device-local default shell selection for local terminals, splits and workspace restoration; prefer PowerShell on Windows in Automatic mode. Native acceptance pending.
 
 - Fix compact Quick Connect icon conversion and workspace inspector membership persistence, launch wiring, saved-host ID capture and stale-vault launch completion. Workspace native acceptance and exact arbitrary split-tree restoration remain pending.

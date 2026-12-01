@@ -742,6 +742,8 @@ struct GroupInspectorState {
     default_username: Entity<TextInput>,
     default_port: Entity<TextInput>,
     identity_id: Option<i64>,
+    windows_identity_id: Option<i64>,
+    group_picker: Option<&'static str>,
     cloud_sync: bool,
     error: Option<String>,
 }

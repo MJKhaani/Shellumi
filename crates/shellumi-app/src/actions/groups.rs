@@ -10,11 +10,16 @@ impl Shellumi {
         let default_port = existing
             .and_then(|g| g.default_port)
             .map(|p| p.get().to_string())
-            .unwrap_or_else(|| "22".into());
+            .unwrap_or_default();
         let identity_id = existing.and_then(|g| g.identity_id);
+        let windows_identity_id = existing.and_then(|g| g.windows_identity_id);
+        let parent_name = existing
+            .and_then(|g| g.parent_group.clone())
+            .or_else(|| if group_name.is_empty() { self.selected_group.clone() } else { None })
+            .unwrap_or_default();
 
         let name = cx.new(|cx| TextInput::new(cx, group_name, "Group name"));
-        let parent_group = cx.new(|cx| TextInput::new(cx, "", "Parent Group"));
+        let parent_group = cx.new(|cx| TextInput::new(cx, &parent_name, "Parent Group"));
         let default_username = cx.new(|cx| TextInput::new(cx, &default_user, "Default username"));
         let default_port = cx.new(|cx| TextInput::new(cx, &default_port, "22"));
 
@@ -34,6 +39,8 @@ impl Shellumi {
             default_username,
             default_port,
             identity_id,
+            windows_identity_id,
+            group_picker: None,
             cloud_sync: true,
             error: None,
         });
@@ -85,6 +92,23 @@ impl Shellumi {
             }
         };
         let identity_id = inspector.identity_id;
+        let windows_identity_id = inspector.windows_identity_id;
+        let parent_group = inspector.parent_group.read(cx).value().trim().to_string();
+        let parent_group = (!parent_group.is_empty()).then_some(parent_group);
+        if (parent_group.is_some() || windows_identity_id.is_some())
+            && (self.is_active_vault_remote()
+                || self.drive_consent.as_ref().is_some_and(|(id, enabled)| {
+                    id == &active_vid && *enabled
+                }))
+        {
+            let error = "Nested groups and Windows group identities currently require a local vault without cloud synchronization.".to_string();
+            self.inspector_coordinator.fail_save(&active_vid, gen, error.clone());
+            if let Some(ins) = &mut self.group_inspector {
+                ins.error = Some(error);
+            }
+            cx.notify();
+            return;
+        }
 
         let Some(db_path) = self.active_vault_db_path() else {
             let error = "Vault storage is unavailable.".to_string();
@@ -110,7 +134,10 @@ impl Shellumi {
         );
 
         let group = match group_res {
-            Ok(g) => g.with_identity_id(identity_id),
+            Ok(g) => g
+                .with_identity_id(identity_id)
+                .with_windows_identity_id(windows_identity_id)
+                .with_parent_group(parent_group),
             Err(e) => {
                 if let Some(ins) = &mut self.group_inspector {
                     ins.error = Some(e.to_string());
@@ -149,7 +176,7 @@ impl Shellumi {
                     {
                         return Err("A group with this name already exists.".into());
                     }
-                    store.add_group(&group).await.map_err(|e| e.to_string())?;
+                    store.save_group_with_links(None, &group).await.map_err(|e| e.to_string())?;
                 } else {
                     let mut group = group;
                     let existing = store
@@ -170,7 +197,7 @@ impl Shellumi {
                         }
                     } else if existing.is_some() {
                         if !store
-                            .update_group(&group)
+                            .save_group_with_links(Some(&orig_name), &group)
                             .await
                             .map_err(|e| e.to_string())?
                         {
@@ -178,7 +205,7 @@ impl Shellumi {
                         }
                     } else {
                         // Materialize defaults for legacy host-only group names.
-                        store.add_group(&group).await.map_err(|e| e.to_string())?;
+                        store.save_group_with_links(None, &group).await.map_err(|e| e.to_string())?;
                     }
                 }
                 Ok::<(), String>(())

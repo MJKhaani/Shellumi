@@ -150,3 +150,7 @@ The following topics are **not** confirmed implementation defects; they represen
 - **Three-Way Field Merge UI:** Exploring field-level merge UI for concurrent offline edits beyond current conflict-choice resolution.
 - **Out-of-Order Group/Host Replay:** Evaluating deferred dependency queues when delta items arrive out of parent-child order.
 - **Per-Entity Batch Commit Diagnostics:** Exposing granular per-entity rollback details on failed batch sync commits.
+
+### GROUP-002 — Extended group portable backup and cloud synchronization
+
+- **Open / release blocker:** Schema 33 stores local parent links and separate Windows/RDP identities. The group editor rejects extended settings for server-backed and opted-in Google Drive vaults. Portable export/import refuses vaults with extended groups because the existing format lacks a safe remapping strategy. Stable cross-device group IDs, portable identity reference remapping, server change application, and legacy-client negotiation must be implemented before enabling extended groups in synchronized vaults. Do not remove the guard to bypass the limitation. See [GitHub issue #6](https://github.com/MJKhaani/Shellumi/issues/6).

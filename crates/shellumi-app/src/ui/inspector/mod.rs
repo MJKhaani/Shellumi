@@ -136,6 +136,21 @@ impl Shellumi {
         cx.notify();
     }
 
+    pub(crate) fn inspector_new_child_group(&mut self, parent: &str, cx: &mut Context<Self>) {
+        let target = InspectorTarget::Group(None);
+        let vault_id = self.active_vault_id.clone();
+        if self.inspector_coordinator.open(vault_id, target, InspectorMode::Create, None) {
+            self.selected_host_id = None;
+            self.open_group_inspector("", cx);
+            if let Some(ins) = &self.group_inspector {
+                let input = ins.parent_group.clone();
+                input.update(cx, |input, cx| input.set_value(parent, cx));
+            }
+            self.invalidate_layout();
+        }
+        cx.notify();
+    }
+
     /// Close inspector (guarded if dirty).
     pub(crate) fn inspector_close(&mut self, cx: &mut Context<Self>) {
         if self.inspector_coordinator.request_close() {
