@@ -73,6 +73,7 @@ impl Shellumi {
             .collect();
 
         let member_count = member_hosts.len();
+        let hosts_to_connect = member_hosts.clone();
         let name_for_edit = name_str.clone();
         let name_for_delete = name_str.clone();
 
@@ -156,6 +157,28 @@ impl Shellumi {
                 })),
             );
         body = body.child(actions_row);
+        if member_count > 0 {
+            body = body.child(
+                AppButton::new(
+                    "group-connect-all-btn",
+                    "Connect All Hosts",
+                    ButtonVariant::Secondary,
+                )
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    for host in &hosts_to_connect {
+                        app.connect(host, window, cx);
+                    }
+                })),
+            );
+        }
+        body = body.child(
+            AppButton::new(
+                "group-collaborate-btn",
+                "Collaborate",
+                ButtonVariant::Secondary,
+            )
+            .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx))),
+        );
 
         // Group inheritance and defaults section
         let mut defaults_items = div().flex().flex_col().gap_1();

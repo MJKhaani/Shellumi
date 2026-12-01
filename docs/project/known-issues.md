@@ -10,6 +10,18 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ## Confirmed Defects
 
+### `GROUP-001` — Group creation and inspector navigation (native acceptance pending)
+
+At baseline `fa95cdf`, the new-group action was not reachable from the Hosts toolbar and the group card opened a legacy context menu for management. The proposed remediation exposes standalone group creation and inspector details, rejects duplicate creation and invalid ports, preserves existing tags, and retains the selected filter on rename. Verify empty groups, save/cancel, duplicate names, rename/delete and view retention on macOS, Linux and Windows. The reported jump from Hosts to Overview still requires a native reproduction.
+
+### `DRIVE-UI-001` — Drive synchronization is not ready for unattended operation
+
+The Settings and backup pages contain manual sync actions, but OAuth configuration/token refresh occurs synchronously on the UI thread before checking persisted consent. The core `SyncScheduler` is initialized and notified of some mutations, but no production scheduler polling or completion integration was found in the indexed app source. Sync results and conflicts need vault-scoped lifecycle checks. Implement visible manual and automatic modes only with explicit per-vault consent, single-flight execution, safe retry, persistent installation ID, cross-device conflict handling and native/live acceptance. Resolve relevant `SYNC-001`–`SYNC-006` risks before enabling unattended writes.
+
+### `SEC-LOG-001` — Diagnostic content needs end-to-end secret redaction
+
+The logging layer filters dependency targets and named sensitive fields, but generic debug/error/message fields can still contain arbitrary values. The proposed HTTP request/response Debug implementations redact payloads and headers; audit all log sites, OAuth/HTTP errors, protocol errors, diagnostic copies, recordings, crash output and OS sinks using synthetic sentinel secrets. Do not infer a confirmed credential disclosure from this source-level risk.
+
 ### `RD-INPUT-01` — RDP desktop renders but interactive input remains unverified
 
 A macOS user reported a visible Windows desktop after the auto-logon mitigation, but mouse and keyboard interaction did not work. The prior log established frame delivery, not input delivery. Remote desktop focus and hit-testing have been isolated from the terminal workspace; trace counters distinguish UI rejection, command admission and IronRDP queue admission. The user subsequently confirmed mouse input works on macOS x86_64 at the audited source baseline; keyboard and full native acceptance remain pending. The user also reported significantly improved responsiveness in the release build compared to the debug build; no controlled benchmark has been completed. A later write-response error and TCP reconnect failures also require independent transport investigation. See [settings diagnostics](../user-guide/settings.md).

@@ -215,6 +215,8 @@ impl Shellumi {
         self.desktop.busy = true;
         self.desktop.message = None;
         let active_vault_id = self.active_vault_id.clone();
+        let command_vault_id = active_vault_id.clone();
+        let command_generation = self.vault_load_generation;
         let active_key = self.active_vault_key();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -231,6 +233,13 @@ impl Shellumi {
             let result = task.await;
             let _ = app.update(cx, |app, cx| {
                 app.desktop.busy = false;
+                if app.active_vault_id != command_vault_id
+                    || app.vault_load_generation != command_generation
+                {
+                    tracing::warn!("Discarded stale desktop command completion");
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(snapshot) => {
                         app.hosts = HostState::Loaded(snapshot.hosts);
@@ -282,7 +291,6 @@ impl Shellumi {
 
         self.vault_dropdown_open = false;
         self.tab_overflow_menu_open = false;
-        self.group_context_menu = None;
         self.sftp_context_menu = None;
         self.rd_display_menu_open = false;
         self.rd_keyboard_menu_open = false;

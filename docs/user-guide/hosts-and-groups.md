@@ -4,13 +4,13 @@
 
 ---
 
-Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and VNC—into vault-scoped host profiles and hierarchical groups managed through the **Unified Right-Hand Inspector**.
+Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and VNC—into vault-scoped host profiles and named groups managed through the **Unified Right-Hand Inspector**.
 
 ## Prerequisites & Access
 
 - An unlocked local or remote vault.
 - Open **Hosts** from the left navigation rail (or press the Hosts shortcut in [Keyboard Shortcuts](../reference/keyboard-shortcuts.md)).
-- Click **New Host** or **New Group** to open the right-hand Inspector, or click any existing host/group to view and edit it.
+- Click **New Host** or **New Group** to open the right-hand Inspector, or select a host or use a group's **Details** button to view and edit it.
 
 ---
 
@@ -54,8 +54,8 @@ Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and V
 
 ## Groups, Inheritance, Tags & Organization
 
-- **Creating & Selecting Groups:** Click **New Group** to define shared defaults (Username, Port, Identity, Tags). Select a group in the sidebar/list to filter hosts or edit group defaults in the Inspector.
-- **Configuration Inheritance:** Hosts inside a group inherit unset fields (username, port, identity) from their parent group while displaying per-host overrides clearly.
+- **Creating & Selecting Groups:** Click **New group** in the Hosts toolbar, enter a unique name and optional username, port and identity, then save. Empty groups do not require a placeholder host. Click a group card to filter its hosts, or **Details** on the card or breadcrumb to open the Inspector. Use the Inspector for editing, removal, connection and collaboration actions. Existing tags are preserved on editing; this form does not edit tags or parent groups.
+- **Configuration Inheritance:** Hosts inside a group inherit unset fields (username, port, identity) from their assigned group while displaying per-host overrides clearly.
 - **Tags, Search & Sorting:** Filter hosts by group, tag, or search query in the Hosts toolbar.
 - **Duplicating & Moving Hosts:** Duplicate an existing host to clone its protocol settings, or reassign its **Group** in the Inspector. Moving or copying hosts across *different* vaults requires an explicit cross-vault action so credentials never leak silently.
 

@@ -37,15 +37,16 @@ impl Shellumi {
             cloud_sync: true,
             error: None,
         });
-        self.group_context_menu = None;
         cx.notify();
     }
 
     pub(crate) fn save_group_inspector(&mut self, cx: &mut Context<Self>) {
+        if self.group_inspector.is_none() {
+            return;
+        }
         let Some(gen) = self.inspector_coordinator.start_save() else {
             return;
         };
-
         let Some(inspector) = &self.group_inspector else {
             return;
         };
@@ -71,10 +72,28 @@ impl Shellumi {
             .trim()
             .to_string();
         let default_port_str = inspector.default_port.read(cx).value().trim().to_string();
-        let default_port = default_port_str.parse::<u16>().ok();
+        let default_port = match parse_group_default_port(&default_port_str) {
+            Ok(port) => port,
+            Err(error) => {
+                self.inspector_coordinator
+                    .fail_save(&active_vid, gen, error.to_string());
+                if let Some(ins) = &mut self.group_inspector {
+                    ins.error = Some(error.to_string());
+                }
+                cx.notify();
+                return;
+            }
+        };
         let identity_id = inspector.identity_id;
 
         let Some(db_path) = self.active_vault_db_path() else {
+            let error = "Vault storage is unavailable.".to_string();
+            self.inspector_coordinator
+                .fail_save(&active_vid, gen, error.clone());
+            if let Some(ins) = &mut self.group_inspector {
+                ins.error = Some(error);
+            }
+            cx.notify();
             return;
         };
         let vault_key = self.active_vault_key();
@@ -103,7 +122,9 @@ impl Shellumi {
             }
         };
 
-        let is_rename = orig_name != new_name && !orig_name.is_empty();
+        let is_create = orig_name.is_empty();
+        let is_rename = orig_name != new_name && !is_create;
+        let previous_group_name = orig_name.clone();
         let target_group_name = new_name.clone();
         let active_vault_id = self.active_vault_id.clone();
         let active_vault_id_task = active_vault_id.clone();
@@ -118,23 +139,31 @@ impl Shellumi {
                 if let Ok(vid) = shellumi_core::VaultId::new(&active_vault_id_task) {
                     store.set_vault_id(vid);
                 }
-                if is_rename {
-                    store
-                        .rename_group(&orig_name, &group)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                } else if store
-                    .get_group(&group.name)
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .is_some()
-                {
-                    store
-                        .update_group(&group)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                } else {
+                if is_create {
+                    // INSERT, never upsert: a new group must not overwrite existing defaults.
+                    if store.get_group(&group.name).await.map_err(|e| e.to_string())?.is_some() {
+                        return Err("A group with this name already exists.".into());
+                    }
                     store.add_group(&group).await.map_err(|e| e.to_string())?;
+                } else {
+                    let mut group = group;
+                    let existing = store.get_group(&orig_name).await.map_err(|e| e.to_string())?;
+                    // Tags are not editable in this inspector; preserve them on edit/rename.
+                    if let Some(existing) = &existing {
+                        group.tags.clone_from(&existing.tags);
+                    }
+                    if is_rename {
+                        if !store.rename_group(&orig_name, &group).await.map_err(|e| e.to_string())? {
+                            return Err("The original group no longer exists.".into());
+                        }
+                    } else if existing.is_some() {
+                        if !store.update_group(&group).await.map_err(|e| e.to_string())? {
+                            return Err("The original group no longer exists.".into());
+                        }
+                    } else {
+                        // Materialize defaults for legacy host-only group names.
+                        store.add_group(&group).await.map_err(|e| e.to_string())?;
+                    }
                 }
                 Ok::<(), String>(())
             })
@@ -144,12 +173,13 @@ impl Shellumi {
             let res = task.await;
             let _ = app.update(cx, |app, cx| match res {
                 Err(err) => {
-                    if let Some(ins) = &mut app.group_inspector {
-                        ins.error = Some(err.clone());
+                    if app.inspector_coordinator.fail_save(&active_vault_id, gen, err.clone()) {
+                        if let Some(ins) = &mut app.group_inspector {
+                            ins.error = Some(err);
+                        }
+                        tracing::warn!("Group save failed");
                         cx.notify();
                     }
-                    app.inspector_coordinator
-                        .fail_save(&active_vault_id, gen, err);
                 }
                 Ok(()) => {
                     let target = crate::ui::inspector::coordinator::InspectorTarget::Group(Some(
@@ -169,6 +199,10 @@ impl Shellumi {
                     }
 
                     app.group_inspector = None;
+                    if is_rename && app.selected_group.as_deref() == Some(previous_group_name.as_str()) {
+                        app.selected_group = Some(target_group_name.clone());
+                    }
+                    tracing::info!(created = is_create, renamed = is_rename, "Group saved");
                     app.load_hosts(cx);
                     app.desktop_command(shellumi_storage::desktop::Command::Refresh, cx);
                     app.desktop.message =
@@ -197,6 +231,8 @@ impl Shellumi {
             return;
         };
         let active_vault_id = self.active_vault_id.clone();
+        let delete_vault_id = active_vault_id.clone();
+        let delete_generation = self.vault_load_generation;
         let vault_key = self.active_vault_key();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -222,10 +258,17 @@ impl Shellumi {
         cx.spawn(async move |app, cx| {
             let res = task.await;
             let _ = app.update(cx, |app, cx| {
+                if app.active_vault_id != delete_vault_id || app.vault_load_generation != delete_generation {
+                    tracing::warn!("Discarded stale group deletion completion");
+                    return;
+                }
                 match res {
                     Ok(()) => {
+                        if app.selected_group.as_deref() == Some(name_str.as_str()) {
+                            app.selected_group = None;
+                        }
+                        tracing::info!("Group removed");
                         app.group_inspector = None;
-                        app.group_context_menu = None;
                         app.load_hosts(cx);
                         app.desktop_command(shellumi_storage::desktop::Command::Refresh, cx);
                         app.desktop.message = Some(format!("Group '{}' removed", name_str));
@@ -243,5 +286,33 @@ impl Shellumi {
             });
         })
         .detach();
+    }
+}
+
+/// An empty field means inheritance. Malformed or out-of-range input is never
+/// silently converted into an unset port.
+fn parse_group_default_port(value: &str) -> Result<Option<u16>, &'static str> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    match value.parse::<u16>() {
+        Ok(port) if port > 0 => Ok(Some(port)),
+        _ => Err("Default port must be between 1 and 65535."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_group_default_port;
+
+    #[test]
+    fn group_port_validation_distinguishes_inheritance_from_invalid_input() {
+        assert_eq!(parse_group_default_port(" "), Ok(None));
+        assert_eq!(parse_group_default_port(" 22 "), Ok(Some(22)));
+        assert_eq!(parse_group_default_port("65535"), Ok(Some(65535)));
+        for value in ["0", "65536", "-1", "ssh", "2 2"] {
+            assert!(parse_group_default_port(value).is_err());
+        }
     }
 }
