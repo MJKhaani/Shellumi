@@ -50,7 +50,11 @@ impl Shellumi {
         }
         if let Some((success, message)) = &self.desktop.drive_notice {
             content = content.child(notice_card(
-                if *success { NoticeKind::Success } else { NoticeKind::Error },
+                if *success {
+                    NoticeKind::Success
+                } else {
+                    NoticeKind::Error
+                },
                 None,
                 message.clone(),
             ));
@@ -60,12 +64,20 @@ impl Shellumi {
 
     fn connect_drive_from_settings(&mut self, cx: &mut Context<Self>) {
         if CONNECTING.swap(true, Ordering::AcqRel) {
-            self.desktop.drive_notice = Some((false, "Another Google Drive authentication is in progress.".into()));
+            self.desktop.drive_notice = Some((
+                false,
+                "Another Google Drive authentication is in progress.".into(),
+            ));
             cx.notify();
             return;
         }
         let custom_id = if self.desktop.drive_advanced {
-            self.desktop.drive_client_id.read(cx).value().trim().to_owned()
+            self.desktop
+                .drive_client_id
+                .read(cx)
+                .value()
+                .trim()
+                .to_owned()
         } else {
             String::new()
         };
@@ -74,7 +86,9 @@ impl Shellumi {
         } else {
             String::new()
         });
-        self.desktop.drive_client_secret.update(cx, |input, cx| input.set_value("", cx));
+        self.desktop
+            .drive_client_secret
+            .update(cx, |input, cx| input.set_value("", cx));
         self.desktop.drive_connecting = true;
         self.desktop.drive_notice = None;
         cx.notify();

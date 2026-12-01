@@ -382,7 +382,9 @@ impl Shellumi {
         self.desktop.settings_theme_menu = false;
         self.desktop.settings_scheme_menu = false;
         self.desktop.drive_advanced = false;
-        self.desktop.drive_client_secret.update(cx, |input, cx| input.set_value("", cx));
+        self.desktop
+            .drive_client_secret
+            .update(cx, |input, cx| input.set_value("", cx));
         self.active_tab_idx = None;
         self.pending_terminal_split = None;
         self.measured_workspace_width = None;

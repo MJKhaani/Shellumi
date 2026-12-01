@@ -3,12 +3,14 @@ use super::*;
 
 impl Shellumi {
     pub(super) fn settings_page(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let mut categories = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(muted("APPLICATION"));
-        let query = self.desktop.settings_search.read(cx).value().trim().to_lowercase();
+        let mut categories = div().flex().flex_col().gap_1().child(muted("APPLICATION"));
+        let query = self
+            .desktop
+            .settings_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
         for (section, icon, group) in [
             ("General", "settings", ""),
             ("Appearance", "display_resolution", ""),
@@ -30,7 +32,9 @@ impl Shellumi {
             let selected = self.desktop.settings_section == section;
             categories = categories.child(
                 div()
-                    .id(gpui::SharedString::from(format!("setting-section-{section}")))
+                    .id(gpui::SharedString::from(format!(
+                        "setting-section-{section}"
+                    )))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -38,7 +42,11 @@ impl Shellumi {
                     .py_2()
                     .rounded_md()
                     .cursor_pointer()
-                    .bg(if selected { rgb(MacTheme::SURFACE_ACTIVE) } else { rgba(0x00000000) })
+                    .bg(if selected {
+                        rgb(MacTheme::SURFACE_ACTIVE)
+                    } else {
+                        rgba(0x00000000)
+                    })
                     .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
                     .child(crate::ui::icon::render_icon(icon, selected, 20.0))
                     .child(div().text_sm().child(section))
@@ -51,13 +59,11 @@ impl Shellumi {
                     })),
             );
         }
-        categories = categories.child(
-            div()
-                .pt_3()
-                .child(button("settings-about", "About Shellumi").on_click(
-                    cx.listener(|app, _, window, cx| app.navigate_page("About", Some(window), cx)),
-                )),
-        );
+        categories = categories.child(div().pt_3().child(
+            button("settings-about", "About Shellumi").on_click(
+                cx.listener(|app, _, window, cx| app.navigate_page("About", Some(window), cx)),
+            ),
+        ));
         let prefs = &self.desktop.preferences;
         let mut content = div()
             .flex_1()
@@ -532,7 +538,10 @@ impl Shellumi {
             .flex_col()
             .gap_4()
             .child(heading("About Shellumi"))
-            .child(muted(format!("Version {} · MIT license", env!("CARGO_PKG_VERSION"))))
+            .child(muted(format!(
+                "Version {} · MIT license",
+                env!("CARGO_PKG_VERSION")
+            )))
             .child(button("about-repository", "Source code").on_click(
                 cx.listener(|_, _, _, cx| cx.open_url("https://github.com/MJKhaani/Shellumi")),
             ))
@@ -581,8 +590,12 @@ impl Shellumi {
         let menu = expanded.then(|| {
             let mut menu = div().id("terminal-theme-options").flex().flex_col();
             for (index, theme) in TerminalTheme::ALL.into_iter().enumerate() {
-                let option = combo_box_option(("terminal-theme-option", index), theme.label(), selected == theme)
-                    .on_click(cx.listener(move |app, _, _, cx| app.set_terminal_theme(theme, cx)));
+                let option = combo_box_option(
+                    ("terminal-theme-option", index),
+                    theme.label(),
+                    selected == theme,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| app.set_terminal_theme(theme, cx)));
                 menu = menu.child(option);
             }
             menu

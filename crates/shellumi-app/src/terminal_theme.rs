@@ -53,8 +53,9 @@ impl From<TerminalTheme> for Palette {
                     foreground: if light { 0x586e75 } else { 0x93a1a1 },
                     cursor: if light { 0x586e75 } else { 0x93a1a1 },
                     ansi: [
-                        0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
-                        0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3,
+                        0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198,
+                        0xeee8d5, 0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4,
+                        0x93a1a1, 0xfdf6e3,
                     ],
                 }
             }
@@ -83,7 +84,10 @@ mod tests {
     #[test]
     fn palettes_remap_standard_colors_without_changing_truecolor() {
         let palette = Palette::from(TerminalTheme::Dracula);
-        assert_eq!(palette.resolve(Color::Default, palette.foreground), 0xf8f8f2);
+        assert_eq!(
+            palette.resolve(Color::Default, palette.foreground),
+            0xf8f8f2
+        );
         assert_eq!(palette.resolve(Color::Indexed(1), 0), 0xff5555);
         assert_eq!(palette.resolve(Color::Rgb(1, 2, 3), 0), 0x010203);
         assert_eq!(palette.resolve(Color::Indexed(196), 0), 0xff0000);
