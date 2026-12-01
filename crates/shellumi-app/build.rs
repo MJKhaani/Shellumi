@@ -51,11 +51,17 @@ fn embed_windows_icon() {
     // Keep an ordinary SDK-compatible absolute path (canonicalize on
     // Windows can return a verbatim \\?\ path).
     let icon = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/shellumi.ico");
-    assert!(icon.is_file(), "Required Windows application icon is missing");
+    assert!(
+        icon.is_file(),
+        "Required Windows application icon is missing"
+    );
     let rc = out.join("shellumi.rc");
     std::fs::write(
         &rc,
-        format!("1 ICON \"{}\"\n", icon.to_string_lossy().replace('\\', "\\\\")),
+        format!(
+            "1 ICON \"{}\"\n",
+            icon.to_string_lossy().replace('\\', "\\\\")
+        ),
     )
     .expect("Write Windows icon resource script");
 
@@ -140,7 +146,10 @@ fn embed_windows_icon() {
     } else {
         panic!("Unsupported Windows resource target environment: {target_env}");
     };
-    println!("cargo:rustc-link-arg-bin=shellumi-app={}", resource.display());
+    println!(
+        "cargo:rustc-link-arg-bin=shellumi-app={}",
+        resource.display()
+    );
 }
 
 fn generate_terminal_fonts() {
