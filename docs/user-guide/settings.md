@@ -55,3 +55,7 @@ In Settings → Synchronization → Google Drive, select Connect / Reauthenticat
 Appearance → Color scheme offers Follow system, Graphite Dark (default), Light, and Midnight Blue. The preference is device-wide and saved separately from vault settings. The terminal palette remains independent. Legacy literal styling and platform chrome still require native visual/contrast acceptance; NOT TESTED.
 
 Button styling uses explicit foreground/background pairs for primary, secondary, danger, ghost, selected and disabled controls. Hover and pressed states keep their matching foreground colors. The shared buttons, Overview, Hosts invitation banner and terminal toolbars use this palette. Native keyboard and visual acceptance remains pending.
+
+### Terminal split selection and connection status
+
+The split-host picker filters the unlocked active vault by host name, destination address, username, port, group, tag and protocol. It excludes graphical hosts and always offers Local Terminal. Results scroll within a bounded dialog; a single matching saved host can be selected with Enter, and Escape cancels. Native keyboard acceptance is pending. RDP explicitly terminated by the server is not automatically retried; use manual reconnect after resolving a competing session. Do not share raw logs produced by older builds with SSPI debug logging; rotate credentials if a log contains serialized authentication material.

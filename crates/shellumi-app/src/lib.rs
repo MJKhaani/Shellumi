@@ -3766,21 +3766,19 @@ impl Shellumi {
                             shellumi_ui::components::button::ButtonSize::Sm,
                             false,
                         )
-                        .on_click(
-                                cx.listener(|app, _, window, cx| app.quick_connect(window, cx)),
-                            )
-                            .child(
-                                if let Some(icon_path) = resolve_icon_path("connect", false, 48) {
-                                    div()
-                                        .w(px(18.0))
-                                        .h(px(18.0))
-                                        .child(gpui::img(icon_path).size_full())
-                                        .into_any_element()
-                                } else {
-                                    div().into_any_element()
-                                },
-                            )
-                            .child("Connect"),
+                        .on_click(cx.listener(|app, _, window, cx| app.quick_connect(window, cx)))
+                        .child(
+                            if let Some(icon_path) = resolve_icon_path("connect", false, 48) {
+                                div()
+                                    .w(px(18.0))
+                                    .h(px(18.0))
+                                    .child(gpui::img(icon_path).size_full())
+                                    .into_any_element()
+                            } else {
+                                div().into_any_element()
+                            },
+                        )
+                        .child("Connect"),
                     ),
             )
         } else {

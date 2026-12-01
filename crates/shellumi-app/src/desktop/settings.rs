@@ -41,14 +41,14 @@ impl Shellumi {
                 .justify_start()
                 .px_2()
                 .child(crate::ui::icon::render_icon(icon, selected, 20.0))
-                    .child(div().text_sm().child(section))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.desktop.settings_section = section;
-                        app.desktop.settings_font_menu = false;
-                        app.desktop.settings_theme_menu = false;
-                        app.desktop.settings_scheme_menu = false;
-                        cx.notify();
-                    })),
+                .child(div().text_sm().child(section))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.desktop.settings_section = section;
+                    app.desktop.settings_font_menu = false;
+                    app.desktop.settings_theme_menu = false;
+                    app.desktop.settings_scheme_menu = false;
+                    cx.notify();
+                })),
             );
         }
         categories = categories.child(div().pt_3().child(

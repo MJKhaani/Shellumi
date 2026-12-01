@@ -223,8 +223,9 @@ pub fn init_logging(config: &LoggingConfig) -> Result<(), LoggingInitError> {
         // 1. Native OS Layer (Apple Unified Logging / journald / Windows Event Log)
         // Handled gracefully: returns None if the backend is unavailable.
         let os_layer = if config.enable_os_log {
-            tracing_os_layer::OsLogLayer::try_new(&config.subsystem, &config.category)
-                .map(|layer| layer.with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log)))
+            tracing_os_layer::OsLogLayer::try_new(&config.subsystem, &config.category).map(|layer| {
+                layer.with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log))
+            })
         } else {
             None
         };
@@ -281,35 +282,31 @@ mod tests {
 
     #[test]
     fn credential_dependency_targets_are_excluded_even_at_debug() {
-        // Exercise the exact filter shared by the stderr and native log sinks.
-        let filter = tracing_subscriber::filter::filter_fn(safe_dependency_log);
-        let _subscriber = tracing_subscriber::registry().with(
-            tracing_subscriber::fmt::layer().with_filter(filter),
-        );
-        // Verify the actual metadata predicate using callsites with distinct targets.
-        struct Probe;
+        use std::sync::{Arc, Mutex};
+
+        struct Probe(Arc<Mutex<Vec<String>>>);
         impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Probe {
-            fn enabled(
+            fn on_event(
                 &self,
-                metadata: &tracing::Metadata<'_>,
+                event: &tracing::Event<'_>,
                 _: tracing_subscriber::layer::Context<'_, S>,
-            ) -> bool {
-                if metadata.target().starts_with("sspi")
-                    || metadata.target().starts_with("ironrdp_connector")
-                {
-                    assert!(!safe_dependency_log(metadata));
-                } else if metadata.target() == "shellumi_rdp" {
-                    assert!(safe_dependency_log(metadata));
-                }
-                true
+            ) {
+                self.0.lock().unwrap().push(event.metadata().target().into());
             }
         }
-        let subscriber = tracing_subscriber::registry().with(Probe);
+        let targets = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry()
+            .with(EnvFilter::new("trace,sspi=trace,ironrdp_connector=trace"))
+            .with(
+                Probe(targets.clone())
+                    .with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log)),
+            );
         tracing::subscriber::with_default(subscriber, || {
             tracing::debug!(target: "sspi::credssp::ts_request", "synthetic credential");
             tracing::debug!(target: "ironrdp_connector::credssp", "synthetic protocol");
             tracing::debug!(target: "shellumi_rdp", "safe status");
         });
+        assert_eq!(*targets.lock().unwrap(), vec!["shellumi_rdp".to_owned()]);
     }
 
     #[test]

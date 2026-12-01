@@ -447,13 +447,9 @@ impl Render for Shellumi {
                                                 false,
                                             )
                                             .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.split_pane(
-                                                        SplitDirection::Vertical,
-                                                        window,
-                                                        cx,
-                                                    )
-                                                }))
-                                                .child("Split vertical"),
+                                                app.split_pane(SplitDirection::Vertical, window, cx)
+                                            }))
+                                            .child("Split vertical"),
                                         )
                                         .child(
                                             AppButton::control(
@@ -463,13 +459,13 @@ impl Render for Shellumi {
                                                 false,
                                             )
                                             .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.split_pane(
-                                                        SplitDirection::Horizontal,
-                                                        window,
-                                                        cx,
-                                                    )
-                                                }))
-                                                .child("Split horizontal"),
+                                                app.split_pane(
+                                                    SplitDirection::Horizontal,
+                                                    window,
+                                                    cx,
+                                                )
+                                            }))
+                                            .child("Split horizontal"),
                                         )
                                         .child(
                                             AppButton::control(
@@ -479,11 +475,10 @@ impl Render for Shellumi {
                                                 self.snippets_panel_open,
                                             )
                                             .on_click(cx.listener(|app, _, _, cx| {
-                                                    app.snippets_panel_open =
-                                                        !app.snippets_panel_open;
-                                                    cx.notify();
-                                                }))
-                                                .child("Snippets"),
+                                                app.snippets_panel_open = !app.snippets_panel_open;
+                                                cx.notify();
+                                            }))
+                                            .child("Snippets"),
                                         );
                                 }
 
@@ -514,23 +509,23 @@ impl Render for Shellumi {
                                             is_on,
                                         )
                                         .on_click(cx.listener(|app, _, _, cx| {
-                                                let total = app
-                                                    .active_tab_idx
-                                                    .and_then(|i| app.tabs.get(i))
-                                                    .map(|t| t.panes.len())
-                                                    .unwrap_or(0);
-                                                app.broadcast_manager.set_total_panes(total);
-                                                let on = app.broadcast_manager.toggle();
-                                                if !on {
-                                                    app.broadcast_warning = None;
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child(if is_on {
-                                                format!("📡 Broadcast: ON ({count}/{total})")
-                                            } else {
-                                                "📡 Broadcast: Off".to_string()
-                                            }),
+                                            let total = app
+                                                .active_tab_idx
+                                                .and_then(|i| app.tabs.get(i))
+                                                .map(|t| t.panes.len())
+                                                .unwrap_or(0);
+                                            app.broadcast_manager.set_total_panes(total);
+                                            let on = app.broadcast_manager.toggle();
+                                            if !on {
+                                                app.broadcast_warning = None;
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(if is_on {
+                                            format!("📡 Broadcast: ON ({count}/{total})")
+                                        } else {
+                                            "📡 Broadcast: Off".to_string()
+                                        }),
                                     );
                                 }
 
@@ -1085,10 +1080,10 @@ impl Render for Shellumi {
                             false,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
-                                app.toggle_pane_recording(pane_id, cx);
-                                cx.stop_propagation();
-                            }))
-                            .child(record_btn_label),
+                            app.toggle_pane_recording(pane_id, cx);
+                            cx.stop_propagation();
+                        }))
+                        .child(record_btn_label),
                     );
                     if is_recording {
                         pane_btn_group = pane_btn_group
@@ -1100,14 +1095,14 @@ impl Render for Shellumi {
                                     is_rec_paused,
                                 )
                                 .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.toggle_pause_pane_recording(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child(if is_rec_paused {
-                                        "▶ Resume"
-                                    } else {
-                                        "⏸ Pause"
-                                    }),
+                                    app.toggle_pause_pane_recording(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child(if is_rec_paused {
+                                    "▶ Resume"
+                                } else {
+                                    "⏸ Pause"
+                                }),
                             )
                             .child(
                                 AppButton::control(
@@ -1117,14 +1112,14 @@ impl Render for Shellumi {
                                     is_rec_input,
                                 )
                                 .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.toggle_pane_recording_input(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child(if is_rec_input {
-                                        "Keys: ON"
-                                    } else {
-                                        "Keys: OFF"
-                                    }),
+                                    app.toggle_pane_recording_input(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child(if is_rec_input {
+                                    "Keys: ON"
+                                } else {
+                                    "Keys: OFF"
+                                }),
                             );
                     }
 
@@ -1136,10 +1131,10 @@ impl Render for Shellumi {
                             pane.search_open,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
-                                app.toggle_search(pane_id, cx);
-                                cx.stop_propagation();
-                            }))
-                            .child("Search"),
+                            app.toggle_search(pane_id, cx);
+                            cx.stop_propagation();
+                        }))
+                        .child("Search"),
                     );
 
                     if tab.panes.len() > 1 && self.broadcast_manager.is_enabled() {
@@ -1152,15 +1147,15 @@ impl Render for Shellumi {
                                 !is_excluded,
                             )
                             .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.broadcast_manager.toggle_pane_exclusion(pane_id);
-                                    cx.notify();
-                                    cx.stop_propagation();
-                                }))
-                                .child(if is_excluded {
-                                    "🔇 Excluded"
-                                } else {
-                                    "📡 Broadcast"
-                                }),
+                                app.broadcast_manager.toggle_pane_exclusion(pane_id);
+                                cx.notify();
+                                cx.stop_propagation();
+                            }))
+                            .child(if is_excluded {
+                                "🔇 Excluded"
+                            } else {
+                                "📡 Broadcast"
+                            }),
                         );
                     }
 
@@ -1173,10 +1168,10 @@ impl Render for Shellumi {
                                 false,
                             )
                             .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.close_pane(pane_id, window, cx);
-                                    cx.stop_propagation();
-                                }))
-                                .child("✕ Close"),
+                                app.close_pane(pane_id, window, cx);
+                                cx.stop_propagation();
+                            }))
+                            .child("✕ Close"),
                         );
                     }
                     pane_controls = pane_controls.child(pane_btn_group);
@@ -1208,10 +1203,10 @@ impl Render for Shellumi {
                                     false,
                                 )
                                 .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.execute_search(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child("Find"),
+                                    app.execute_search(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child("Find"),
                             )
                             .child(
                                 AppButton::control(
@@ -1221,10 +1216,10 @@ impl Render for Shellumi {
                                     false,
                                 )
                                 .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.search_prev(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child("↑"),
+                                    app.search_prev(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child("↑"),
                             )
                             .child(
                                 AppButton::control(
@@ -1234,10 +1229,10 @@ impl Render for Shellumi {
                                     false,
                                 )
                                 .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.search_next(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child("↓"),
+                                    app.search_next(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child("↓"),
                             )
                             .child(
                                 AppButton::control(
@@ -1247,10 +1242,10 @@ impl Render for Shellumi {
                                     pane.search_case_sensitive,
                                 )
                                 .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.toggle_search_case_sensitive(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child("Aa"),
+                                    app.toggle_search_case_sensitive(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child("Aa"),
                             )
                             .child(
                                 AppButton::control(
@@ -1260,10 +1255,10 @@ impl Render for Shellumi {
                                     pane.search_regex,
                                 )
                                 .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.toggle_search_regex(pane_id, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child(".*"),
+                                    app.toggle_search_regex(pane_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child(".*"),
                             )
                             .child(
                                 div()

@@ -178,11 +178,7 @@ fn empty(title: &str, text: &str) -> gpui::Div {
 }
 
 impl Shellumi {
-    pub(super) fn apply_loaded_preferences(
-        &mut self,
-        refreshing: bool,
-        saving_preferences: bool,
-    ) {
+    pub(super) fn apply_loaded_preferences(&mut self, refreshing: bool, saving_preferences: bool) {
         let prefs = &self.desktop.preferences;
         let shape = match prefs.cursor_shape.as_str() {
             "underline" => shellumi_terminal::CursorShape::Underline,
@@ -196,8 +192,7 @@ impl Shellumi {
                     pane.terminal
                         .set_recording_input_enabled(prefs.record_input_enabled);
                     pane.terminal.grid_mut().modes_mut().cursor_shape = shape;
-                    pane.terminal.grid_mut().modes_mut().cursor_blink =
-                        prefs.cursor_blink;
+                    pane.terminal.grid_mut().modes_mut().cursor_blink = prefs.cursor_blink;
                 }
             }
             if let Some(browser) = &mut tab.sftp_state {
@@ -1099,11 +1094,11 @@ impl Shellumi {
                         )
                         .child(layout)
                         .on_click(cx.listener(move |app, _, _, cx| {
-                                if let Some(editor) = &mut app.desktop.editor {
-                                    editor.layout = layout;
-                                }
-                                cx.notify();
-                            })),
+                            if let Some(editor) = &mut app.desktop.editor {
+                                editor.layout = layout;
+                            }
+                            cx.notify();
+                        })),
                     );
                 }
                 body = body.child(heading("Layout")).child(layouts);
