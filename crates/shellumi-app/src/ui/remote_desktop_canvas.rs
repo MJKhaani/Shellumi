@@ -304,10 +304,11 @@ impl Shellumi {
                 .h_full()
                 .overflow_hidden()
                 .bg(rgb(0x0c0f14))
+                .occlude()
                 .key_context("RemoteDesktop");
 
             if let Some(fh) = self.rd_focus_handles.get(&tab_id) {
-                viewport_container = viewport_container.track_focus(fh);
+                viewport_container = viewport_container.track_focus(fh).tab_index(0);
             }
 
             viewport_container = viewport_container

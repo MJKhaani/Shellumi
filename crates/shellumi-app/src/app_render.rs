@@ -321,11 +321,14 @@ impl Render for Shellumi {
                     .id("terminal-view")
                     .min_h_0()
                     .overflow_hidden()
-                    .track_focus(&self.focus)
                     .on_action(cx.listener(|app, _: &ToggleCommandPalette, window, cx| {
                         app.toggle_command_palette(window, cx);
                     }))
-                    .on_key_down(cx.listener(Self::terminal_input))
+                    // Remote desktop owns its own focus node and keyboard input.
+                    .when(tab.kind != SessionKind::RemoteDesktop, |body| {
+                        body.track_focus(&self.focus)
+                            .on_key_down(cx.listener(Self::terminal_input))
+                    })
                     .flex_1()
                     .min_w_0()
                     .flex()

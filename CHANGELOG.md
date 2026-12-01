@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Give the remote desktop workspace independent keyboard focus and an explicit GPUI hitbox; add secret-free input progress counters at the UI and RDP engine queue boundary. Live mouse and keyboard acceptance remains unverified.
+
 - Clear the redundant RDP Client Info auto-logon flag while retaining CredSSP and TLS; mitigate the Windows disconnected-session logon hang at the blue Please wait screen. Add safe frame-progress diagnostics and verify the effective connector settings in a regression test. TLS-only hosts may require interactive Windows sign-in. Live verification pending.
 
 - Start RDP at the configured resolution with local Fit scaling; live automatic resolution changes are opt-in for each transport. Quarantine unacknowledged resize requests and show a reconnect hint instead of queuing more negotiations. Log confirmed framebuffer dimensions without packet or credential dumps. Live Windows login/resize acceptance remains pending.

@@ -373,6 +373,9 @@ async fn run_rdp_session_attempt(
     let mut failure: Option<RdpError> = None;
     let mut ledger = shellumi_remote_desktop::SubmittedInputLedger::new();
     let mut worker_min_input_epoch: u64 = 0;
+    let mut input_received = 0u64;
+    let mut input_submitted = 0u64;
+    let mut input_rejected = 0u64;
 
     loop {
         worker.drain_legacy_events();
@@ -485,6 +488,7 @@ async fn run_rdp_session_attempt(
                                 .await;
                         }
                         SessionCommand::InputEnvelope(env) => {
+                            input_received += 1;
                             if env.transport_epoch == 0
                                 || env.transport_epoch != transport_epoch
                                 || env.input_epoch < worker_min_input_epoch
@@ -496,6 +500,7 @@ async fn run_rdp_session_attempt(
                                     min_input_epoch = worker_min_input_epoch,
                                     "Dropped stale RDP input envelope"
                                 );
+                                input_rejected += 1;
                                 continue;
                             }
                             if matches!(env.input, shellumi_remote_desktop::RemoteInput::ReleaseAll) {
@@ -534,8 +539,14 @@ async fn run_rdp_session_attempt(
                                 let events = translate_remote_input(&env.input);
                                 if !events.is_empty() {
                                     match worker.submit_current_input(&env, || input_sender.send(RdpInputEvent::FastPath(events.into()))) {
-                                        None => continue,
-                                        Some(Ok(())) => ledger.record_submitted(&env.input),
+                                        None => {
+                                            input_rejected += 1;
+                                            continue;
+                                        }
+                                        Some(Ok(())) => {
+                                            input_submitted += 1;
+                                            ledger.record_submitted(&env.input);
+                                        }
                                         Some(Err(err)) => {
                                             let reason = format!("Input submission failed: {err}");
                                             tracing::error!(%reason, "RDP input state is no longer reliable");
@@ -549,7 +560,11 @@ async fn run_rdp_session_attempt(
                                             return (Err(RdpError::Terminated(reason)), connection_was_stable(connected_since));
                                         }
                                     }
+                                } else {
+                                    input_rejected += 1;
                                 }
+                            } else {
+                                input_rejected += 1;
                             }
                         }
                         SessionCommand::SendClipboard { identity, text } => {
@@ -730,6 +745,16 @@ async fn run_rdp_session_attempt(
             _ = metrics_interval.tick() => {
                 let now = Instant::now();
                 let snap = metrics.snapshot(now);
+                if connected {
+                    tracing::trace!(
+                        transport_epoch,
+                        input_received,
+                        input_submitted,
+                        input_rejected,
+                        view_only = *view_only,
+                        "RDP worker input progress (submitted means engine queue admission)"
+                    );
+                }
                 if connected && last_progress_log.elapsed() >= Duration::from_secs(10) {
                     tracing::debug!(
                         transport_epoch,
@@ -912,6 +937,70 @@ async fn run_rdp_session_attempt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interactive_pointer_and_key_reach_rdp_engine_submission_boundary() {
+        use shellumi_remote_desktop::{
+            create_session_channels, CanvasTransform, InputCapabilities, MouseButton,
+            RemoteInputController, RemoteKey, ScaleMode,
+        };
+
+        let (ui, worker) = create_session_channels(16, 16);
+        let mut ctrl = RemoteInputController::new(1, false, InputCapabilities::default());
+        ctrl.reset_for_transport(1, 1);
+        ctrl.input_epoch = ui.set_active_identity(ctrl.identity());
+        ctrl.connected = true;
+        let tx = CanvasTransform::new(
+            (184.0, 84.0),
+            (960.0, 540.0),
+            (1920, 1080),
+            ScaleMode::Fit,
+            (0.0, 0.0),
+        )
+        .unwrap();
+        let mut inputs = ctrl
+            .on_pointer_down(MouseButton::Left, 664.0, 354.0, Some(&tx))
+            .unwrap();
+        inputs.extend(
+            ctrl.on_pointer_up(MouseButton::Left, 664.0, 354.0, Some(&tx))
+                .unwrap(),
+        );
+        inputs.extend(
+            ctrl.on_key_down(
+                "a",
+                RemoteKey {
+                    keysym: 0x61,
+                    scancode: 0x1e,
+                    extended: false,
+                    is_modifier: false,
+                    key_name: "a".into(),
+                },
+                false,
+            )
+            .unwrap(),
+        );
+        inputs.extend(ctrl.on_key_up("a").unwrap());
+
+        for input in inputs {
+            let envelope = ctrl.wrap_envelope(input);
+            ui.try_send_command(SessionCommand::InputEnvelope(envelope))
+                .unwrap();
+        }
+
+        for _ in 0..4 {
+            let Some(SessionCommand::InputEnvelope(envelope)) = worker.try_recv_command().unwrap()
+            else {
+                panic!("expected ordered interactive input");
+            };
+            assert_eq!(
+                worker.submit_current_input(&envelope, || {
+                    translate_remote_input(&envelope.input).len()
+                }),
+                Some(1)
+            );
+        }
+        assert!(worker.try_recv_command().unwrap().is_none());
+    }
 
     #[test]
     fn short_connections_do_not_reset_the_retry_budget() {

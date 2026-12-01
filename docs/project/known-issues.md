@@ -10,6 +10,10 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ## Confirmed Defects
 
+### `RD-INPUT-01` — RDP desktop renders but interactive input remains unverified
+
+A macOS user reported a visible Windows desktop after the auto-logon mitigation, but mouse and keyboard interaction did not work. The prior log established frame delivery, not input delivery. Remote desktop focus and hit-testing have been isolated from the terminal workspace; trace counters distinguish UI rejection, command admission and IronRDP queue admission. The exact live failure remains unconfirmed. A later write-response error and TCP reconnect failures also require independent transport investigation. See [settings diagnostics](../user-guide/settings.md).
+
 ### `RD-GPUI-14` — Remote desktop presentation acceptance remains open
 
 Production canvas and lifecycle changes have unit and wire-level regression assertions. A separate visible-canvas deadline and saved-host retry resolution have been implemented; the new deadline tests and retry paths still require GPUI/live verification. CI run `46413067840` passed macOS and Windows, but the Linux VNC fixture failed after framebuffer conversion with no active window, viewport, or scene submission. Linux CI now starts and checks an X11 window manager and the fixture requests native window activation; the corrected run and pixel readback remain unverified. Reproduce the original macOS symptoms with disposable RDP and VNC hosts, verify deterministic pixels through the production GPUI renderer, and record the first failed checkpoint if the desktop remains blank. See [remote desktop acceptance](../qa/remote-desktop-acceptance.md).

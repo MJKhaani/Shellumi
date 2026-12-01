@@ -1382,6 +1382,33 @@ impl Shellumi {
                                             displayed_sequence = rd.framebuffer.as_ref().map(|frame| frame.sequence),
                                             "RDP UI frame progress"
                                         );
+                                        if let Some(ctrl) = app.rd_input_controllers.get(&session_key.tab_id) {
+                                            let c = &ctrl.counters;
+                                            let has_geometry = app.rd_canvas_measurements
+                                                .get(&session_key.tab_id)
+                                                .is_some_and(|m| m.layout_epoch == app.layout_epoch);
+                                            tracing::trace!(
+                                                tab_id = session_key.tab_id,
+                                                generation = ctrl.connection_generation,
+                                                transport_epoch = ctrl.transport_epoch,
+                                                input_epoch = ctrl.input_epoch,
+                                                connected = ctrl.connected,
+                                                focused = ctrl.focused,
+                                                view_only = ctrl.view_only,
+                                                recovery_frozen = ctrl.recovery_frozen,
+                                                has_geometry,
+                                                ui_received = c.ui_received,
+                                                accepted = c.accepted,
+                                                enqueued = c.enqueued,
+                                                rejected_disconnected = c.rejected_disconnected,
+                                                rejected_view_only = c.rejected_view_only,
+                                                rejected_no_geometry = c.rejected_no_geometry,
+                                                rejected_outside_image = c.rejected_outside_image,
+                                                rejected_unsupported = c.rejected_unsupported,
+                                                queue_errors = c.queue_full_errors,
+                                                "RDP UI input progress"
+                                            );
+                                        }
                                     }
                                 }
                                 shellumi_remote_desktop::SessionEvent::ServerClipboard(text) => {
@@ -2926,6 +2953,12 @@ impl Shellumi {
     ) {
         let fh = self.ensure_rd_focus_handle(tab_id, window, cx);
         window.focus(&fh);
+        window.prevent_default();
+        tracing::trace!(
+            tab_id,
+            focused = fh.is_focused(window),
+            "Remote desktop mouse-down received"
+        );
 
         let button = match gpui_button_to_domain(event.button) {
             Some(b) => b,
@@ -3042,6 +3075,7 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        tracing::trace!(tab_id, "Remote desktop key-down received");
         let ks = &event.keystroke;
         // Explicit local escape-focus chord: Ctrl+Alt+Escape releases remote keyboard capture
         if ks.key == "escape" && ks.modifiers.control && ks.modifiers.alt {
