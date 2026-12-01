@@ -19,7 +19,17 @@ This page separates Shellumi's ten independent verification categories and recor
 
 ---
 
-## Recorded GitHub Actions Runs (As of November 27, 2026)
+## Current audit snapshot (December 1, 2026)
+
+| Workflow | Source commit | Run | Conclusion |
+| --- | --- | --- | --- |
+| CI | `015a224b994c213ddeb6b60daa6276650f051274` | [46588928903](https://github.com/MJKhaani/Shellumi/actions/runs/46588928903) | PASS: macOS, Windows, Linux, UI architecture, GPUI harnesses, macOS SSH/SFTP acceptance, release builds |
+| Verify Documentation | `015a224b994c213ddeb6b60daa6276650f051274` | [46588929057](https://github.com/MJKhaani/Shellumi/actions/runs/46588929057) | PASS |
+| Release binaries and packages | `6fe885188d87d1547acf0b17a12138dba97b8446` | [46442247706](https://github.com/MJKhaani/Shellumi/actions/runs/46442247706) | PASS: four targets and publication; older than current source baseline |
+
+Current published prerelease: [v0.0.1-alpha](https://github.com/MJKhaani/Shellumi/releases/tag/v0.0.1-alpha), published November 30, 2026, with 15 assets including checksums, SBOM metadata and provenance. No current-source packaged release acceptance is established by this older publication. User-reported macOS x86_64 Windows RDP mouse interaction and improved release-build responsiveness are limited manual evidence, not full native/live sign-off. See the [RC checklist](release-candidate-checklist.md).
+
+## Historical GitHub Actions Runs (As of November 27, 2026)
 
 | Workflow | Commit / Tag | Run ID & URL | Platforms | Conclusion | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -32,7 +42,7 @@ This page separates Shellumi's ten independent verification categories and recor
 | **CI** | `89316fda83048f15e601652da9cf541e0f2c9545` (`main`) | [`45917337863`](https://github.com/MJKhaani/Shellumi/actions/runs/45917337863) | macOS, Linux, Windows | **success** | Categories 1–4 passed on docs remediation commit (2026-11-27). |
 | **Verify Documentation** | `89316fda83048f15e601652da9cf541e0f2c9545` (`main`) | [`45917337930`](https://github.com/MJKhaani/Shellumi/actions/runs/45917337930) | Ubuntu | **success** | 11 validator regression tests + 139 markdown checks passed (2026-11-27). |
 
-**Latest Published GitHub Pre-Release:** [`v0.0.8-alpha`](https://github.com/MJKhaani/Shellumi/releases/tag/v0.0.8-alpha) (source commit `7244263968ff4e24bac9bfbc6704cadbc10f4fec`, 15 uploaded assets including `SHA256SUMS.txt`, `shellumi-sbom-metadata.json`, and `release-provenance.json`). Release publication does **not** constitute Apple notarization, Windows Authenticode signing, native GUI acceptance, or live protocol verification.
+**Historical Published GitHub Pre-Release (since superseded):** `v0.0.8-alpha` (source commit `7244263968ff4e24bac9bfbc6704cadbc10f4fec`, 15 uploaded assets including `SHA256SUMS.txt`, `shellumi-sbom-metadata.json`, and `release-provenance.json`). Release publication does **not** constitute Apple notarization, Windows Authenticode signing, native GUI acceptance, or live protocol verification.
 
 ---
 
