@@ -1063,7 +1063,10 @@ pub async fn resolve_protocol_auth(
     }
     let caps = shellumi_core::ProtocolCapabilities::for_protocol(proto);
     let group = if let Some(name) = &host.group_name {
-        store.effective_group(name).await.map_err(|e| e.to_string())?
+        store
+            .effective_group(name)
+            .await
+            .map_err(|e| e.to_string())?
     } else {
         None
     };

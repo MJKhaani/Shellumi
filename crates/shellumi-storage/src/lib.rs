@@ -3410,10 +3410,9 @@ impl HostStore {
                 tx.execute("PRAGMA user_version = 32", ()).await?;
             }
             if version < 33 {
-                for (column, definition) in [
-                    ("parent_group", "TEXT"),
-                    ("windows_identity_id", "INTEGER"),
-                ] {
+                for (column, definition) in
+                    [("parent_group", "TEXT"), ("windows_identity_id", "INTEGER")]
+                {
                     let mut rows = tx.query("PRAGMA table_info(groups)", ()).await?;
                     let mut exists = false;
                     while let Some(row) = rows.next().await? {
@@ -3428,7 +3427,8 @@ impl HostStore {
                         tx.execute(
                             format!("ALTER TABLE groups ADD COLUMN {column} {definition}"),
                             (),
-                        ).await?;
+                        )
+                        .await?;
                     }
                 }
                 tx.execute(
@@ -4873,10 +4873,12 @@ impl HostStore {
                     "Group hierarchy would contain a cycle or exceed 64 levels.".into(),
                 ));
             }
-            let mut rows = tx.query(
-                "SELECT parent_group FROM groups WHERE name = ?1 AND vault_id = ?2",
-                (ancestor.as_str(), vault),
-            ).await?;
+            let mut rows = tx
+                .query(
+                    "SELECT parent_group FROM groups WHERE name = ?1 AND vault_id = ?2",
+                    (ancestor.as_str(), vault),
+                )
+                .await?;
             let row = rows.next().await?.ok_or_else(|| {
                 StorageError::ItemNotFound("Parent group does not exist in this vault.".into())
             })?;
@@ -4885,14 +4887,22 @@ impl HostStore {
 
         for (id, protocol) in [
             (group.identity_id, shellumi_core::ConnectionProtocol::Ssh),
-            (group.windows_identity_id, shellumi_core::ConnectionProtocol::Rdp),
+            (
+                group.windows_identity_id,
+                shellumi_core::ConnectionProtocol::Rdp,
+            ),
         ] {
             if let Some(id) = id {
-                let mut rows = tx.query(
-                    "SELECT auth_method FROM identities WHERE id = ?1 AND vault_id = ?2",
-                    (id, vault),
-                ).await?;
-                let row = rows.next().await?.ok_or(StorageError::InvalidIdentityReference)?;
+                let mut rows = tx
+                    .query(
+                        "SELECT auth_method FROM identities WHERE id = ?1 AND vault_id = ?2",
+                        (id, vault),
+                    )
+                    .await?;
+                let row = rows
+                    .next()
+                    .await?
+                    .ok_or(StorageError::InvalidIdentityReference)?;
                 let encoded: String = row.get(0)?;
                 let method: shellumi_core::AuthMethod = serde_json::from_str(&encoded)
                     .or_else(|_| shellumi_core::AuthMethod::parse(&encoded, None))
@@ -4920,11 +4930,13 @@ impl HostStore {
                 tx.execute(
                     "UPDATE hosts SET group_name = ?1 WHERE group_name = ?2 AND vault_id = ?3",
                     (name, old, vault),
-                ).await?;
+                )
+                .await?;
                 tx.execute(
                     "UPDATE groups SET parent_group = ?1 WHERE parent_group = ?2 AND vault_id = ?3",
                     (name, old, vault),
-                ).await?;
+                )
+                .await?;
             }
         } else {
             tx.execute(
@@ -4954,7 +4966,9 @@ impl HostStore {
         let mut visited = std::collections::HashSet::new();
         while let Some(current) = parent {
             if !visited.insert(current.clone()) || visited.len() > 64 {
-                return Err(StorageError::Serialization("Invalid group hierarchy.".into()));
+                return Err(StorageError::Serialization(
+                    "Invalid group hierarchy.".into(),
+                ));
             }
             let Some(group) = self.get_group(&current).await? else {
                 if result.is_empty() {
@@ -4999,10 +5013,12 @@ impl HostStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .await?;
 
-        let mut children = tx.query(
-            "SELECT name FROM groups WHERE parent_group = ?1 AND vault_id = ?2 LIMIT 1",
-            (trimmed, self.host_vault_id.as_str()),
-        ).await?;
+        let mut children = tx
+            .query(
+                "SELECT name FROM groups WHERE parent_group = ?1 AND vault_id = ?2 LIMIT 1",
+                (trimmed, self.host_vault_id.as_str()),
+            )
+            .await?;
         if children.next().await?.is_some() {
             return Err(StorageError::Serialization(
                 "Move or remove child groups before deleting their parent.".into(),
@@ -6018,9 +6034,12 @@ impl HostStore {
         let fallback_identity = if identity.is_none() {
             if let Some(ref g) = group {
                 if let Some(gid) = g.identity_for_protocol(host.protocol()) {
-                    Some(self.get_identity(gid).await?
-                        .ok_or(StorageError::InvalidIdentityReference)?
-                        .to_identity())
+                    Some(
+                        self.get_identity(gid)
+                            .await?
+                            .ok_or(StorageError::InvalidIdentityReference)?
+                            .to_identity(),
+                    )
                 } else {
                     None
                 }
@@ -15383,7 +15402,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod nested_group_tests {
     use super::*;
@@ -15401,12 +15419,21 @@ mod nested_group_tests {
         assert_eq!(effective.default_username.as_deref(), Some("operator"));
         assert_eq!(effective.default_port.map(|port| port.get()), Some(2222));
         let cycle = root.clone().with_parent_group(Some("Child".into()));
-        assert!(store.save_group_with_links(Some("Root"), &cycle).await.is_err());
+        assert!(store
+            .save_group_with_links(Some("Root"), &cycle)
+            .await
+            .is_err());
         assert!(store.delete_group("Root").await.is_err());
         let renamed = HostGroup::new("Renamed", Some("operator"), Some(2222), &[]).unwrap();
         store.rename_group("Root", &renamed).await.unwrap();
         assert_eq!(
-            store.get_group("Child").await.unwrap().unwrap().parent_group.as_deref(),
+            store
+                .get_group("Child")
+                .await
+                .unwrap()
+                .unwrap()
+                .parent_group
+                .as_deref(),
             Some("Renamed"),
         );
         assert!(store.has_extended_groups().await.unwrap());

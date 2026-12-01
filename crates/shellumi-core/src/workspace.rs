@@ -38,7 +38,9 @@ impl WorkspaceLayout {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "node", rename_all = "snake_case")]
 pub enum WorkspaceSplitTree {
-    Pane { index: usize },
+    Pane {
+        index: usize,
+    },
     Split {
         vertical: bool,
         ratio: f32,
@@ -85,23 +87,26 @@ impl WorkspaceSplitTree {
     }
 
     fn validate(&self, count: usize) -> Result<(), String> {
-        fn visit(
-            tree: &WorkspaceSplitTree,
-            seen: &mut [bool],
-            depth: usize,
-        ) -> Result<(), String> {
+        fn visit(tree: &WorkspaceSplitTree, seen: &mut [bool], depth: usize) -> Result<(), String> {
             if depth > 16 {
                 return Err("Workspace split tree is too deep.".into());
             }
             match tree {
                 WorkspaceSplitTree::Pane { index } => {
-                    let slot = seen.get_mut(*index).ok_or("Invalid workspace pane index.")?;
+                    let slot = seen
+                        .get_mut(*index)
+                        .ok_or("Invalid workspace pane index.")?;
                     if *slot {
                         return Err("Duplicate workspace pane index.".into());
                     }
                     *slot = true;
                 }
-                WorkspaceSplitTree::Split { ratio, first, second, .. } => {
+                WorkspaceSplitTree::Split {
+                    ratio,
+                    first,
+                    second,
+                    ..
+                } => {
                     if !ratio.is_finite() || !(0.0..1.0).contains(ratio) || *ratio == 0.0 {
                         return Err("Invalid workspace split ratio.".into());
                     }
@@ -659,7 +664,6 @@ mod tests {
         assert_eq!(dup.tags, vec!["prod", "ops"]);
     }
 }
-
 
 #[cfg(test)]
 mod split_tree_tests {
