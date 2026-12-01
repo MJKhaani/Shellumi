@@ -174,12 +174,12 @@ impl AppButton {
         let colors = ButtonPalette::for_scheme(AppScheme::current()).colors(variant, selected);
         let ghost = variant == ButtonVariant::Ghost && !selected;
         let background = if ghost {
-            gpui::transparent_black()
+            gpui::rgba(0x00000000)
         } else {
             gpui::rgb(colors.background)
         };
         let border = if ghost {
-            gpui::transparent_black()
+            gpui::rgba(0x00000000)
         } else {
             gpui::rgb(colors.border)
         };
