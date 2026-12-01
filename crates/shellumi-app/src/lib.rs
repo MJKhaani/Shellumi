@@ -2169,6 +2169,7 @@ pub fn key_bytes_for_modes(
     let mod_param = xterm_modifier_param(&key.modifiers);
     let has_mod = mod_param > 1;
     let bytes = match key.key.to_ascii_lowercase().as_str() {
+        "space" | " " => vec![b' '],
         "enter" => vec![b'\r'],
         "backspace" => vec![0x7f],
         "tab" => {
