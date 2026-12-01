@@ -12,7 +12,10 @@ pub struct HostGroup {
     pub default_username: Option<String>,
     pub default_port: Option<NonZeroU16>,
     pub tags: Vec<String>,
+    /// SSH/Linux identity. Legacy groups keep their original identity here.
     pub identity_id: Option<i64>,
+    pub parent_group: Option<String>,
+    pub windows_identity_id: Option<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -89,12 +92,52 @@ impl HostGroup {
             default_port,
             tags: clean_tags,
             identity_id: None,
+            parent_group: None,
+            windows_identity_id: None,
         })
     }
 
     pub fn with_identity_id(mut self, identity_id: Option<i64>) -> Self {
         self.identity_id = identity_id;
         self
+    }
+
+    pub fn with_parent_group(mut self, parent: Option<String>) -> Self {
+        self.parent_group = parent;
+        self
+    }
+
+    pub fn with_windows_identity_id(mut self, identity_id: Option<i64>) -> Self {
+        self.windows_identity_id = identity_id;
+        self
+    }
+
+    /// Never reuse an SSH identity as Windows credentials, or vice versa.
+    pub fn identity_for_protocol(&self, protocol: crate::ConnectionProtocol) -> Option<i64> {
+        match protocol {
+            crate::ConnectionProtocol::Rdp => self.windows_identity_id,
+            crate::ConnectionProtocol::Ssh
+            | crate::ConnectionProtocol::Mosh
+            | crate::ConnectionProtocol::Telnet => self.identity_id,
+            _ => None,
+        }
+    }
+
+    /// Merge defaults in nearest-to-farthest order. The group itself is first.
+    pub fn inherit_from(&mut self, parent: &Self) {
+        if self.default_username.is_none() {
+            self.default_username.clone_from(&parent.default_username);
+        }
+        if self.default_port.is_none() {
+            self.default_port = parent.default_port;
+        }
+        if self.identity_id.is_none() {
+            self.identity_id = parent.identity_id;
+        }
+        if self.windows_identity_id.is_none() {
+            self.windows_identity_id = parent.windows_identity_id;
+        }
+        self.tags = resolve_effective_tags(&self.tags, Some(parent));
     }
 }
 

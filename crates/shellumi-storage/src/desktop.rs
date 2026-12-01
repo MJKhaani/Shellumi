@@ -1063,7 +1063,7 @@ pub async fn resolve_protocol_auth(
     }
     let caps = shellumi_core::ProtocolCapabilities::for_protocol(proto);
     let group = if let Some(name) = &host.group_name {
-        store.get_group(name).await.map_err(|e| e.to_string())?
+        store.effective_group(name).await.map_err(|e| e.to_string())?
     } else {
         None
     };
@@ -1201,20 +1201,22 @@ pub async fn resolve_protocol_auth(
         ));
     }
 
-    if let Some(ref g) = group {
-        if store
-            .is_group_auth_dependency_unresolved(&g.name)
-            .await
-            .map_err(|e| e.to_string())?
-        {
-            return Err(format!(
-                "Group '{}' has an unresolved synchronized identity dependency. Sync or assign an identity before connecting.",
-                g.name
-            ));
+    if let Some(name) = &host.group_name {
+        for ancestor in store.group_chain(name).await.map_err(|e| e.to_string())? {
+            if store
+                .is_group_auth_dependency_unresolved(&ancestor.name)
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                return Err("Group has an unresolved synchronized identity dependency. Sync or assign an identity before connecting.".into());
+            }
+            if ancestor.identity_for_protocol(proto).is_some() {
+                break;
+            }
         }
     }
 
-    if let Some(group_identity_id) = group.as_ref().and_then(|g| g.identity_id) {
+    if let Some(group_identity_id) = group.as_ref().and_then(|g| g.identity_for_protocol(proto)) {
         if caps.allows_saved_identity {
             let ident = store
                 .get_identity(group_identity_id)
@@ -1707,7 +1709,9 @@ mod connection_tests {
                 name: "WindowsFleet".into(),
                 default_username: Some("corpuser".into()),
                 default_port: Some(std::num::NonZeroU16::new(3389).unwrap()),
-                identity_id: Some(rdp_ident_id),
+                identity_id: None,
+                parent_group: None,
+                windows_identity_id: Some(rdp_ident_id),
                 tags: Vec::new(),
             })
             .await
