@@ -155,12 +155,12 @@ pub fn calculate_topbar_geometry_with_chrome(
     let available_middle = (window_width - fixed_overhead).max(0.0);
 
     if has_quick_connect {
-        if available_middle < 360.0 {
+        if available_middle < 600.0 {
             TopbarGeometry {
                 quick_connect_width: 36.0,
                 quick_connect_collapsed: true,
                 max_visible_tabs: ((available_middle - 40.0) / 100.0).floor().max(1.0) as usize,
-                tab_strip_available_width: available_middle - 40.0,
+                tab_strip_available_width: (available_middle - 40.0).max(0.0),
             }
         } else {
             let qc_width = (available_middle * 0.38).clamp(180.0, 420.0);
@@ -256,8 +256,8 @@ mod tests {
     #[test]
     fn test_topbar_940px_window_with_quick_connect() {
         let geom = calculate_topbar_geometry(940.0, 5, true);
-        assert!(!geom.quick_connect_collapsed);
-        assert!(geom.quick_connect_width >= 180.0 && geom.quick_connect_width <= 420.0);
+        assert!(geom.quick_connect_collapsed);
+        assert_eq!(geom.quick_connect_width, 36.0);
         assert!(geom.tab_strip_available_width > 200.0);
         assert!(geom.max_visible_tabs >= 1);
     }
