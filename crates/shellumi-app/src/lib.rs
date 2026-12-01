@@ -3719,7 +3719,9 @@ impl Shellumi {
             Some(
                 shellumi_ui::components::button::IconButton::new(
                     "quick-connect-compact",
-                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Search).size(18.0),
+                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Search)
+                        .size(18.0)
+                        .into_any_element(),
                     "Quick Connect",
                 )
                 .on_click(cx.listener(|app, _, window, cx| {
