@@ -155,7 +155,7 @@ impl Shellumi {
         let mut members = div().flex().flex_col().gap_1();
         for session in &ws.sessions {
             members = members.child(self.render_detail_row(
-                format!("Pane {}", session.pane_index + 1),
+                &format!("Pane {}", session.pane_index + 1),
                 session.name.clone(),
             ));
         }
