@@ -228,9 +228,7 @@ impl Shellumi {
         self.has_pending_device_replacements = false;
 
         self.start_storage(false, cx);
-        self.load_team_members(cx);
         self.recover_pending_journals_for_active_vault(cx);
-        self.desktop_command(Command::Refresh, cx);
 
         if self.is_active_vault_remote() {
             self.sync_active_vault(cx);

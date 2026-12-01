@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Consolidate initial vault reads (groups, preferences, team and enrollment metadata) into the existing encrypted store; remove redundant refreshes on startup, unlock and switch. Reuse the active store for Personal registry journal checks. Addresses startup database-open fan-out observed before a macOS SIGILL; native root cause remains unconfirmed. Remove unused OAuth import.
+
 - Repair button contrast across application schemes with paired state palettes, shared legacy/toolbar controls, and theme-aware Hosts invitation banner. Add contrast regression tests; native visual acceptance pending.
 
 - Add device-wide application color scheme selector (system, graphite, light, midnight) through the shared theme presentation layer. Native visual acceptance pending.

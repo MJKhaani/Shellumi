@@ -2,7 +2,7 @@
 use super::*;
 use shellumi_core::sync::{
     build_google_drive_auth_url, generate_pkce_challenge, resolve_google_oauth_config,
-    save_custom_google_oauth_config, OAuthCallbackListener, OAuthTokenBundle,
+    save_custom_google_oauth_config, OAuthCallbackListener,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 

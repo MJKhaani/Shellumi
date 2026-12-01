@@ -178,6 +178,41 @@ fn empty(title: &str, text: &str) -> gpui::Div {
 }
 
 impl Shellumi {
+    pub(super) fn apply_loaded_preferences(
+        &mut self,
+        refreshing: bool,
+        saving_preferences: bool,
+    ) {
+        let prefs = &self.desktop.preferences;
+        let shape = match prefs.cursor_shape.as_str() {
+            "underline" => shellumi_terminal::CursorShape::Underline,
+            "beam" => shellumi_terminal::CursorShape::Beam,
+            _ => shellumi_terminal::CursorShape::Block,
+        };
+        for tab in &mut self.tabs {
+            for pane in &mut tab.panes {
+                pane.terminal.set_scrollback_limit(prefs.scrollback_lines);
+                if saving_preferences {
+                    pane.terminal
+                        .set_recording_input_enabled(prefs.record_input_enabled);
+                    pane.terminal.grid_mut().modes_mut().cursor_shape = shape;
+                    pane.terminal.grid_mut().modes_mut().cursor_blink =
+                        prefs.cursor_blink;
+                }
+            }
+            if let Some(browser) = &mut tab.sftp_state {
+                browser.show_hidden = self.desktop.preferences.show_hidden_files;
+            }
+        }
+        if refreshing
+            && self.desktop.preferences.startup_overview
+            && self.tabs.is_empty()
+            && self.page.is_none()
+        {
+            self.page = Some("Overview");
+        }
+    }
+
     pub(super) fn desktop_command(&mut self, command: Command, cx: &mut Context<Self>) {
         if self.desktop.busy {
             return;
@@ -216,34 +251,7 @@ impl Shellumi {
                         app.workspaces = snapshot.workspaces;
                         app.identities = snapshot.identities;
                         app.desktop.preferences = snapshot.preferences;
-                        let prefs = &app.desktop.preferences;
-                        let shape = match prefs.cursor_shape.as_str() {
-                            "underline" => shellumi_terminal::CursorShape::Underline,
-                            "beam" => shellumi_terminal::CursorShape::Beam,
-                            _ => shellumi_terminal::CursorShape::Block,
-                        };
-                        for tab in &mut app.tabs {
-                            for pane in &mut tab.panes {
-                                pane.terminal.set_scrollback_limit(prefs.scrollback_lines);
-                                if saving_preferences {
-                                    pane.terminal
-                                        .set_recording_input_enabled(prefs.record_input_enabled);
-                                    pane.terminal.grid_mut().modes_mut().cursor_shape = shape;
-                                    pane.terminal.grid_mut().modes_mut().cursor_blink =
-                                        prefs.cursor_blink;
-                                }
-                            }
-                            if let Some(browser) = &mut tab.sftp_state {
-                                browser.show_hidden = app.desktop.preferences.show_hidden_files;
-                            }
-                        }
-                        if refreshing
-                            && app.desktop.preferences.startup_overview
-                            && app.tabs.is_empty()
-                            && app.page.is_none()
-                        {
-                            app.page = Some("Overview");
-                        }
+                        app.apply_loaded_preferences(refreshing, saving_preferences);
                         if !refreshing
                             && (app.page == Some("Known Hosts") || app.page == Some("Keychain"))
                         {

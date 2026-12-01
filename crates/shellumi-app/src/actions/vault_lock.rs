@@ -238,9 +238,7 @@ impl Shellumi {
                         app.inspector_coordinator.invalidate_scope();
                         app.active_vault_id = vault_id_str;
                         app.active_vault = vault_name;
-                        app.load_vault_list(cx);
                         app.start_storage(false, cx);
-                        app.load_team_members(cx);
                         app.recover_pending_journals_for_active_vault(cx);
                     }
                     Err(err) => {
