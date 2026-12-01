@@ -13,10 +13,17 @@ impl Shellumi {
     }
 
     pub(crate) fn invite_modal_submit(&mut self, cx: &mut Context<Self>) {
-        let Some(modal) = &self.invite_modal else { return; };
-        let email = modal.emails.iter().map(|input| input.read(cx).value().trim().to_string())
+        let Some(modal) = &self.invite_modal else {
+            return;
+        };
+        let email = modal
+            .emails
+            .iter()
+            .map(|input| input.read(cx).value().trim().to_string())
             .find(|email| !email.is_empty());
-        let Some(email) = email else { return; };
+        let Some(email) = email else {
+            return;
+        };
         if !self.is_active_vault_remote() {
             if let Some(modal) = &mut self.invite_modal {
                 modal.status_message = Some("Select a server-backed team vault to invite members. No invitation has been sent.".into());

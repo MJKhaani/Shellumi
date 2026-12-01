@@ -15,7 +15,13 @@ impl Shellumi {
         let windows_identity_id = existing.and_then(|g| g.windows_identity_id);
         let parent_name = existing
             .and_then(|g| g.parent_group.clone())
-            .or_else(|| if group_name.is_empty() { self.selected_group.clone() } else { None })
+            .or_else(|| {
+                if group_name.is_empty() {
+                    self.selected_group.clone()
+                } else {
+                    None
+                }
+            })
             .unwrap_or_default();
 
         let name = cx.new(|cx| TextInput::new(cx, group_name, "Group name"));
@@ -97,12 +103,14 @@ impl Shellumi {
         let parent_group = (!parent_group.is_empty()).then_some(parent_group);
         if (parent_group.is_some() || windows_identity_id.is_some())
             && (self.is_active_vault_remote()
-                || self.drive_consent.as_ref().is_some_and(|(id, enabled)| {
-                    id == &active_vid && *enabled
-                }))
+                || self
+                    .drive_consent
+                    .as_ref()
+                    .is_some_and(|(id, enabled)| id == &active_vid && *enabled))
         {
             let error = "Nested groups and Windows group identities currently require a local vault without cloud synchronization.".to_string();
-            self.inspector_coordinator.fail_save(&active_vid, gen, error.clone());
+            self.inspector_coordinator
+                .fail_save(&active_vid, gen, error.clone());
             if let Some(ins) = &mut self.group_inspector {
                 ins.error = Some(error);
             }
@@ -176,7 +184,10 @@ impl Shellumi {
                     {
                         return Err("A group with this name already exists.".into());
                     }
-                    store.save_group_with_links(None, &group).await.map_err(|e| e.to_string())?;
+                    store
+                        .save_group_with_links(None, &group)
+                        .await
+                        .map_err(|e| e.to_string())?;
                 } else {
                     let mut group = group;
                     let existing = store
@@ -205,7 +216,10 @@ impl Shellumi {
                         }
                     } else {
                         // Materialize defaults for legacy host-only group names.
-                        store.save_group_with_links(None, &group).await.map_err(|e| e.to_string())?;
+                        store
+                            .save_group_with_links(None, &group)
+                            .await
+                            .map_err(|e| e.to_string())?;
                     }
                 }
                 Ok::<(), String>(())

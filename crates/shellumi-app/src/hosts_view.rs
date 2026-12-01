@@ -260,7 +260,11 @@ impl Shellumi {
         // Breadcrumbs if a group is currently filtered
         let breadcrumbs = if let Some(selected_grp) = &self.selected_group {
             let grp_clone = selected_grp.clone();
-            let parent = self.desktop.groups.iter().find(|group| &group.name == selected_grp)
+            let parent = self
+                .desktop
+                .groups
+                .iter()
+                .find(|group| &group.name == selected_grp)
                 .and_then(|group| group.parent_group.clone());
             Some(
                 div()
@@ -374,7 +378,11 @@ impl Shellumi {
         groups.sort_unstable();
         groups.dedup();
         groups.retain(|name| {
-            let parent = self.desktop.groups.iter().find(|group| group.name == *name)
+            let parent = self
+                .desktop
+                .groups
+                .iter()
+                .find(|group| group.name == *name)
                 .and_then(|group| group.parent_group.as_deref());
             parent == self.selected_group.as_deref()
         });

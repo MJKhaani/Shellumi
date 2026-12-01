@@ -243,11 +243,8 @@ impl Render for Shellumi {
                 container = container.child(self.workspace_sidebar(page, cx));
             }
             if self.inspector_coordinator.is_open() && page != "Hosts" {
-                let workspace = self.compose_workspace_with_inspector(
-                    body.into_any_element(),
-                    window,
-                    cx,
-                );
+                let workspace =
+                    self.compose_workspace_with_inspector(body.into_any_element(), window, cx);
                 container = container.child(workspace);
             } else {
                 container = container.child(body);
@@ -272,9 +269,19 @@ impl Render for Shellumi {
             if let Some(tab) = self.tabs.get(active_idx) {
                 let available_width = f32::from(window.viewport_size().width)
                     - if self.sidebar_visible {
-                        if self.sidebar_collapsed { 56.0 } else { MacTheme::SIDEBAR_WIDTH }
-                    } else { 0.0 }
-                    - if self.inspector_coordinator.is_open() { self.active_inspector_width().unwrap_or(0.0) } else { 0.0 };
+                        if self.sidebar_collapsed {
+                            56.0
+                        } else {
+                            MacTheme::SIDEBAR_WIDTH
+                        }
+                    } else {
+                        0.0
+                    }
+                    - if self.inspector_coordinator.is_open() {
+                        self.active_inspector_width().unwrap_or(0.0)
+                    } else {
+                        0.0
+                    };
                 let compact_toolbar = available_width < 1050.0;
                 let is_sftp = tab.kind == SessionKind::Sftp;
                 let is_sftp_dual_pane = is_sftp
@@ -370,7 +377,8 @@ impl Render for Shellumi {
                                     ),
                             )
                             .child({
-                                let mut actions_bar = div().flex().flex_wrap().items_center().gap_2();
+                                let mut actions_bar =
+                                    div().flex().flex_wrap().items_center().gap_2();
 
                                 if tab.kind == SessionKind::Telnet {
                                     actions_bar = actions_bar.child(
@@ -471,87 +479,108 @@ impl Render for Shellumi {
 
                                 if !is_sftp && tab.kind != SessionKind::RemoteDesktop {
                                     use crate::ui::icon::{Icon, IconName};
-                                    actions_bar = actions_bar
-                                        .child(
-                                            AppButton::responsive_toolbar(
-                                                "split-vertical",
-                                                Icon::new(IconName::SplitView).size(18.0),
-                                                "Split vertical",
-                                                ButtonVariant::Secondary,
-                                                false,
-                                                compact_toolbar,
+                                    actions_bar =
+                                        actions_bar
+                                            .child(
+                                                AppButton::responsive_toolbar(
+                                                    "split-vertical",
+                                                    Icon::new(IconName::SplitView).size(18.0),
+                                                    "Split vertical",
+                                                    ButtonVariant::Secondary,
+                                                    false,
+                                                    compact_toolbar,
+                                                )
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.split_pane(
+                                                        SplitDirection::Vertical,
+                                                        window,
+                                                        cx,
+                                                    )
+                                                })),
                                             )
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.split_pane(SplitDirection::Vertical, window, cx)
-                                            })),
-                                        )
-                                        .child(
-                                            AppButton::responsive_toolbar(
-                                                "split-horizontal",
-                                                Icon::new(IconName::GridView).size(18.0),
-                                                "Split horizontal",
-                                                ButtonVariant::Secondary,
-                                                false,
-                                                compact_toolbar,
+                                            .child(
+                                                AppButton::responsive_toolbar(
+                                                    "split-horizontal",
+                                                    Icon::new(IconName::GridView).size(18.0),
+                                                    "Split horizontal",
+                                                    ButtonVariant::Secondary,
+                                                    false,
+                                                    compact_toolbar,
+                                                )
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.split_pane(
+                                                        SplitDirection::Horizontal,
+                                                        window,
+                                                        cx,
+                                                    )
+                                                })),
                                             )
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.split_pane(SplitDirection::Horizontal, window, cx)
-                                            })),
-                                        )
-                                        .child(
-                                            AppButton::responsive_toolbar(
-                                                "save-terminal-workspace",
-                                                Icon::new(IconName::NewWorkspace).size(18.0),
-                                                "Save workspace",
-                                                ButtonVariant::Secondary,
-                                                false,
-                                                compact_toolbar,
+                                            .child(
+                                                AppButton::responsive_toolbar(
+                                                    "save-terminal-workspace",
+                                                    Icon::new(IconName::NewWorkspace).size(18.0),
+                                                    "Save workspace",
+                                                    ButtonVariant::Secondary,
+                                                    false,
+                                                    compact_toolbar,
+                                                )
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.save_current_layout_as_workspace(cx);
+                                                })),
                                             )
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                app.save_current_layout_as_workspace(cx);
-                                            })),
-                                        )
-                                        .child(
-                                            AppButton::responsive_toolbar(
-                                                "toggle-snippets",
-                                                Icon::new(IconName::Snippets).size(18.0),
-                                                "Snippets",
-                                                ButtonVariant::Secondary,
-                                                self.snippets_panel_open,
-                                                compact_toolbar,
-                                            )
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                app.snippets_panel_open = !app.snippets_panel_open;
-                                                cx.notify();
-                                            })),
-                                        );
+                                            .child(
+                                                AppButton::responsive_toolbar(
+                                                    "toggle-snippets",
+                                                    Icon::new(IconName::Snippets).size(18.0),
+                                                    "Snippets",
+                                                    ButtonVariant::Secondary,
+                                                    self.snippets_panel_open,
+                                                    compact_toolbar,
+                                                )
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.snippets_panel_open =
+                                                        !app.snippets_panel_open;
+                                                    cx.notify();
+                                                })),
+                                            );
 
                                     if tab.panes.len() > 1 {
                                         let is_on = self.broadcast_manager.is_enabled();
                                         let total = tab.panes.len();
-                                        let count = total.saturating_sub(tab.panes.iter()
-                                            .filter(|pane| self.broadcast_manager.is_pane_excluded(pane.id))
-                                            .count());
-                                        actions_bar = actions_bar.child(
-                                            AppButton::responsive_toolbar(
-                                                "toggle-broadcast-input",
-                                                Icon::new(IconName::RemoteKeyboard).size(18.0),
-                                                if is_on {
-                                                    format!("Broadcast ON ({count}/{total})")
-                                                } else {
-                                                    "Broadcast off".to_string()
-                                                },
-                                                if is_on { ButtonVariant::Danger } else { ButtonVariant::Secondary },
-                                                is_on,
-                                                compact_toolbar,
-                                            ).on_click(cx.listener(|app, _, _, cx| {
-                                                app.toggle_broadcast_mode(cx);
-                                                if !app.broadcast_manager.is_enabled() {
-                                                    app.broadcast_warning = None;
-                                                }
-                                                cx.notify();
-                                            })),
+                                        let count = total.saturating_sub(
+                                            tab.panes
+                                                .iter()
+                                                .filter(|pane| {
+                                                    self.broadcast_manager.is_pane_excluded(pane.id)
+                                                })
+                                                .count(),
                                         );
+                                        actions_bar =
+                                            actions_bar.child(
+                                                AppButton::responsive_toolbar(
+                                                    "toggle-broadcast-input",
+                                                    Icon::new(IconName::RemoteKeyboard).size(18.0),
+                                                    if is_on {
+                                                        format!("Broadcast ON ({count}/{total})")
+                                                    } else {
+                                                        "Broadcast off".to_string()
+                                                    },
+                                                    if is_on {
+                                                        ButtonVariant::Danger
+                                                    } else {
+                                                        ButtonVariant::Secondary
+                                                    },
+                                                    is_on,
+                                                    compact_toolbar,
+                                                )
+                                                .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.toggle_broadcast_mode(cx);
+                                                    if !app.broadcast_manager.is_enabled() {
+                                                        app.broadcast_warning = None;
+                                                    }
+                                                    cx.notify();
+                                                })),
+                                            );
                                     }
                                 }
 
@@ -1777,7 +1806,9 @@ impl Render for Shellumi {
                         let terminal_body = body.child(panes_container);
                         if self.inspector_coordinator.is_open() {
                             let workspace = self.compose_workspace_with_inspector(
-                                terminal_body.into_any_element(), window, cx,
+                                terminal_body.into_any_element(),
+                                window,
+                                cx,
                             );
                             root.child(row.child(workspace))
                         } else {

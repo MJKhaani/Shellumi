@@ -39,52 +39,138 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let keys = page == "Keychain";
-        let list_mode = if keys { self.desktop.keychain_list } else { self.desktop.known_hosts_list };
-        let descending = if keys { self.desktop.keychain_descending } else { self.desktop.known_hosts_descending };
-        let query = self.desktop.inventory_search.read(cx).value().trim().to_lowercase();
-        let mut records: Vec<_> = self.desktop.public_records.iter().enumerate()
-            .filter(|(_, record)| query.is_empty() || record.name.to_lowercase().contains(&query)
-                || record.key_type.to_lowercase().contains(&query))
+        let list_mode = if keys {
+            self.desktop.keychain_list
+        } else {
+            self.desktop.known_hosts_list
+        };
+        let descending = if keys {
+            self.desktop.keychain_descending
+        } else {
+            self.desktop.known_hosts_descending
+        };
+        let query = self
+            .desktop
+            .inventory_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let mut records: Vec<_> = self
+            .desktop
+            .public_records
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| {
+                query.is_empty()
+                    || record.name.to_lowercase().contains(&query)
+                    || record.key_type.to_lowercase().contains(&query)
+            })
             .collect();
         records.sort_by_key(|(_, record)| record.name.to_lowercase());
-        if descending { records.reverse(); }
-        let mut identities: Vec<_> = self.identities.iter().enumerate()
-            .filter(|(_, identity)| query.is_empty() || identity.name.to_lowercase().contains(&query)
-                || identity.username.to_lowercase().contains(&query)
-                || identity.tags.iter().any(|tag| tag.to_lowercase().contains(&query)))
+        if descending {
+            records.reverse();
+        }
+        let mut identities: Vec<_> = self
+            .identities
+            .iter()
+            .enumerate()
+            .filter(|(_, identity)| {
+                query.is_empty()
+                    || identity.name.to_lowercase().contains(&query)
+                    || identity.username.to_lowercase().contains(&query)
+                    || identity
+                        .tags
+                        .iter()
+                        .any(|tag| tag.to_lowercase().contains(&query))
+            })
             .collect();
         identities.sort_by_key(|(_, identity)| identity.name.to_lowercase());
-        if descending { identities.reverse(); }
+        if descending {
+            identities.reverse();
+        }
 
         let inventory_controls = {
-            use shellumi_ui::components::button::{AppButton, ButtonVariant};
             use crate::ui::icon::{Icon, IconName};
-            div().flex().flex_wrap().items_center().gap_2()
-                .child(AppButton::responsive_toolbar(
-                    if keys { "keychain-grid-btn" } else { "known-hosts-grid-btn" },
-                    Icon::new(if list_mode { IconName::ListView } else { IconName::GridView }).size(18.0),
-                    if list_mode { "List view (switch to grid)" } else { "Grid view (switch to list)" },
-                    ButtonVariant::Secondary, list_mode, true,
-                ).on_click(cx.listener(move |app, _, _, cx| {
-                    if keys { app.desktop.keychain_list = !app.desktop.keychain_list; }
-                    else { app.desktop.known_hosts_list = !app.desktop.known_hosts_list; }
-                    cx.notify();
-                })))
-                .child(AppButton::responsive_toolbar(
-                    if keys { "keychain-sort-btn" } else { "known-hosts-sort-btn" },
-                    Icon::new(IconName::CalendarSort).size(18.0),
-                    if descending { "Name: Z–A (switch to A–Z)" } else { "Name: A–Z (switch to Z–A)" },
-                    ButtonVariant::Secondary, descending, true,
-                ).on_click(cx.listener(move |app, _, _, cx| {
-                    if keys { app.desktop.keychain_descending = !app.desktop.keychain_descending; }
-                    else { app.desktop.known_hosts_descending = !app.desktop.known_hosts_descending; }
-                    cx.notify();
-                })))
-                .child(AppButton::responsive_toolbar(
-                    if keys { "keychain-refresh-btn" } else { "known-hosts-refresh-btn" },
-                    Icon::new(IconName::Refresh).size(18.0),
-                    "Refresh inventory", ButtonVariant::Secondary, false, true,
-                ).on_click(cx.listener(|app, _, _, cx| app.refresh_public_inventory(cx))))
+            use shellumi_ui::components::button::{AppButton, ButtonVariant};
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    AppButton::responsive_toolbar(
+                        if keys {
+                            "keychain-grid-btn"
+                        } else {
+                            "known-hosts-grid-btn"
+                        },
+                        Icon::new(if list_mode {
+                            IconName::ListView
+                        } else {
+                            IconName::GridView
+                        })
+                        .size(18.0),
+                        if list_mode {
+                            "List view (switch to grid)"
+                        } else {
+                            "Grid view (switch to list)"
+                        },
+                        ButtonVariant::Secondary,
+                        list_mode,
+                        true,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if keys {
+                            app.desktop.keychain_list = !app.desktop.keychain_list;
+                        } else {
+                            app.desktop.known_hosts_list = !app.desktop.known_hosts_list;
+                        }
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    AppButton::responsive_toolbar(
+                        if keys {
+                            "keychain-sort-btn"
+                        } else {
+                            "known-hosts-sort-btn"
+                        },
+                        Icon::new(IconName::CalendarSort).size(18.0),
+                        if descending {
+                            "Name: Z–A (switch to A–Z)"
+                        } else {
+                            "Name: A–Z (switch to Z–A)"
+                        },
+                        ButtonVariant::Secondary,
+                        descending,
+                        true,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if keys {
+                            app.desktop.keychain_descending = !app.desktop.keychain_descending;
+                        } else {
+                            app.desktop.known_hosts_descending =
+                                !app.desktop.known_hosts_descending;
+                        }
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    AppButton::responsive_toolbar(
+                        if keys {
+                            "keychain-refresh-btn"
+                        } else {
+                            "known-hosts-refresh-btn"
+                        },
+                        Icon::new(IconName::Refresh).size(18.0),
+                        "Refresh inventory",
+                        ButtonVariant::Secondary,
+                        false,
+                        true,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| app.refresh_public_inventory(cx))),
+                )
         };
         if keys {
             let action_bar = div()
@@ -147,7 +233,9 @@ impl Shellumi {
                 )
                 .child(inventory_controls);
 
-            let mut keys_grid = div().flex().gap_3()
+            let mut keys_grid = div()
+                .flex()
+                .gap_3()
                 .when(list_mode, |grid| grid.flex_col())
                 .when(!list_mode, |grid| grid.flex_wrap());
             let no_records = records.is_empty();
@@ -237,11 +325,17 @@ impl Shellumi {
                     div()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                        .child(if query.is_empty() { "No public SSH keys found in ~/.ssh." } else { "No matching public keys." }),
+                        .child(if query.is_empty() {
+                            "No public SSH keys found in ~/.ssh."
+                        } else {
+                            "No matching public keys."
+                        }),
                 );
             }
 
-            let mut identities_grid = div().flex().gap_3()
+            let mut identities_grid = div()
+                .flex()
+                .gap_3()
                 .when(list_mode, |grid| grid.flex_col())
                 .when(!list_mode, |grid| grid.flex_wrap());
             let no_identities = identities.is_empty();
@@ -358,7 +452,11 @@ impl Shellumi {
                     div()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                        .child(if query.is_empty() { "No saved reusable identities yet." } else { "No matching identities." }),
+                        .child(if query.is_empty() {
+                            "No saved reusable identities yet."
+                        } else {
+                            "No matching identities."
+                        }),
                 );
             }
 
@@ -449,7 +547,12 @@ impl Shellumi {
                 .flex_col()
                 .bg(rgb(MacTheme::CONTENT_BG))
                 .child(action_bar)
-                .child(div().px_6().py_2().child(self.desktop.inventory_search.clone()))
+                .child(
+                    div()
+                        .px_6()
+                        .py_2()
+                        .child(self.desktop.inventory_search.clone()),
+                )
                 .child(content_scroll)
         } else {
             // Known Hosts view
@@ -473,7 +576,9 @@ impl Shellumi {
                 )
                 .child(inventory_controls);
 
-            let mut hosts_grid = div().flex().gap_3()
+            let mut hosts_grid = div()
+                .flex()
+                .gap_3()
                 .when(list_mode, |grid| grid.flex_col())
                 .when(!list_mode, |grid| grid.flex_wrap());
             let no_records = records.is_empty();
@@ -539,7 +644,11 @@ impl Shellumi {
                     div()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                        .child(if query.is_empty() { "No known-host records found in ~/.ssh/known_hosts." } else { "No matching known hosts." }),
+                        .child(if query.is_empty() {
+                            "No known-host records found in ~/.ssh/known_hosts."
+                        } else {
+                            "No matching known hosts."
+                        }),
                 );
             }
 
@@ -569,7 +678,12 @@ impl Shellumi {
                 .flex_col()
                 .bg(rgb(MacTheme::CONTENT_BG))
                 .child(action_bar)
-                .child(div().px_6().py_2().child(self.desktop.inventory_search.clone()))
+                .child(
+                    div()
+                        .px_6()
+                        .py_2()
+                        .child(self.desktop.inventory_search.clone()),
+                )
                 .child(content_scroll)
         }
     }

@@ -59,7 +59,10 @@ pub(crate) fn user_home_dir() -> Option<PathBuf> {
     ];
     #[cfg(not(windows))]
     let candidates = [std::env::var_os("HOME").map(PathBuf::from)];
-    candidates.into_iter().flatten().find(|path| path.is_absolute())
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_absolute())
 }
 
 pub(crate) fn user_login_name() -> Option<String> {

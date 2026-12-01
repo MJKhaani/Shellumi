@@ -473,7 +473,6 @@ impl Shellumi {
     }
 }
 
-
 /// Inspect only a bounded header and never log private key bytes or paths.
 fn is_openssh_private_key(path: &std::path::Path) -> bool {
     use std::io::Read;
@@ -493,7 +492,9 @@ fn is_openssh_private_key(path: &std::path::Path) -> bool {
         b"-----BEGIN DSA PRIVATE KEY-----".as_slice(),
         b"-----BEGIN PRIVATE KEY-----".as_slice(),
         b"-----BEGIN ENCRYPTED PRIVATE KEY-----".as_slice(),
-    ].iter().any(|header| prefix[..length].starts_with(header));
+    ]
+    .iter()
+    .any(|header| prefix[..length].starts_with(header));
     prefix.zeroize();
     valid
 }
@@ -523,15 +524,24 @@ async fn discover_local_ssh_identities(store: &mut HostStore) {
             continue;
         };
         if existing.iter().any(|identity| {
-            identity.name == name || identity.key_path.as_deref().is_some_and(|saved| {
-                if cfg!(windows) { saved.eq_ignore_ascii_case(key_path) } else { saved == key_path }
-            })
-        }) || !is_openssh_private_key(&path) {
+            identity.name == name
+                || identity.key_path.as_deref().is_some_and(|saved| {
+                    if cfg!(windows) {
+                        saved.eq_ignore_ascii_case(key_path)
+                    } else {
+                        saved == key_path
+                    }
+                })
+        }) || !is_openssh_private_key(&path)
+        {
             continue;
         }
         let Ok(mut identity) = shellumi_core::NewIdentity::new(
-            name, &user,
-            shellumi_core::AuthMethod::PublicKey { key_name: name.to_string() },
+            name,
+            &user,
+            shellumi_core::AuthMethod::PublicKey {
+                key_name: name.to_string(),
+            },
         ) else {
             continue;
         };

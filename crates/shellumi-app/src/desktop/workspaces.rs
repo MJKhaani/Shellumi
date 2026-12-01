@@ -26,7 +26,8 @@ impl Shellumi {
             for session in &workspace.sessions {
                 preview = preview.child(
                     div()
-                        .w(px(140.0)).max_w_full()
+                        .w(px(140.0))
+                        .max_w_full()
                         .p_2()
                         .rounded_md()
                         .border_1()
@@ -39,7 +40,8 @@ impl Shellumi {
             }
             grid = grid.child(
                 panel()
-                    .w(px(320.0)).max_w_full()
+                    .w(px(320.0))
+                    .max_w_full()
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -73,7 +75,9 @@ impl Shellumi {
                                             format!(
                                                 "{} sessions · {}",
                                                 workspace.sessions.len(),
-                                                shellumi_core::workspace::WorkspaceSplitTree::label(&workspace.layout)
+                                                shellumi_core::workspace::WorkspaceSplitTree::label(
+                                                    &workspace.layout
+                                                )
                                             )
                                         },
                                     ))),
