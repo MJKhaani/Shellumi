@@ -46,6 +46,7 @@ impl Shellumi {
                         app.desktop.settings_section = section;
                         app.desktop.settings_font_menu = false;
                         app.desktop.settings_theme_menu = false;
+                        app.desktop.settings_scheme_menu = false;
                         cx.notify();
                     })),
             );
@@ -150,8 +151,8 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Color scheme",
-                        "The current desktop design uses the supplied dark navy palette.".into(),
-                        muted("Dark").into_any_element(),
+                        "Changes application colors across every window. The terminal palette is independent.".into(),
+                        self.app_scheme_picker(cx).into_any_element(),
                     ));
             }
             "Terminal" => {
@@ -174,13 +175,13 @@ impl Shellumi {
                         div()
                             .font_family(crate::terminal_fonts::effective(prefs.terminal_font))
                             .text_size(px(f32::from(prefs.terminal_font_size)))
-                            .bg(rgb(palette.background))
-                            .text_color(rgb(palette.foreground))
+                            .bg(gpui::rgb(palette.background))
+                            .text_color(gpui::rgb(palette.foreground))
                             .rounded_md()
                             .p_3()
                             .child("admin@server:~$  ls -la  \u{e0b0} \u{f07b}  0123456789")
                             .child(div().flex().gap_1().children(palette.ansi.map(|color| {
-                                div().size(px(14.0)).rounded_sm().bg(rgb(color))
+                                div().size(px(14.0)).rounded_sm().bg(gpui::rgb(color))
                             }))),
                     )
                     .child(row(
@@ -540,6 +541,31 @@ impl Shellumi {
             body = body.child(heading(*name)).child(muted(*license));
         }
         body
+    }
+
+    fn app_scheme_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        use shellumi_ui::theme::AppScheme;
+        let selected = AppScheme::current();
+        let expanded = self.desktop.settings_scheme_menu;
+        let trigger = combo_box_trigger("app-scheme-trigger", selected.label(), expanded)
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.desktop.settings_scheme_menu = !app.desktop.settings_scheme_menu;
+                cx.notify();
+            }));
+        let menu = expanded.then(|| {
+            let mut menu = div().id("app-scheme-options").flex().flex_col();
+            for (index, scheme) in AppScheme::ALL.into_iter().enumerate() {
+                let option =
+                    combo_box_option(("app-scheme-option", index), scheme.label(), selected == scheme)
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.set_app_scheme(scheme, cx);
+                        }));
+                menu = menu.child(option);
+            }
+            menu
+        });
+        div().w(px(220.0)).child(combo_box(trigger, menu, 240.0))
     }
 
     fn terminal_theme_picker(&self, cx: &mut Context<Self>) -> gpui::Div {

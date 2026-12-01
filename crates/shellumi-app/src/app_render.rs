@@ -3,6 +3,10 @@ use super::*;
 
 impl Render for Shellumi {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        shellumi_ui::theme::AppScheme::set_system_light(matches!(
+            cx.window_appearance(),
+            gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight
+        ));
         let viewport = window.viewport_size();
         let scale = window.scale_factor();
         let window_geom = (f32::from(viewport.width), f32::from(viewport.height), scale);
@@ -1394,9 +1398,9 @@ impl Render for Shellumi {
                         .bg(if is_bell_flashing {
                             rgb(0x282038)
                         } else {
-                            rgb(palette.background)
+                            gpui::rgb(palette.background)
                         })
-                        .text_color(rgb(palette.foreground))
+                        .text_color(gpui::rgb(palette.foreground))
                         .p_3()
                         .flex()
                         .flex_col()
@@ -1637,14 +1641,14 @@ impl Render for Shellumi {
                                             .left(px(cursor_left))
                                             .w(px(pane_cell_w))
                                             .h(px(2.0))
-                                            .bg(rgb(palette.cursor)),
+                                            .bg(gpui::rgb(palette.cursor)),
                                         shellumi_terminal::CursorShape::Beam => div()
                                             .absolute()
                                             .top_0()
                                             .left(px(cursor_left))
                                             .w(px(2.0))
                                             .h(px(line_height))
-                                            .bg(rgb(palette.cursor)),
+                                            .bg(gpui::rgb(palette.cursor)),
                                     };
                                     row_el = row_el.relative().child(cursor_indicator);
                                 }

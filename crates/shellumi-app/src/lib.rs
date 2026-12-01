@@ -54,12 +54,13 @@ mod vault_rotation;
 pub use theme::{caption, card, glyph_badge, heading, item, pill, subheader, MacTheme};
 
 use gpui::{
-    actions, div, prelude::*, px, rgb, rgba, size, App, Application, Bounds, Context, Entity,
+    actions, div, prelude::*, px, rgba, size, App, Application, Bounds, Context, Entity,
     FocusHandle, Focusable, FontWeight, KeyBinding, KeyDownEvent, Window,
 };
 #[cfg(target_os = "macos")]
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 use session::{Session, SessionEvent};
+use theme::rgb;
 #[cfg(test)]
 use shellumi_core::ActiveTunnelStatus;
 use shellumi_core::{
@@ -95,6 +96,7 @@ use text_input::TextInput;
 
 mod terminal_fonts;
 mod terminal_theme;
+mod app_appearance;
 
 #[cfg(target_os = "macos")]
 pub(crate) const MONOSPACE_FONT: &str = "Menlo";
@@ -1958,7 +1960,7 @@ fn render_themed_terminal_spans(
     }
     for span in spans {
         let color_u32 = palette.resolve(span.fg, palette.foreground);
-        let mut el = div().text_color(rgb(color_u32));
+        let mut el = div().text_color(gpui::rgb(color_u32));
         if span.attrs.bold {
             el = el.font_weight(FontWeight::BOLD);
         }
@@ -1973,7 +1975,7 @@ fn render_themed_terminal_spans(
         }
         if span.bg != Color::Default {
             let bg_u32 = palette.resolve(span.bg, palette.background);
-            el = el.bg(rgb(bg_u32));
+            el = el.bg(gpui::rgb(bg_u32));
         }
         el = el.child(span.text);
         line = line.child(el);
@@ -4475,6 +4477,7 @@ pub fn run_app() {
     if let Some(ref err) = startup_error {
         tracing::error!(error = %err, "Data path initialization failed");
     }
+    app_appearance::load(database.as_deref());
     Application::new()
         .with_assets(crate::ui::icon::ShellumiAssetSource::new())
         .run(move |cx: &mut App| {

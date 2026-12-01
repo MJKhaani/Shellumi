@@ -38,3 +38,5 @@
 - **Schema 32:** Immutable `sync_id` on `identities` & `hosts`, plus `unresolved_identity_sync_id`, `unresolved_identity_name`, and `auth_dependency_unresolved` on `hosts` & `groups`.
 
 Terminal palette preference: `terminal_theme` accepts `shellumi` (default), `dracula`, `nord`, `solarized_dark`, and `solarized_light`. New preferences default to Overview; existing explicit startup choices are retained.
+
+The app color scheme is saved as a non-secret device preference in the base database path with extension `.appearance`. Valid values: `system`, `dark` (default), `light`, `midnight`. It is not included in vault sync.
