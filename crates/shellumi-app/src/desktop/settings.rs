@@ -398,7 +398,16 @@ impl Shellumi {
                     .child(row(
                         "Synchronization Status",
                         status_label,
-                        button("sync-active-vault-btn", "Sync Now")
+                        button(
+                            "sync-active-vault-btn",
+                            if is_remote {
+                                "Sync with Shellumi Server"
+                            } else if self.drive_sync_in_progress {
+                                "Google Drive sync in progress…"
+                            } else {
+                                "Sync with Google Drive now"
+                            },
+                        )
                             .on_click(cx.listener(|app, _, _, cx| {
                                 if app.is_active_vault_remote() {
                                     app.sync_active_vault(cx);
@@ -445,11 +454,11 @@ impl Shellumi {
                             .into_any_element(),
                     )))
                     .when(!is_remote, |content| content.child(muted("This vault is local. Select or add a server-backed vault to manage its server and team.")))
-                    .child(self.google_drive_settings(cx));
+                    .when(!is_remote, |content| content.child(self.google_drive_settings(cx)));
                 if !is_remote {
                     content = content.child(row(
                         "Google Drive consent for this vault",
-                        "Enable to permit uploads of this vault's encrypted data. New vaults are disabled until you enable them.".into(),
+                        "Enable to permit uploads of this vault's encrypted data. Manual sync only; automatic synchronization is not enabled yet.".into(),
                         div().flex().gap_2()
                             .flex_wrap()
                             .child(button("enable-drive-for-vault", "Enable Google Drive").on_click(cx.listener(|app, _, _, cx| app.set_active_vault_drive_opt_in(true, cx))))

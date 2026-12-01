@@ -287,10 +287,14 @@ impl Shellumi {
                             .child(grp_clone),
                     )
                     .child(
-                        AppButton::new("group-breadcrumb-details", "Group details", ButtonVariant::Secondary)
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.inspector_select_group(&grp_details, cx);
-                            })),
+                        AppButton::new(
+                            "group-breadcrumb-details",
+                            "Group details",
+                            ButtonVariant::Secondary,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.inspector_select_group(&grp_details, cx);
+                        })),
                     ),
             )
         } else {

@@ -48,6 +48,12 @@ sequenceDiagram
 
 ---
 
+## Manual and automatic synchronization
+
+For a personal vault, open **Settings → Synchronization**, connect Google Drive, explicitly enable consent for the active vault, and select **Sync with Google Drive now**. Both the vault and the default registry must be unlocked. Authentication alone does not enable uploads. Manual sync is experimental until the applicable data-integrity and live acceptance gates pass.
+
+Automatic synchronization is not currently enabled. The core debounce/periodic scheduler is not integrated into a safe per-vault production coordinator. See [Known Issues](../project/known-issues.md) and [Release Candidate Checklist](../qa/release-candidate-checklist.md).
+
 ## Authenticated Revision Protocol & Cryptography
 
 - **AEAD Envelopes:** Published records are encrypted with `AES-256-GCM` under the vault DEK, with AAD bound to vault, entity type, and object ID.

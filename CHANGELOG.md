@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Expose New group and Group details in Hosts, replace the legacy group context menu, preserve group tags and selection on rename, and reject invalid ports and duplicate group creation. Harden HTTP/OAuth Debug formatting and move manual Drive OAuth refresh off the UI thread. Automated and native acceptance pending; automatic Drive scheduling is not enabled.
+
 - Give the remote desktop workspace independent keyboard focus and an explicit GPUI hitbox; add secret-free input progress counters at the UI and RDP engine queue boundary. Live mouse and keyboard acceptance remains unverified.
 
 - Clear the redundant RDP Client Info auto-logon flag while retaining CredSSP and TLS; mitigate the Windows disconnected-session logon hang at the blue Please wait screen. Add safe frame-progress diagnostics and verify the effective connector settings in a regression test. TLS-only hosts may require interactive Windows sign-in. Live verification pending.

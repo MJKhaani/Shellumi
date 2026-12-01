@@ -156,9 +156,9 @@ impl Shellumi {
             let _ = app.update(cx, |app, cx| {
                 if let Ok(summaries) = result {
                     app.available_vaults = summaries;
-                    if !app.is_active_vault_remote() {
-                        app.sync_status = AppSyncStatus::LocalOnly;
-                    } else if matches!(app.sync_status, AppSyncStatus::LocalOnly) {
+                    if app.is_active_vault_remote()
+                        && matches!(app.sync_status, AppSyncStatus::LocalOnly)
+                    {
                         app.sync_active_vault(cx);
                     }
                     cx.notify();
@@ -208,6 +208,9 @@ impl Shellumi {
         self.finalize_all_active_recordings("Vault switched", cx);
         self.invalidate_invitation_scope();
         self.active_vault_id = vault_id;
+        self.selected_group = None;
+        self.conflict_modal = None;
+        self.sync_status = AppSyncStatus::LocalOnly;
         self.enforce_sftp_vault_scope(true);
         self.active_vault = vault_name;
         self.vault_dropdown_open = false;
@@ -241,8 +244,6 @@ impl Shellumi {
     /// Triggers a delta synchronization with the remote Shellumi Server for the active vault.
     pub(crate) fn sync_active_vault(&mut self, cx: &mut Context<Self>) {
         if !self.is_active_vault_remote() {
-            self.sync_status = AppSyncStatus::LocalOnly;
-            cx.notify();
             return;
         }
 

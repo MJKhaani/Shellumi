@@ -872,7 +872,7 @@ impl OAuthCallbackListener {
 }
 
 /// Token bundle containing OAuth 2.0 access and refresh tokens.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OAuthTokenBundle {
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -882,6 +882,16 @@ pub struct OAuthTokenBundle {
     pub acquired_at: u64,
     #[serde(default)]
     pub client_id: Option<String>,
+}
+
+impl fmt::Debug for OAuthTokenBundle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthTokenBundle")
+            .field("expires_in", &self.expires_in)
+            .field("acquired_at", &self.acquired_at)
+            .field("has_refresh_token", &self.refresh_token.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl OAuthTokenBundle {

@@ -1,6 +1,31 @@
 //! Sync actions.
 use super::*;
 
+static DRIVE_SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// Only call from the blocking worker after checking the vault's persisted
+// consent. Keychain access and OAuth refresh can perform blocking I/O.
+fn prepare_drive_auth(
+) -> Result<(GoogleDriveSyncClient<SystemHttpTransport>, zeroize::Zeroizing<String>), String> {
+    let store = shellumi_core::default_credential_store();
+    let config = shellumi_core::sync::resolve_google_oauth_config(store.as_ref(), None)
+        .map_err(|_| "Could not read Google Drive OAuth configuration.".to_string())?
+        .ok_or_else(|| "Connect Google Drive in Settings before synchronizing.".to_string())?;
+    let client = GoogleDriveSyncClient::new(SystemHttpTransport::new(), &config.client_id)
+        .with_client_secret(config.client_secret);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let token = shellumi_core::sync::OAuthTokenBundle::resolve_valid_token(
+        store.as_ref(),
+        &client,
+        now,
+    )
+    .map_err(|_| "Google Drive authentication failed. Reauthenticate in Settings.".to_string())?;
+    Ok((client, zeroize::Zeroizing::new(token)))
+}
+
 impl Shellumi {
     pub(crate) fn select_conflict_item(&mut self, idx: usize, cx: &mut Context<Self>) {
         if let Some(modal) = &mut self.conflict_modal {
@@ -31,6 +56,9 @@ impl Shellumi {
     }
 
     pub(crate) fn apply_conflict_resolutions(&mut self, cx: &mut Context<Self>) {
+        if self.drive_sync_in_progress {
+            return;
+        }
         let Some(modal) = self.conflict_modal.take() else {
             return;
         };
@@ -61,44 +89,6 @@ impl Shellumi {
             return;
         };
 
-        let cred_store = shellumi_core::default_credential_store();
-        let oauth_cfg = match shellumi_core::sync::resolve_google_oauth_config(
-            cred_store.as_ref(),
-            None,
-        ) {
-            Ok(Some(cfg)) => cfg,
-            _ => {
-                self.sync_status = AppSyncStatus::Error(
-                    "Google Drive OAuth Client ID is not configured. Please connect Google Drive in the Setup Wizard or Settings.".into(),
-                );
-                cx.notify();
-                return;
-            }
-        };
-        let client = shellumi_core::GoogleDriveSyncClient::new(
-            shellumi_core::SystemHttpTransport::new(),
-            &oauth_cfg.client_id,
-        )
-        .with_client_secret(oauth_cfg.client_secret.clone());
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let token = match shellumi_core::sync::OAuthTokenBundle::resolve_valid_token(
-            cred_store.as_ref(),
-            &client,
-            now,
-        ) {
-            Ok(tok) => tok,
-            Err(e) => {
-                self.sync_status = AppSyncStatus::Error(format!(
-                    "Google Drive OAuth error: {e}. Please authenticate with Google Drive."
-                ));
-                cx.notify();
-                return;
-            }
-        };
-
         let passphrase = match std::env::var("SHELLUMI_VAULT_PASSPHRASE") {
             Ok(value) if value.chars().count() >= 8 => shellumi_core::SecretString::new(value),
             _ => {
@@ -119,12 +109,14 @@ impl Shellumi {
         let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
 
         let resolutions = modal.resolutions;
+        let sync_scope = self.current_vault_scope();
+        self.drive_sync_in_progress = true;
         self.sync_status = AppSyncStatus::Syncing;
         cx.notify();
-
-        let client_id_async = oauth_cfg.client_id.clone();
-        let client_secret_async = oauth_cfg.client_secret.clone();
         let task = cx.background_executor().spawn(async move {
+            let _drive_guard = DRIVE_SYNC_LOCK
+                .try_lock()
+                .map_err(|_| "Another Google Drive operation is in progress.".to_string())?;
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;
@@ -166,12 +158,10 @@ impl Shellumi {
                     .export_vault(passphrase.expose_secret(), &device_id)
                     .await
                     .map_err(|e| e.to_string())?;
-                let client =
-                    GoogleDriveSyncClient::new(SystemHttpTransport::default(), &client_id_async)
-                        .with_client_secret(client_secret_async);
+                let (client, token) = prepare_drive_auth()?;
                 let cycle_result = shellumi_core::execute_cloud_vault_sync_bound(
                     &client,
-                    &token,
+                    token.as_str(),
                     &local_vault,
                     passphrase.expose_secret(),
                     &shellumi_core::CloudConflictResolution {
@@ -210,6 +200,19 @@ impl Shellumi {
         cx.spawn(async move |app, cx| {
             let res = task.await;
             let _ = app.update(cx, |app, cx| {
+                app.drive_sync_in_progress = false;
+                if app.current_vault_scope() != sync_scope {
+                    tracing::warn!("Discarded stale Google Drive sync completion");
+                    if matches!(app.sync_status, AppSyncStatus::Syncing)
+                        && !app.is_active_vault_remote()
+                    {
+                        app.sync_status = AppSyncStatus::Error(
+                            "Vault changed during synchronization. Refresh before retrying.".into(),
+                        );
+                    }
+                    cx.notify();
+                    return;
+                }
                 match res {
                     Ok(()) => {
                         let now = std::time::SystemTime::now()
@@ -222,6 +225,7 @@ impl Shellumi {
                         app.start_storage(false, cx);
                     }
                     Err(e) => {
+                        tracing::warn!("Google Drive conflict resolution failed");
                         app.sync_status = AppSyncStatus::Error(format!("Resolution error: {e}"));
                     }
                 }
@@ -287,48 +291,13 @@ impl Shellumi {
             self.sync_active_vault(cx);
             return;
         }
+        if self.drive_sync_in_progress {
+            return;
+        }
         let Some(path) = self.active_vault_db_path() else {
             self.sync_status = AppSyncStatus::Error("Database not open.".into());
             cx.notify();
             return;
-        };
-
-        let cred_store = shellumi_core::default_credential_store();
-        let oauth_cfg = match shellumi_core::sync::resolve_google_oauth_config(
-            cred_store.as_ref(),
-            None,
-        ) {
-            Ok(Some(cfg)) => cfg,
-            _ => {
-                self.sync_status = AppSyncStatus::Error(
-                    "Google Drive OAuth Client ID is not configured. Please connect Google Drive in the Setup Wizard or Settings.".into(),
-                );
-                cx.notify();
-                return;
-            }
-        };
-        let client = shellumi_core::GoogleDriveSyncClient::new(
-            shellumi_core::SystemHttpTransport::new(),
-            &oauth_cfg.client_id,
-        )
-        .with_client_secret(oauth_cfg.client_secret.clone());
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let token = match shellumi_core::sync::OAuthTokenBundle::resolve_valid_token(
-            cred_store.as_ref(),
-            &client,
-            now,
-        ) {
-            Ok(tok) => tok,
-            Err(e) => {
-                self.sync_status = AppSyncStatus::Error(format!(
-                    "Google Drive OAuth error: {e}. Please authenticate with Google Drive in Settings or the Setup Wizard."
-                ));
-                cx.notify();
-                return;
-            }
         };
 
         let passphrase = match std::env::var("SHELLUMI_VAULT_PASSPHRASE") {
@@ -357,12 +326,14 @@ impl Shellumi {
             return;
         };
 
+        let sync_scope = self.current_vault_scope();
+        self.drive_sync_in_progress = true;
         self.sync_status = AppSyncStatus::Syncing;
         cx.notify();
-
-        let client_id_async = oauth_cfg.client_id.clone();
-        let client_secret_async = oauth_cfg.client_secret.clone();
         let task = cx.background_executor().spawn(async move {
+            let _drive_guard = DRIVE_SYNC_LOCK
+                .try_lock()
+                .map_err(|_| "Another Google Drive operation is in progress.".to_string())?;
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;
@@ -392,12 +363,10 @@ impl Shellumi {
                     .export_vault(passphrase.expose_secret(), &device_id)
                     .await
                     .map_err(|e| e.to_string())?;
-                let client =
-                    GoogleDriveSyncClient::new(SystemHttpTransport::default(), &client_id_async)
-                        .with_client_secret(client_secret_async);
+                let (client, token) = prepare_drive_auth()?;
                 let cycle_result = execute_cloud_vault_sync(
                     &client,
-                    &token,
+                    token.as_str(),
                     &local_vault,
                     passphrase.expose_secret(),
                     None,
@@ -437,6 +406,19 @@ impl Shellumi {
         cx.spawn(async move |app, cx| {
             let res = task.await;
             let _ = app.update(cx, |app, cx| {
+                app.drive_sync_in_progress = false;
+                if app.current_vault_scope() != sync_scope {
+                    tracing::warn!("Discarded stale Google Drive sync completion");
+                    if matches!(app.sync_status, AppSyncStatus::Syncing)
+                        && !app.is_active_vault_remote()
+                    {
+                        app.sync_status = AppSyncStatus::Error(
+                            "Vault changed during synchronization. Refresh before retrying.".into(),
+                        );
+                    }
+                    cx.notify();
+                    return;
+                }
                 match res {
                     Ok((Some(conflict_items), _)) => {
                         let total_conflicts = conflict_items.len();
@@ -464,6 +446,7 @@ impl Shellumi {
                         app.start_storage(false, cx);
                     }
                     Err(e) => {
+                        tracing::warn!("Google Drive synchronization failed");
                         app.sync_status = AppSyncStatus::Error(e);
                     }
                 }

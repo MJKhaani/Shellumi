@@ -141,23 +141,39 @@ impl Shellumi {
                 }
                 if is_create {
                     // INSERT, never upsert: a new group must not overwrite existing defaults.
-                    if store.get_group(&group.name).await.map_err(|e| e.to_string())?.is_some() {
+                    if store
+                        .get_group(&group.name)
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .is_some()
+                    {
                         return Err("A group with this name already exists.".into());
                     }
                     store.add_group(&group).await.map_err(|e| e.to_string())?;
                 } else {
                     let mut group = group;
-                    let existing = store.get_group(&orig_name).await.map_err(|e| e.to_string())?;
+                    let existing = store
+                        .get_group(&orig_name)
+                        .await
+                        .map_err(|e| e.to_string())?;
                     // Tags are not editable in this inspector; preserve them on edit/rename.
                     if let Some(existing) = &existing {
                         group.tags.clone_from(&existing.tags);
                     }
                     if is_rename {
-                        if !store.rename_group(&orig_name, &group).await.map_err(|e| e.to_string())? {
+                        if !store
+                            .rename_group(&orig_name, &group)
+                            .await
+                            .map_err(|e| e.to_string())?
+                        {
                             return Err("The original group no longer exists.".into());
                         }
                     } else if existing.is_some() {
-                        if !store.update_group(&group).await.map_err(|e| e.to_string())? {
+                        if !store
+                            .update_group(&group)
+                            .await
+                            .map_err(|e| e.to_string())?
+                        {
                             return Err("The original group no longer exists.".into());
                         }
                     } else {
@@ -173,7 +189,10 @@ impl Shellumi {
             let res = task.await;
             let _ = app.update(cx, |app, cx| match res {
                 Err(err) => {
-                    if app.inspector_coordinator.fail_save(&active_vault_id, gen, err.clone()) {
+                    if app
+                        .inspector_coordinator
+                        .fail_save(&active_vault_id, gen, err.clone())
+                    {
                         if let Some(ins) = &mut app.group_inspector {
                             ins.error = Some(err);
                         }
@@ -199,7 +218,9 @@ impl Shellumi {
                     }
 
                     app.group_inspector = None;
-                    if is_rename && app.selected_group.as_deref() == Some(previous_group_name.as_str()) {
+                    if is_rename
+                        && app.selected_group.as_deref() == Some(previous_group_name.as_str())
+                    {
                         app.selected_group = Some(target_group_name.clone());
                     }
                     tracing::info!(created = is_create, renamed = is_rename, "Group saved");
@@ -258,7 +279,9 @@ impl Shellumi {
         cx.spawn(async move |app, cx| {
             let res = task.await;
             let _ = app.update(cx, |app, cx| {
-                if app.active_vault_id != delete_vault_id || app.vault_load_generation != delete_generation {
+                if app.active_vault_id != delete_vault_id
+                    || app.vault_load_generation != delete_generation
+                {
                     tracing::warn!("Discarded stale group deletion completion");
                     return;
                 }
