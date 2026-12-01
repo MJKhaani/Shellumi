@@ -104,7 +104,6 @@ fn resolve_app_color(scheme: AppScheme, color: u32) -> u32 {
     }
 }
 
-
 /// Shared cross-platform graphite and blue visual design tokens.
 pub struct ShellumiTheme;
 
@@ -346,4 +345,3 @@ mod scheme_tests {
         }
     }
 }
-

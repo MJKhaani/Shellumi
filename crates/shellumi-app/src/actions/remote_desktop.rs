@@ -1375,6 +1375,14 @@ impl Shellumi {
                                 shellumi_remote_desktop::SessionEvent::Metrics(m) => {
                                     rd.fps = m.fps;
                                     rd.latency_ms = m.latency_ms;
+                                    if rd.protocol == RemoteDesktopProtocol::Rdp {
+                                        tracing::trace!(
+                                            tab_id = session_key.tab_id,
+                                            frames_decoded = m.frames_decoded,
+                                            displayed_sequence = rd.framebuffer.as_ref().map(|frame| frame.sequence),
+                                            "RDP UI frame progress"
+                                        );
+                                    }
                                 }
                                 shellumi_remote_desktop::SessionEvent::ServerClipboard(text) => {
                                     rd.clipboard_text = Some(text.clone());
@@ -2657,9 +2665,10 @@ impl Shellumi {
             state.acknowledge(size, current_epoch, dynamic_enabled)
         };
         if was_waiting
-            && self.rd_resize_state.get(&session_key.tab_id).is_some_and(|state| {
-                state.in_flight.is_none() && !state.settling_after_timeout
-            })
+            && self
+                .rd_resize_state
+                .get(&session_key.tab_id)
+                .is_some_and(|state| state.in_flight.is_none() && !state.settling_after_timeout)
         {
             if let Some(rd) = self
                 .tabs

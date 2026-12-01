@@ -9,7 +9,6 @@ fn split_search_matches(searchable: &str, query: &str) -> bool {
         .all(|term| searchable.contains(term))
 }
 
-
 impl Shellumi {
     pub(crate) fn quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.quick_connect_input.read(cx).value().trim().to_string();
@@ -1380,4 +1379,3 @@ mod split_search_tests {
         assert!(!hosts.iter().any(|host| split_search_matches(host, "RDP")));
     }
 }
-

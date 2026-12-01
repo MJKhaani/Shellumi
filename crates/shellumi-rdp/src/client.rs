@@ -368,6 +368,8 @@ async fn run_rdp_session_attempt(
     let mut metrics_interval = tokio::time::interval(Duration::from_millis(1000));
     let mut connected = false;
     let mut connected_since: Option<Instant> = None;
+    let mut last_frame_at: Option<Instant> = None;
+    let mut last_progress_log = Instant::now();
     let mut failure: Option<RdpError> = None;
     let mut ledger = shellumi_remote_desktop::SubmittedInputLedger::new();
     let mut worker_min_input_epoch: u64 = 0;
@@ -726,7 +728,18 @@ async fn run_rdp_session_attempt(
 
             // Periodic metrics reporting
             _ = metrics_interval.tick() => {
-                let snap = metrics.snapshot(Instant::now());
+                let now = Instant::now();
+                let snap = metrics.snapshot(now);
+                if connected && last_progress_log.elapsed() >= Duration::from_secs(10) {
+                    tracing::debug!(
+                        transport_epoch,
+                        frames_decoded = snap.frames_decoded,
+                        sequence = framebuffer.sequence(),
+                        frame_idle_ms = last_frame_at.map(|at| at.elapsed().as_millis() as u64),
+                        "RDP frame progress (idle can mean an unchanged desktop)"
+                    );
+                    last_progress_log = now;
+                }
                 let _ = worker.send_event(SessionEvent::Metrics(snap)).await;
             }
 
@@ -801,7 +814,9 @@ async fn run_rdp_session_attempt(
                             if let Ok(()) = framebuffer.update_rect(Rect::new(0, 0, w, h), &rgba_buf) {
                                 let dirty = framebuffer.take_dirty();
                                 let decode_dur = decode_start.elapsed();
-                                metrics.record_frame_decoded(decode_dur, Instant::now());
+                                let now = Instant::now();
+                                last_frame_at = Some(now);
+                                metrics.record_frame_decoded(decode_dur, now);
                                 // Note: IronRDP does not expose raw encrypted wire byte counts here;
                                 // do not count decoded RGBA framebuffer bytes as network traffic.
 

@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Clear the redundant RDP Client Info auto-logon flag while retaining CredSSP and TLS; mitigate the Windows disconnected-session logon hang at the blue Please wait screen. Add safe frame-progress diagnostics and verify the effective connector settings in a regression test. TLS-only hosts may require interactive Windows sign-in. Live verification pending.
+
 - Start RDP at the configured resolution with local Fit scaling; live automatic resolution changes are opt-in for each transport. Quarantine unacknowledged resize requests and show a reconnect hint instead of queuing more negotiations. Log confirmed framebuffer dimensions without packet or credential dumps. Live Windows login/resize acceptance remains pending.
 
 - Prevent third-party protocol, storage and HTTP tracing from reaching diagnostic sinks at any verbosity; reject structured secret fields in application tracing. Disable IronRDP bulk compression as a compatibility workaround for upstream #1193 and stop retrying FastPath decode errors. Avoid startup Hosts flash and late navigation on refresh. Normalize RDP/VNC connection cards and SFTP host picker styling; use the existing infrastructure icon pair for Overview. Native and live RDP acceptance pending.
