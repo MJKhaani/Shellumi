@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Once;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::Layer;
 use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::Layer;
 use tracing_subscriber::{fmt as sub_fmt, EnvFilter};
 
 /// Standard redaction placeholder used across all log outputs.
@@ -238,9 +238,11 @@ pub fn init_logging(config: &LoggingConfig) -> Result<(), LoggingInitError> {
         // 1. Native OS Layer (Apple Unified Logging / journald / Windows Event Log)
         // Handled gracefully: returns None if the backend is unavailable.
         let os_layer = if config.enable_os_log {
-            tracing_os_layer::OsLogLayer::try_new(&config.subsystem, &config.category).map(|layer| {
-                layer.with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log))
-            })
+            tracing_os_layer::OsLogLayer::try_new(&config.subsystem, &config.category).map(
+                |layer| {
+                    layer.with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log))
+                },
+            )
         } else {
             None
         };
@@ -306,7 +308,10 @@ mod tests {
                 event: &tracing::Event<'_>,
                 _: tracing_subscriber::layer::Context<'_, S>,
             ) {
-                self.0.lock().unwrap().push(event.metadata().target().into());
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(event.metadata().target().into());
             }
         }
         let targets = Arc::new(Mutex::new(Vec::new()));

@@ -33,32 +33,36 @@ impl Shellumi {
             .justify_between()
             .child(
                 shellumi_ui::components::button::AppButton::control(
-                    if is_left { "sftp-left-host-pill" } else { "sftp-right-host-pill" },
+                    if is_left {
+                        "sftp-left-host-pill"
+                    } else {
+                        "sftp-right-host-pill"
+                    },
                     shellumi_ui::components::button::ButtonVariant::Secondary,
                     shellumi_ui::components::button::ButtonSize::Sm,
                     false,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
-                        let p = if is_left {
-                            &mut app.sftp_left_pane
-                        } else {
-                            &mut app.sftp_right_pane
-                        };
-                        p.is_selecting_host = true;
-                        cx.notify();
-                    }))
-                    .child(if let Some(p) = resolve_icon_path("server", false, 32) {
-                        div()
-                            .w(px(16.0))
-                            .h(px(16.0))
-                            .child(gpui::img(p).size_full())
-                            .into_any_element()
+                    let p = if is_left {
+                        &mut app.sftp_left_pane
                     } else {
-                        crate::ui::icon::Icon::new(crate::ui::icon::IconName::Server)
-                            .size(16.0)
-                            .into_any_element()
-                    })
-                    .child(host_title),
+                        &mut app.sftp_right_pane
+                    };
+                    p.is_selecting_host = true;
+                    cx.notify();
+                }))
+                .child(if let Some(p) = resolve_icon_path("server", false, 32) {
+                    div()
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .child(gpui::img(p).size_full())
+                        .into_any_element()
+                } else {
+                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Server)
+                        .size(16.0)
+                        .into_any_element()
+                })
+                .child(host_title),
             )
             .child(
                 div()
@@ -77,39 +81,37 @@ impl Shellumi {
                             pane.filter_active,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
-                                let p = if is_left {
-                                    &mut app.sftp_left_pane
-                                } else {
-                                    &mut app.sftp_right_pane
-                                };
-                                p.filter_active = !p.filter_active;
-                                if p.filter_active && p.filter_input.is_none() {
-                                    let initial = p.filter.clone();
-                                    p.filter_input =
-                                        Some(cx.new(|cx| {
-                                            TextInput::new(cx, &initial, "Filter files…")
-                                        }));
-                                }
-                                cx.notify();
-                            }))
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                if let Some(p) = resolve_icon_path("search", pane.filter_active, 32)
-                                {
-                                    div()
-                                        .w(px(16.0))
-                                        .h(px(16.0))
-                                        .child(gpui::img(p).size_full())
-                                        .into_any_element()
-                                } else {
-                                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Search)
-                                        .size(16.0)
-                                        .into_any_element()
-                                },
-                            )
-                            .child("Filter"),
+                            let p = if is_left {
+                                &mut app.sftp_left_pane
+                            } else {
+                                &mut app.sftp_right_pane
+                            };
+                            p.filter_active = !p.filter_active;
+                            if p.filter_active && p.filter_input.is_none() {
+                                let initial = p.filter.clone();
+                                p.filter_input = Some(
+                                    cx.new(|cx| TextInput::new(cx, &initial, "Filter files…")),
+                                );
+                            }
+                            cx.notify();
+                        }))
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            if let Some(p) = resolve_icon_path("search", pane.filter_active, 32) {
+                                div()
+                                    .w(px(16.0))
+                                    .h(px(16.0))
+                                    .child(gpui::img(p).size_full())
+                                    .into_any_element()
+                            } else {
+                                crate::ui::icon::Icon::new(crate::ui::icon::IconName::Search)
+                                    .size(16.0)
+                                    .into_any_element()
+                            },
+                        )
+                        .child("Filter"),
                     )
                     .child(
                         shellumi_ui::components::button::AppButton::control(
@@ -123,13 +125,13 @@ impl Shellumi {
                             actions_open,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
-                                app.sftp_toggle_actions(is_left, cx);
-                            }))
-                            .child(if actions_open {
-                                "Actions ⌃"
-                            } else {
-                                "Actions ⌵"
-                            }),
+                            app.sftp_toggle_actions(is_left, cx);
+                        }))
+                        .child(if actions_open {
+                            "Actions ⌃"
+                        } else {
+                            "Actions ⌵"
+                        }),
                     ),
             );
 

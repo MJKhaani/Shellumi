@@ -489,7 +489,10 @@ impl Shellumi {
             );
 
         let content_scroll = div()
-            .id(gpui::SharedString::from(format!("settings-content-scroll-{}", self.desktop.settings_section)))
+            .id(gpui::SharedString::from(format!(
+                "settings-content-scroll-{}",
+                self.desktop.settings_section
+            )))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -652,7 +655,14 @@ impl Shellumi {
                     cx.listener(move |app, _, _, cx| app.change_preference(key, -step, cx)),
                 ),
             )
-            .child(div().min_w(px(42.0)).flex().justify_center().text_sm().child(value))
+            .child(
+                div()
+                    .min_w(px(42.0))
+                    .flex()
+                    .justify_center()
+                    .text_sm()
+                    .child(value),
+            )
             .child(
                 button(gpui::SharedString::from(format!("pref-plus-{key}")), "+").on_click(
                     cx.listener(move |app, _, _, cx| app.change_preference(key, step, cx)),

@@ -153,11 +153,14 @@ impl Shellumi {
 
         // Duplicate button
         actions_row = actions_row.child(
-            AppButton::new("inspector-duplicate-btn", "Duplicate", ButtonVariant::Secondary).on_click(
-                cx.listener(move |app, _, _, cx| {
-                    app.duplicate_host(&dup_host, cx);
-                }),
-            ),
+            AppButton::new(
+                "inspector-duplicate-btn",
+                "Duplicate",
+                ButtonVariant::Secondary,
+            )
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.duplicate_host(&dup_host, cx);
+            })),
         );
 
         body = body.child(actions_row);
@@ -374,7 +377,12 @@ impl Shellumi {
                     cx.notify();
                 })),
             );
-        InspectorShell::new(header, body, Some(delete_row.px_4().pb_3()), self.active_inspector_width())
+        InspectorShell::new(
+            header,
+            body,
+            Some(delete_row.px_4().pb_3()),
+            self.active_inspector_width(),
+        )
     }
 
     /// Render host inspector in Edit or Create mode.

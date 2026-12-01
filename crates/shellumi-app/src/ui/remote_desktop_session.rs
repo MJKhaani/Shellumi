@@ -1,8 +1,8 @@
 //! Remote desktop session rendering.
 use super::*;
 use crate::ui::components::{AppButton, ButtonVariant, IconButton};
-use shellumi_ui::components::button::ButtonSize;
 use crate::ui::icon::{Icon, IconName};
+use shellumi_ui::components::button::ButtonSize;
 
 fn format_network_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
@@ -45,9 +45,11 @@ impl Shellumi {
 
         // 1. Top control toolbar
         let (status_bg, status_color, status_text) = match state.status {
-            RemoteDesktopStatus::Connected if has_desktop => {
-                (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::SUCCESS), "Connected".to_string())
-            }
+            RemoteDesktopStatus::Connected if has_desktop => (
+                rgb(MacTheme::SURFACE_ACTIVE),
+                rgb(MacTheme::SUCCESS),
+                "Connected".to_string(),
+            ),
             RemoteDesktopStatus::Connected => (
                 rgb(MacTheme::SURFACE_ACTIVE),
                 rgb(MacTheme::ACCENT_BLUE),
@@ -66,15 +68,21 @@ impl Shellumi {
                 rgb(MacTheme::WARNING),
                 format!("Reconnecting ({attempt}/{max_attempts})…"),
             ),
-            RemoteDesktopStatus::NotConnected => {
-                (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::TEXT_SECONDARY), "Offline".to_string())
-            }
-            RemoteDesktopStatus::Disconnected => {
-                (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::DANGER), "Disconnected".to_string())
-            }
-            RemoteDesktopStatus::Error => {
-                (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::DANGER), "Error".to_string())
-            }
+            RemoteDesktopStatus::NotConnected => (
+                rgb(MacTheme::SURFACE_ACTIVE),
+                rgb(MacTheme::TEXT_SECONDARY),
+                "Offline".to_string(),
+            ),
+            RemoteDesktopStatus::Disconnected => (
+                rgb(MacTheme::SURFACE_ACTIVE),
+                rgb(MacTheme::DANGER),
+                "Disconnected".to_string(),
+            ),
+            RemoteDesktopStatus::Error => (
+                rgb(MacTheme::SURFACE_ACTIVE),
+                rgb(MacTheme::DANGER),
+                "Error".to_string(),
+            ),
         };
 
         let status_pill = div()
@@ -771,18 +779,20 @@ impl Shellumi {
                 }))
             };
 
-        let action_note = state.last_action_note.as_ref().filter(|note| {
-            note.as_str() != "Connection initiated"
-        }).map(|note| {
-            div()
-                .px_2()
-                .py_0p5()
-                .rounded_sm()
-                .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                .text_xs()
-                .text_color(rgb(MacTheme::ACCENT_BLUE))
-                .child(note.clone())
-        });
+        let action_note = state
+            .last_action_note
+            .as_ref()
+            .filter(|note| note.as_str() != "Connection initiated")
+            .map(|note| {
+                div()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_sm()
+                    .bg(rgb(MacTheme::SURFACE_ACTIVE))
+                    .text_xs()
+                    .text_color(rgb(MacTheme::ACCENT_BLUE))
+                    .child(note.clone())
+            });
 
         // Dropdown triggers
         let display_menu_btn = IconButton::styled(
@@ -1447,7 +1457,11 @@ impl Shellumi {
                         rgb(MacTheme::WARNING),
                         format!("Reconnecting ({attempt}/{max_attempts})…"),
                     ),
-                    _ => (rgb(MacTheme::SURFACE_ACTIVE), rgb(MacTheme::TEXT_SECONDARY), "○ Not Connected".to_string()),
+                    _ => (
+                        rgb(MacTheme::SURFACE_ACTIVE),
+                        rgb(MacTheme::TEXT_SECONDARY),
+                        "○ Not Connected".to_string(),
+                    ),
                 };
                 div()
                     .flex_1()

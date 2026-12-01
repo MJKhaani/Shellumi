@@ -2376,10 +2376,10 @@ impl Shellumi {
             cx.new(|cx| TextInput::new(cx, "", "Filter hosts by name, host, group, or tag…"));
         let quick_connect_input =
             cx.new(|cx| TextInput::new(cx, "", "Find a host or ssh user@hostname...").bare());
-        let terminal_split_search = cx.new(|cx| {
-            TextInput::new(cx, "", "Search name, address, group, tag or protocol…")
-        });
-        cx.observe(&terminal_split_search, |_, _, cx| cx.notify()).detach();
+        let terminal_split_search =
+            cx.new(|cx| TextInput::new(cx, "", "Search name, address, group, tag or protocol…"));
+        cx.observe(&terminal_split_search, |_, _, cx| cx.notify())
+            .detach();
         cx.observe(&search_input, |_, _, cx| cx.notify()).detach();
         cx.observe(&quick_connect_input, |_, _, cx| cx.notify())
             .detach();

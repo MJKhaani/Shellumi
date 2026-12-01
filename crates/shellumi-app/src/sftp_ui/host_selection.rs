@@ -61,23 +61,27 @@ impl Shellumi {
             )
             .child(
                 crate::ui::components::AppButton::new(
-                    if is_left { "sftp-l-select-host-btn" } else { "sftp-r-select-host-btn" },
+                    if is_left {
+                        "sftp-l-select-host-btn"
+                    } else {
+                        "sftp-r-select-host-btn"
+                    },
                     "Select host",
                     crate::ui::components::ButtonVariant::Primary,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
-                        let pane = if is_left {
-                            &mut app.sftp_left_pane
-                        } else {
-                            &mut app.sftp_right_pane
-                        };
-                        pane.is_selecting_host = true;
-                        if pane.host_search_input.is_none() {
-                            pane.host_search_input =
-                                Some(cx.new(|cx| TextInput::new(cx, "", "Search SSH hosts…")));
-                        }
-                        cx.notify();
-                    })),
+                    let pane = if is_left {
+                        &mut app.sftp_left_pane
+                    } else {
+                        &mut app.sftp_right_pane
+                    };
+                    pane.is_selecting_host = true;
+                    if pane.host_search_input.is_none() {
+                        pane.host_search_input =
+                            Some(cx.new(|cx| TextInput::new(cx, "", "Search SSH hosts…")));
+                    }
+                    cx.notify();
+                })),
             )
     }
 
@@ -151,74 +155,66 @@ impl Shellumi {
                     shellumi_ui::components::button::ButtonSize::Md,
                     false,
                 )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.sftp_select_host(is_left, SftpPaneHost::Local, cx);
-                    }))
-                    .child(
-                        if let Some(p) = resolve_icon_path("hosts", false, 32) {
-                            div()
-                                .w(px(16.0))
-                                .h(px(16.0))
-                                .child(gpui::img(p).size_full())
-                                .into_any_element()
-                        } else {
-                            Icon::new(IconName::Hosts).size(16.0).into_any_element()
-                        },
-                    )
-                    .child("Local"),
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.sftp_select_host(is_left, SftpPaneHost::Local, cx);
+                }))
+                .child(if let Some(p) = resolve_icon_path("hosts", false, 32) {
+                    div()
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .child(gpui::img(p).size_full())
+                        .into_any_element()
+                } else {
+                    Icon::new(IconName::Hosts).size(16.0).into_any_element()
+                })
+                .child("Local"),
             );
 
         // Search Bar with tag and calendar sort buttons
-        let search_bar = div()
-            .px_4()
-            .py_2()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_1p5()
-                    .rounded_lg()
-                    .bg(rgb(MacTheme::INPUT_BG))
-                    .border_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .child(if let Some(p) = resolve_icon_path("search", false, 32) {
-                        div()
-                            .w(px(16.0))
-                            .h(px(16.0))
-                            .child(gpui::img(p).size_full())
-                            .into_any_element()
+        let search_bar = div().px_4().py_2().flex().items_center().gap_2().child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1p5()
+                .rounded_lg()
+                .bg(rgb(MacTheme::INPUT_BG))
+                .border_1()
+                .border_color(rgb(MacTheme::BORDER))
+                .child(if let Some(p) = resolve_icon_path("search", false, 32) {
+                    div()
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .child(gpui::img(p).size_full())
+                        .into_any_element()
+                } else {
+                    Icon::new(IconName::Search).size(16.0).into_any_element()
+                })
+                .child(
+                    if let Some(inp) = self
+                        .sftp_left_pane
+                        .host_search_input
+                        .as_ref()
+                        .filter(|_| is_left)
+                        .or_else(|| {
+                            self.sftp_right_pane
+                                .host_search_input
+                                .as_ref()
+                                .filter(|_| !is_left)
+                        })
+                    {
+                        div().flex_1().child(inp.clone()).into_any_element()
                     } else {
-                        Icon::new(IconName::Search).size(16.0).into_any_element()
-                    })
-                    .child(
-                        if let Some(inp) = self
-                            .sftp_left_pane
-                            .host_search_input
-                            .as_ref()
-                            .filter(|_| is_left)
-                            .or_else(|| {
-                                self.sftp_right_pane
-                                    .host_search_input
-                                    .as_ref()
-                                    .filter(|_| !is_left)
-                            })
-                        {
-                            div().flex_1().child(inp.clone()).into_any_element()
-                        } else {
-                            div()
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                                .child("Search SSH hosts…")
-                                .into_any_element()
-                        },
-                    ),
-            );
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MacTheme::TEXT_TERTIARY))
+                            .child("Search SSH hosts…")
+                            .into_any_element()
+                    },
+                ),
+        );
 
         // Groups & Hosts Lists
         let mut list_container = div()

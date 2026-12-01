@@ -73,21 +73,20 @@ impl Drop for EndpointLease {
 
 fn requires_manual_reconnect(err: &RdpError) -> bool {
     let err_msg = err.to_string();
-    
-        matches!(
-            err,
-            RdpError::Config(_)
-                | RdpError::Certificate(_)
-                | RdpError::ServerEnded(_)
-                | RdpError::AlreadyActive
-        )
-            || err_msg.contains("CredSSP")
-            || err_msg.contains("authentication rejected")
-            || err_msg.contains("Authentication")
-            || err_msg.contains("Certificate")
-            || err_msg.contains("protocol negotiation failed")
-            || err_msg.contains("Configuration error")
-            || err_msg.contains("[Fast-Path]")
+
+    matches!(
+        err,
+        RdpError::Config(_)
+            | RdpError::Certificate(_)
+            | RdpError::ServerEnded(_)
+            | RdpError::AlreadyActive
+    ) || err_msg.contains("CredSSP")
+        || err_msg.contains("authentication rejected")
+        || err_msg.contains("Authentication")
+        || err_msg.contains("Certificate")
+        || err_msg.contains("protocol negotiation failed")
+        || err_msg.contains("Configuration error")
+        || err_msg.contains("[Fast-Path]")
 }
 
 fn connection_was_stable(connected_since: Option<Instant>) -> bool {
@@ -294,8 +293,16 @@ async fn run_rdp_session_attempt(
     let endpoint = (
         config.host.trim().to_ascii_lowercase(),
         config.port,
-        config.username.as_deref().unwrap_or_default().to_ascii_lowercase(),
-        config.domain.as_deref().unwrap_or_default().to_ascii_lowercase(),
+        config
+            .username
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+        config
+            .domain
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
     );
     let lease = match EndpointLease::acquire(endpoint) {
         Ok(lease) => lease,

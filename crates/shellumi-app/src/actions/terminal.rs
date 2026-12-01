@@ -19,7 +19,10 @@ mod split_search_tests {
             .map(|i| format!("Host-{i:03} 10.0.0.{i} root production ssh"))
             .collect();
         assert_eq!(
-            hosts.iter().filter(|host| split_search_matches(host, "")).count(),
+            hosts
+                .iter()
+                .filter(|host| split_search_matches(host, ""))
+                .count(),
             150
         );
         let matches: Vec<_> = hosts
@@ -398,7 +401,8 @@ impl Shellumi {
             vault_id: self.active_vault_id.clone(),
             vault_generation: self.vault_load_generation,
         });
-        self.terminal_split_search.update(cx, |input, cx| input.set_value("", cx));
+        self.terminal_split_search
+            .update(cx, |input, cx| input.set_value("", cx));
         window.focus(&self.terminal_split_search.read(cx).focus_handle(cx));
         cx.notify();
     }
@@ -549,14 +553,22 @@ impl Shellumi {
     }
 
     fn filtered_terminal_split_hosts(&self, cx: &Context<Self>) -> Vec<&SavedHost> {
-        let query = self.terminal_split_search.read(cx).value().trim().to_lowercase();
+        let query = self
+            .terminal_split_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
         let HostState::Loaded(hosts) = &self.hosts else {
             return Vec::new();
         };
         let mut results: Vec<_> = hosts
             .iter()
             .filter(|host| {
-                if matches!(host.protocol(), ConnectionProtocol::Rdp | ConnectionProtocol::Vnc) {
+                if matches!(
+                    host.protocol(),
+                    ConnectionProtocol::Rdp | ConnectionProtocol::Vnc
+                ) {
                     return false;
                 }
                 let searchable = format!(
@@ -624,24 +636,50 @@ impl Shellumi {
                     .bg(rgb(MacTheme::SURFACE))
                     .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
                     .cursor_pointer()
-                    .child(crate::ui::icon::render_icon(resolve_host_os_icon(host), false, 26.0))
+                    .child(crate::ui::icon::render_icon(
+                        resolve_host_os_icon(host),
+                        false,
+                        26.0,
+                    ))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(host.name.clone()))
-                            .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY)).child(details)),
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(host.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                    .child(details),
+                            ),
                     )
-                    .child(div().flex_shrink_0().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY)).child(host.protocol().display_name()))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child(host.protocol().display_name()),
+                    )
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.choose_terminal_split_host(Some(id), window, cx);
                     })),
             );
         }
         if count == 0 {
-            choices = choices.child(div().p_3().text_sm().text_color(rgb(MacTheme::TEXT_SECONDARY)).child("No matching terminal hosts."));
+            choices = choices.child(
+                div()
+                    .p_3()
+                    .text_sm()
+                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child("No matching terminal hosts."),
+            );
         }
         Some(
             div()
@@ -664,7 +702,11 @@ impl Shellumi {
                         }
                         "enter" => {
                             let matches = app.filtered_terminal_split_hosts(cx);
-                            let id = if matches.len() == 1 { Some(matches[0].id) } else { None };
+                            let id = if matches.len() == 1 {
+                                Some(matches[0].id)
+                            } else {
+                                None
+                            };
                             if let Some(id) = id {
                                 cx.stop_propagation();
                                 app.choose_terminal_split_host(Some(id), window, cx);
@@ -687,8 +729,18 @@ impl Shellumi {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Split terminal"))
-                        .child(div().text_sm().text_color(rgb(MacTheme::TEXT_SECONDARY)).child("Choose a host in this vault or open a local shell."))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Split terminal"),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child("Choose a host in this vault or open a local shell."),
+                        )
                         .child(self.terminal_split_search.clone())
                         .child(
                             ui::components::AppButton::new(
@@ -697,11 +749,18 @@ impl Shellumi {
                                 ui::components::ButtonVariant::Secondary,
                             )
                             .justify_start()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.choose_terminal_split_host(None, window, cx);
-                            })),
+                            .on_click(cx.listener(
+                                |app, _, window, cx| {
+                                    app.choose_terminal_split_host(None, window, cx);
+                                },
+                            )),
                         )
-                        .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY)).child(format!("{count} matching saved hosts")))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child(format!("{count} matching saved hosts")),
+                        )
                         .child(choices)
                         .child(
                             div().flex().justify_end().child(
@@ -710,11 +769,13 @@ impl Shellumi {
                                     "Cancel",
                                     ui::components::ButtonVariant::Ghost,
                                 )
-                                .on_click(cx.listener(|app, _, window, cx| {
-                                    app.pending_terminal_split = None;
-                                    window.focus(&app.focus);
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    |app, _, window, cx| {
+                                        app.pending_terminal_split = None;
+                                        window.focus(&app.focus);
+                                        cx.notify();
+                                    },
+                                )),
                             ),
                         ),
                 ),
