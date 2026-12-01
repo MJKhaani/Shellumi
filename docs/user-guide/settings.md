@@ -42,6 +42,12 @@ The following preferences are stored per vault database in `database.with_extens
 
 ## Terminal font selection and navigation
 
-Settings includes a category search, independently scrolling navigation, a terminal font selector and preview, and category-specific reset. Font names unavailable on the platform are labeled unavailable. Official builds are configured to embed the three pinned Nerd Font Mono families; see [font provisioning](../../resources/fonts/README.md). The platform fallback is used when the selected family is not registered. Font notices are available in Settings.
+Settings includes a category search, independently scrolling navigation, a terminal font selector and preview, and category-specific reset. Font names unavailable on the platform are labeled unavailable. Official builds are configured to embed the three pinned Nerd Font Mono families; see [font provisioning](../../resources/fonts/README.md). The platform fallback is used when the selected family is not registered. Font notices are available in About Shellumi.
 
 The active-vault preference file is still the persistence authority in this increment. The global settings migration and full protocol/default/provider settings redesign are not yet implemented; see [the roadmap](../project/roadmap.md).
+
+### Navigation, terminal themes and Google Drive
+
+Overview is the default for new preference files; explicit existing Hosts preferences are retained. Overview and Workspaces are available in both sidebar modes. Settings has icon navigation, groups and cards. Terminal themes include Shellumi Dark, Dracula, Nord and Solarized Dark/Light; these apply to live terminal rendering independently of application colors. About Shellumi contains third-party font notices.
+
+In Settings → Synchronization → Google Drive, select Connect / Reauthenticate. Official builds use packaged credentials; self-built clients can expand Custom OAuth configuration. Authentication uses the system browser and secure credential store without rerunning onboarding. It does not change vault synchronization consent. Live Google OAuth and native rendering acceptance remain NOT TESTED.

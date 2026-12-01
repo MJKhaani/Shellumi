@@ -3,60 +3,69 @@ use super::*;
 
 impl Shellumi {
     pub(super) fn settings_page(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let mut categories = panel()
-            .w(px(190.0))
-            .flex_shrink_0()
+        let mut categories = div()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(muted("PREFERENCES"));
-        let query = self.desktop.settings_search.read(cx).value().to_lowercase();
-        for section in [
-            "General",
-            "Appearance",
-            "Terminal",
-            "Connections",
-            "Files",
-            "Security",
-            "Session Recording",
-            "Synchronization",
-            "Keyboard Shortcuts",
-            "Diagnostics",
-            "Font Licenses",
+            .gap_1()
+            .child(muted("APPLICATION"));
+        let query = self.desktop.settings_search.read(cx).value().trim().to_lowercase();
+        for (section, icon, group) in [
+            ("General", "settings", ""),
+            ("Appearance", "display_resolution", ""),
+            ("Keyboard Shortcuts", "remote_keyboard", ""),
+            ("Connections", "connect", "CONNECTIONS"),
+            ("Terminal", "terminal", ""),
+            ("Files", "sftp", ""),
+            ("Security", "security_audit", "DATA & SECURITY"),
+            ("Session Recording", "session_record", ""),
+            ("Synchronization", "cloud_sync", ""),
+            ("Diagnostics", "diagnostics", "SYSTEM"),
         ] {
             if !query.is_empty() && !settings_keywords(section).contains(&query) {
                 continue;
             }
-            let is_active = self.desktop.settings_section == section;
+            if !group.is_empty() {
+                categories = categories.child(div().pt_3().px_2().child(muted(group)));
+            }
+            let selected = self.desktop.settings_section == section;
             categories = categories.child(
-                button(
-                    gpui::SharedString::from(format!("setting-section-{section}")),
-                    section,
-                )
-                .bg(if is_active {
-                    rgb(MacTheme::ACCENT_BLUE)
-                } else {
-                    rgb(MacTheme::SURFACE)
-                })
-                .text_color(if is_active {
-                    rgb(0xffffff)
-                } else {
-                    rgb(MacTheme::TEXT_PRIMARY)
-                })
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.desktop.settings_section = section;
-                    app.desktop.settings_font_menu = false;
-                    cx.notify();
-                })),
+                div()
+                    .id(gpui::SharedString::from(format!("setting-section-{section}")))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(if selected { rgb(MacTheme::SURFACE_ACTIVE) } else { rgba(0x00000000) })
+                    .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
+                    .child(crate::ui::icon::render_icon(icon, selected, 20.0))
+                    .child(div().text_sm().child(section))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.desktop.settings_section = section;
+                        app.desktop.settings_font_menu = false;
+                        app.desktop.settings_theme_menu = false;
+                        cx.notify();
+                    })),
             );
         }
+        categories = categories.child(
+            div()
+                .pt_3()
+                .child(button("settings-about", "About Shellumi").on_click(
+                    cx.listener(|app, _, window, cx| app.navigate_page("About", Some(window), cx)),
+                )),
+        );
         let prefs = &self.desktop.preferences;
-        let mut content = panel()
+        let mut content = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
+            .px_4()
+            .py_3()
             .child(
                 div()
                     .flex()
@@ -83,8 +92,10 @@ impl Shellumi {
                 .items_center()
                 .justify_between()
                 .gap_4()
-                .py_3()
-                .border_b_1()
+                .p_3()
+                .rounded_lg()
+                .bg(rgb(MacTheme::SURFACE))
+                .border_1()
                 .border_color(rgb(MacTheme::SEPARATOR))
                 .child(
                     div()
@@ -92,7 +103,7 @@ impl Shellumi {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(heading(title))
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                         .child(muted(description)),
                 )
                 .child(control)
@@ -123,7 +134,7 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Setup Wizard",
-                        "Re-open the Setup Wizard to configure Google Drive sync or add vaults without modifying existing vaults.".into(),
+                        "Re-open setup for recovery and onboarding. Google Drive is configured independently in Synchronization.".into(),
                         button("run-setup-wizard-settings", "Run Setup Wizard Again")
                             .on_click(cx.listener(|app, _, _, cx| app.open_setup_wizard(cx)))
                             .into_any_element(),
@@ -144,7 +155,13 @@ impl Shellumi {
                     ));
             }
             "Terminal" => {
+                let palette = crate::terminal_theme::Palette::from(prefs.terminal_theme);
                 content = content
+                    .child(row(
+                        "Terminal theme",
+                        "Choose a terminal palette independently of the application appearance.".into(),
+                        self.terminal_theme_picker(cx).into_any_element(),
+                    ))
                     .child(row(
                         "Font family",
                         format!(
@@ -157,10 +174,14 @@ impl Shellumi {
                         div()
                             .font_family(crate::terminal_fonts::effective(prefs.terminal_font))
                             .text_size(px(f32::from(prefs.terminal_font_size)))
-                            .bg(rgb(MacTheme::TERMINAL_BG))
+                            .bg(rgb(palette.background))
+                            .text_color(rgb(palette.foreground))
                             .rounded_md()
                             .p_3()
-                            .child("admin@server:~$  ls -la  \u{e0b0} \u{f07b}  0123456789"),
+                            .child("admin@server:~$  ls -la  \u{e0b0} \u{f07b}  0123456789")
+                            .child(div().flex().gap_1().children(palette.ansi.map(|color| {
+                                div().size(px(14.0)).rounded_sm().bg(rgb(color))
+                            }))),
                     )
                     .child(row(
                         "Line height",
@@ -340,14 +361,6 @@ impl Shellumi {
                     .into_any_element(),
                 ));
             }
-            "Font Licenses" => {
-                content = content.child(muted(
-                    "Nerd Fonts v3.4.0: JetBrains Mono, Fira Code and Hack. Source builds without provisioned assets use system fonts.",
-                ));
-                for (name, license) in crate::terminal_fonts::NOTICES {
-                    content = content.child(heading(*name)).child(muted(*license));
-                }
-            }
             "Synchronization" => {
                 let is_remote = self.is_active_vault_remote();
                 let status_label = match &self.sync_status {
@@ -427,27 +440,7 @@ impl Shellumi {
                             }))
                             .into_any_element(),
                     ))
-                    .child(heading("Direct Google Drive Synchronization"))
-                    .child(muted(
-                        "Direct client-side synchronization to your private Google Drive appDataFolder. Compatible with local and offline vaults.",
-                    ))
-                    .child(row(
-                        "Google Drive OAuth",
-                        {
-                            let cred_store = shellumi_core::default_credential_store();
-                            match shellumi_core::sync::resolve_google_oauth_config(
-                                cred_store.as_ref(),
-                                None,
-                            ) {
-                                Ok(Some(cfg)) => format!("Configured ({:?}).", cfg.source),
-                                Ok(None) => "Not configured in this build. Use Setup Wizard → Advanced OAuth Configuration or build with Google OAuth.".to_string(),
-                                Err(e) => format!("Configuration error: {e}"),
-                            }
-                        },
-                        button("open-wizard-drive-settings", "Configure in Setup Wizard")
-                            .on_click(cx.listener(|app, _, _, cx| app.open_setup_wizard(cx)))
-                            .into_any_element(),
-                    ));
+                    .child(self.google_drive_settings(cx));
                 if !is_remote {
                     content = content.child(row(
                         "Google Drive consent for this vault",
@@ -532,6 +525,45 @@ impl Shellumi {
             )
     }
 
+    pub(super) fn about_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(heading("About Shellumi"))
+            .child(muted(format!("Version {} · MIT license", env!("CARGO_PKG_VERSION"))))
+            .child(button("about-repository", "Source code").on_click(
+                cx.listener(|_, _, _, cx| cx.open_url("https://github.com/MJKhaani/Shellumi")),
+            ))
+            .child(heading("Third-party notices"));
+        for (name, license) in crate::terminal_fonts::NOTICES {
+            body = body.child(heading(*name)).child(muted(*license));
+        }
+        body
+    }
+
+    fn terminal_theme_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        let selected = self.desktop.preferences.terminal_theme;
+        let expanded = self.desktop.settings_theme_menu;
+        let trigger = combo_box_trigger("terminal-theme-trigger", selected.label(), expanded)
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.desktop.settings_theme_menu = !app.desktop.settings_theme_menu;
+                app.desktop.settings_font_menu = false;
+                cx.notify();
+            }));
+        let menu = expanded.then(|| {
+            let mut menu = div().id("terminal-theme-options").flex().flex_col();
+            for (index, theme) in TerminalTheme::ALL.into_iter().enumerate() {
+                let option = combo_box_option(("terminal-theme-option", index), theme.label(), selected == theme)
+                    .on_click(cx.listener(move |app, _, _, cx| app.set_terminal_theme(theme, cx)));
+                menu = menu.child(option);
+            }
+            menu
+        });
+        div().w(px(220.0)).child(combo_box(trigger, menu, 240.0))
+    }
+
     fn terminal_font_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
         use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
         let selected = self.desktop.preferences.terminal_font;
@@ -539,6 +571,7 @@ impl Shellumi {
         let trigger = combo_box_trigger("terminal-font-trigger", selected.label(), expanded)
             .on_click(cx.listener(|app, _, _, cx| {
                 app.desktop.settings_font_menu = !app.desktop.settings_font_menu;
+                app.desktop.settings_theme_menu = false;
                 cx.notify();
             }));
         let menu = expanded.then(|| {
@@ -594,7 +627,7 @@ fn settings_keywords(section: &str) -> &'static str {
     match section {
         "General" => "general startup overview hosts local data setup wizard",
         "Appearance" => "appearance interface ui font size color scheme theme",
-        "Terminal" => "terminal font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection autocomplete shell integration",
+        "Terminal" => "terminal theme dracula nord solarized font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection autocomplete shell integration",
         "Connections" => "connections ssh rdp vnc mosh telnet serial open ssh agent forwarding protocol",
         "Files" => "files sftp hidden files browser",
         "Security" => "security privacy host key verification osc 52 clipboard",
@@ -602,7 +635,6 @@ fn settings_keywords(section: &str) -> &'static str {
         "Synchronization" => "synchronization google drive oauth shellumi server websocket vault sharing",
         "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
         "Diagnostics" => "diagnostics logs errors report",
-        "Font Licenses" => "font licenses copyright nerd fonts",
         _ => "",
     }
 }

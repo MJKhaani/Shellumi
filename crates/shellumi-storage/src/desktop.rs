@@ -4,6 +4,38 @@ use serde::{Deserialize, Serialize};
 use shellumi_core::{Snippet, WorkspaceSession};
 use std::path::{Path, PathBuf};
 
+/// Independent terminal color schemes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalTheme {
+    #[default]
+    Shellumi,
+    Dracula,
+    Nord,
+    SolarizedDark,
+    SolarizedLight,
+}
+
+impl TerminalTheme {
+    pub const ALL: [Self; 5] = [
+        Self::Shellumi,
+        Self::Dracula,
+        Self::Nord,
+        Self::SolarizedDark,
+        Self::SolarizedLight,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Shellumi => "Shellumi Dark",
+            Self::Dracula => "Dracula",
+            Self::Nord => "Nord",
+            Self::SolarizedDark => "Solarized Dark",
+            Self::SolarizedLight => "Solarized Light",
+        }
+    }
+}
+
 /// Terminal families have stable serialized identifiers, not platform-dependent names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,6 +68,7 @@ impl TerminalFont {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub terminal_theme: TerminalTheme,
     pub terminal_font_size: u16,
     pub terminal_font: TerminalFont,
     pub terminal_line_height_percent: u16,
@@ -55,13 +88,14 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            terminal_theme: TerminalTheme::default(),
             terminal_font_size: 14,
             terminal_font: TerminalFont::default(),
             terminal_line_height_percent: 150,
             scrollback_lines: 5000,
             ui_font_size: 13,
             show_hidden_files: false,
-            startup_overview: false,
+            startup_overview: true,
             bell_mode: "both".to_string(),
             bell_volume: 70,
             copy_on_select: false,
@@ -112,6 +146,7 @@ impl Preferences {
             "General" => self.startup_overview = defaults.startup_overview,
             "Appearance" => self.ui_font_size = defaults.ui_font_size,
             "Terminal" => {
+                self.terminal_theme = defaults.terminal_theme;
                 self.terminal_font_size = defaults.terminal_font_size;
                 self.terminal_font = defaults.terminal_font;
                 self.terminal_line_height_percent = defaults.terminal_line_height_percent;
@@ -1733,6 +1768,8 @@ mod settings_rebuild_tests {
             serde_json::from_str(r#"{"terminal_font_size":18,"show_hidden_files":true}"#)
                 .expect("legacy preferences");
         assert_eq!(prefs.terminal_font, TerminalFont::JetBrainsMono);
+        assert_eq!(prefs.terminal_theme, TerminalTheme::Shellumi);
+        assert!(prefs.startup_overview);
         assert_eq!(prefs.terminal_line_height_percent, 150);
         assert_eq!(prefs.terminal_font_size, 18);
         assert!(prefs.show_hidden_files);

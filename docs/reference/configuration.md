@@ -36,3 +36,5 @@
 - **Schemas 20–30:** Vault-scoped groups/recordings, `vault_server_connections`, `vault_mutations`, `vault_sync_state`, `enrolled_devices`, `device_replacements`, and enrollment operation journaling.
 - **Schema 31:** `credential_operations` crash-safe credential journal.
 - **Schema 32:** Immutable `sync_id` on `identities` & `hosts`, plus `unresolved_identity_sync_id`, `unresolved_identity_name`, and `auth_dependency_unresolved` on `hosts` & `groups`.
+
+Terminal palette preference: `terminal_theme` accepts `shellumi` (default), `dracula`, `nord`, `solarized_dark`, and `solarized_light`. New preferences default to Overview; existing explicit startup choices are retained.

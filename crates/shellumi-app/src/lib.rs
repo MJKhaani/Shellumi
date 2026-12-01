@@ -94,6 +94,7 @@ use shellumi_terminal::{Color, SearchBuffer, SearchMatch, StyledSpan, Terminal, 
 use text_input::TextInput;
 
 mod terminal_fonts;
+mod terminal_theme;
 
 #[cfg(target_os = "macos")]
 pub(crate) const MONOSPACE_FONT: &str = "Menlo";
@@ -1938,6 +1939,14 @@ fn format_endpoint(username: &str, hostname: &str, port: u16) -> String {
 }
 
 pub(crate) fn render_terminal_spans(spans: Vec<StyledSpan>, line_height: f32) -> gpui::Div {
+    render_themed_terminal_spans(spans, line_height, terminal_theme::Palette::default())
+}
+
+fn render_themed_terminal_spans(
+    spans: Vec<StyledSpan>,
+    line_height: f32,
+    palette: terminal_theme::Palette,
+) -> gpui::Div {
     let mut line = div()
         .flex()
         .flex_row()
@@ -1948,8 +1957,7 @@ pub(crate) fn render_terminal_spans(spans: Vec<StyledSpan>, line_height: f32) ->
         return line.child(" ");
     }
     for span in spans {
-        let (r, g, b) = span.fg.to_rgb((0xf5, 0xf5, 0xf7));
-        let color_u32 = ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
+        let color_u32 = palette.resolve(span.fg, palette.foreground);
         let mut el = div().text_color(rgb(color_u32));
         if span.attrs.bold {
             el = el.font_weight(FontWeight::BOLD);
@@ -1964,8 +1972,7 @@ pub(crate) fn render_terminal_spans(spans: Vec<StyledSpan>, line_height: f32) ->
             el = el.line_through();
         }
         if span.bg != Color::Default {
-            let (br, bg_val, bb) = span.bg.to_rgb((0x18, 0x18, 0x1a));
-            let bg_u32 = ((br as u32) << 16) | ((bg_val as u32) << 8) | (bb as u32);
+            let bg_u32 = palette.resolve(span.bg, palette.background);
             el = el.bg(rgb(bg_u32));
         }
         el = el.child(span.text);
@@ -2821,10 +2828,12 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let nav_items = [
+            ("Overview", "overview", "⌂"),
             ("Hosts", "hosts", "🖧"),
             ("Keychain", "keychain", "🔑"),
             ("Port Forwarding", "port_forwarding", "⇄"),
             ("Snippets", "snippets", "{ }"),
+            ("Workspaces", "workspaces", "▦"),
             ("Known Hosts", "known_hosts", "◉"),
             ("Session Logs", "log", "⏱"),
         ];

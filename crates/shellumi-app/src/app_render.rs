@@ -196,7 +196,7 @@ impl Render for Shellumi {
                 cx.quit();
             }))
             .on_action(cx.listener(|app, _: &AboutApp, window, cx| {
-                app.navigate_page("Settings", Some(window), cx);
+                app.navigate_page("About", Some(window), cx);
             }))
             .on_action(cx.listener(|app, _: &OpenVaultsMenu, _, cx| {
                 app.vault_dropdown_open = true;
@@ -1367,6 +1367,7 @@ impl Render for Shellumi {
                     // Terminal screen rendering with viewport virtualization & search highlights
                     let font_size = self.desktop.preferences.terminal_font_size as f32;
                     let line_height = self.desktop.preferences.terminal_line_height();
+                    let palette = terminal_theme::Palette::from(self.desktop.preferences.terminal_theme);
                     let terminal_font =
                         crate::terminal_fonts::effective(self.desktop.preferences.terminal_font);
                     let is_bell_flashing = pane
@@ -1393,8 +1394,9 @@ impl Render for Shellumi {
                         .bg(if is_bell_flashing {
                             rgb(0x282038)
                         } else {
-                            rgb(MacTheme::TERMINAL_BG)
+                            rgb(palette.background)
                         })
+                        .text_color(rgb(palette.foreground))
                         .p_3()
                         .flex()
                         .flex_col()
@@ -1597,7 +1599,7 @@ impl Render for Shellumi {
                                 pane.terminal
                                     .scrollback_row_spans_highlighted(i, &highlight_ranges)
                             } {
-                                screen = screen.child(render_terminal_spans(spans, line_height));
+                                screen = screen.child(render_themed_terminal_spans(spans, line_height, palette));
                             }
                         } else {
                             let r = abs_row - scrollback_len;
@@ -1617,7 +1619,7 @@ impl Render for Shellumi {
                             } else {
                                 pane.terminal.row_spans_highlighted(r, &highlight_ranges)
                             } {
-                                let mut row_el = render_terminal_spans(spans, line_height);
+                                let mut row_el = render_themed_terminal_spans(spans, line_height, palette);
                                 if grid.cursor().visible && grid.cursor().row == r {
                                     let cursor_left = grid.cursor().col as f32 * pane_cell_w;
                                     let cursor_indicator = match pane.terminal.modes().cursor_shape
@@ -1628,21 +1630,21 @@ impl Render for Shellumi {
                                             .left(px(cursor_left))
                                             .w(px(pane_cell_w))
                                             .h(px(line_height))
-                                            .bg(rgba(0x38bdf866)),
+                                            .bg(rgba((palette.cursor << 8) | 0x66)),
                                         shellumi_terminal::CursorShape::Underline => div()
                                             .absolute()
                                             .top(px(line_height - 2.0))
                                             .left(px(cursor_left))
                                             .w(px(pane_cell_w))
                                             .h(px(2.0))
-                                            .bg(rgb(0x38bdf8)),
+                                            .bg(rgb(palette.cursor)),
                                         shellumi_terminal::CursorShape::Beam => div()
                                             .absolute()
                                             .top_0()
                                             .left(px(cursor_left))
                                             .w(px(2.0))
                                             .h(px(line_height))
-                                            .bg(rgb(0x38bdf8)),
+                                            .bg(rgb(palette.cursor)),
                                     };
                                     row_el = row_el.relative().child(cursor_indicator);
                                 }

@@ -1,6 +1,6 @@
 //! Desktop pages and editors; persistence is delegated to shellumi-storage.
 use super::*;
-use shellumi_storage::desktop::{Command, Preferences, TerminalFont};
+use shellumi_storage::desktop::{Command, Preferences, TerminalFont, TerminalTheme};
 
 mod backup;
 mod files;
@@ -8,6 +8,7 @@ mod overview;
 mod public_inventory;
 mod sessions;
 mod settings;
+mod settings_drive;
 mod snippets;
 mod workspaces;
 
@@ -28,6 +29,12 @@ pub(super) struct DesktopUi {
     pub settings_section: &'static str,
     pub settings_search: Entity<TextInput>,
     pub settings_font_menu: bool,
+    pub settings_theme_menu: bool,
+    pub drive_client_id: Entity<TextInput>,
+    pub drive_client_secret: Entity<TextInput>,
+    pub drive_advanced: bool,
+    pub drive_connecting: bool,
+    pub drive_notice: Option<(bool, String)>,
 }
 pub(super) struct Editor {
     pub kind: EditorKind,
@@ -83,6 +90,12 @@ impl DesktopUi {
             settings_section: "General",
             settings_search,
             settings_font_menu: false,
+            settings_theme_menu: false,
+            drive_client_id: cx.new(|cx| TextInput::new(cx, "", "Google Desktop OAuth client ID")),
+            drive_client_secret: cx.new(|cx| TextInput::new(cx, "", "Client secret").masked()),
+            drive_advanced: false,
+            drive_connecting: false,
+            drive_notice: None,
         }
     }
 }
@@ -363,6 +376,10 @@ impl Shellumi {
         self.desktop.editor = None;
         self.desktop.confirm = None;
         self.desktop.message = None;
+        self.desktop.settings_font_menu = false;
+        self.desktop.settings_theme_menu = false;
+        self.desktop.drive_advanced = false;
+        self.desktop.drive_client_secret.update(cx, |input, cx| input.set_value("", cx));
         self.active_tab_idx = None;
         self.pending_terminal_split = None;
         self.measured_workspace_width = None;
@@ -699,6 +716,18 @@ impl Shellumi {
         cx.notify();
     }
 
+    pub(super) fn set_terminal_theme(&mut self, theme: TerminalTheme, cx: &mut Context<Self>) {
+        self.desktop.settings_theme_menu = false;
+        if self.desktop.busy {
+            cx.notify();
+            return;
+        }
+        let mut preferences = self.desktop.preferences.clone();
+        preferences.terminal_theme = theme;
+        self.desktop_command(Command::SavePreferences(preferences), cx);
+        cx.notify();
+    }
+
     pub(super) fn render_desktop_page(
         &self,
         page: &'static str,
@@ -711,6 +740,7 @@ impl Shellumi {
             "Keychain" | "Known Hosts" => (self.public_inventory_page(page, cx), true),
             "Snippets" => (self.snippets_page(cx), true),
             "Settings" => (self.settings_page(cx), true),
+            "About" => (self.about_page(cx), false),
             "Workspaces" => (self.workspaces_page(cx), true),
             "Port Forwarding" | "Session Logs" => (self.tools_page(page, cx), true),
             "Overview" => (self.overview_page(cx), false),
