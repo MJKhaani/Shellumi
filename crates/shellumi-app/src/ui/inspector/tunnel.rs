@@ -2,7 +2,7 @@
 //! Tunnel / Port Forwarding inspector rendering and actions for View, Edit, and Create modes.
 
 use crate::theme::{
-    accent_blue, caption, danger, subheader, surface, text_primary, text_secondary, MacTheme,
+    accent_blue, caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
 use crate::ui::components::form::{error_notice, simple_field, simple_section};
@@ -11,7 +11,7 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{SavedTunnel, Shellumi, TextInput, TunnelFormState};
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
     Styled, Window,
 };
 use shellumi_core::{ForwardingType, PortForwardRule};
@@ -97,10 +97,10 @@ impl Shellumi {
             .px_2()
             .py_0p5()
             .rounded_md()
-            .bg(rgb(0x351f42))
+            .bg(rgb(MacTheme::SURFACE_ACTIVE))
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(0xbb86fc))
+            .text_color(rgb(MacTheme::ACCENT_BLUE))
             .child("Tunnel");
 
         let edit_btn = div()
@@ -296,9 +296,9 @@ impl Shellumi {
             .rounded_md()
             .border_1()
             .border_color(rgb(MacTheme::BORDER))
-            .bg(if is_auto { rgb(0x103d3d) } else { surface() })
+            .bg(if is_auto { rgb(MacTheme::SURFACE_ACTIVE) } else { surface() })
             .text_color(if is_auto {
-                rgb(0x3de0d8)
+                rgb(MacTheme::ACCENT_BLUE)
             } else {
                 text_secondary()
             })

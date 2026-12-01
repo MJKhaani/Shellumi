@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Route all active entity inspectors through shared theme resolution; use measured shared inspector composition on desktop pages and bound header text and footer layout. Native visual acceptance pending.
+
 - Wire previously inert Keychain and Known Hosts view controls, implement independent alphabetical sorting and direct search, and separate refresh from sort. Use wrapping toolbars and bounded cards for smaller windows. Native acceptance pending.
 
 - Use shared responsive terminal toolbar controls, expose named workspace capture from active terminals, apply theme tokens to host menus and invite dialog, and render invitation overlays immediately in Hosts and Terminal. Invitation entry no longer claims email dispatch without server confirmation.

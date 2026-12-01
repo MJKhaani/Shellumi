@@ -2,7 +2,7 @@
 //! Snippet inspector rendering and actions for View, Edit, and Create modes.
 
 use crate::theme::{
-    accent_blue, caption, danger, subheader, surface, text_primary, text_secondary, MacTheme,
+    accent_blue, caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
 use crate::ui::components::form::{error_notice, simple_field, simple_section};
@@ -11,7 +11,7 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{SavedSnippet, Shellumi, SnippetFormState, TextInput};
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
     Styled, Window,
 };
 use shellumi_storage::HostStore;
@@ -65,10 +65,10 @@ impl Shellumi {
             .px_2()
             .py_0p5()
             .rounded_md()
-            .bg(rgb(0x183322))
+            .bg(rgb(MacTheme::SURFACE_ACTIVE))
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(0x3dd68c))
+            .text_color(rgb(MacTheme::SUCCESS))
             .child("Snippet");
 
         let edit_btn = div()
@@ -145,12 +145,12 @@ impl Shellumi {
         let cmd_card = div()
             .p_3()
             .rounded_md()
-            .bg(rgb(0x12141c))
+            .bg(rgb(MacTheme::CODE_BG))
             .border_1()
             .border_color(rgb(MacTheme::BORDER))
             .text_xs()
             .font_family(crate::MONOSPACE_FONT)
-            .text_color(rgb(0x389bf2))
+            .text_color(rgb(MacTheme::ACCENT_BLUE))
             .child(s_cmd);
         body = body.child(simple_section("Command / Script", cmd_card));
 

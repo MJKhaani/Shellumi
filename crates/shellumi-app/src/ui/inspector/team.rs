@@ -2,7 +2,7 @@
 //! Team member and invitation inspector rendering and actions for View, Edit, and Create modes.
 
 use crate::theme::{
-    accent_blue, caption, danger, subheader, surface, text_primary, text_secondary, MacTheme,
+    accent_blue, caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
 use crate::ui::components::form::{error_notice, simple_field, simple_section};
@@ -11,7 +11,7 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout::{self, InspectorPresentation};
 use crate::{Shellumi, TeamFormState, TextInput};
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
     Styled, Window,
 };
 use shellumi_core::{TeamMember, TeamRole};
@@ -281,7 +281,7 @@ impl Shellumi {
                 .px_2()
                 .py_0p5()
                 .rounded_md()
-                .bg(rgb(0x3a1e1e))
+                .bg(rgb(MacTheme::SURFACE_ACTIVE))
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(danger())
@@ -291,10 +291,10 @@ impl Shellumi {
                 .px_2()
                 .py_0p5()
                 .rounded_md()
-                .bg(rgb(0x183322))
+                .bg(rgb(MacTheme::SURFACE_ACTIVE))
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(0x3dd68c))
+                .text_color(rgb(MacTheme::SUCCESS))
                 .child(m_role.clone())
         };
 

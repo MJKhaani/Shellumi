@@ -2,7 +2,7 @@
 //! Identity inspector rendering and actions for View, Edit, and Create modes.
 
 use crate::theme::{
-    accent_blue, caption, danger, subheader, surface, text_primary, text_secondary, MacTheme,
+    accent_blue, caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
 use crate::ui::components::form::{error_notice, simple_field, simple_section};
@@ -11,7 +11,7 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{SavedIdentity, Shellumi};
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
     Styled, Window,
 };
 
@@ -67,10 +67,10 @@ impl Shellumi {
             .px_2()
             .py_0p5()
             .rounded_md()
-            .bg(rgb(0x1e3a5f))
+            .bg(rgb(MacTheme::BADGE_NAVY))
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(0x389bf2))
+            .text_color(rgb(MacTheme::ACCENT_BLUE))
             .child("Key");
 
         let edit_btn = div()

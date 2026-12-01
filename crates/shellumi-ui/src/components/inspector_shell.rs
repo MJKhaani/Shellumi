@@ -39,7 +39,7 @@ impl InspectorShell {
             shell = shell.w_full();
         }
 
-        shell = shell.child(div().w_full().flex_shrink_0().child(header));
+        shell = shell.child(div().w_full().min_w_0().flex_shrink_0().child(header));
 
         // Body is flexible and independently scrollable (requires element id for scroll state)
         let scrollable_body = div()
@@ -109,8 +109,8 @@ impl InspectorShell {
                 .text_sm()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(text_primary())
-                .overflow_hidden()
-                .text_ellipsis()
+                .w_full()
+                .truncate()
                 .child(title.into()),
         );
 
@@ -119,8 +119,8 @@ impl InspectorShell {
                 div()
                     .text_xs()
                     .text_color(text_secondary())
-                    .overflow_hidden()
-                    .text_ellipsis()
+                    .w_full()
+                    .truncate()
                     .child(sub.into()),
             );
         }
@@ -167,13 +167,16 @@ impl InspectorShell {
         right = right.child(primary_action);
 
         div()
-            .h(px(56.0))
+            .min_h(px(56.0))
+            .py_2()
             .px_4()
             .border_t_1()
             .border_color(rgb(ShellumiTheme::SEPARATOR))
             .flex()
             .items_center()
             .justify_between()
+            .flex_wrap()
+            .gap_2()
             .bg(rgb(ShellumiTheme::SURFACE))
             .child(left)
             .child(right)

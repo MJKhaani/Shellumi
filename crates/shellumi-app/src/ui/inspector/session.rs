@@ -2,7 +2,7 @@
 //! Remote Desktop Session Inspector rendering live technical telemetry and active device status.
 
 use crate::theme::{
-    accent_blue, caption, danger, subheader, surface, text_primary, text_secondary, MacTheme,
+    accent_blue, caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
 use crate::ui::components::form::simple_section;
@@ -11,7 +11,7 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout::{self, InspectorPresentation};
 use crate::{RemoteDesktopProtocol, RemoteDesktopStatus, Shellumi};
 use gpui::{
-    div, prelude::*, px, rgb, Context, Div, FontWeight, IntoElement, ParentElement, Styled, Window,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Styled, Window,
 };
 
 fn format_bytes(bytes: u64) -> String {
@@ -61,10 +61,10 @@ impl Shellumi {
             .px_2()
             .py_0p5()
             .rounded_md()
-            .bg(if is_vnc { rgb(0x3a1b5c) } else { rgb(0x103d3d) })
+            .bg(rgb(MacTheme::SURFACE_ACTIVE))
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(if is_vnc { rgb(0xbb86fc) } else { rgb(0x3de0d8) })
+            .text_color(rgb(MacTheme::ACCENT_BLUE))
             .child(if is_vnc { "VNC" } else { "RDP" });
 
         let close_btn = InspectorShell::close_button(

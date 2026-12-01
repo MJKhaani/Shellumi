@@ -242,9 +242,15 @@ impl Render for Shellumi {
             if show_sidebar {
                 container = container.child(self.workspace_sidebar(page, cx));
             }
-            container = container.child(body);
             if self.inspector_coordinator.is_open() && page != "Hosts" {
-                container = container.child(self.render_unified_inspector(window, cx));
+                let workspace = self.compose_workspace_with_inspector(
+                    body.into_any_element(),
+                    window,
+                    cx,
+                );
+                container = container.child(workspace);
+            } else {
+                container = container.child(body);
             }
             let mut result = root.child(container);
             if let Some(dropdown) = self.render_vault_dropdown_overlay(window, cx) {
