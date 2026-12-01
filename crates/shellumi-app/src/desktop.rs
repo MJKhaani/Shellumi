@@ -359,6 +359,9 @@ impl Shellumi {
                 }
             }
         }
+        if self.page == Some("Session Logs") {
+            self.open_session_replay_modal(cx);
+        }
         if page == "Keychain" || page == "Known Hosts" {
             self.refresh_public_inventory(cx);
         }
@@ -1053,53 +1056,23 @@ impl Shellumi {
                     .child(content_scroll)
             }
             "Session Logs" => {
-                if let Some(modal) = &self.session_replay_modal {
-                    return div().child(self.render_session_replay_modal(modal, cx));
+                if let Some(viewer) = &self.session_replay_modal {
+                    return div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(self.render_session_replay_modal(viewer, cx));
                 }
-                let action_bar = div()
-                    .id("session-logs-action-bar")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_6()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .child(heading("Session Recordings & Logs"))
-                    .child(
-                        button_icon("open-recordings-btn", "log", "Open recordings")
-                            .bg(rgb(MacTheme::ACCENT_BLUE))
-                            .border_color(rgb(MacTheme::ACCENT_BLUE))
-                            .text_color(rgb(0xffffff))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.open_session_replay_modal(cx);
-                            })),
-                    );
-                let content_scroll = div()
-                    .id("session-logs-content-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_6()
-                    .child(
-                        empty("Session recordings", "Recordings are opt-in and can contain sensitive terminal output.")
-                            .child(primary("open-recordings-page", "Open recordings").on_click(cx.listener(|app, _, _, cx| app.open_session_replay_modal(cx)))),
-                    );
+                // Locking clears all decrypted replay state. Never show a stale
+                // recording or try to reopen a locked vault during rendering.
                 div()
                     .flex_1()
                     .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .bg(rgb(MacTheme::CONTENT_BG))
-                    .child(action_bar)
-                    .child(content_scroll)
+                    .p_6()
+                    .child(heading("Session Recordings & Logs"))
+                    .child(muted("Unlock the active vault to access session recordings."))
             }
-            "Vaults"=>empty("Local vault records","Manage vault metadata and local team membership. Network sharing is not connected.").child(primary("vault-records","Manage vaults").on_click(cx.listener(|app,_,_,cx|app.open_vault_inspector_mode(None, crate::ui::inspector::InspectorMode::View, cx)))),
-            "Collaboration"=>empty("Session access","Network terminal sharing is not implemented. Local membership records are available under Vaults."),
-            "Integrations"=>empty("Infrastructure inventory","Manage provider records and inspect inventory with the existing infrastructure tools.").child(primary("integration-records","Manage infrastructure").on_click(cx.listener(|app,_,_,cx|app.open_provider_inspector_mode(None, crate::ui::inspector::InspectorMode::View, cx)))),
-            "Google Drive Sync" => self.backup_page(cx),
-            "Keychain"|"Known Hosts"=>self.public_inventory_page(page,cx),
             _=>empty("Workspace","Select a section from the navigation."),
         }
     }

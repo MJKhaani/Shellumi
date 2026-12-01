@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Double-click host groups to browse their members and direct children, with unsaved-edit protection. Open Session Logs directly as a responsive full-page recording browser/replay viewer, removing the intermediate Open recordings screen and preserving vault lock behavior.
+
 - Route all active entity inspectors through shared theme resolution; use measured shared inspector composition on desktop pages and bound header text and footer layout. Native visual acceptance pending.
 
 - Wire previously inert Keychain and Known Hosts view controls, implement independent alphabetical sorting and direct search, and separate refresh from sort. Use wrapping toolbars and bounded cards for smaller windows. Native acceptance pending.

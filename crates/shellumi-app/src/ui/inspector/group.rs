@@ -159,8 +159,7 @@ impl Shellumi {
             .on_click(cx.listener({
                 let group = name_str.clone();
                 move |app, _, _, cx| {
-                    app.selected_group = Some(group.clone());
-                    cx.notify();
+                    app.browse_host_group(&group, cx);
                 }
             })),
         );

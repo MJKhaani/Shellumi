@@ -108,6 +108,20 @@ impl Shellumi {
         cx.notify();
     }
 
+    /// Enter a group without bypassing the unified inspector's unsaved-edit guard.
+    pub(crate) fn browse_host_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        if !self.inspector_coordinator.request_navigation(
+            crate::ui::inspector::NavigationRequest::BrowseGroup(group.to_owned()),
+        ) {
+            cx.notify();
+            return;
+        }
+        self.inspector_close(cx);
+        self.selected_group = Some(group.to_owned());
+        self.invalidate_layout();
+        cx.notify();
+    }
+
     /// Open inspector to create a new host.
     pub(crate) fn inspector_new_host(&mut self, cx: &mut Context<Self>) {
         let target = InspectorTarget::Host(None);
@@ -511,6 +525,9 @@ impl Shellumi {
                     _ => "Hosts",
                 };
                 self.navigate_page(canonical, window, cx);
+            }
+            crate::ui::inspector::NavigationRequest::BrowseGroup(group) => {
+                self.browse_host_group(&group, cx);
             }
             crate::ui::inspector::NavigationRequest::SwitchTab(idx) => {
                 if let Some(win) = window {

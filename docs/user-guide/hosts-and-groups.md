@@ -104,3 +104,5 @@ Select a group to open its inspector. The inspector displays the parent, direct 
 ### Local OpenSSH key discovery
 
 The default vault discovers OpenSSH/PEM private-key files in the OS user profile's `.ssh` directory. Windows uses `USERPROFILE` (or home drive/path) and `USERNAME`; macOS/Linux use `HOME` and the login username. A matching `.pub` file is no longer required. The Keychain refresh also discovers keys in the active vault. Discovery registers the file path only, not the private key contents, and never overwrites an existing identity. PuTTY PPK conversion, SSH-agent-only keys and arbitrary key directories are not automatically discovered. Native Windows acceptance pending.
+
+Single-click a group card to inspect it; double-click to browse its direct hosts and child groups. Unsaved inspector edits are protected by the existing navigation confirmation. The inspector's View group hosts action follows the same navigation path.

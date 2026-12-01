@@ -479,7 +479,7 @@ impl Shellumi {
             || self.invite_modal.take().is_some()
             || self.sftp_modal.take().is_some()
             || self.tunnel_modal.take().is_some()
-            || self.session_replay_modal.take().is_some()
+            || (self.page != Some("Session Logs") && self.session_replay_modal.take().is_some())
             || self.shell_integration_modal.take().is_some()
             || self.mobile_modal.take().is_some()
             || self.diagnostics_modal.take().is_some()

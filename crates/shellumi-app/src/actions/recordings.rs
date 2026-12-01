@@ -18,12 +18,21 @@ impl Shellumi {
             status_notification: None,
             search_query: String::new(),
         });
-        self.recover_pending_journals_for_active_vault(cx);
-        self.load_session_recordings(cx);
+        if self.active_vault_key().is_none() {
+            if let Some(viewer) = &mut self.session_replay_modal {
+                viewer.status_notification = Some("Unlock the active vault to access recordings.".into());
+            }
+        } else {
+            self.recover_pending_journals_for_active_vault(cx);
+            self.load_session_recordings(cx);
+        }
         cx.notify();
     }
 
     pub(crate) fn dismiss_session_replay_modal(&mut self, cx: &mut Context<Self>) {
+        if self.page == Some("Session Logs") {
+            return;
+        }
         self.session_replay_modal = None;
         cx.notify();
     }

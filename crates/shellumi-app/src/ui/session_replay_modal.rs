@@ -18,21 +18,26 @@ impl Shellumi {
             .justify_center()
             .p_4();
 
+        let embedded = self.page == Some("Session Logs");
         let mut modal_box = div()
             .id("session-replay-modal-box")
             .w_full()
-            .max_w(px(880.0))
             .h_full()
-            .max_h(px(680.0))
+            .min_w_0()
+            .min_h_0()
             .p_5()
-            .rounded_xl()
             .bg(rgb(MacTheme::SURFACE))
-            .border_1()
-            .border_color(rgb(MacTheme::SEPARATOR))
-            .shadow_lg()
             .flex()
             .flex_col()
-            .gap_4();
+            .gap_4()
+            .when(!embedded, |panel| {
+                panel.max_w(px(880.0))
+                    .max_h(px(680.0))
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(rgb(MacTheme::SEPARATOR))
+                    .shadow_lg()
+            });
 
         // Header
         let header = div()
@@ -92,7 +97,7 @@ impl Shellumi {
                 div()
                     .p_2()
                     .rounded_md()
-                    .bg(rgb(0x133820))
+                    .bg(rgb(MacTheme::INPUT_BG))
                     .border_1()
                     .border_color(rgb(MacTheme::SUCCESS))
                     .text_xs()
@@ -113,7 +118,7 @@ impl Shellumi {
             ),
         ];
 
-        let mut tab_bar = div().flex().items_center().gap_2();
+        let mut tab_bar = div().flex().flex_wrap().items_center().gap_2();
         for (tab, label) in tabs {
             let is_active = modal.active_tab == tab;
             tab_bar = tab_bar.child(
@@ -147,8 +152,8 @@ impl Shellumi {
         }
         modal_box = modal_box.child(tab_bar);
 
-        // Tab Content
-        match modal.active_tab {
+        // Tab content scrolls independently so navigation and footer stay reachable.
+        let content = match modal.active_tab {
             SessionReplayTab::RecordingsList => {
                 let mut list_body = div().flex().flex_col().gap_3();
 
@@ -163,7 +168,7 @@ impl Shellumi {
                         div()
                             .p_3()
                             .rounded_md()
-                            .bg(rgb(0x3a1818))
+                            .bg(rgb(MacTheme::INPUT_BG))
                             .border_1()
                             .border_color(rgb(MacTheme::DANGER))
                             .flex()
@@ -257,8 +262,7 @@ impl Shellumi {
                 } else {
                     let mut scroll_list = div()
                         .id("recordings-scroll-list")
-                        .max_h(px(380.0))
-                        .overflow_y_scroll()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap_2();
@@ -415,7 +419,7 @@ impl Shellumi {
                     list_body = list_body.child(scroll_list);
                 }
 
-                modal_box = modal_box.child(list_body);
+                list_body
             }
             SessionReplayTab::ReplayPlayer => {
                 let mut player_body = div().flex().flex_col().gap_3();
@@ -755,9 +759,18 @@ impl Shellumi {
                     );
                 }
 
-                modal_box = modal_box.child(player_body);
+                player_body
             }
-        }
+        };
+        modal_box = modal_box.child(
+            div()
+                .id("recordings-page-content")
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .overflow_y_scroll()
+                .child(content),
+        );
 
         // Footer
         let footer = div()
@@ -765,6 +778,8 @@ impl Shellumi {
             .flex()
             .items_center()
             .justify_between()
+            .flex_wrap()
+            .gap_2()
             .pt_3()
             .border_t_1()
             .border_color(rgb(MacTheme::SEPARATOR))
@@ -782,10 +797,13 @@ impl Shellumi {
             );
         modal_box = modal_box.child(footer);
 
-        if self.page == Some("Session Logs") {
+        if embedded {
             div()
-                .w_full()
-                .child(modal_box.w_full().max_h(px(1800.0)))
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(modal_box)
                 .into_any_element()
         } else {
             overlay.child(modal_box).into_any_element()

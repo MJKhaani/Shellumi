@@ -48,6 +48,7 @@ pub enum NavigationRequest {
     CloseInspector,
     SwitchVault(String),
     SwitchPage(String),
+    BrowseGroup(String),
     SwitchTab(Option<usize>),
     CloseTab(u64),
     CloseWindow,
@@ -313,6 +314,7 @@ impl InspectorCoordinator {
                 NavigationRequest::CloseInspector
                 | NavigationRequest::SwitchVault(_)
                 | NavigationRequest::SwitchPage(_)
+                | NavigationRequest::BrowseGroup(_)
                 | NavigationRequest::SwitchTab(_)
                 | NavigationRequest::CloseTab(_)
                 | NavigationRequest::CloseWindow => {
@@ -964,5 +966,23 @@ mod tests {
             coord.set_dirty(true);
             assert!(coord.start_save().is_some());
         }
+    }
+}
+
+#[cfg(test)]
+mod group_navigation_tests {
+    use super::*;
+
+    #[test]
+    fn browsing_group_preserves_dirty_draft_until_confirmed() {
+        let mut coordinator = InspectorCoordinator::default();
+        assert!(coordinator.open("local", InspectorTarget::Group(Some("Root".into())), InspectorMode::Edit, None));
+        coordinator.set_dirty(true);
+        let request = NavigationRequest::BrowseGroup("Child".into());
+        assert!(!coordinator.request_navigation(request.clone()));
+        assert_eq!(coordinator.pending_guard(), Some(&request));
+        assert!(coordinator.is_dirty());
+        coordinator.confirm_discard();
+        assert!(!coordinator.is_open());
     }
 }

@@ -406,8 +406,12 @@ impl Shellumi {
                             s.bg(rgb(MacTheme::SURFACE_HOVER))
                                 .border_color(rgb(MacTheme::ACCENT_BLUE))
                         })
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.inspector_select_group(&grp_name, cx);
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |app, event: &gpui::MouseDownEvent, _, cx| {
+                            if event.click_count >= 2 {
+                                app.browse_host_group(&grp_name, cx);
+                            } else {
+                                app.inspector_select_group(&grp_name, cx);
+                            }
                         }))
                         .child(
                             div()
