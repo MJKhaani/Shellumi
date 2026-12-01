@@ -3754,22 +3754,13 @@ impl Shellumi {
                             .child(self.quick_connect_input.clone()),
                     )
                     .child(
-                        div()
-                            .id("topbar-connect-btn")
-                            .px_3()
-                            .py_1()
-                            .h(px(26.0))
-                            .rounded_md()
-                            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE)).text_color(rgb(0xffffff)))
-                            .on_click(
+                        shellumi_ui::components::button::AppButton::control(
+                            "topbar-connect-btn",
+                            shellumi_ui::components::button::ButtonVariant::Primary,
+                            shellumi_ui::components::button::ButtonSize::Sm,
+                            false,
+                        )
+                        .on_click(
                                 cx.listener(|app, _, window, cx| app.quick_connect(window, cx)),
                             )
                             .child(

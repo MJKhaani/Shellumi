@@ -441,12 +441,12 @@ impl Render for Shellumi {
                                     actions_bar = actions_bar
                                         .child(
                                             AppButton::control(
-                                "split-vertical",
-                                ButtonVariant::Secondary,
-                                ButtonSize::Md,
-                                false,
-                            )
-                            .on_click(cx.listener(|app, _, window, cx| {
+                                                "split-vertical",
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Md,
+                                                false,
+                                            )
+                                            .on_click(cx.listener(|app, _, window, cx| {
                                                     app.split_pane(
                                                         SplitDirection::Vertical,
                                                         window,
@@ -457,12 +457,12 @@ impl Render for Shellumi {
                                         )
                                         .child(
                                             AppButton::control(
-                                "split-horizontal",
-                                ButtonVariant::Secondary,
-                                ButtonSize::Md,
-                                false,
-                            )
-                            .on_click(cx.listener(|app, _, window, cx| {
+                                                "split-horizontal",
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Md,
+                                                false,
+                                            )
+                                            .on_click(cx.listener(|app, _, window, cx| {
                                                     app.split_pane(
                                                         SplitDirection::Horizontal,
                                                         window,
@@ -473,12 +473,12 @@ impl Render for Shellumi {
                                         )
                                         .child(
                                             AppButton::control(
-                                "toggle-snippets",
-                                ButtonVariant::Secondary,
-                                ButtonSize::Md,
-                                self.snippets_panel_open,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
+                                                "toggle-snippets",
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Md,
+                                                self.snippets_panel_open,
+                                            )
+                                            .on_click(cx.listener(|app, _, _, cx| {
                                                     app.snippets_panel_open =
                                                         !app.snippets_panel_open;
                                                     cx.notify();
@@ -504,12 +504,12 @@ impl Render for Shellumi {
                                     };
                                     actions_bar = actions_bar.child(
                                         AppButton::control(
-                                "toggle-broadcast-input",
-                                if is_on { ButtonVariant::Danger } else { ButtonVariant::Secondary },
-                                ButtonSize::Md,
-                                is_on,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
+                                            "toggle-broadcast-input",
+                                            if is_on { ButtonVariant::Danger } else { ButtonVariant::Secondary },
+                                            ButtonSize::Md,
+                                            is_on,
+                                        )
+                                        .on_click(cx.listener(|app, _, _, cx| {
                                                 let total = app
                                                     .active_tab_idx
                                                     .and_then(|i| app.tabs.get(i))
@@ -1071,12 +1071,12 @@ impl Render for Shellumi {
 
                     pane_btn_group = pane_btn_group.child(
                         AppButton::control(
-                                ("toggle-pane-recording", pane_id),
-                                if is_recording { ButtonVariant::Danger } else { ButtonVariant::Secondary },
-                                ButtonSize::Sm,
-                                false,
-                            )
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                            ("toggle-pane-recording", pane_id),
+                            if is_recording { ButtonVariant::Danger } else { ButtonVariant::Secondary },
+                            ButtonSize::Sm,
+                            false,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
                                 app.toggle_pane_recording(pane_id, cx);
                                 cx.stop_propagation();
                             }))
@@ -1086,12 +1086,12 @@ impl Render for Shellumi {
                         pane_btn_group = pane_btn_group
                             .child(
                                 AppButton::control(
-                                ("pause-pane-recording", pane_id),
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                                is_rec_paused,
-                            )
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                                    ("pause-pane-recording", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    is_rec_paused,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
                                         app.toggle_pause_pane_recording(pane_id, cx);
                                         cx.stop_propagation();
                                     }))
@@ -1103,12 +1103,12 @@ impl Render for Shellumi {
                             )
                             .child(
                                 AppButton::control(
-                                ("toggle-rec-input", pane_id),
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                                is_rec_input,
-                            )
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                                    ("toggle-rec-input", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    is_rec_input,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
                                         app.toggle_pane_recording_input(pane_id, cx);
                                         cx.stop_propagation();
                                     }))
@@ -1122,12 +1122,12 @@ impl Render for Shellumi {
 
                     pane_btn_group = pane_btn_group.child(
                         AppButton::control(
-                                ("toggle-search", pane_id),
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                                pane.search_open,
-                            )
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                            ("toggle-search", pane_id),
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            pane.search_open,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
                                 app.toggle_search(pane_id, cx);
                                 cx.stop_propagation();
                             }))
@@ -1194,12 +1194,12 @@ impl Render for Shellumi {
                             .child(div().flex_1().child(pane.search_input.clone()))
                             .child(
                                 AppButton::control(
-                                ("exec-search", pane_id),
-                                ButtonVariant::Primary,
-                                ButtonSize::Sm,
-                                false,
-                            )
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                                    ("exec-search", pane_id),
+                                    ButtonVariant::Primary,
+                                    ButtonSize::Sm,
+                                    false,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
                                         app.execute_search(pane_id, cx);
                                         cx.stop_propagation();
                                     }))
@@ -1207,12 +1207,12 @@ impl Render for Shellumi {
                             )
                             .child(
                                 AppButton::control(
-                                ("prev-search", pane_id),
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                                false,
-                            )
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                                    ("prev-search", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    false,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
                                         app.search_prev(pane_id, cx);
                                         cx.stop_propagation();
                                     }))
@@ -1220,52 +1220,38 @@ impl Render for Shellumi {
                             )
                             .child(
                                 AppButton::control(
-                                ("next-search", pane_id),
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                                false,
-                            )
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                                    ("next-search", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    false,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
                                         app.search_next(pane_id, cx);
                                         cx.stop_propagation();
                                     }))
                                     .child("↓"),
                             )
                             .child(
-                                div()
-                                    .id(("case-search", pane_id))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(if pane.search_case_sensitive {
-                                        rgb(MacTheme::ACCENT_BLUE)
-                                    } else {
-                                        rgb(MacTheme::INPUT_BG)
-                                    })
-                                    .text_xs()
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                AppButton::control(
+                                    ("case-search", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    pane.search_case_sensitive,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
                                         app.toggle_search_case_sensitive(pane_id, cx);
                                         cx.stop_propagation();
                                     }))
                                     .child("Aa"),
                             )
                             .child(
-                                div()
-                                    .id(("regex-search", pane_id))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(if pane.search_regex {
-                                        rgb(MacTheme::ACCENT_BLUE)
-                                    } else {
-                                        rgb(MacTheme::INPUT_BG)
-                                    })
-                                    .text_xs()
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                AppButton::control(
+                                    ("regex-search", pane_id),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    pane.search_regex,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
                                         app.toggle_search_regex(pane_id, cx);
                                         cx.stop_propagation();
                                     }))

@@ -1083,18 +1083,14 @@ impl Shellumi {
                 let mut layouts = div().flex().gap_2();
                 for layout in ["single", "vertical", "horizontal", "grid"] {
                     layouts = layouts.child(
-                        button(gpui::SharedString::from(format!("layout-{layout}")), layout)
-                            .bg(if editor.layout == layout {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(MacTheme::INPUT_BG)
-                            })
-                            .text_color(if editor.layout == layout {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(MacTheme::TEXT_PRIMARY)
-                            })
-                            .on_click(cx.listener(move |app, _, _, cx| {
+                        shellumi_ui::components::button::AppButton::control(
+                            gpui::SharedString::from(format!("layout-{layout}")),
+                            shellumi_ui::components::button::ButtonVariant::Secondary,
+                            shellumi_ui::components::button::ButtonSize::Md,
+                            editor.layout == layout,
+                        )
+                        .child(layout)
+                        .on_click(cx.listener(move |app, _, _, cx| {
                                 if let Some(editor) = &mut app.desktop.editor {
                                     editor.layout = layout;
                                 }

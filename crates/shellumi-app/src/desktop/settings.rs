@@ -31,24 +31,16 @@ impl Shellumi {
             }
             let selected = self.desktop.settings_section == section;
             categories = categories.child(
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "setting-section-{section}"
-                    )))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .bg(if selected {
-                        rgb(MacTheme::SURFACE_ACTIVE)
-                    } else {
-                        rgba(0x00000000)
-                    })
-                    .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .child(crate::ui::icon::render_icon(icon, selected, 20.0))
+                shellumi_ui::components::button::AppButton::control(
+                    gpui::SharedString::from(format!("setting-section-{section}")),
+                    shellumi_ui::components::button::ButtonVariant::Ghost,
+                    shellumi_ui::components::button::ButtonSize::Md,
+                    selected,
+                )
+                .w_full()
+                .justify_start()
+                .px_2()
+                .child(crate::ui::icon::render_icon(icon, selected, 20.0))
                     .child(div().text_sm().child(section))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.desktop.settings_section = section;
