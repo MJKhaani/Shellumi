@@ -310,6 +310,7 @@ mod tests {
 
         let mac_top = calculate_topbar_geometry_with_chrome(940.0, 10, true, 80.0);
         let win_top = calculate_topbar_geometry_with_chrome(940.0, 10, true, 12.0);
-        assert!(win_top.tab_strip_available_width > mac_top.tab_strip_available_width);
+        assert!(mac_top.quick_connect_collapsed);
+        assert!(!win_top.quick_connect_collapsed);
     }
 }
