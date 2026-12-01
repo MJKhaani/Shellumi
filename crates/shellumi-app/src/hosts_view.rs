@@ -108,237 +108,238 @@ impl Shellumi {
                             ButtonVariant::Secondary,
                             ButtonSize::Md,
                             self.view_mode_menu_open,
-                            )
-                            .w(px(32.0))
-                            .px_0()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                            app.view_mode_menu_open = !app.view_mode_menu_open;
-                            app.tag_filter_popover_open = false;
-                            app.sort_menu_open = false;
-                            app.profile_menu_open = false;
-                            cx.notify();
+                        )
+                        .w(px(32.0))
+                        .px_0()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                                app.view_mode_menu_open = !app.view_mode_menu_open;
+                                app.tag_filter_popover_open = false;
+                                app.sort_menu_open = false;
+                                app.profile_menu_open = false;
+                                cx.notify();
                             }))
                             .child(
-                            if let Some(p) = resolve_icon_path(
-                            if self.view_mode == HostViewMode::Grid {
-                            "grid_view"
-                            } else {
-                            "list_view"
-                            },
-                            self.view_mode_menu_open,
-                            48,
-                            ) {
-                            div()
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .child(gpui::img(p).size_full())
-                            .into_any_element()
-                            } else {
-                            div()
-                            .child(if self.view_mode == HostViewMode::Grid {
-                            "▦"
-                            } else {
-                            "≡"
-                            })
-                            .into_any_element()
-                            },
+                                if let Some(p) = resolve_icon_path(
+                                    if self.view_mode == HostViewMode::Grid {
+                                        "grid_view"
+                                    } else {
+                                        "list_view"
+                                    },
+                                    self.view_mode_menu_open,
+                                    48,
+                                ) {
+                                    div()
+                                        .w(px(20.0))
+                                        .h(px(20.0))
+                                        .child(gpui::img(p).size_full())
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .child(if self.view_mode == HostViewMode::Grid {
+                                            "▦"
+                                        } else {
+                                            "≡"
+                                        })
+                                        .into_any_element()
+                                },
                             ),
-                            )
-                            .child(
-                            AppButton::control(
+                    )
+                    .child(
+                        AppButton::control(
                             "hosts-tags-filter",
                             ButtonVariant::Secondary,
                             ButtonSize::Md,
-                            self.active_tag_filter.is_some() || self.tag_filter_popover_open,
-                            )
-                            .w(px(32.0))
-                            .px_0()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                            app.tag_filter_popover_open = !app.tag_filter_popover_open;
-                            app.view_mode_menu_open = false;
-                            app.sort_menu_open = false;
-                            app.profile_menu_open = false;
-                            cx.notify();
+                            self.active_tag_filter.is_some()
+                                || self.tag_filter_popover_open,
+                        )
+                        .w(px(32.0))
+                        .px_0()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                                app.tag_filter_popover_open = !app.tag_filter_popover_open;
+                                app.view_mode_menu_open = false;
+                                app.sort_menu_open = false;
+                                app.profile_menu_open = false;
+                                cx.notify();
                             }))
                             .child(
-                            if let Some(p) = resolve_icon_path(
-                            "tag",
-                            self.active_tag_filter.is_some()
-                            || self.tag_filter_popover_open,
-                            48,
-                            ) {
-                            div()
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .child(gpui::img(p).size_full())
-                            .into_any_element()
-                            } else {
-                            crate::ui::icon::Icon::new(crate::ui::icon::IconName::Tag)
-                            .size(20.0)
-                            .active(self.tag_filter_popover_open)
-                            .into_any_element()
-                            },
+                                if let Some(p) = resolve_icon_path(
+                                    "tag",
+                                    self.active_tag_filter.is_some()
+                                        || self.tag_filter_popover_open,
+                                    48,
+                                ) {
+                                    div()
+                                        .w(px(20.0))
+                                        .h(px(20.0))
+                                        .child(gpui::img(p).size_full())
+                                        .into_any_element()
+                                } else {
+                                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Tag)
+                                        .size(20.0)
+                                        .active(self.tag_filter_popover_open)
+                                        .into_any_element()
+                                },
                             ),
-                            )
-                            .child(
-                            AppButton::control(
+                    )
+                    .child(
+                        AppButton::control(
                             "hosts-sort",
                             ButtonVariant::Secondary,
                             ButtonSize::Md,
                             self.sort_menu_open,
-                            )
-                            .w(px(32.0))
-                            .px_0()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                            app.sort_menu_open = !app.sort_menu_open;
-                            app.view_mode_menu_open = false;
-                            app.tag_filter_popover_open = false;
-                            app.profile_menu_open = false;
-                            cx.notify();
+                        )
+                        .w(px(32.0))
+                        .px_0()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                                app.sort_menu_open = !app.sort_menu_open;
+                                app.view_mode_menu_open = false;
+                                app.tag_filter_popover_open = false;
+                                app.profile_menu_open = false;
+                                cx.notify();
                             }))
                             .child(
-                            if let Some(p) =
-                            resolve_icon_path("calendar_sort", self.sort_menu_open, 48)
-                            {
-                            div()
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .child(gpui::img(p).size_full())
-                            .into_any_element()
-                            } else {
-                            crate::ui::icon::Icon::new(
-                            crate::ui::icon::IconName::CalendarSort,
-                            )
-                            .size(20.0)
-                            .active(self.sort_menu_open)
-                            .into_any_element()
-                            },
+                                if let Some(p) =
+                                    resolve_icon_path("calendar_sort", self.sort_menu_open, 48)
+                                {
+                                    div()
+                                        .w(px(20.0))
+                                        .h(px(20.0))
+                                        .child(gpui::img(p).size_full())
+                                        .into_any_element()
+                                } else {
+                                    crate::ui::icon::Icon::new(
+                                        crate::ui::icon::IconName::CalendarSort,
+                                    )
+                                    .size(20.0)
+                                    .active(self.sort_menu_open)
+                                    .into_any_element()
+                                },
                             ),
-                            )
-                            .child(
-                            AppButton::control(
+                    )
+                    .child(
+                        AppButton::control(
                             "hosts-team-invite",
                             ButtonVariant::Secondary,
                             ButtonSize::Md,
                             self.profile_menu_open,
-                            )
-                            .w(px(32.0))
-                            .px_0()
-                            .on_click(cx.listener(|app, _, _, cx| {
-                            app.profile_menu_open = !app.profile_menu_open;
-                            app.view_mode_menu_open = false;
-                            app.tag_filter_popover_open = false;
-                            app.sort_menu_open = false;
-                            cx.notify();
+                        )
+                        .w(px(32.0))
+                        .px_0()
+                        .on_click(cx.listener(|app, _, _, cx| {
+                                app.profile_menu_open = !app.profile_menu_open;
+                                app.view_mode_menu_open = false;
+                                app.tag_filter_popover_open = false;
+                                app.sort_menu_open = false;
+                                cx.notify();
                             }))
                             .child(
-                            if let Some(p) =
-                            resolve_icon_path("profile", self.profile_menu_open, 48)
-                            {
-                            div()
-                            .w(px(22.0))
-                            .h(px(22.0))
-                            .child(gpui::img(p).size_full())
-                            .into_any_element()
-                            } else {
-                            crate::ui::icon::Icon::new(crate::ui::icon::IconName::Profile)
-                            .size(22.0)
-                            .active(self.profile_menu_open)
-                            .into_any_element()
-                            },
+                                if let Some(p) =
+                                    resolve_icon_path("profile", self.profile_menu_open, 48)
+                                {
+                                    div()
+                                        .w(px(22.0))
+                                        .h(px(22.0))
+                                        .child(gpui::img(p).size_full())
+                                        .into_any_element()
+                                } else {
+                                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Profile)
+                                        .size(22.0)
+                                        .active(self.profile_menu_open)
+                                        .into_any_element()
+                                },
                             ),
-                            ),
-                            );
-                            
-                            // Breadcrumbs if a group is currently filtered
-                            let breadcrumbs = if let Some(selected_grp) = &self.selected_group {
-                            let grp_clone = selected_grp.clone();
-                            Some(
-                            div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_xs()
-                            .child(
-                            div()
+                    ),
+            );
+
+        // Breadcrumbs if a group is currently filtered
+        let breadcrumbs = if let Some(selected_grp) = &self.selected_group {
+            let grp_clone = selected_grp.clone();
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .child(
+                        div()
                             .id("breadcrumb-all-hosts")
                             .text_color(rgb(MacTheme::ACCENT_BLUE))
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .on_click(cx.listener(|app, _, _, cx| {
-                            app.selected_group = None;
-                            cx.notify();
+                                app.selected_group = None;
+                                cx.notify();
                             }))
                             .child("← All hosts"),
-                            )
-                            .child(div().text_color(rgb(MacTheme::TEXT_TERTIARY)).child("/"))
-                            .child(
-                            div()
+                    )
+                    .child(div().text_color(rgb(MacTheme::TEXT_TERTIARY)).child("/"))
+                    .child(
+                        div()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(MacTheme::TEXT_PRIMARY))
                             .child(grp_clone),
-                            ),
-                            )
-                            } else {
-                            None
-                            };
-                            
-                            // Top team invite banner
-                            let invite_banner = div()
-                            .id("team-invite-banner")
-                            .p_3()
-                            .rounded_lg()
-                            .bg(rgb(MacTheme::SURFACE))
-                            .border_1()
-                            .border_color(rgb(MacTheme::BORDER))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
+                    ),
+            )
+        } else {
+            None
+        };
+
+        // Top team invite banner
+        let invite_banner = div()
+            .id("team-invite-banner")
+            .p_3()
+            .rounded_lg()
+            .bg(rgb(MacTheme::SURFACE))
+            .border_1()
+            .border_color(rgb(MacTheme::BORDER))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .child(
+                        if let Some(p) = resolve_icon_path("invite_member", false, 48) {
                             div()
-                            .flex()
-                            .items_center()
-                            .gap_2p5()
-                            .child(
-                            if let Some(p) = resolve_icon_path("invite_member", false, 48) {
-                            div()
-                            .w(px(22.0))
-                            .h(px(22.0))
-                            .child(gpui::img(p).size_full())
-                            .into_any_element()
-                            } else {
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .child(gpui::img(p).size_full())
+                                .into_any_element()
+                        } else {
                             crate::ui::icon::Icon::new(crate::ui::icon::IconName::InviteMember)
-                            .size(22.0)
-                            .into_any_element()
-                            },
-                            )
-                            .child(
-                            div()
+                                .size(22.0)
+                                .into_any_element()
+                        },
+                    )
+                    .child(
+                        div()
                             .flex()
                             .items_center()
                             .gap_1p5()
                             .text_xs()
                             .child(
-                            div()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .child("Invite members."),
+                                div()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                    .child("Invite members."),
                             )
                             .child(
-                            div()
-                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                            .child("Manage and use data together with your team."),
+                                div()
+                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                    .child("Manage and use data together with your team."),
                             ),
-                            ),
-                            )
-                            .child(
-                            AppButton::control(
-                            "invite-members-btn",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Md,
-                            false,
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx)))
+                    ),
+            )
+            .child(
+                AppButton::control(
+                    "invite-members-btn",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Md,
+                    false,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx)))
                     .child("Invite members"),
             );
 

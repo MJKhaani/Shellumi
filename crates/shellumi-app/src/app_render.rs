@@ -505,7 +505,11 @@ impl Render for Shellumi {
                                     actions_bar = actions_bar.child(
                                         AppButton::control(
                                             "toggle-broadcast-input",
-                                            if is_on { ButtonVariant::Danger } else { ButtonVariant::Secondary },
+                                            if is_on {
+                                                ButtonVariant::Danger
+                                            } else {
+                                                ButtonVariant::Secondary
+                                            },
                                             ButtonSize::Md,
                                             is_on,
                                         )
@@ -1072,7 +1076,11 @@ impl Render for Shellumi {
                     pane_btn_group = pane_btn_group.child(
                         AppButton::control(
                             ("toggle-pane-recording", pane_id),
-                            if is_recording { ButtonVariant::Danger } else { ButtonVariant::Secondary },
+                            if is_recording {
+                                ButtonVariant::Danger
+                            } else {
+                                ButtonVariant::Secondary
+                            },
                             ButtonSize::Sm,
                             false,
                         )
