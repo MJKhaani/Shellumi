@@ -1,12 +1,12 @@
 # Changelog
 
-## 0.0.1-alpha
+## 0.0.2-alpha
 
 - Use the hover Shellumi logo in workspace chrome. Require and verify Windows executable icon embedding and assign the resource to native workspace windows. Add dedicated group browse and host connect icon buttons in grid/list inventory without opening the inspector. Native acceptance pending.
 
 - Close unrelated inspectors on new terminal/workspace launch while protecting unsaved drafts. Live workspace capture preserves the captured layout and membership without a preset selector. Restore encrypted local backup controls in Synchronization settings instead of retaining an unused backup page.
 
-- Double-click host groups to browse their members and direct children, with unsaved-edit protection. Open Session Logs directly as a responsive full-page recording browser/replay viewer, removing the intermediate Open recordings screen and preserving vault lock behavior.
+- Open Session Logs directly as a responsive full-page recording browser/replay viewer, removing the intermediate Open recordings screen and preserving vault lock behavior.
 
 - Route all active entity inspectors through shared theme resolution; use measured shared inspector composition on desktop pages and bound header text and footer layout. Native visual acceptance pending.
 
@@ -27,6 +27,8 @@
 - Route Windows custom titlebar drag grips through a queued native move command, keeping interactive controls separate. Accept the release OAuth client ID from a repository variable or secret and verify complete embedded Desktop OAuth configuration by running the built executable before packaging. Native drag and release packaging acceptance pending.
 
 - Encode Space even when the platform omits printable key text; preserve Ctrl+Space. Focus the command palette input and observe query changes. Keep the inspector docked on compact supported windows and use an icon-only Quick Connect popup with focus-loss dismissal. Regression tests added; compilation and native acceptance pending.
+
+## 0.0.1-alpha
 
 - Open group inspectors directly on card selection; use shared semantic theme colors for group controls and command palette. Persist sidebar collapse and device-wide application preferences independently from vault security policies. Display persisted Drive consent and reject incomplete Desktop OAuth configuration before authentication. CI and native acceptance pending.
 
