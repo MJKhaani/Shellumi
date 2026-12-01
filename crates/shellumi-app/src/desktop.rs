@@ -19,6 +19,11 @@ pub(super) struct DesktopUi {
     pub preferences: Preferences,
     pub public_records: Vec<shellumi_storage::desktop::PublicSshRecord>,
     pub public_selected: usize,
+    pub keychain_list: bool,
+    pub known_hosts_list: bool,
+    pub keychain_descending: bool,
+    pub known_hosts_descending: bool,
+    pub inventory_search: Entity<TextInput>,
     pub busy: bool,
     pub message: Option<String>,
     pub selected_snippet: Option<i64>,
@@ -63,6 +68,8 @@ impl DesktopUi {
     pub fn new(cx: &mut Context<Shellumi>) -> Self {
         let search = cx.new(|cx| TextInput::new(cx, "", "Search snippets…"));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let inventory_search = cx.new(|cx| TextInput::new(cx, "", "Filter keys, identities or known hosts…"));
+        cx.observe(&inventory_search, |_, _, cx| cx.notify()).detach();
         let settings_search = cx.new(|cx| TextInput::new(cx, "", "Search settings…"));
         cx.observe(&settings_search, |_, _, cx| cx.notify())
             .detach();
@@ -81,6 +88,11 @@ impl DesktopUi {
             preferences: Preferences::default(),
             public_records: Vec::new(),
             public_selected: 0,
+            keychain_list: false,
+            known_hosts_list: false,
+            keychain_descending: false,
+            known_hosts_descending: false,
+            inventory_search,
             busy: false,
             message: None,
             selected_snippet: None,

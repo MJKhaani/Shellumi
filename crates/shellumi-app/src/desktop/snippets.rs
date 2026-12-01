@@ -8,6 +8,8 @@ impl Shellumi {
             .flex()
             .items_center()
             .justify_between()
+            .flex_wrap()
+            .gap_2()
             .px_6()
             .py_3()
             .border_b_1()

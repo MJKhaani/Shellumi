@@ -26,7 +26,7 @@ impl Shellumi {
             for session in &workspace.sessions {
                 preview = preview.child(
                     div()
-                        .w(px(140.0))
+                        .w(px(140.0)).max_w_full()
                         .p_2()
                         .rounded_md()
                         .border_1()
@@ -39,7 +39,7 @@ impl Shellumi {
             }
             grid = grid.child(
                 panel()
-                    .w(px(320.0))
+                    .w(px(320.0)).max_w_full()
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -137,6 +137,8 @@ impl Shellumi {
             .flex()
             .items_center()
             .justify_between()
+            .flex_wrap()
+            .gap_2()
             .px_6()
             .py_3()
             .border_b_1()

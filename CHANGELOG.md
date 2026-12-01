@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Wire previously inert Keychain and Known Hosts view controls, implement independent alphabetical sorting and direct search, and separate refresh from sort. Use wrapping toolbars and bounded cards for smaller windows. Native acceptance pending.
+
 - Use shared responsive terminal toolbar controls, expose named workspace capture from active terminals, apply theme tokens to host menus and invite dialog, and render invitation overlays immediately in Hosts and Terminal. Invitation entry no longer claims email dispatch without server confirmation.
 
 - Capture live terminal layouts in a named workspace inspector, preserve portable split trees and ratios, and retain saved host IDs/protocols for SSH, Mosh, Telnet and serial restoration. Native acceptance and cross-version portability pending.
