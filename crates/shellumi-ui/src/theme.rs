@@ -36,7 +36,7 @@ impl AppScheme {
         SYSTEM_LIGHT.store(light, Ordering::Relaxed);
     }
 
-    fn effective(self) -> Self {
+    pub(crate) fn effective(self) -> Self {
         match self {
             Self::System if SYSTEM_LIGHT.load(Ordering::Relaxed) => Self::Light,
             Self::System => Self::Dark,

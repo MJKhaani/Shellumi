@@ -121,116 +121,50 @@ fn heading(text: impl Into<gpui::SharedString>) -> gpui::Div {
         .text_color(rgb(MacTheme::TEXT_PRIMARY))
         .child(text.into())
 }
-fn button_base(
-    id: impl Into<gpui::ElementId>,
-    text: impl Into<gpui::SharedString>,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .px_3()
-        .py_1p5()
-        .rounded(px(MacTheme::CONTROL_RADIUS))
-        .border_1()
-        .text_sm()
-        .cursor_pointer()
-        .child(text.into())
-}
 fn button(
     id: impl Into<gpui::ElementId>,
     text: impl Into<gpui::SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    button_base(id, text)
-        .border_color(rgb(MacTheme::SEPARATOR))
-        .bg(rgb(0x323236))
-        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-        .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
+    shellumi_ui::components::button::AppButton::new(
+        id,
+        text,
+        shellumi_ui::components::button::ButtonVariant::Secondary,
+    )
+    .justify_start()
 }
+
 pub(crate) fn button_icon(
     id: impl Into<gpui::ElementId>,
     icon_name: &str,
     text: impl Into<gpui::SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    let icon_el = if let Some(p) = crate::resolve_icon_path(icon_name, false, 48) {
-        div()
-            .w(px(22.0))
-            .h(px(22.0))
-            .child(gpui::img(p).size_full())
-            .into_any_element()
-    } else {
-        div().into_any_element()
-    };
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_1p5()
-        .rounded(px(MacTheme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(rgb(MacTheme::SEPARATOR))
-        .bg(rgb(0x323236))
-        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-        .text_sm()
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
-        .child(icon_el)
+    use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+    AppButton::control(id, ButtonVariant::Secondary, ButtonSize::Md, false)
+        .child(crate::ui::icon::render_icon(icon_name, false, 20.0))
         .child(text.into())
-}
-struct IconTooltip(&'static str);
-
-impl Render for IconTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgb(MacTheme::SURFACE_HOVER))
-            .text_sm()
-            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .child(self.0)
-    }
 }
 
 fn icon_button(id: &'static str, icon: &str, hint: &'static str) -> gpui::Stateful<gpui::Div> {
-    let mut button = div()
-        .id(id)
-        .w(px(36.0))
-        .h(px(36.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(MacTheme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(rgb(MacTheme::SEPARATOR))
-        .bg(rgb(MacTheme::SURFACE))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
-        .tooltip(move |_, cx| cx.new(|_| IconTooltip(hint)).into());
-    if let Some(path) = crate::resolve_icon_path(icon, false, 48) {
-        button = button.child(
-            div()
-                .w(px(32.0))
-                .h(px(32.0))
-                .child(gpui::img(path).size_full()),
-        );
-    }
-    button
+    use shellumi_ui::components::button::{ButtonVariant, IconButton};
+    IconButton::styled(
+        id,
+        crate::ui::icon::render_icon(icon, false, 22.0),
+        hint,
+        ButtonVariant::Secondary,
+        false,
+    )
 }
 
 fn primary(
     id: impl Into<gpui::ElementId>,
     text: impl Into<gpui::SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    button_base(id, text)
-        .border_color(rgb(MacTheme::ACCENT_BLUE))
-        .bg(rgb(MacTheme::ACCENT_BLUE))
-        .text_color(rgb(0xffffff))
-        .hover(|style| {
-            style
-                .bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                .border_color(rgb(MacTheme::ACCENT_BLUE_HOVER))
-        })
+    shellumi_ui::components::button::AppButton::new(
+        id,
+        text,
+        shellumi_ui::components::button::ButtonVariant::Primary,
+    )
+    .justify_start()
 }
 fn empty(title: &str, text: &str) -> gpui::Div {
     panel()
@@ -1153,7 +1087,7 @@ impl Shellumi {
                             .bg(if editor.layout == layout {
                                 rgb(MacTheme::ACCENT_BLUE)
                             } else {
-                                rgb(0x323236)
+                                rgb(MacTheme::INPUT_BG)
                             })
                             .text_color(if editor.layout == layout {
                                 rgb(0xffffff)

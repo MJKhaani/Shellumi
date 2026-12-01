@@ -1,5 +1,6 @@
 //! Hosts inventory page and editor rendering.
 use super::*;
+use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 use crate::ui::icon::{Icon, IconName};
 
 impl Shellumi {
@@ -74,22 +75,12 @@ impl Shellumi {
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .id("add-host")
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .py_1p5()
-                            .rounded(px(MacTheme::CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(rgb(MacTheme::SEPARATOR))
-                            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE)).text_color(rgb(0xffffff)))
+                        AppButton::control(
+                                "add-host",
+                                ButtonVariant::Primary,
+                                ButtonSize::Md,
+                                false,
+                            )
                             .on_click(cx.listener(|app, _, _, cx| app.inspector_new_host(cx)))
                             .child(if let Some(p) = resolve_icon_path("add_host", false, 48) {
                                 div()
@@ -355,9 +346,9 @@ impl Shellumi {
             .id("team-invite-banner")
             .p_3()
             .rounded_lg()
-            .bg(rgb(0x18202d))
+            .bg(rgb(MacTheme::SURFACE))
             .border_1()
-            .border_color(rgb(0x24344d))
+            .border_color(rgb(MacTheme::BORDER))
             .flex()
             .items_center()
             .justify_between()
@@ -399,20 +390,13 @@ impl Shellumi {
                     ),
             )
             .child(
-                div()
-                    .id("invite-members-btn")
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .bg(rgb(0x252a36))
-                    .border_1()
-                    .border_color(rgb(0x384154))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x323a4b)).border_color(rgb(MacTheme::ACCENT_BLUE)))
-                    .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx)))
+                AppButton::control(
+                                "invite-members-btn",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Md,
+                                false,
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx)))
                     .child("Invite members"),
             );
 

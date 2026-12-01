@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Repair button contrast across application schemes with paired state palettes, shared legacy/toolbar controls, and theme-aware Hosts invitation banner. Add contrast regression tests; native visual acceptance pending.
+
 - Add device-wide application color scheme selector (system, graphite, light, midnight) through the shared theme presentation layer. Native visual acceptance pending.
 
 - Restore Overview and Workspaces sidebar navigation, default new preferences to Overview, add icon-based settings groups and terminal ANSI palettes, move font notices to About Shellumi, and expose direct Google Drive PKCE authentication. Native acceptance pending.
