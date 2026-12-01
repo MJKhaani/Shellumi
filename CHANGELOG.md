@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Fix Windows OpenSSH key discovery using the native user profile and login username; recognize private-key headers without requiring a public-key sidecar. Never copy or log key material. Native acceptance pending.
+
 - Add local nested host groups, parent selection, child navigation and distinct SSH/Linux and Windows/RDP group identities with transactional cycle checking and inherited defaults (schema 33). Portable backup and cloud sync for extended groups remain gated until safe identity remapping is implemented; CI and native acceptance pending.
 
 - Add device-local default shell selection for local terminals, splits and workspace restoration; prefer PowerShell on Windows in Automatic mode. Native acceptance pending.

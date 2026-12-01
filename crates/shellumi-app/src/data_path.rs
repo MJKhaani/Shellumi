@@ -44,6 +44,32 @@ pub(crate) fn resolve_data_dir(
     Ok(root.join("Shellumi"))
 }
 
+/// Windows GUI processes normally have USERPROFILE rather than HOME.
+pub(crate) fn user_home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let candidates = [
+        std::env::var_os("USERPROFILE").map(PathBuf::from),
+        std::env::var_os("HOMEDRIVE")
+            .zip(std::env::var_os("HOMEPATH"))
+            .map(|(mut drive, path)| {
+                drive.push(path);
+                PathBuf::from(drive)
+            }),
+        std::env::var_os("HOME").map(PathBuf::from),
+    ];
+    #[cfg(not(windows))]
+    let candidates = [std::env::var_os("HOME").map(PathBuf::from)];
+    candidates.into_iter().flatten().find(|path| path.is_absolute())
+}
+
+pub(crate) fn user_login_name() -> Option<String> {
+    #[cfg(windows)]
+    let name = std::env::var("USERNAME").or_else(|_| std::env::var("USER"));
+    #[cfg(not(windows))]
+    let name = std::env::var("USER").or_else(|_| std::env::var("LOGNAME"));
+    name.ok().filter(|name| !name.trim().is_empty())
+}
+
 pub(crate) fn default_data_dir() -> Result<PathBuf, String> {
     #[cfg(target_os = "macos")]
     let platform = Platform::Mac;

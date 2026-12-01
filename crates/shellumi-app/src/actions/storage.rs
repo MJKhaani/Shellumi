@@ -132,6 +132,11 @@ impl Shellumi {
                     .list_workspaces()
                     .await
                     .map_err(|error| error.to_string())?;
+                // Import device-local keys automatically only into the default
+                // vault. Other vaults retain the existing explicit Keychain path.
+                if active_vault_id_task == shellumi_storage::LEGACY_LOCAL_VAULT_ID {
+                    discover_local_ssh_identities(&mut store).await;
+                }
                 let identities = store
                     .list_identities()
                     .await
@@ -339,41 +344,7 @@ impl Shellumi {
                 if let Ok(vid) = shellumi_core::VaultId::new(&active_vault_id_task) {
                     store.set_vault_id(vid);
                 }
-                // Auto-discover existing OpenSSH keys from ~/.ssh and ensure they exist as saved identities
-                if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
-                    let ssh_dir = home.join(".ssh");
-                    if let Ok(entries) = std::fs::read_dir(&ssh_dir) {
-                        let current_user =
-                            std::env::var("USER").unwrap_or_else(|_| "root".to_string());
-                        let existing = store.list_identities().await.unwrap_or_default();
-                        for entry in entries.flatten() {
-                            let p = entry.path();
-                            if p.extension().and_then(|s| s.to_str()) == Some("pub") {
-                                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                                    let priv_path = ssh_dir.join(stem);
-                                    let priv_str = priv_path.to_string_lossy().to_string();
-                                    let already_exists = existing.iter().any(|id| {
-                                        id.name == stem || id.key_path.as_deref() == Some(&priv_str)
-                                    });
-                                    if !already_exists && priv_path.exists() {
-                                        if let Ok(mut new_id) = shellumi_core::NewIdentity::new(
-                                            stem,
-                                            &current_user,
-                                            shellumi_core::AuthMethod::PublicKey {
-                                                key_name: stem.to_string(),
-                                            },
-                                        ) {
-                                            new_id.key_path = Some(priv_str);
-                                            new_id.comment =
-                                                Some("Auto-discovered from ~/.ssh".to_string());
-                                            let _ = store.create_identity(&new_id).await;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                discover_local_ssh_identities(&mut store).await;
                 store.list_identities().await.map_err(|e| e.to_string())
             })
         });
@@ -499,5 +470,96 @@ impl Shellumi {
             });
         })
         .detach();
+    }
+}
+
+
+/// Inspect only a bounded header and never log private key bytes or paths.
+fn is_openssh_private_key(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    use zeroize::Zeroize;
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut prefix = [0u8; 80];
+    let length = file.read(&mut prefix).unwrap_or(0);
+    let valid = [
+        b"-----BEGIN OPENSSH PRIVATE KEY-----".as_slice(),
+        b"-----BEGIN RSA PRIVATE KEY-----".as_slice(),
+        b"-----BEGIN EC PRIVATE KEY-----".as_slice(),
+        b"-----BEGIN DSA PRIVATE KEY-----".as_slice(),
+        b"-----BEGIN PRIVATE KEY-----".as_slice(),
+        b"-----BEGIN ENCRYPTED PRIVATE KEY-----".as_slice(),
+    ].iter().any(|header| prefix[..length].starts_with(header));
+    prefix.zeroize();
+    valid
+}
+
+async fn discover_local_ssh_identities(store: &mut HostStore) {
+    let (Some(home), Some(user)) = (
+        crate::data_path::user_home_dir(),
+        crate::data_path::user_login_name(),
+    ) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(home.join(".ssh")) else {
+        return;
+    };
+    let Ok(mut existing) = store.list_identities().await else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "pub") {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(key_path) = path.to_str() else {
+            continue;
+        };
+        if existing.iter().any(|identity| {
+            identity.name == name || identity.key_path.as_deref().is_some_and(|saved| {
+                if cfg!(windows) { saved.eq_ignore_ascii_case(key_path) } else { saved == key_path }
+            })
+        }) || !is_openssh_private_key(&path) {
+            continue;
+        }
+        let Ok(mut identity) = shellumi_core::NewIdentity::new(
+            name, &user,
+            shellumi_core::AuthMethod::PublicKey { key_name: name.to_string() },
+        ) else {
+            continue;
+        };
+        identity.key_path = Some(key_path.to_owned());
+        identity.comment = Some("Auto-discovered from the local .ssh directory".into());
+        match store.create_identity(&identity).await {
+            Ok(id) => {
+                if let Ok(Some(saved)) = store.get_identity(id).await {
+                    existing.push(saved);
+                }
+            }
+            Err(_) => tracing::warn!("Could not register a detected local SSH identity"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod private_key_discovery_tests {
+    use super::*;
+    #[test]
+    fn recognizes_private_key_header_without_public_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join("id_test");
+        std::fs::write(&private, b"-----BEGIN OPENSSH PRIVATE KEY-----\nfixture").unwrap();
+        assert!(is_openssh_private_key(&private));
+        let public = dir.path().join("id_test.pub");
+        std::fs::write(&public, b"ssh-ed25519 fixture").unwrap();
+        assert!(!is_openssh_private_key(&public));
+        assert!(!is_openssh_private_key(dir.path()));
     }
 }

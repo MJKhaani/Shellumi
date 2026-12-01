@@ -4,9 +4,7 @@ use super::*;
 impl Shellumi {
     pub(super) fn refresh_public_inventory(&mut self, cx: &mut Context<Self>) {
         let keys = self.page == Some("Keychain");
-        let home = std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(std::path::PathBuf::from);
+        let home = crate::data_path::user_home_dir();
         let Some(home) = home else {
             self.desktop.message = Some("Home directory is unavailable.".into());
             cx.notify();
