@@ -281,9 +281,9 @@ impl Shellumi {
         self.invalidate_layout();
         if let Some(database) = self.database.clone() {
             self.sidebar_save_pending = true;
-            let task = cx.background_executor().spawn(async move {
-                crate::app_appearance::save_sidebar(&database, collapsed)
-            });
+            let task = cx
+                .background_executor()
+                .spawn(async move { crate::app_appearance::save_sidebar(&database, collapsed) });
             cx.spawn(async move |app, cx| {
                 let result = task.await;
                 let _ = app.update(cx, |app, cx| {

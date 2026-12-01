@@ -368,17 +368,17 @@ impl Shellumi {
             "Synchronization" => {
                 use shellumi_ui::components::status::{status_indicator, StatusKind};
                 let is_remote = self.is_active_vault_remote();
-                let drive_enabled = self.drive_consent.as_ref()
+                let drive_enabled = self
+                    .drive_consent
+                    .as_ref()
                     .filter(|(id, _)| id == &self.active_vault_id)
                     .map(|(_, enabled)| *enabled);
                 let status_label = match &self.sync_status {
-                    AppSyncStatus::LocalOnly => {
-                        match drive_enabled {
-                            Some(true) => "Google Drive enabled · awaiting manual sync".to_string(),
-                            Some(false) => "Google Drive disabled".to_string(),
-                            None => "Synchronization policy unavailable or loading".to_string(),
-                        }
-                    }
+                    AppSyncStatus::LocalOnly => match drive_enabled {
+                        Some(true) => "Google Drive enabled · awaiting manual sync".to_string(),
+                        Some(false) => "Google Drive disabled".to_string(),
+                        None => "Synchronization policy unavailable or loading".to_string(),
+                    },
                     AppSyncStatus::Syncing => "Syncing in progress...".to_string(),
                     AppSyncStatus::UpToDate { last_sync_time } => {
                         format!("Up to date (synced at {last_sync_time})")
@@ -467,19 +467,30 @@ impl Shellumi {
                         Some(false) => (StatusKind::Offline, "Disabled"),
                         None => (StatusKind::Warning, "Unknown · unlock registry or refresh"),
                     };
-                    let mut controls = div().flex().flex_wrap().items_center().gap_2()
+                    let mut controls = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
                         .child(status_indicator(kind, Some(label)));
                     if let Some(enabled) = drive_enabled {
                         controls = controls.child(
-                            button("toggle-drive-consent", if enabled { "Disable" } else { "Enable" })
-                                .on_click(cx.listener(move |app, _, _, cx| {
+                            button(
+                                "toggle-drive-consent",
+                                if enabled { "Disable" } else { "Enable" },
+                            )
+                            .on_click(cx.listener(
+                                move |app, _, _, cx| {
                                     app.set_active_vault_drive_opt_in(!enabled, cx);
-                                })),
+                                },
+                            )),
                         );
                     } else {
-                        controls = controls.child(button("refresh-drive-consent", "Refresh").on_click(
-                            cx.listener(|app, _, _, cx| app.load_vault_list(cx)),
-                        ));
+                        controls =
+                            controls
+                                .child(button("refresh-drive-consent", "Refresh").on_click(
+                                    cx.listener(|app, _, _, cx| app.load_vault_list(cx)),
+                                ));
                     }
                     content = content.child(
                         panel().flex().flex_col().gap_3()

@@ -68,7 +68,10 @@ pub(crate) fn load_sidebar(database: Option<&str>) -> bool {
 }
 
 pub(crate) fn save_sidebar(database: &str, collapsed: bool) -> Result<(), String> {
-    save_bytes(&sidebar_path(database), if collapsed { b"true" } else { b"false" })
+    save_bytes(
+        &sidebar_path(database),
+        if collapsed { b"true" } else { b"false" },
+    )
 }
 
 type Preferences = shellumi_storage::desktop::Preferences;

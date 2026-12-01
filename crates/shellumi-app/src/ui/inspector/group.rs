@@ -12,8 +12,8 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{SavedHost, Shellumi};
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful,
-    Styled, Window,
+    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
+    Window,
 };
 
 impl Shellumi {
@@ -87,14 +87,10 @@ impl Shellumi {
             .text_color(text_primary())
             .child("Group");
 
-        let edit_btn = AppButton::new(
-            "inspector-edit-group-btn",
-            "Edit",
-            ButtonVariant::Secondary,
-        )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.open_group_inspector_mode(&name_for_edit, InspectorMode::Edit, cx);
-        }));
+        let edit_btn = AppButton::new("inspector-edit-group-btn", "Edit", ButtonVariant::Secondary)
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.open_group_inspector_mode(&name_for_edit, InspectorMode::Edit, cx);
+            }));
 
         let close_btn = InspectorShell::close_button(
             "close-group-inspector-btn",
@@ -246,11 +242,15 @@ impl Shellumi {
         ));
 
         let footer = div().p_3().child(
-            AppButton::new("group-view-delete-btn", "Remove group", ButtonVariant::Danger)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.delete_confirm = Some(crate::DeleteTarget::Group(name_for_delete.clone()));
-                    cx.notify();
-                })),
+            AppButton::new(
+                "group-view-delete-btn",
+                "Remove group",
+                ButtonVariant::Danger,
+            )
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.delete_confirm = Some(crate::DeleteTarget::Group(name_for_delete.clone()));
+                cx.notify();
+            })),
         );
         InspectorShell::new(header, body, Some(footer), self.active_inspector_width())
     }

@@ -650,7 +650,10 @@ impl Shellumi {
         }
         let vault_policy = matches!(key, "osc52" | "record_input")
             || (key == "reset"
-                && matches!(self.desktop.settings_section, "Security" | "Session Recording"));
+                && matches!(
+                    self.desktop.settings_section,
+                    "Security" | "Session Recording"
+                ));
         if vault_policy {
             self.desktop_command(Command::SavePreferences(preferences), cx);
         } else {
@@ -679,14 +682,18 @@ impl Shellumi {
                 match result {
                     Ok(()) => {
                         let mut updated = preferences;
-                        crate::app_appearance::merge_vault_policy(&mut updated, &app.desktop.preferences);
+                        crate::app_appearance::merge_vault_policy(
+                            &mut updated,
+                            &app.desktop.preferences,
+                        );
                         app.desktop.preferences = updated;
                         app.apply_loaded_preferences(true);
                         app.desktop.message = Some("Application preferences saved.".into());
                     }
                     Err(_) => {
                         tracing::warn!("Could not save application preferences");
-                        app.desktop.message = Some("Could not save application preferences.".into());
+                        app.desktop.message =
+                            Some("Could not save application preferences.".into());
                     }
                 }
                 cx.notify();

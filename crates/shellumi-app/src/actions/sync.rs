@@ -5,8 +5,13 @@ static DRIVE_SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // Only call from the blocking worker after checking the vault's persisted
 // consent. Keychain access and OAuth refresh can perform blocking I/O.
-fn prepare_drive_auth(
-) -> Result<(GoogleDriveSyncClient<SystemHttpTransport>, zeroize::Zeroizing<String>), String> {
+fn prepare_drive_auth() -> Result<
+    (
+        GoogleDriveSyncClient<SystemHttpTransport>,
+        zeroize::Zeroizing<String>,
+    ),
+    String,
+> {
     let store = shellumi_core::default_credential_store();
     let config = shellumi_core::sync::resolve_google_oauth_config(store.as_ref(), None)
         .map_err(|_| "Could not read Google Drive OAuth configuration.".to_string())?
@@ -20,12 +25,11 @@ fn prepare_drive_auth(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let token = shellumi_core::sync::OAuthTokenBundle::resolve_valid_token(
-        store.as_ref(),
-        &client,
-        now,
-    )
-    .map_err(|_| "Google Drive authentication failed. Reauthenticate in Settings.".to_string())?;
+    let token =
+        shellumi_core::sync::OAuthTokenBundle::resolve_valid_token(store.as_ref(), &client, now)
+            .map_err(|_| {
+                "Google Drive authentication failed. Reauthenticate in Settings.".to_string()
+            })?;
     Ok((client, zeroize::Zeroizing::new(token)))
 }
 
