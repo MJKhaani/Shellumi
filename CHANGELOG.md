@@ -2,6 +2,8 @@
 
 ## 0.0.1-alpha
 
+- Close unrelated inspectors on new terminal/workspace launch while protecting unsaved drafts. Live workspace capture preserves the captured layout and membership without a preset selector. Restore encrypted local backup controls in Synchronization settings instead of retaining an unused backup page.
+
 - Double-click host groups to browse their members and direct children, with unsaved-edit protection. Open Session Logs directly as a responsive full-page recording browser/replay viewer, removing the intermediate Open recordings screen and preserving vault lock behavior.
 
 - Route all active entity inspectors through shared theme resolution; use measured shared inspector composition on desktop pages and bound header text and footer layout. Native visual acceptance pending.

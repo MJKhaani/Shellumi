@@ -503,6 +503,7 @@ impl Shellumi {
                             .child(muted("Allows encrypted uploads for this vault only. Automatic synchronization is not available yet."))
                             .child(controls),
                     );
+                    content = content.child(self.encrypted_backup_controls(cx));
                 }
             }
             "Keyboard Shortcuts" => {

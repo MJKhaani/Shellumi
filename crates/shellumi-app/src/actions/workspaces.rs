@@ -346,6 +346,9 @@ impl Shellumi {
                 return;
             }
         };
+        if !self.prepare_new_session_view(cx) {
+            return;
+        }
         let tab_id = self.next_tab_id.wrapping_add(1);
         self.next_tab_id = tab_id;
 

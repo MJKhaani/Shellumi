@@ -222,9 +222,20 @@ impl Shellumi {
                 .child(name_input),
         ));
 
-        // Layout selector
+        // A live capture is a snapshot, not a new layout template.
         let current_layout = form.layout.clone();
         let custom_layout = WorkspaceSplitTree::is_custom(&current_layout);
+        let captured = form.capture_from_terminal;
+        if captured {
+            body = body.child(simple_section(
+                "Current terminal layout",
+                div().text_sm().child(format!(
+                    "{} pane{} · arrangement and split sizes captured automatically",
+                    form.sessions.len(),
+                    if form.sessions.len() == 1 { "" } else { "s" },
+                )),
+            ));
+        } else {
         if custom_layout {
             body = body.child(simple_section(
                 "Captured split layout",
@@ -269,8 +280,10 @@ impl Shellumi {
                     .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         if let Some(ref mut f) = app.workspace_form {
-                            f.layout = l_val.clone();
-                            app.inspector_mark_dirty(cx);
+                            if !f.capture_from_terminal {
+                                f.layout = l_val.clone();
+                                app.inspector_mark_dirty(cx);
+                            }
                         }
                     }))
                     .child(*label),
@@ -280,6 +293,7 @@ impl Shellumi {
             "Layout Preset",
             layout_selector,
         ));
+        }
 
         // Description input
         let desc_input = form.description.clone();
@@ -297,6 +311,14 @@ impl Shellumi {
         // Edit the actual ordered pane membership, not just workspace metadata.
         let mut sessions = div().flex().flex_col().gap_2();
         for (index, session) in form.sessions.iter().enumerate() {
+            if captured {
+                sessions = sessions.child(div().text_sm().child(format!(
+                    "{}. {}",
+                    index + 1,
+                    session.name,
+                )));
+                continue;
+            }
             sessions = sessions.child(
                 div()
                     .flex()
@@ -336,7 +358,8 @@ impl Shellumi {
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             if let Some(form) = &mut app.workspace_form {
-                                if !WorkspaceSplitTree::is_custom(&form.layout)
+                                if !form.capture_from_terminal
+                                    && !WorkspaceSplitTree::is_custom(&form.layout)
                                     && index < form.sessions.len()
                                 {
                                     form.sessions.remove(index);
@@ -347,7 +370,7 @@ impl Shellumi {
                     ),
             );
         }
-        if !custom_layout {
+        if !captured && !custom_layout {
             sessions = sessions.child(
                 AppButton::new(
                     "workspace-add-local",
@@ -664,7 +687,7 @@ impl Shellumi {
                         if let Some(req) = app.inspector_coordinator.take_pending_guard() {
                             app.apply_navigation_request(req, None, cx);
                         } else if captured {
-                            app.inspector_coordinator.close();
+                            app.inspector_close(cx);
                             app.invalidate_layout();
                         } else {
                             app.open_workspace_inspector_mode(
@@ -772,6 +795,23 @@ fn prepare_workspace_sessions(
 #[cfg(test)]
 mod membership_tests {
     use super::*;
+
+    #[test]
+    fn captured_layout_validates_without_selecting_a_preset() {
+        let sessions = vec![
+            WorkspaceSession::new("One", WorkspaceSessionKind::Local, 0),
+            WorkspaceSession::new("Two", WorkspaceSessionKind::Local, 1),
+        ];
+        let tree = WorkspaceSplitTree::Split {
+            vertical: true,
+            ratio: 0.63,
+            first: Box::new(WorkspaceSplitTree::Pane { index: 0 }),
+            second: Box::new(WorkspaceSplitTree::Pane { index: 1 }),
+        };
+        let layout = tree.encode(sessions.len()).unwrap();
+        assert_eq!(prepare_workspace_sessions(&layout, &sessions).unwrap(), sessions);
+        assert_eq!(WorkspaceSplitTree::decode(&layout, 2).unwrap(), Some(tree));
+    }
 
     #[test]
     fn rejects_empty_workspace_and_preserves_four_pane_membership() {

@@ -254,6 +254,23 @@ impl Shellumi {
         }
     }
 
+    /// Close unrelated inspectors before a new session takes over the workspace.
+    /// A dirty draft must be resolved explicitly; never discard it on connect.
+    pub(crate) fn prepare_new_session_view(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.saving {
+            return false;
+        }
+        self.inspector_close(cx);
+        if self.inspector_coordinator.is_open() {
+            return false;
+        }
+        self.pending_terminal_split = None;
+        self.session_replay_modal = None;
+        self.measured_workspace_width = None;
+        self.invalidate_layout();
+        true
+    }
+
     pub(crate) fn start_session_with_startup(
         &mut self,
         name: String,
@@ -263,10 +280,9 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.saving {
+        if !self.prepare_new_session_view(cx) {
             return;
         }
-        self.form = None;
         self.next_tab_id = self.next_tab_id.wrapping_add(1);
         let tab_id = self.next_tab_id;
         self.next_tab_id = self.next_tab_id.wrapping_add(1);

@@ -374,6 +374,13 @@ impl Shellumi {
         cx.notify();
     }
     fn edit_library_item(&mut self, kind: EditorKind, id: Option<i64>, cx: &mut Context<Self>) {
+        if matches!(kind, EditorKind::ExportBackup | EditorKind::RestoreBackup)
+            && (self.is_active_vault_remote() || self.active_vault_key().is_none())
+        {
+            self.desktop.message = Some("Unlock a local vault before using encrypted backups.".into());
+            cx.notify();
+            return;
+        }
         let snippet = id.and_then(|id| self.snippets.iter().find(|item| item.id == id));
         let workspace = id.and_then(|id| self.workspaces.iter().find(|item| item.id == id));
         let (name, description, tags, command) = if kind == EditorKind::Snippet {
@@ -542,6 +549,11 @@ impl Shellumi {
                 default_user: name,
             },
             EditorKind::ExportBackup | EditorKind::RestoreBackup => {
+                if self.is_active_vault_remote() || self.active_vault_key().is_none() {
+                    self.desktop.message = Some("Unlock a local vault before using encrypted backups.".into());
+                    cx.notify();
+                    return;
+                }
                 if name.trim().is_empty() {
                     self.desktop.message = Some("Enter a backup file path.".into());
                     cx.notify();
