@@ -3,8 +3,28 @@ use shellumi_core::connection::{askpass_reference, ConnectionPlan};
 use shellumi_terminal::TerminalCommand;
 
 pub(super) fn environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>, String> {
+    tracing::debug!(
+        saved_password = plan.password_ref.is_some(),
+        saved_passphrase = plan.passphrase_ref.is_some(),
+        "Resolved OpenSSH credential helper policy"
+    );
     if !plan.uses_askpass() {
         return Ok(Vec::new());
+    }
+    // Fail before launching SSH if the configured secret cannot be retrieved.
+    // Do not expose its value or its keychain reference in logs or argv.
+    let store = shellumi_core::default_credential_store();
+    for reference in [plan.password_ref.as_deref(), plan.passphrase_ref.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if shellumi_core::resolve_secret_from_ref(store.as_ref(), reference)
+            .map_err(|_| "Could not read the saved SSH credential from the secure store.")?
+            .is_none()
+        {
+            tracing::warn!("Saved SSH credential is missing from the secure store");
+            return Err("Saved SSH credential is unavailable. Edit the host or identity and save the credential again.".into());
+        }
     }
     let executable = std::env::current_exe()
         .map_err(|e| e.to_string())?
