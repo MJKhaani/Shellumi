@@ -3534,13 +3534,16 @@ impl HostStore {
                 drop(rows);
                 for (name, vault) in missing {
                     if name.trim() != name || name.chars().any(char::is_control) {
-                        tracing::warn!("Preserving invalid legacy group membership for manual recovery");
+                        tracing::warn!(
+                            "Preserving invalid legacy group membership for manual recovery"
+                        );
                         continue;
                     }
                     tx.execute(
                         "INSERT INTO groups (name, vault_id, sync_id) VALUES (?1, ?2, ?3)",
                         (name, vault, uuid::Uuid::new_v4().to_string()),
-                    ).await?;
+                    )
+                    .await?;
                 }
                 tx.execute("PRAGMA user_version = 35", ()).await?;
             }
@@ -13215,11 +13218,29 @@ mod tests {
         let group = HostGroup::new("Existing", Some("admin"), Some(2222), &[]).unwrap();
         store.add_group(&group).await.unwrap();
         let destination = SshDestination::new("example.com", "admin", 22).unwrap();
-        for (host, group_name) in [("legacy-a", "OldGroup"), ("legacy-b", "OldGroup"), ("existing", "Existing")] {
-            let id = store.add(host, &destination, None, &[], None, None).await.unwrap();
-            store.connection.execute("UPDATE hosts SET group_name = ?1 WHERE id = ?2", (group_name, id)).await.unwrap();
+        for (host, group_name) in [
+            ("legacy-a", "OldGroup"),
+            ("legacy-b", "OldGroup"),
+            ("existing", "Existing"),
+        ] {
+            let id = store
+                .add(host, &destination, None, &[], None, None)
+                .await
+                .unwrap();
+            store
+                .connection
+                .execute(
+                    "UPDATE hosts SET group_name = ?1 WHERE id = ?2",
+                    (group_name, id),
+                )
+                .await
+                .unwrap();
         }
-        store.connection.execute("PRAGMA user_version = 34", ()).await.unwrap();
+        store
+            .connection
+            .execute("PRAGMA user_version = 34", ())
+            .await
+            .unwrap();
         drop(store);
         let store = HostStore::open(path).await.unwrap();
         let groups = store.list_groups().await.unwrap();
@@ -13229,7 +13250,16 @@ mod tests {
         assert_eq!(existing.default_port.unwrap().get(), 2222);
         let legacy = store.get_group("OldGroup").await.unwrap().unwrap();
         assert!(legacy.parent_group.is_none());
-        assert_eq!(store.list().await.unwrap().iter().filter(|h| h.group_name.as_deref() == Some("OldGroup")).count(), 2);
+        assert_eq!(
+            store
+                .list()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|h| h.group_name.as_deref() == Some("OldGroup"))
+                .count(),
+            2
+        );
         drop(store);
         let reopened = HostStore::open(path).await.unwrap();
         assert_eq!(reopened.list_groups().await.unwrap().len(), 2);

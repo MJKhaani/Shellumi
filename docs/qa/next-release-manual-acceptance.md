@@ -24,7 +24,7 @@ These are development-branch scenarios, not a passed acceptance report. Use a di
 
 Full workspace tests and native/live-server tests remain required before release. See [Update signing](../development/update-signing.md), [known issues](../project/known-issues.md), and the [roadmap](../project/roadmap.md).
 
-### Notification and update settings regression checks
+## Notification and update settings regression checks
 
 - NOT TESTED: Create an identity with the inspector open at minimum window size; the transient notice must occupy layout space above the workspace, never cover Save or Connect, and Dismiss must clear it immediately.
 - NOT TESTED: Open Settings → Updates and verify the installed version, channel, startup check, manual check and signed-download controls. About must not contain update controls.

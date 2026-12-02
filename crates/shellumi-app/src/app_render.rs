@@ -248,7 +248,8 @@ impl Render for Shellumi {
                     self.compose_workspace_with_inspector(body.into_any_element(), window, cx);
                 container = container.child(workspace);
             } else {
-                container = container.child(self.workspace_with_notice(body.into_any_element(), cx));
+                container =
+                    container.child(self.workspace_with_notice(body.into_any_element(), cx));
             }
             let mut result = root.child(container);
             if let Some(dropdown) = self.render_vault_dropdown_overlay(window, cx) {
@@ -1767,55 +1768,66 @@ impl Render for Shellumi {
                     }
                 }
 
-                let mut result =
-                    if is_sftp_dual_pane {
-                        let sftp_state = tab.sftp_state.as_ref().unwrap();
-                        let row = div().flex().flex_1().min_h_0();
-                        root.child(row.child(
-                            self.workspace_with_notice(body.child(self.render_sftp_dual_pane(active_idx, sftp_state, cx)).into_any_element(), cx),
-                        ))
-                    } else if let Some(rd_state) = &tab.remote_desktop_state {
-                        let mut row = div().flex().flex_1().min_h_0().min_w_0();
-                        if self.sidebar_visible {
-                            row = row.child(self.workspace_sidebar("Remote Desktop", cx));
-                        }
-                        let session_view =
-                            self.render_remote_desktop_session(active_idx, rd_state, window, cx);
-                        let telemetry_for_session = self
-                            .inspector_coordinator
+                let mut result = if is_sftp_dual_pane {
+                    let sftp_state = tab.sftp_state.as_ref().unwrap();
+                    let row = div().flex().flex_1().min_h_0();
+                    root.child(
+                        row.child(
+                            self.workspace_with_notice(
+                                body.child(self.render_sftp_dual_pane(active_idx, sftp_state, cx))
+                                    .into_any_element(),
+                                cx,
+                            ),
+                        ),
+                    )
+                } else if let Some(rd_state) = &tab.remote_desktop_state {
+                    let mut row = div().flex().flex_1().min_h_0().min_w_0();
+                    if self.sidebar_visible {
+                        row = row.child(self.workspace_sidebar("Remote Desktop", cx));
+                    }
+                    let session_view =
+                        self.render_remote_desktop_session(active_idx, rd_state, window, cx);
+                    let telemetry_for_session =
+                        self.inspector_coordinator
                             .active()
                             .is_some_and(|inspector| {
                                 inspector.target
                                     == ui::inspector::InspectorTarget::Session(Some(tab.id))
                             });
-                        let session_body = body.child(session_view);
-                        if telemetry_for_session {
-                            let workspace = self.compose_workspace_with_inspector(
-                                session_body.into_any_element(),
-                                window,
-                                cx,
-                            );
-                            root.child(row.child(workspace))
-                        } else {
-                            root.child(row.child(self.workspace_with_notice(session_body.into_any_element(), cx)))
-                        }
+                    let session_body = body.child(session_view);
+                    if telemetry_for_session {
+                        let workspace = self.compose_workspace_with_inspector(
+                            session_body.into_any_element(),
+                            window,
+                            cx,
+                        );
+                        root.child(row.child(workspace))
                     } else {
-                        let mut row = div().flex().flex_1().min_h_0();
-                        if self.sidebar_visible {
-                            row = row.child(self.workspace_sidebar("Terminal", cx));
-                        }
-                        let terminal_body = body.child(panes_container);
-                        if self.inspector_coordinator.is_open() {
-                            let workspace = self.compose_workspace_with_inspector(
-                                terminal_body.into_any_element(),
-                                window,
-                                cx,
-                            );
-                            root.child(row.child(workspace))
-                        } else {
-                            root.child(row.child(self.workspace_with_notice(terminal_body.into_any_element(), cx)))
-                        }
-                    };
+                        root.child(
+                            row.child(
+                                self.workspace_with_notice(session_body.into_any_element(), cx),
+                            ),
+                        )
+                    }
+                } else {
+                    let mut row = div().flex().flex_1().min_h_0();
+                    if self.sidebar_visible {
+                        row = row.child(self.workspace_sidebar("Terminal", cx));
+                    }
+                    let terminal_body = body.child(panes_container);
+                    if self.inspector_coordinator.is_open() {
+                        let workspace = self.compose_workspace_with_inspector(
+                            terminal_body.into_any_element(),
+                            window,
+                            cx,
+                        );
+                        root.child(row.child(workspace))
+                    } else {
+                        root.child(row.child(
+                            self.workspace_with_notice(terminal_body.into_any_element(), cx),
+                        ))
+                    }
+                };
                 if let Some(picker) = self.render_terminal_split_picker(cx) {
                     result = result.child(picker);
                 }
@@ -1888,8 +1900,15 @@ impl Shellumi {
         primary: gpui::AnyElement,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let mut column = div().flex().flex_col().flex_1().min_w_0().min_h_0()
-            .child(div().flex().flex_1().min_w_0().min_h_0().overflow_hidden().child(primary));
+        let mut column = div().flex().flex_col().flex_1().min_w_0().min_h_0().child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .child(primary),
+        );
         if let Some(notice) = self.render_transient_notice(cx) {
             column = column.child(notice);
         }

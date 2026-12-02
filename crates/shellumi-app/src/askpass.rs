@@ -96,7 +96,9 @@ pub(super) fn run() -> i32 {
         stdout
             .write_all(b"\n")
             .map_err(|_| "Could not supply credential.")?;
-        stdout.flush().map_err(|_| "Could not flush credential response.")?;
+        stdout
+            .flush()
+            .map_err(|_| "Could not flush credential response.")?;
         Ok(())
     }
     match invoke() {

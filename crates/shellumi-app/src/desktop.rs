@@ -215,7 +215,13 @@ fn empty(title: &str, text: &str) -> gpui::Div {
 
 impl Shellumi {
     /// Deliver through the OS backend; never substitute an in-app toast for a native test.
-    pub(crate) fn send_native_notification(&mut self, title: String, body: String, test: bool, cx: &mut Context<Self>) {
+    pub(crate) fn send_native_notification(
+        &mut self,
+        title: String,
+        body: String,
+        test: bool,
+        cx: &mut Context<Self>,
+    ) {
         let task = cx.background_executor().spawn(async move {
             #[cfg(target_os = "macos")]
             {
@@ -230,7 +236,10 @@ impl Shellumi {
             }
             let mut notification = notify_rust::Notification::new();
             notification.appname("Shellumi").summary(&title).body(&body);
-            notification.show().map(|_| ()).map_err(|error| error.to_string())
+            notification
+                .show()
+                .map(|_| ())
+                .map_err(|error| error.to_string())
         });
         cx.spawn(async move |app, cx| {
             let result = task.await;
@@ -280,8 +289,12 @@ impl Shellumi {
                         if let Ok(Some(update)) = &result {
                             app.send_native_notification(
                                 "Shellumi update available".into(),
-                                format!("Version {} is available. Open Settings → Updates.", update.version),
-                                false, cx,
+                                format!(
+                                    "Version {} is available. Open Settings → Updates.",
+                                    update.version
+                                ),
+                                false,
+                                cx,
                             );
                         }
                     }
@@ -364,9 +377,9 @@ impl Shellumi {
         let path = path.clone();
         self.desktop.update_opening = true;
         cx.notify();
-        let task = cx.background_executor().spawn(async move {
-            crate::desktop_update::schedule(&update, &path)
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { crate::desktop_update::schedule(&update, &path) });
         cx.spawn(async move |app, cx| {
             let result = task.await;
             let _ = app.update(cx, |app, cx| {
@@ -1045,7 +1058,8 @@ impl Shellumi {
                     cx.notify();
                 }
             });
-        }).detach();
+        })
+        .detach();
     }
 
     pub(crate) fn render_transient_notice(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {

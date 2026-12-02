@@ -596,9 +596,18 @@ impl Shellumi {
         use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
         let mut licenses: Vec<(&'static str, &'static str)> = vec![
             ("Shellumi — MIT", include_str!("../../../../LICENSE")),
-            ("GPUI — Apache 2.0", include_str!("../../../../resources/licenses/gpui-APACHE.txt")),
-            ("xattr — MIT", include_str!("../../../../vendor/xattr/LICENSE-MIT")),
-            ("xattr — Apache 2.0", include_str!("../../../../vendor/xattr/LICENSE-APACHE")),
+            (
+                "GPUI — Apache 2.0",
+                include_str!("../../../../resources/licenses/gpui-APACHE.txt"),
+            ),
+            (
+                "xattr — MIT",
+                include_str!("../../../../vendor/xattr/LICENSE-MIT"),
+            ),
+            (
+                "xattr — Apache 2.0",
+                include_str!("../../../../vendor/xattr/LICENSE-APACHE"),
+            ),
         ];
         licenses.extend_from_slice(crate::terminal_fonts::NOTICES);
         let selected = self.desktop.about_license_index.min(licenses.len() - 1);
@@ -611,13 +620,14 @@ impl Shellumi {
         let menu = expanded.then(|| {
             let mut menu = div().id("about-license-options").flex().flex_col();
             for (index, (name, _)) in licenses.iter().enumerate() {
-                menu = menu.child(combo_box_option(
-                    ("about-license-option", index), *name, index == selected,
-                ).on_click(cx.listener(move |app, _, _, cx| {
-                    app.desktop.about_license_index = index;
-                    app.desktop.about_license_menu = false;
-                    cx.notify();
-                })));
+                menu = menu.child(
+                    combo_box_option(("about-license-option", index), *name, index == selected)
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.desktop.about_license_index = index;
+                            app.desktop.about_license_menu = false;
+                            cx.notify();
+                        })),
+                );
             }
             menu
         });
@@ -626,31 +636,82 @@ impl Shellumi {
             .flex()
             .flex_col()
             .gap_4()
-            .child(panel().flex().flex_col().items_center().gap_3().p_6()
-                .child(crate::ui::icon::render_icon("shellumi_logo", true, 80.0))
-                .child(heading("Shellumi"))
-                .child(muted(format!("Version {} · MIT license", env!("CARGO_PKG_VERSION"))))
-                .child(muted(format!("Build {}", option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown"))))
-                .child(muted("Open-source remote infrastructure manager"))
-                .child(div().flex().gap_2()
-                    .child(button("about-repository", "Source code").on_click(
-                        cx.listener(|_, _, _, cx| cx.open_url("https://github.com/MJKhaani/Shellumi")),
-                    ))
-                    .child(button("about-website", "Website").on_click(
-                        cx.listener(|_, _, _, cx| cx.open_url("https://mjkhaani.github.io/Shellumi/")),
-                    ))))
-            .child(panel().flex().flex_col().gap_3().p_4()
-                .child(heading("Licenses and notices"))
-                .child(muted("View the application license and bundled third-party license texts."))
-                .child(div().w(px(300.0)).max_w_full().child(combo_box(trigger, menu, 300.0)))
-                .child(div().flex().items_center().justify_between()
-                    .child(heading(name))
-                    .child(button("about-copy-license", "Copy license").on_click(
-                        move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(license.to_owned())),
+            .child(
+                panel()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_3()
+                    .p_6()
+                    .child(crate::ui::icon::render_icon("shellumi_logo", true, 80.0))
+                    .child(heading("Shellumi"))
+                    .child(muted(format!(
+                        "Version {} · MIT license",
+                        env!("CARGO_PKG_VERSION")
                     )))
-                .child(div().id("about-license-text").h(px(360.0)).overflow_y_scroll()
-                    .p_3().rounded_md().bg(rgb(MacTheme::CONTENT_BG))
-                    .text_sm().child(license)))
+                    .child(muted(format!(
+                        "Build {}",
+                        option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown")
+                    )))
+                    .child(muted("Open-source remote infrastructure manager"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                button("about-repository", "Source code").on_click(cx.listener(
+                                    |_, _, _, cx| {
+                                        cx.open_url("https://github.com/MJKhaani/Shellumi")
+                                    },
+                                )),
+                            )
+                            .child(button("about-website", "Website").on_click(cx.listener(
+                                |_, _, _, cx| cx.open_url("https://mjkhaani.github.io/Shellumi/"),
+                            ))),
+                    ),
+            )
+            .child(
+                panel()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .child(heading("Licenses and notices"))
+                    .child(muted(
+                        "View the application license and bundled third-party license texts.",
+                    ))
+                    .child(
+                        div()
+                            .w(px(300.0))
+                            .max_w_full()
+                            .child(combo_box(trigger, menu, 300.0)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(heading(name))
+                            .child(button("about-copy-license", "Copy license").on_click(
+                                move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        license.to_owned(),
+                                    ))
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("about-license-text")
+                            .h(px(360.0))
+                            .overflow_y_scroll()
+                            .p_3()
+                            .rounded_md()
+                            .bg(rgb(MacTheme::CONTENT_BG))
+                            .text_sm()
+                            .child(license),
+                    ),
+            )
     }
 
     fn updates_page(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -659,7 +720,10 @@ impl Shellumi {
             .flex_col()
             .gap_3()
             .p_4()
-            .child(muted(format!("Installed version: {}", env!("CARGO_PKG_VERSION"))))
+            .child(muted(format!(
+                "Installed version: {}",
+                env!("CARGO_PKG_VERSION")
+            )))
             .child(muted(
                 "Choose a release channel and optionally check once per application launch.",
             ))

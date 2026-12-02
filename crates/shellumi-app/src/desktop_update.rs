@@ -37,7 +37,9 @@ fn reject_reparse(path: &Path) -> Result<std::fs::Metadata, String> {
 fn validated_stage(package: &Path) -> Result<PathBuf, String> {
     let root = updates_root()?;
     reject_reparse(&root)?;
-    let parent = package.parent().ok_or("Missing staged package directory.")?;
+    let parent = package
+        .parent()
+        .ok_or("Missing staged package directory.")?;
     reject_reparse(parent)?;
     if !reject_reparse(package)?.is_file() {
         return Err("Invalid staged package file.".into());
@@ -45,7 +47,9 @@ fn validated_stage(package: &Path) -> Result<PathBuf, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let parent = parent.canonicalize().map_err(|e| e.to_string())?;
     if parent.parent() != Some(root.as_path())
-        || !parent.file_name().and_then(|name| name.to_str())
+        || !parent
+            .file_name()
+            .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with("shellumi-update-"))
     {
         return Err("Package is not in the application's staging directory.".into());
@@ -106,8 +110,8 @@ fn copy_bounded(from: &Path, to: &Path, limit: u64) -> Result<(), String> {
         .create_new(true)
         .open(to)
         .map_err(|e| e.to_string())?;
-    let bytes = std::io::copy(&mut input.take(limit + 1), &mut output)
-        .map_err(|e| e.to_string())?;
+    let bytes =
+        std::io::copy(&mut input.take(limit + 1), &mut output).map_err(|e| e.to_string())?;
     if bytes > limit {
         return Err("Update file exceeded the size limit.".into());
     }
@@ -137,7 +141,10 @@ fn validate_archive_entries(tool: &Path, package: &Path) -> Result<(), String> {
         let stdout = child.stdout.take().ok_or("Missing archive listing.")?;
         let mut bytes = Vec::new();
         const LIST_LIMIT: u64 = 16 * 1024 * 1024;
-        stdout.take(LIST_LIMIT + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        stdout
+            .take(LIST_LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
         if bytes.len() as u64 > LIST_LIMIT {
             return Err("Archive listing is too large.".into());
         }
@@ -147,7 +154,9 @@ fn validate_archive_entries(tool: &Path, package: &Path) -> Result<(), String> {
             if entry.is_empty()
                 || entry.contains(['\\', ':'])
                 || entry.chars().any(char::is_control)
-                || Path::new(entry).components().any(|part| !matches!(part, Component::Normal(_)))
+                || Path::new(entry)
+                    .components()
+                    .any(|part| !matches!(part, Component::Normal(_)))
                 || !names.insert(entry.trim_end_matches('/').to_ascii_lowercase())
                 || names.len() > MAX_ENTRIES
             {
@@ -182,7 +191,9 @@ fn verify_extracted_tree(root: &Path) -> Result<(), String> {
             if metadata.is_dir() {
                 pending.push(path);
             } else if metadata.is_file() {
-                total = total.checked_add(metadata.len()).ok_or("Archive size overflow.")?;
+                total = total
+                    .checked_add(metadata.len())
+                    .ok_or("Archive size overflow.")?;
             } else {
                 return Err("Unexpected file type in update archive.".into());
             }
@@ -215,13 +226,18 @@ fn install_and_launch(pid: u32, version: &str, package: &Path) -> Result<PathBuf
     let root = crate::data_path::default_data_dir()?.join("installations");
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     reject_reparse(&root)?;
-    let scratch = tempfile::Builder::new().prefix("verify-").tempdir_in(&root)
+    let scratch = tempfile::Builder::new()
+        .prefix("verify-")
+        .tempdir_in(&root)
         .map_err(|e| e.to_string())?;
     let verified = scratch.path().join(&update.package_name);
     copy_bounded(&package, &verified, MAX_ARCHIVE)?;
     for (suffix, limit) in [(".manifest.json", 16 * 1024), (".manifest.sig", 64)] {
         let filename = format!("{}{suffix}", update.package_name);
-        let source = package.parent().ok_or("Missing update directory.")?.join(&filename);
+        let source = package
+            .parent()
+            .ok_or("Missing update directory.")?
+            .join(&filename);
         copy_bounded(&source, &scratch.path().join(filename), limit)?;
     }
     reverify_staged_update(&update, &verified)?;
@@ -232,10 +248,15 @@ fn install_and_launch(pid: u32, version: &str, package: &Path) -> Result<PathBuf
         .tempdir_in(&root)
         .map_err(|e| e.to_string())?;
     let status = shellumi_core::process::background_command(tool)
-        .arg("-xf").arg(&verified)
-        .arg("-C").arg(installation.path())
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .status().map_err(|e| e.to_string())?;
+        .arg("-xf")
+        .arg(&verified)
+        .arg("-C")
+        .arg(installation.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?;
     if !status.success() {
         return Err("Could not extract the authenticated portable package.".into());
     }
@@ -257,18 +278,28 @@ pub fn maybe_run_update_helper() -> Option<i32> {
         return None;
     }
     let result = (|| {
-        let pid = args.next().and_then(|arg| arg.to_str()?.parse::<u32>().ok())
+        let pid = args
+            .next()
+            .and_then(|arg| arg.to_str()?.parse::<u32>().ok())
             .ok_or("Invalid parent PID.")?;
-        let version = args.next().and_then(|arg| arg.into_string().ok())
+        let version = args
+            .next()
+            .and_then(|arg| arg.into_string().ok())
             .ok_or("Missing update version.")?;
-        let package = args.next().map(PathBuf::from).ok_or("Missing update package.")?;
+        let package = args
+            .next()
+            .map(PathBuf::from)
+            .ok_or("Missing update package.")?;
         if args.next().is_some() {
             return Err("Unexpected update arguments.".into());
         }
         install_and_launch(pid, &version, &package)
     })();
     let message = match &result {
-        Ok(directory) => format!("Launched new portable installation: {}", directory.display()),
+        Ok(directory) => format!(
+            "Launched new portable installation: {}",
+            directory.display()
+        ),
         Err(error) => format!("Portable update failed: {error}"),
     };
     if let Ok(root) = updates_root() {
