@@ -3888,8 +3888,8 @@ pub(crate) async fn apply_change_item(
                     store
                         .connection
                         .execute(
-                            "INSERT INTO groups (name, default_username, default_port, tags, identity_id, vault_id, unresolved_identity_sync_id, unresolved_identity_name, auth_dependency_unresolved)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                            "INSERT INTO groups (name, default_username, default_port, tags, identity_id, vault_id, unresolved_identity_sync_id, unresolved_identity_name, auth_dependency_unresolved, sync_id)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                              ON CONFLICT(name, vault_id) DO UPDATE SET
                                 default_username = excluded.default_username,
                                 default_port = excluded.default_port,
@@ -3897,7 +3897,8 @@ pub(crate) async fn apply_change_item(
                                 identity_id = excluded.identity_id,
                                 unresolved_identity_sync_id = excluded.unresolved_identity_sync_id,
                                 unresolved_identity_name = excluded.unresolved_identity_name,
-                                auth_dependency_unresolved = excluded.auth_dependency_unresolved",
+                                auth_dependency_unresolved = excluded.auth_dependency_unresolved,
+                                sync_id = COALESCE(groups.sync_id, excluded.sync_id)",
                             (
                                 payload.name.as_str(),
                                 payload.default_username.as_deref(),
@@ -3908,6 +3909,7 @@ pub(crate) async fn apply_change_item(
                                 unresolved_identity_sync_id.as_deref(),
                                 unresolved_identity_name.as_deref(),
                                 if auth_dependency_unresolved { 1i64 } else { 0i64 },
+                                uuid::Uuid::new_v4().to_string(),
                             ),
                         )
                         .await?;

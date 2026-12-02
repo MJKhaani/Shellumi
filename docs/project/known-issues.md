@@ -16,7 +16,7 @@ At baseline `fa95cdf`, the new-group action was not reachable from the Hosts too
 
 ### `GROUP-002` — Extended group portability (open)
 
-Nested groups and Windows identities are supported locally; the schema-33 migration fixture covers preservation of both links across separate encrypted vaults. Local identity deletion and Drive consent now reject incompatible group operations before mutating data. The next-release graph model validates complete hierarchies, orders parents before children and resolves both identity slots through vault-local stable-ID mappings. Production backup, Google Drive and Shellumi Server still require durable group IDs, negotiated wire version, atomic import/outbox, tombstone handling and multi-device acceptance before the fail-closed restriction can be lifted. CI and native verification pending.
+Nested groups and Windows identities are supported locally; the schema-33 migration fixture covers preservation of both links across separate encrypted vaults. Local identity deletion and Drive consent now reject incompatible group operations before mutating data. The next-release graph model validates complete hierarchies, orders parents before children and resolves both identity slots through vault-local stable-ID mappings. Schema 34 adds persistent group UUIDs; the storage graph export and transactional merge preserve UUIDs across rename and reject collisions and unresolved identities. Production backup, Google Drive and Shellumi Server still require negotiated wire version, authenticated integration, outbox, tombstone handling and multi-device acceptance before the fail-closed restriction can be lifted. CI and native verification pending.
 
 ### `DRIVE-UI-001` — Drive synchronization is not ready for unattended operation
 
@@ -39,7 +39,7 @@ Production canvas and lifecycle changes have unit and wire-level regression asse
 - **Current Status:** Open
 - **Affected Operating Modes:** Shellumi Server Sync, Google Drive Sync (multi-device vaults with pre-Schema-32 records)
 - **Affected Platforms:** macOS, Windows, Linux
-- **Root Cause:** Migration 31→32 backfills `sync_id` using `vault_id || ':identity:' || id` and `vault_id || ':host:' || id`, which deterministically derives a supposedly cross-device identifier from device-local SQLite `AUTOINCREMENT` row IDs.
+- **Root Cause:** Prior migration 31→32 backfilled `sync_id` from local row IDs. Next-release generates random UUIDs for missing IDs instead, including schema-34 backfill. Already published deterministic IDs are intentionally retained until provenance can be reconciled; those existing IDs remain a cross-device risk.
 - **User Impact:** Two devices that independently created pre-Schema-32 hosts or identities with the same local row IDs (e.g., `id = 1`) receive colliding `sync_id` values during synchronization.
 - **Relevant Source Files:** `crates/shellumi-storage/src/lib.rs` (migration 31→32), `crates/shellumi-storage/src/server_sync.rs`
 - **Reproduction Scenario:** Create host #1 on Device A and a different host #1 on Device B before Schema 32, upgrade both, and sync into a shared/synced vault.
@@ -104,7 +104,7 @@ Production canvas and lifecycle changes have unit and wire-level regression asse
 - **Current Status:** Open
 - **Affected Operating Modes:** Google Drive Sync
 - **Affected Platforms:** macOS, Windows, Linux
-- **Root Cause:** Desktop Google Drive sync (`crates/shellumi-app/src/actions/sync.rs`) falls back to the static string `"desktop-app"` whenever `SHELLUMI_DEVICE_ID` is unset.
+- **Root Cause:** Prior desktop Google Drive sync fell back to the static string `"desktop-app"`. Next-release persists a randomly generated installation UUID outside the synchronized vault using atomic no-clobber publication; both sync entry points use it unless explicitly overridden. CI/native verification pending.
 - **User Impact:** Multiple desktop installations using Google Drive sync without `SHELLUMI_DEVICE_ID` set appear under the same device identifier in revision metadata.
 - **Relevant Source Files:** `crates/shellumi-app/src/actions/sync.rs`
 - **Reproduction Scenario:** Configure Google Drive sync on two desktop machines without setting `SHELLUMI_DEVICE_ID`.

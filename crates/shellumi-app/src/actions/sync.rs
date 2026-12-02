@@ -110,8 +110,6 @@ impl Shellumi {
                 }
             }
         };
-        let device_id =
-            std::env::var("SHELLUMI_DEVICE_ID").unwrap_or_else(|_| "desktop-app".to_string());
         let active_key = self.active_vault_key();
         let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
 
@@ -124,6 +122,12 @@ impl Shellumi {
             let _drive_guard = DRIVE_SYNC_LOCK
                 .try_lock()
                 .map_err(|_| "Another Google Drive operation is in progress.".to_string())?;
+            let device_id = match std::env::var("SHELLUMI_DEVICE_ID") {
+                Ok(value) if !value.trim().is_empty() && value != "desktop-app" => value,
+                _ => crate::data_path::drive_device_id(&crate::data_path::resolve_root_dir(
+                    std::path::Path::new(&registry_path),
+                ))?,
+            };
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;
@@ -343,8 +347,6 @@ impl Shellumi {
                 }
             }
         };
-        let device_id =
-            std::env::var("SHELLUMI_DEVICE_ID").unwrap_or_else(|_| "desktop-app".to_string());
         let active_key = self.active_vault_key();
         let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
         let active_vault_id = self.active_vault_id.clone();
@@ -363,6 +365,12 @@ impl Shellumi {
             let _drive_guard = DRIVE_SYNC_LOCK
                 .try_lock()
                 .map_err(|_| "Another Google Drive operation is in progress.".to_string())?;
+            let device_id = match std::env::var("SHELLUMI_DEVICE_ID") {
+                Ok(value) if !value.trim().is_empty() && value != "desktop-app" => value,
+                _ => crate::data_path::drive_device_id(&crate::data_path::resolve_root_dir(
+                    std::path::Path::new(&registry_path),
+                ))?,
+            };
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;

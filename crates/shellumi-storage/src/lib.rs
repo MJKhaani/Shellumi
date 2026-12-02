@@ -2,6 +2,7 @@
 pub mod desktop;
 pub mod discard;
 mod drive_revisions;
+mod group_portability;
 pub mod migration;
 pub mod server_sync;
 use base64::Engine;
@@ -30,7 +31,7 @@ use std::fmt;
 use std::str::FromStr;
 use turso::{transaction::TransactionBehavior, Builder, Connection, Database};
 
-const SCHEMA_VERSION: i64 = 33;
+const SCHEMA_VERSION: i64 = 34;
 
 /// Registry identity reserved for the existing, unscoped local data.
 pub const LEGACY_LOCAL_VAULT_ID: &str = "legacy-local";
@@ -3399,9 +3400,26 @@ impl HostStore {
                         tx.execute(&alter, ()).await?;
                     }
                 }
+                for table in ["identities", "hosts"] {
+                    let mut rows = tx
+                        .query(
+                            format!("SELECT id, vault_id FROM {table} WHERE sync_id IS NULL"),
+                            (),
+                        )
+                        .await?;
+                    let mut missing = Vec::new();
+                    while let Some(row) = rows.next().await? {
+                        missing.push((row.get::<i64>(0)?, row.get::<String>(1)?));
+                    }
+                    drop(rows);
+                    for (id, vault) in missing {
+                        tx.execute(
+                            format!("UPDATE {table} SET sync_id = ?1 WHERE id = ?2 AND vault_id = ?3 AND sync_id IS NULL"),
+                            (uuid::Uuid::new_v4().to_string(), id, vault),
+                        ).await?;
+                    }
+                }
                 for stmt in [
-                "UPDATE identities SET sync_id = vault_id || ':identity:' || id WHERE sync_id IS NULL",
-                "UPDATE hosts SET sync_id = vault_id || ':host:' || id WHERE sync_id IS NULL",
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_identities_vault_sync_id ON identities(vault_id, sync_id) WHERE sync_id IS NOT NULL",
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_hosts_vault_sync_id ON hosts(vault_id, sync_id) WHERE sync_id IS NOT NULL",
             ] {
@@ -3436,6 +3454,62 @@ impl HostStore {
                     (),
                 ).await?;
                 tx.execute("PRAGMA user_version = 33", ()).await?;
+            }
+            if version < 34 {
+                let mut rows = tx.query("PRAGMA table_info(groups)", ()).await?;
+                let mut exists = false;
+                while let Some(row) = rows.next().await? {
+                    let column: String = row.get(1)?;
+                    if column == "sync_id" {
+                        exists = true;
+                        break;
+                    }
+                }
+                drop(rows);
+                if !exists {
+                    tx.execute("ALTER TABLE groups ADD COLUMN sync_id TEXT", ())
+                        .await?;
+                }
+                let mut rows = tx
+                    .query("SELECT name, vault_id FROM groups WHERE sync_id IS NULL", ())
+                    .await?;
+                let mut missing = Vec::new();
+                while let Some(row) = rows.next().await? {
+                    missing.push((row.get::<String>(0)?, row.get::<String>(1)?));
+                }
+                drop(rows);
+                for (name, vault) in missing {
+                    tx.execute(
+                        "UPDATE groups SET sync_id = ?1 WHERE name = ?2 AND vault_id = ?3 AND sync_id IS NULL",
+                        (uuid::Uuid::new_v4().to_string(), name, vault),
+                    ).await?;
+                }
+                tx.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_vault_sync_id ON groups(vault_id, sync_id) WHERE sync_id IS NOT NULL",
+                    (),
+                ).await?;
+                // Only backfill missing IDs. Existing published IDs (including
+                // legacy deterministic IDs) must not be silently rewritten.
+                for table in ["identities", "hosts"] {
+                    let mut rows = tx
+                        .query(
+                            format!("SELECT id, vault_id FROM {table} WHERE sync_id IS NULL"),
+                            (),
+                        )
+                        .await?;
+                    let mut missing = Vec::new();
+                    while let Some(row) = rows.next().await? {
+                        missing.push((row.get::<i64>(0)?, row.get::<String>(1)?));
+                    }
+                    drop(rows);
+                    for (id, vault) in missing {
+                        tx.execute(
+                            format!("UPDATE {table} SET sync_id = ?1 WHERE id = ?2 AND vault_id = ?3 AND sync_id IS NULL"),
+                            (uuid::Uuid::new_v4().to_string(), id, vault),
+                        ).await?;
+                    }
+                }
+                tx.execute("PRAGMA user_version = 34", ()).await?;
             }
             tx.commit().await?;
         }
@@ -4891,13 +4965,14 @@ impl HostStore {
             }
         }
 
+        let new_sync_id = uuid::Uuid::new_v4().to_string();
         if let Some(old) = original {
             let old = old.trim();
             let rows = tx.execute(
-                "UPDATE groups SET name = ?1, default_username = ?2, default_port = ?3, tags = ?4, identity_id = ?5, parent_group = ?6, windows_identity_id = ?7 WHERE name = ?8 AND vault_id = ?9",
+                "UPDATE groups SET name = ?1, default_username = ?2, default_port = ?3, tags = ?4, identity_id = ?5, parent_group = ?6, windows_identity_id = ?7, sync_id = COALESCE(sync_id, ?10) WHERE name = ?8 AND vault_id = ?9",
                 (name, group.default_username.as_deref(), port, tags.as_str(),
                     group.identity_id, parent_group.as_deref(), group.windows_identity_id,
-                    old, vault),
+                    old, vault, new_sync_id.as_str()),
             ).await?;
             if rows == 0 {
                 return Ok(false);
@@ -4916,10 +4991,10 @@ impl HostStore {
             }
         } else {
             tx.execute(
-                "INSERT INTO groups (name, default_username, default_port, tags, identity_id, parent_group, windows_identity_id, vault_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO groups (name, default_username, default_port, tags, identity_id, parent_group, windows_identity_id, vault_id, sync_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 (name, group.default_username.as_deref(), port, tags.as_str(),
                     group.identity_id, parent_group.as_deref(), group.windows_identity_id,
-                    vault),
+                    vault, new_sync_id.as_str()),
             ).await?;
         }
         // A reparent can make an otherwise valid descendant exceed the depth
@@ -5788,7 +5863,7 @@ impl HostStore {
 
         self.connection
             .execute(
-                "INSERT INTO identities (name, username, auth_method, password_secret_ref, key_path, passphrase_secret_ref, certificate_path, tags, comment, vault_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                "INSERT INTO identities (name, username, auth_method, password_secret_ref, key_path, passphrase_secret_ref, certificate_path, tags, comment, vault_id, sync_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 (
                     name,
                     stored_user,
@@ -5800,6 +5875,7 @@ impl HostStore {
                     tags_json,
                     identity.comment.as_deref(),
                     self.host_vault_id.as_str(),
+                    uuid::Uuid::new_v4().to_string(),
                 ),
             )
             .await?;

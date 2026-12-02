@@ -312,6 +312,46 @@ pub(crate) fn write_durable_file(path: &Path, content: &str) -> Result<(), Strin
     result.map_err(|e| format!("Failed to persist {}: {e}", path.display()))
 }
 
+/// Installation-local identifier, deliberately outside the synchronized vault.
+/// Publish a complete file atomically and never replace a concurrent winner.
+pub(crate) fn drive_device_id(root: &Path) -> Result<String, String> {
+    use std::io::Write;
+
+    fn read_id(path: &Path) -> Result<String, String> {
+        let metadata = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        if !metadata.is_file() || metadata.len() > 64 {
+            return Err("Invalid installation device identity file.".into());
+        }
+        let value = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let id = uuid::Uuid::parse_str(value.trim())
+            .map_err(|_| "Invalid installation device identity.".to_string())?;
+        if id.is_nil() {
+            return Err("Invalid installation device identity.".into());
+        }
+        Ok(id.to_string())
+    }
+
+    let path = root.join("drive-device-id");
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => return read_id(&path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut file = tempfile::NamedTempFile::new_in(root).map_err(|e| e.to_string())?;
+    file.write_all(id.as_bytes()).map_err(|e| e.to_string())?;
+    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    match file.persist_noclobber(&path) {
+        Ok(_) => {
+            sync_directory(root).map_err(|e| e.to_string())?;
+            tracing::info!("Persisted installation-local Drive device identity");
+            Ok(id)
+        }
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => read_id(&path),
+        Err(error) => Err(format!("Could not persist Drive device identity: {}", error.error)),
+    }
+}
+
 fn sync_directory(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     std::fs::File::open(path)?.sync_all()?;
@@ -741,6 +781,17 @@ mod tests {
         resolve_vault_db_file, Platform,
     };
     use std::ffi::OsStr;
+
+    #[test]
+    fn drive_device_identity_is_durable_and_not_shared_across_installations() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let id = drive_device_id(first.path()).unwrap();
+        assert_eq!(id, drive_device_id(first.path()).unwrap());
+        assert_ne!(id, drive_device_id(second.path()).unwrap());
+        std::fs::write(first.path().join("drive-device-id"), "invalid").unwrap();
+        assert!(drive_device_id(first.path()).is_err());
+    }
 
     #[test]
     fn macos_uses_application_support() {

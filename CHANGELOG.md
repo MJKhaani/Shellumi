@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Add schema-34 durable group UUIDs, preserve them on rename, and add vault-scoped portable graph export and atomic non-destructive merge. Generate random IDs for missing legacy host/identity identifiers without rewriting existing published IDs; persist a device-local Drive installation UUID instead of the shared desktop fallback. CI pending.
+
 - Validate the complete group graph within local save transactions and add a versioned portable graph model with deterministic parent ordering and fail-closed dual identity resolution. Cloud integration remains gated.
 - Add explicit About release discovery with semantic version and channel filtering and official platform package selection; add Ed25519 manifest and SHA-256 package verification primitives. Installation, signed publication and relaunch are not yet enabled. CI and native acceptance pending.
 

@@ -16,7 +16,7 @@ The `next-release` branch starts from the group integrity and CI correction. Com
 
 | Gate | Implementation / acceptance |
 | --- | --- |
-| Group portability | Versioned stable group IDs, parent graph validation, separate SSH/RDP identity resolution, atomic migrations and restore; graph validation and portable resolution foundations added. |
+| Group portability | Versioned stable group IDs, parent graph validation, separate SSH/RDP identity resolution, atomic migrations and restore; graph validation, durable schema-34 group UUIDs, storage export and atomic non-destructive graph merge added; production integration pending. |
 | Server synchronization | Negotiate group graph capability, journal every create/edit/move/rename/delete, handle replay, parent and identity dependencies, tombstones and concurrent conflicts. |
 | Google Drive / wizard | Export and atomically restore a complete graph, preserve identities across different row IDs, reject unsupported clients before writes, verify legacy restore and multi-vault isolation. |
 | Sync hardening | Resolve SYNC-001 through SYNC-006, persisted scheduling, device IDs, conflict/credential cleanup and real two-device tests. |
