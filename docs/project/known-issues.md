@@ -10,6 +10,10 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ## Confirmed Defects
 
+### `MOBILE-001` — Android terminal build portability (remediation proposed)
+
+Android CI run 46778434920 failed in `termios` 0.2.2, transitively required by desktop `portable-pty`. The Android portability change excludes local child-process PTY code and dependencies only on Android; the VT parser remains shared and desktop targets are unchanged. Both Android ABIs and existing desktop PTY behavior require verification. No Android APK or live acceptance is implied by this change.
+
 ### `GROUP-001` — Group creation and inspector navigation (native acceptance pending)
 
 At baseline `fa95cdf`, the new-group action was not reachable from the Hosts toolbar and the group card opened a legacy context menu for management. The proposed remediation exposes standalone group creation and inspector details, rejects duplicate creation and invalid ports, preserves existing tags, and retains the selected filter on rename. Verify empty groups, save/cancel, duplicate names, rename/delete and view retention on macOS, Linux and Windows. The reported jump from Hosts to Overview still requires a native reproduction.

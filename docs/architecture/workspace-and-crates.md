@@ -28,7 +28,7 @@ flowchart TD
 | Crate | Responsibilities | UI Dependency |
 | :--- | :--- | :--- |
 | **`shellumi-core`** | Domain models, `SshDestination`, `ProtocolCapabilities`, Argon2id/AES-256-GCM/X25519/Ed25519 crypto, `VaultCredentialStore` & OS backends, `sync` & `server` clients, `logging` | None |
-| **`shellumi-terminal`** | VT/ANSI terminal emulator, OSC/scrollback handling, Asciicast v2 recording, cross-platform PTY (`portable-pty` / ConPTY) | None |
+| **`shellumi-terminal`** | VT/ANSI terminal emulator, OSC/scrollback handling, Asciicast v2 recording, desktop PTY (`portable-pty` / ConPTY); Android builds exclude local process PTY and retain the VT engine | None |
 | **`shellumi-storage`** | Async Turso local encrypted databases (`vaults/*.db`), Schema 32 migrations, `MigrationEngine`, `vault_mutations`, `credential_operations`, `desktop::resolve_protocol_auth` | None |
 | **`shellumi-remote-desktop`** | Protocol-neutral `SessionCommand`, `SessionEvent`, `FramebufferSnapshot`, `PanState`, `ReconnectPolicy` | None |
 | **`shellumi-vnc`** | Native pure-Rust RFB 3.3/3.7/3.8 client, VncAuth DES, Raw/CopyRect/DesktopSize/Hextile/ZRLE/Tight decoders, clipboard | None |
