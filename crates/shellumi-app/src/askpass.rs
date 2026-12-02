@@ -11,21 +11,8 @@ pub(super) fn environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>
     if !plan.uses_askpass() {
         return Ok(Vec::new());
     }
-    // Fail before launching SSH if the configured secret cannot be retrieved.
-    // Do not expose its value or its keychain reference in logs or argv.
-    let store = shellumi_core::default_credential_store();
-    for reference in [plan.password_ref.as_deref(), plan.passphrase_ref.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        if shellumi_core::resolve_secret_from_ref(store.as_ref(), reference)
-            .map_err(|_| "Could not read the saved SSH credential from the secure store.")?
-            .is_none()
-        {
-            tracing::warn!("Saved SSH credential is missing from the secure store");
-            return Err("Saved SSH credential is unavailable. Edit the host or identity and save the credential again.".into());
-        }
-    }
+    // The helper performs the secure-store lookup itself. Doing it here as
+    // well causes duplicate OS authorization prompts without proving delivery.
     let executable = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .into_os_string()
@@ -109,6 +96,7 @@ pub(super) fn run() -> i32 {
         stdout
             .write_all(b"\n")
             .map_err(|_| "Could not supply credential.")?;
+        stdout.flush().map_err(|_| "Could not flush credential response.")?;
         Ok(())
     }
     match invoke() {
@@ -117,6 +105,9 @@ pub(super) fn run() -> i32 {
             0
         }
         Err(reason) => {
+            // stderr is separate from the credential response on stdout.
+            // Only fixed, secret-free reasons from invoke() are emitted.
+            eprintln!("Shellumi SSH credential helper: {reason}");
             tracing::warn!(reason, "OpenSSH credential helper rejected request");
             1
         }
