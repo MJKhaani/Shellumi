@@ -133,7 +133,7 @@ fn validate_archive_entries(tool: &Path, package: &Path) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let result = (|| {
+    let result = (|| -> Result<(), String> {
         let stdout = child.stdout.take().ok_or("Missing archive listing.")?;
         let mut bytes = Vec::new();
         const LIST_LIMIT: u64 = 16 * 1024 * 1024;
