@@ -46,7 +46,10 @@ class MainActivity : ComponentActivity() {
                 surface = Color(0xFF1B272F)
             )) {
                 Surface(Modifier.fillMaxSize()) {
-                    if (nativeReady) ShellumiApp(HostStore(applicationContext), foreground)
+                    if (nativeReady) {
+                        val store = remember { HostStore(applicationContext) }
+                        ShellumiApp(store, foreground)
+                    }
                     else Text("Native engine could not load. Reinstall a complete APK.",
                         Modifier.safeDrawingPadding().padding(24.dp))
                 }
@@ -108,6 +111,8 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
     LaunchedEffect(foreground, terminal) {
         if (!foreground) {
             connect = null
+            terminal = false
+            status = SessionStatus()
             return@LaunchedEffect
         }
         while (true) {
@@ -217,7 +222,7 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
                 status = SessionStatus("connecting", "Negotiating SSH")
                 connect = null
                 terminal = true
-            } else notice = "Previous session is still stopping, or the input is too large."
+            } else Log.w("Shellumi", "event=session_start_rejected")
             started
         }
     }
@@ -239,7 +244,7 @@ private fun HostEditor(host: Host, busy: Boolean, dismiss: () -> Unit, save: (Ho
     AlertDialog(onDismissRequest = dismiss, title = { Text("Host") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             OutlinedTextField(name, { name = it }, label = { Text("Name *") }, singleLine = true)
-            OutlinedTextField(target, { target = it }, label = { Text("user@host:port *") }, singleLine = true)
+            OutlinedTextField(target, { if (target != it) pin = ""; target = it }, label = { Text("user@host:port *") }, singleLine = true)
             OutlinedTextField(group, { group = it }, label = { Text("Group label") }, singleLine = true)
             OutlinedTextField(pin, { pin = it }, label = { Text("SHA256 host fingerprint") }, singleLine = true)
             Text("A blank pin permits discovery only. Verify a fingerprint independently before saving it.")

@@ -47,10 +47,21 @@ fn valid_pin(pin: &str) -> bool {
 fn matches_pin(expected: &str, observed: &str) -> bool { valid_pin(expected) && expected == observed }
 fn dimensions(cols: u32, rows: u32) -> (u32, u32) { (cols.clamp(20, 200), rows.clamp(5, 100)) }
 
+struct SessionConfig<'a> {
+    target: &'a str,
+    pin: &'a str,
+    password: Zeroizing<Vec<u8>>,
+    cols: u32,
+    rows: u32,
+}
+
 fn run_session(
-    target: &str, pin: &str, password: Zeroizing<Vec<u8>>, cols: u32, rows: u32,
-    snapshot: &Mutex<Snapshot>, cancel: &AtomicBool, commands: Receiver<Command>,
+    config: SessionConfig<'_>,
+    snapshot: &Mutex<Snapshot>,
+    cancel: &AtomicBool,
+    commands: Receiver<Command>,
 ) -> Result<(), &'static str> {
+    let SessionConfig { target, pin, password, cols, rows } = config;
     let parsed: serde_json::Value = serde_json::from_str(&MobileFfiBridge::parse_destination_json(target)).map_err(|_| "Destination validation failed")?;
     if parsed["ok"] != true { return Err("Invalid SSH destination"); }
     let data = &parsed["data"];
@@ -115,7 +126,11 @@ fn run_session(
         }
         if let Some((c, r)) = resize {
             match channel.request_pty_size(c, r, None, None) {
-                Ok(()) => { terminal.resize(r as usize, c as usize); resize = None; }
+                Ok(()) => {
+                    terminal.resize(r as usize, c as usize);
+                    update(snapshot, |s| s.screen = terminal.screen_to_string());
+                    resize = None;
+                }
                 Err(e) if e.code() == ssh2::ErrorCode::Session(-37) => {}
                 Err(_) => return Err("Remote PTY resize failed"),
             }
@@ -183,10 +198,11 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(mut env: JNI
     let (s, c, d) = (snapshot.clone(), cancel.clone(), done.clone());
     let (cols, rows) = dimensions(cols.max(0) as u32, rows.max(0) as u32);
     if thread::Builder::new().name("shellumi-ssh".into()).spawn(move || {
-        let result = run_session(&target, &pin, password, cols, rows, &s, &c, rx);
+        let result = run_session(SessionConfig { target: &target, pin: &pin, password, cols, rows }, &s, &c, rx);
         update(&s, |state| {
             if c.load(Ordering::Acquire) || result.is_ok() {
                 state.state = "disconnected"; state.message = "SSH session closed".into();
+                if c.load(Ordering::Acquire) { state.screen.clear(); state.fingerprint.clear(); }
             } else if let Err(message) = result {
                 tracing::warn!(event = "android_ssh_failed", reason = message);
                 state.state = "error"; state.message = message.into();
@@ -217,10 +233,10 @@ fn submit(command: Command) -> jboolean {
 }
 #[no_mangle]
 pub extern "system" fn Java_org_shellumi_android_NativeBridge_send(env: JNIEnv, _: JClass, data: JByteArray) -> jboolean {
-    match env.convert_byte_array(&data) {
-        Ok(bytes) if !bytes.is_empty() && bytes.len() <= MAX_INPUT => submit(Command::Input(Zeroizing::new(bytes))),
-        _ => JNI_FALSE,
-    }
+    let Ok(bytes) = env.convert_byte_array(&data) else { return JNI_FALSE; };
+    let bytes = Zeroizing::new(bytes);
+    if bytes.is_empty() || bytes.len() > MAX_INPUT { return JNI_FALSE; }
+    submit(Command::Input(bytes))
 }
 #[no_mangle]
 pub extern "system" fn Java_org_shellumi_android_NativeBridge_resize(_: JNIEnv, _: JClass, cols: jint, rows: jint) -> jboolean {
@@ -229,7 +245,10 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_resize(_: JNIEnv, 
 #[no_mangle]
 pub extern "system" fn Java_org_shellumi_android_NativeBridge_stop(_: JNIEnv, _: JClass) {
     if let Ok(slot) = active().lock() {
-        if let Some(s) = slot.as_ref() { s.cancel.store(true, Ordering::Release); }
+        if let Some(s) = slot.as_ref() {
+            s.cancel.store(true, Ordering::Release);
+            update(&s.snapshot, |state| { state.screen.clear(); state.fingerprint.clear(); });
+        }
     }
 }
 

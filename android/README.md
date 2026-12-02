@@ -26,6 +26,6 @@ Open android/ in Android Studio after building native libraries. Minimum Android
 
 ## Verification
 
-Run bash scripts/verify.sh to format-check, lint and run Rust tests, build JNI, run Android unit tests, lint and build APK. Run gradle :app:connectedDebugAndroidTest on an emulator or device. Existing GitHub Actions only triggers for main or pull requests to main; a dedicated workflow under .github/workflows would violate branch isolation. No build/test results are claimed.
+Run bash scripts/verify.sh to format-check, lint and run Rust tests, build JNI, run Android unit tests, lint and build APK. Run gradle :app:connectedDebugAndroidTest on an emulator or device. Existing GitHub Actions only triggers for main or pull requests to main; a dedicated workflow under .github/workflows would violate branch isolation. No build/test results are claimed. Initial Rust formatting and strict lint compliance have not yet been checked; the verification script is a required gate, not evidence of a passing build.
 
 See [ROADMAP.md](ROADMAP.md) for missing features and separate core changes. Android-specific decisions and QA live here because the branch must not modify root docs.

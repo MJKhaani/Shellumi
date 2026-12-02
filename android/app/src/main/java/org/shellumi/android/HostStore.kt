@@ -21,9 +21,10 @@ internal data class Host(
     val pin: String,
     val group: String = ""
 )
-internal class HostStore(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "hosts-v1.enc"))
-    private val alias = "shellumi-android-hosts-v1"
+internal class HostStore(context: Context, namespace: String = "hosts-v1") {
+    init { require(Regex("[a-zA-Z0-9-]{1,80}").matches(namespace)) }
+    private val file = AtomicFile(File(context.noBackupFilesDir, "$namespace.enc"))
+    private val alias = "shellumi-android-$namespace"
     private val aad = "shellumi-android:hosts:v1".toByteArray()
     private fun key(create: Boolean): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -40,7 +41,10 @@ internal class HostStore(context: Context) {
         }
     }
     @Synchronized fun load(): List<Host> {
-        val encrypted = try { file.openRead().use { it.readBytes() } }
+        val encrypted = try { file.openRead().use {
+            require(file.baseFile.length() <= 2 * 1024 * 1024)
+            it.readBytes()
+        } }
         catch (e: java.io.FileNotFoundException) {
             if (file.baseFile.exists()) throw e
             return emptyList()
