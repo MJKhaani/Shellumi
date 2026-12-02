@@ -962,17 +962,19 @@ impl Shellumi {
         if self.desktop.busy {
             body = body.child(div().px_6().py_2().text_sm().child("Saving…"));
         }
-        if let Some(message) = &self.desktop.message {
-            body = body.child(
-                div()
-                    .px_6()
-                    .py_2()
-                    .text_sm()
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .child(message.clone()),
-            );
-        }
         body
+    }
+
+    pub(crate) fn render_transient_notice(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        self.desktop.message.as_ref().map(|message| {
+            shellumi_ui::components::notice::transient_notice(
+                message.clone(),
+                cx.listener(|app, _, _, cx| {
+                    app.desktop.message = None;
+                    cx.notify();
+                }),
+            )
+        })
     }
     fn tools_page(&self, page: &'static str, cx: &mut Context<Self>) -> gpui::Div {
         if page == "Vaults" {
