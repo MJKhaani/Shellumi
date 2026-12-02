@@ -41,6 +41,8 @@ pub(super) struct DesktopUi {
     pub drive_advanced: bool,
     pub drive_connecting: bool,
     pub drive_notice: Option<(bool, String)>,
+    pub update_checking: bool,
+    pub update_result: Option<Result<Option<shellumi_core::update::AvailableUpdate>, String>>,
 }
 pub(super) struct Editor {
     pub kind: EditorKind,
@@ -112,6 +114,8 @@ impl DesktopUi {
             drive_advanced: false,
             drive_connecting: false,
             drive_notice: None,
+            update_checking: false,
+            update_result: None,
         }
     }
 }

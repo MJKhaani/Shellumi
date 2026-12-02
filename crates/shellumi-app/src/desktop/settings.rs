@@ -587,7 +587,51 @@ impl Shellumi {
             .child(button("about-repository", "Source code").on_click(
                 cx.listener(|_, _, _, cx| cx.open_url("https://github.com/MJKhaani/Shellumi")),
             ))
-            .child(heading("Third-party notices"));
+            .child(heading("Application updates"))
+            .child(muted("Check official GitHub releases. Preview builds include alpha and beta releases."))
+            .child(button("about-check-updates", "Check for updates").on_click(
+                cx.listener(|app, _, _, cx| {
+                    if app.desktop.update_checking {
+                        return;
+                    }
+                    app.desktop.update_checking = true;
+                    app.desktop.update_result = None;
+                    cx.notify();
+                    let task = cx.background_executor().spawn(async {
+                        shellumi_core::update::check_current_release(
+                            &shellumi_core::SystemHttpTransport::default(),
+                            env!("CARGO_PKG_VERSION"),
+                        )
+                    });
+                    cx.spawn(async move |app, cx| {
+                        let result = task.await;
+                        let _ = app.update(cx, |app, cx| {
+                            app.desktop.update_checking = false;
+                            app.desktop.update_result = Some(result);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }),
+            ));
+        if self.desktop.update_checking {
+            body = body.child(muted("Checking for updates…"));
+        }
+        if let Some(result) = &self.desktop.update_result {
+            match result {
+                Ok(Some(update)) => {
+                    let url = update.release_url.clone();
+                    body = body
+                        .child(muted(format!("Version {} is available.", update.version)))
+                        .child(button("about-open-release", "Open official release").on_click(
+                            cx.listener(move |_, _, _, cx| cx.open_url(&url)),
+                        ));
+                }
+                Ok(None) => body = body.child(muted("No newer compatible release found.")),
+                Err(error) => body = body.child(muted(format!("Update check failed: {error}"))),
+            }
+        }
+        body = body.child(heading("Third-party notices"));
         for (name, license) in crate::terminal_fonts::NOTICES {
             body = body.child(heading(*name)).child(muted(*license));
         }

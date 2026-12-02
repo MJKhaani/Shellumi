@@ -4922,6 +4922,21 @@ impl HostStore {
                     vault),
             ).await?;
         }
+        // A reparent can make an otherwise valid descendant exceed the depth
+        // limit. Validate every link in the transaction before committing.
+        let mut rows = tx
+            .query(
+                "SELECT name, parent_group FROM groups WHERE vault_id = ?1",
+                (vault,),
+            )
+            .await?;
+        let mut links = std::collections::BTreeMap::<String, Option<String>>::new();
+        while let Some(row) = rows.next().await? {
+            links.insert(row.get(0)?, row.get(1)?);
+        }
+        drop(rows);
+        shellumi_core::group_sync::order_group_links(&links)
+            .map_err(StorageError::Serialization)?;
         tx.commit().await?;
         Ok(true)
     }

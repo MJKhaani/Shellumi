@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — next-release
+
+- Validate the complete group graph within local save transactions and add a versioned portable graph model with deterministic parent ordering and fail-closed dual identity resolution. Cloud integration remains gated.
+- Add explicit About release discovery with semantic version and channel filtering and official platform package selection; add Ed25519 manifest and SHA-256 package verification primitives. Installation, signed publication and relaunch are not yet enabled. CI and native acceptance pending.
+
 ## 0.0.2-alpha
 
 - Use the hover Shellumi logo in workspace chrome. Require and verify Windows executable icon embedding and assign the resource to native workspace windows. Add dedicated group browse and host connect icon buttons in grid/list inventory without opening the inspector. Native acceptance pending.

@@ -16,7 +16,7 @@ At baseline `fa95cdf`, the new-group action was not reachable from the Hosts too
 
 ### `GROUP-002` — Extended group portability (open)
 
-Nested groups and Windows identities are supported locally; the schema-33 migration fixture covers preservation of both links across separate encrypted vaults. Local identity deletion and Drive consent now reject incompatible group operations before mutating data. Portable backup, Google Drive and Shellumi Server still require a versioned group representation, stable credential remapping, ordering/tombstone handling and multi-device acceptance before the fail-closed restriction can be lifted. CI and native verification pending.
+Nested groups and Windows identities are supported locally; the schema-33 migration fixture covers preservation of both links across separate encrypted vaults. Local identity deletion and Drive consent now reject incompatible group operations before mutating data. The next-release graph model validates complete hierarchies, orders parents before children and resolves both identity slots through vault-local stable-ID mappings. Production backup, Google Drive and Shellumi Server still require durable group IDs, negotiated wire version, atomic import/outbox, tombstone handling and multi-device acceptance before the fail-closed restriction can be lifted. CI and native verification pending.
 
 ### `DRIVE-UI-001` — Drive synchronization is not ready for unattended operation
 

@@ -10,6 +10,22 @@ This roadmap tracks **forward-looking** priorities from the historical `v0.0.8-a
 
 Use the [Release Candidate checklist](../qa/release-candidate-checklist.md) as the go/no-go gate for the first desktop RC. Freeze the supported feature scope, resolve safety and data-integrity blockers, and collect release-build native and live-server evidence. Planned or experimental features outside the agreed RC scope must be explicitly labeled or safely disabled. Do not count CI alone as native sign-off.
 
+## Next-release development track
+
+The `next-release` branch starts from the group integrity and CI correction. Complete the following release gates before tagging a new alpha:
+
+| Gate | Implementation / acceptance |
+| --- | --- |
+| Group portability | Versioned stable group IDs, parent graph validation, separate SSH/RDP identity resolution, atomic migrations and restore; graph validation and portable resolution foundations added. |
+| Server synchronization | Negotiate group graph capability, journal every create/edit/move/rename/delete, handle replay, parent and identity dependencies, tombstones and concurrent conflicts. |
+| Google Drive / wizard | Export and atomically restore a complete graph, preserve identities across different row IDs, reject unsupported clients before writes, verify legacy restore and multi-vault isolation. |
+| Sync hardening | Resolve SYNC-001 through SYNC-006, persisted scheduling, device IDs, conflict/credential cleanup and real two-device tests. |
+| Native acceptance | Exercise group navigation, identity override, SSH/SFTP/RDP/VNC, wizard resume, Windows window chrome, and packaging across platforms. |
+| App updater | Explicit About release discovery and signed package verification primitives implemented; persist channel/automatic-check opt-in, publish signed manifests with pinned keys, stage bounded downloads, verify signature and digest, coordinate graceful shutdown and installation/rollback, relaunch verified installation. Windows ZIP, macOS DMG/app bundle and Linux package-manager installs require distinct adapters. |
+| Release gate | Full CI, docs verification, native acceptance, no moving existing tags. |
+
+The updater must not request elevation automatically or overwrite package-managed installations. Do not execute release assets until a trusted signing key, signed publication workflow and platform installation/relaunch tests are in place.
+
 ## Settings redesign (incremental)
 
 The first increment introduces terminal family/line-height preferences, category search and scoped reset. It does not complete the approved settings redesign. Track each remaining setting with a typed model, validation, persistence scope, effective value resolver, runtime consumer and tests. Never expose a placeholder control as functional.
