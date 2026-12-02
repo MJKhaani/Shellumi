@@ -1,5 +1,7 @@
 package org.shellumi.android
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -42,10 +44,58 @@ import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     private var foreground by mutableStateOf(false)
+    private var access by mutableStateOf(AppAccess.SETUP)
+    private var accessNotice by mutableStateOf("")
+    private var authPending by mutableStateOf(false)
+    private var lockEnabled = false
+    private var configuringLock = false
+    private val preferences by lazy { getSharedPreferences("shellumi-onboarding-v1", MODE_PRIVATE) }
+    private val deviceSecurity by lazy { getSystemService(KeyguardManager::class.java) }
+    private val credentialPrompt = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        authPending = false
+        val setup = configuringLock
+        configuringLock = false
+        if (result.resultCode == Activity.RESULT_OK && deviceSecurity.isDeviceSecure) {
+            if (!setup || saveSetup(true)) { accessNotice = ""; access = AppAccess.OPEN }
+        } else accessNotice = "Device authentication was canceled or unavailable. Shellumi remains locked."
+    }
+
+    private fun saveSetup(enableLock: Boolean): Boolean {
+        if (!preferences.edit().putBoolean("device_lock", enableLock).putBoolean("completed", true).commit()) {
+            accessNotice = "Could not save setup. Try again."
+            return false
+        }
+        lockEnabled = enableLock
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestUnlock(setup: Boolean) {
+        if (authPending) return
+        if (!deviceSecurity.isDeviceSecure) {
+            accessNotice = "Configure a PIN, pattern or password in Android settings first."
+            return
+        }
+        val intent = deviceSecurity.createConfirmDeviceCredentialIntent("Unlock Shellumi", "Confirm your Android device credential")
+        if (intent == null) { accessNotice = "Device authentication unavailable."; return }
+        if (setup && access == AppAccess.OPEN) { closeNative(); access = AppAccess.SETUP }
+        configuringLock = setup
+        authPending = true
+        accessNotice = ""
+        try { credentialPrompt.launch(intent) }
+        catch (_: Exception) { authPending = false; configuringLock = false; accessNotice = "Could not open device authentication." }
+    }
+
+    private fun lockApp() {
+        pickerPending = false
+        retainingPicker = false
+        closeNative()
+        if (lockEnabled) access = AppAccess.LOCKED
+    }
     private var retainingPicker by mutableStateOf(false)
     private var pickerPending = false
     private val pickerHandler = Handler(Looper.getMainLooper())
-    private val pickerExpiry = Runnable { pickerPending = false; retainingPicker = false; closeNative() }
+    private val pickerExpiry = Runnable { lockApp() }
 
     private fun pickerChanged(active: Boolean) { pickerPending = active }
     private fun closeNative() {
@@ -57,6 +107,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
+        lockEnabled = preferences.getBoolean("device_lock", false)
+        access = if (!preferences.getBoolean("completed", false)) AppAccess.SETUP
+            else if (lockEnabled) AppAccess.LOCKED else AppAccess.OPEN
         val nativeReady = try { NativeBridge.snapshot(0, false); true }
         catch (_: LinkageError) {
             Log.e("Shellumi", "event=native_library_unavailable")
@@ -68,10 +121,16 @@ class MainActivity : ComponentActivity() {
                 surface = Color(0xFF1B272F)
             )) {
                 Surface(Modifier.fillMaxSize()) {
-                    if (nativeReady) {
+                    if (nativeReady && access != AppAccess.OPEN) {
+                        AccessScreen(access, accessNotice, authPending,
+                            onEnable = { requestUnlock(true) },
+                            onSkip = { if (!authPending && access == AppAccess.SETUP && saveSetup(false)) access = AppAccess.OPEN },
+                            onUnlock = { requestUnlock(false) })
+                    } else if (nativeReady) {
                         val store = remember { HostStore(applicationContext) }
                         val identities = remember { IdentityStore(applicationContext) }
-                        ShellumiApp(store, identities, foreground, retainingPicker, ::pickerChanged)
+                        ShellumiApp(store, identities, foreground, retainingPicker, ::pickerChanged, lockEnabled,
+                            onLock = { lockApp() }, onEnableLock = { requestUnlock(true) })
                     }
                     else Text("Native engine could not load. Reinstall a complete APK.",
                         Modifier.safeDrawingPadding().padding(24.dp))
@@ -89,7 +148,7 @@ class MainActivity : ComponentActivity() {
         retainingPicker = pickerPending
         foreground = false
         if (retainingPicker) pickerHandler.postDelayed(pickerExpiry, 120_000L)
-        else closeNative()
+        else lockApp()
         super.onStop()
     }
     override fun onDestroy() {
@@ -121,11 +180,13 @@ private data class SessionTab(val id: Long, val label: String, val target: Strin
 private const val MAX_SESSIONS = 6
 
 @Composable
-private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground: Boolean, retainingPicker: Boolean, onPicking: (Boolean) -> Unit) {
+private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground: Boolean, retainingPicker: Boolean, onPicking: (Boolean) -> Unit,
+                        lockEnabled: Boolean, onLock: () -> Unit, onEnableLock: () -> Unit) {
     val scope = rememberCoroutineScope()
     var inventory by remember { mutableStateOf(Inventory()) }
     val hosts = inventory.hosts
     var groupEditor by remember { mutableStateOf<HostGroup?>(null) }
+    var securityDialog by remember { mutableStateOf(false) }
     var deletingGroup by remember { mutableStateOf<HostGroup?>(null) }
     var groupFilter by remember { mutableStateOf<String?>(null) }
     var identityLabels by remember { mutableStateOf(emptyList<IdentityLabel>()) }
@@ -244,6 +305,7 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(enabled = loaded && !saving, onClick = { groupEditor = HostGroup(name = "", parentId = groupFilter) }) { Text("+ Group") }
             TextButton(enabled = groupFilter != null, onClick = { groupFilter = null }) { Text("All hosts") }
+            TextButton(onClick = { securityDialog = true }) { Text("Security") }
         }
         Text("LOCAL INVENTORY  •  ANDROID ALPHA", color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.labelMedium)
@@ -315,6 +377,16 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
             style = MaterialTheme.typography.bodySmall)
     }
 
+    if (securityDialog) {
+        AlertDialog(onDismissRequest = { securityDialog = false }, title = { Text("App security") },
+            text = { Text(if (lockEnabled) "Device credential lock is enabled. Locking closes every active session."
+                else "Enable device credential lock to protect access when the app is backgrounded. This does not add a separate vault password or change encrypted storage.") },
+            confirmButton = { TextButton(onClick = {
+                securityDialog = false
+                if (lockEnabled) onLock() else onEnableLock()
+            }) { Text(if (lockEnabled) "Lock now" else "Enable lock") } },
+            dismissButton = { TextButton(onClick = { securityDialog = false }) { Text("Cancel") } })
+    }
     editor?.let { host ->
         HostEditor(host, inventory, identityLabels, identityReadFailed, saving, { if (!saving) editor = null }) { updated ->
             persist(inventory.copy(hosts = hosts.filterNot { it.id == updated.id } + updated)) { editor = null }

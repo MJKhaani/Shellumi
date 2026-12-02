@@ -4,7 +4,8 @@ Record device model, Android version, ABI, build commit, build type, and pass/fa
 
 | Area | Check | Expected |
 | --- | --- | --- |
-| Startup | Install fresh APK, launch offline | Native UI loads, inventory empty, no account required |
+| Startup | Install fresh APK, launch offline, skip or enable device lock | Setup prompts once, inventory opens only after choice; no account required |
+| Device lock | Enable on secured device, background app, return, cancel unlock, authenticate; use explicit Lock now; rotate | No access while locked, sessions closed; authenticate with OS credential; existing inventory retained |
 | Inventory | Create empty parent/subgroup, move hosts, edit, search, delete, restart | Correct persistence; nonempty group deletion rejected |
 | Group identities | Assign saved key to parent, connect child; override at host; opt out; delete assigned key | Nearest ancestor key, explicit override or manual credentials; unavailable key must not silently fall back |
 | Pin discovery | Connect with empty fingerprint | Fingerprint and negotiated key type appear; no authentication sent |

@@ -8,7 +8,7 @@ Status: v0.0.3-alpha compiled and packaged; Android and native tests passed, for
 - Generate and commit Android-specific Cargo.lock, Gradle wrapper and Gradle dependency verification metadata. Audit ssh2/libssh2/OpenSSL dependency versions, licenses, advisories and modern/legacy algorithms. Existing desktop OpenSSH options cannot be assumed available.
 - Verify JNI symbols, Android arm64 and emulator x86_64, 16 KiB alignment (ELF and APK zip alignment), SDK/NDK requirements, native crashes, memory budgets and lint. Android CI added on separate ci/android-build; no root workflow changes here.
 - End-to-end test local SSH server with password and correct pin, blank pin and changed key (assert no auth requests), authentication failure, Unicode, ANSI, protocol replies, input saturation, resize, DNS timeout, disconnect while connecting and network loss. Test Cisco IOS/NX-OS without enabling insecure algorithms globally.
-- Instrumented storage tests for process restart, authenticated corruption, missing key, interrupted write and inventory loss. Add stronger app unlock/biometric-backed key access, explicit lock policy and safe lifecycle cleanup. Review Kotlin immutable secret strings, native buffering and log redaction.
+- Instrumented storage tests for process restart, authenticated corruption, missing key, interrupted write and inventory loss. Optional device-credential app-level lock and first-launch setup added; test lifecycle, recreation, credential removal and picker grace. Authentication-bound Keystore keys, independent vault password and biometric unlocking remain. Review Kotlin immutable secret strings, native buffering and log redaction.
 
 ## P1: mobile SSH experience
 

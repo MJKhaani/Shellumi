@@ -19,6 +19,8 @@ Open android/ in Android Studio after building native libraries. Minimum Android
 
 ## Initial functionality (source implemented; not verified)
 
+- First-launch setup prompts for optional Android device-credential app lock. Setup is independent of inventory existence and does not erase existing data. Device lock closes sessions on background/explicit lock (document-picker grace excepted) and prompts again on return. No separate biometric or vault-password cryptographic gate: Keystore encryption keys are not user-authentication-bound. This gate cannot protect against rooted/compromised OS or app-process access.
+
 - Native installable launcher, local host CRUD, hierarchical groups, empty group CRUD, scoped browsing, search, host-level SSH identity overrides and nearest-parent inheritance (explicit opt-out).
 - Encrypted device-local inventory: Android Keystore AES-256-GCM, versioned authenticated envelope, AtomicFile, no Android backup, no saved passwords. This is NOT a desktop-compatible vault or password-gated vault. Android Keystore availability/hardware level is device-dependent; no biometric gate is claimed.
 - Quick connect using shared Rust destination validation; direct TCP SSH transport with Rust ssh2/libssh2; explicit SHA256 fingerprint pin before password or private-key authentication. Blank fingerprint discovers the key and refuses authentication; mismatch refuses authentication. Independently compare the fingerprint (e.g. console ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub; verify the actual negotiated host-key type) before entering it. The app does not silently trust or replace a pin.
