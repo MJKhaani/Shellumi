@@ -257,7 +257,7 @@ impl Render for Shellumi {
                 let left = if show_sidebar {
                     if self.sidebar_collapsed { 56.0 } else { MacTheme::SIDEBAR_WIDTH }
                 } else { 0.0 };
-                workspace = workspace.child(div().flex_shrink_0().pl(px(left)).child(notice));
+                workspace = workspace.child(div().flex_shrink_0().pl(px(left)).pr(px(self.notice_inspector_inset())).child(notice));
             }
             let mut result = root.child(workspace);
             if let Some(dropdown) = self.render_vault_dropdown_overlay(window, cx) {
@@ -1829,7 +1829,7 @@ impl Render for Shellumi {
                     let left = if self.sidebar_visible && !is_sftp_dual_pane {
                         if self.sidebar_collapsed { 56.0 } else { MacTheme::SIDEBAR_WIDTH }
                     } else { 0.0 };
-                    result = result.child(div().flex_shrink_0().pl(px(left)).child(notice));
+                    result = result.child(div().flex_shrink_0().pl(px(left)).pr(px(self.notice_inspector_inset())).child(notice));
                 }
                 if let Some(picker) = self.render_terminal_split_picker(cx) {
                     result = result.child(picker);
@@ -1898,6 +1898,16 @@ impl Render for Shellumi {
 }
 
 impl Shellumi {
+    pub(crate) fn notice_inspector_inset(&self) -> f32 {
+        if self.inspector_coordinator.is_open() {
+            let layout = self.active_workspace_layout();
+            if layout.presentation != crate::ui::layout::InspectorPresentation::FocusedContent {
+                return layout.inspector_width;
+            }
+        }
+        0.0
+    }
+
     /// Shared workspace + Unified Inspector composition helper.
     /// Measures the inner workspace container via `gpui::canvas`, switches between
     /// `Side` (split) and `FocusedContent` (inspector replaces primary with Back bar),
