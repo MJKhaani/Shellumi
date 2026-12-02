@@ -75,24 +75,25 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class SessionStatus(
+internal data class SessionStatus(
     val state: String = "idle",
     val message: String = "",
     val fingerprint: String = "",
     val frame: TerminalFrame? = null,
-    val hostKeyType: String = ""
+    val hostKeyType: String = "",
+    val browser: BrowserFrame? = null
 ) {
     val running get() = state == "connected" || state == "connecting"
     companion object {
         fun read(id: Long, includeFrame: Boolean): SessionStatus {
             val o = JSONObject(NativeBridge.snapshot(id, includeFrame))
             return SessionStatus(o.getString("state"), o.getString("message"),
-                o.getString("fingerprint"), o.optJSONObject("frame")?.let { TerminalFrame.parse(it) }, o.optString("host_key_type"))
+                o.getString("fingerprint"), o.optJSONObject("frame")?.let { TerminalFrame.parse(it) }, o.optString("host_key_type"), o.optJSONObject("browser")?.let { BrowserFrame.parse(it) })
         }
     }
 }
 
-private data class SessionTab(val id: Long, val label: String, val target: String)
+private data class SessionTab(val id: Long, val label: String, val target: String, val sftp: Boolean)
 private const val MAX_SESSIONS = 6
 
 @Composable
@@ -190,7 +191,10 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
                     Text(tab.target, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
                     TextButton(onClick = { close(id) }) { Text("Close session") }
                 }
-                key(id) { TerminalScreen(id, statuses[id] ?: SessionStatus("connecting", "Negotiating SSH")) }
+                key(id) {
+                    val status = statuses[id] ?: SessionStatus("connecting", "Negotiating SSH")
+                    if (tab.sftp) SftpScreen(id, status) else TerminalScreen(id, status)
+                }
                 return@Column
             }
         }
@@ -255,12 +259,12 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
             dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
     }
     connect?.let { host ->
-        ConnectDialog(host, onPicking = { pickingKey = it }, onDismiss = { connect = null }) { target, pin, password, privateKey ->
+        ConnectDialog(host, onPicking = { pickingKey = it }, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
             val bytes = password.toByteArray(Charsets.UTF_8)
-            val id = try { NativeBridge.start(target, pin, bytes, privateKey, 80, 24) } finally { bytes.fill(0) }
+            val id = try { NativeBridge.start(target, pin, bytes, privateKey, sftp, 80, 24) } finally { bytes.fill(0) }
             if (id > 0) {
                 val label = if (host.name == "Quick Connect") target else host.name
-                tabs = tabs + SessionTab(id, label, target)
+                tabs = tabs + SessionTab(id, if (sftp) "$label · Files" else label, target, sftp)
                 statuses = statuses + (id to SessionStatus("connecting", "Negotiating SSH"))
                 connect = null
                 selected = id
@@ -306,12 +310,13 @@ private fun ConnectDialog(
     host: Host,
     onPicking: (Boolean) -> Unit,
     onDismiss: () -> Unit,
-    start: (String, String, String, ByteArray) -> Boolean
+    start: (String, String, String, ByteArray, Boolean) -> Boolean
 ) {
     var target by remember { mutableStateOf(host.target) }
     var pin by remember { mutableStateOf(host.pin) }
     var password by remember { mutableStateOf("") }
     var keyMode by remember { mutableStateOf(false) }
+    var sftp by remember { mutableStateOf(false) }
     var privateKey by remember { mutableStateOf(ByteArray(0)) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -355,6 +360,10 @@ private fun ConnectDialog(
     fun dismiss() { password = ""; clearKey(); onDismiss() }
     AlertDialog(onDismissRequest = { dismiss() }, title = { Text("SSH connection") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !sftp, onClick = { sftp = false }, label = { Text("Terminal") })
+                FilterChip(selected = sftp, onClick = { sftp = true }, label = { Text("SFTP files") })
+            }
             OutlinedTextField(target, { target = it; pin = ""; password = ""; clearKey() },
                 label = { Text("user@host:port *") }, singleLine = true)
             OutlinedTextField(pin, { pin = it; password = ""; if (it.isBlank()) clearKey() },
@@ -392,7 +401,7 @@ private fun ConnectDialog(
                 error = "Check destination, fingerprint and credentials."
             } else {
                 if (!start(target.trim(), pin.trim(), if (pin.isBlank()) "" else password,
-                        if (pin.isNotBlank() && keyMode) privateKey else ByteArray(0)))
+                        if (pin.isNotBlank() && keyMode) privateKey else ByteArray(0), sftp))
                     error = "Session limit reached or a closing connection is still stopping."
                 password = ""
                 clearKey()

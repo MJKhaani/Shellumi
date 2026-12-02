@@ -17,6 +17,7 @@ class NativeBridgeTest {
         assertFalse(NativeBridge.resize(Long.MAX_VALUE, 80, 24))
         assertFalse(NativeBridge.key(Long.MAX_VALUE, "enter", 0))
         assertEquals("idle", JSONObject(NativeBridge.snapshot(Long.MAX_VALUE, true)).getString("state"))
+        assertFalse(NativeBridge.browse(Long.MAX_VALUE, "/", false))
         NativeBridge.stop(Long.MAX_VALUE)
     }
 }
