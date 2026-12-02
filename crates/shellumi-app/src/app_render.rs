@@ -234,6 +234,9 @@ impl Render for Shellumi {
         }
 
         root = root.child(self.render_unified_top_bar(window, cx));
+        if let Some(notice) = self.render_transient_notice(cx) {
+            root = root.child(notice);
+        }
 
         if let Some(page) = self.page {
             let body = self.render_desktop_page(page, cx);
