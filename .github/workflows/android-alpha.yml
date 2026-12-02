@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: android-alpha-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   android:
@@ -39,7 +39,7 @@ jobs:
           components: rustfmt, clippy
           targets: aarch64-linux-android,x86_64-linux-android
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+        run: cargo install cargo-ndk --version 4.1.2 --locked
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -56,11 +56,20 @@ jobs:
           unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/libshellumi_android.so
           unzip -Z1 "$apk" | grep -Fx lib/x86_64/libshellumi_android.so
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$apk"
+      - name: Generate APK checksum and build metadata
+        working-directory: android
+        run: |
+          cd app/build/outputs/apk/debug
+          sha256sum app-debug.apk > SHA256SUMS
+          printf 'Integration commit: %s\nAndroid source: 7de1020277eeb671b901291bc07a01e424007e2f\n' "$GITHUB_SHA" > BUILD-INFO.txt
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: shellumi-android-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/debug/SHA256SUMS
+            android/app/build/outputs/apk/debug/BUILD-INFO.txt
           if-no-files-found: error
           retention-days: 7
       - name: Android unit tests and lint

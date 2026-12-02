@@ -4,7 +4,9 @@ Independent installable Android app. All Android work on branch android-client i
 
 ## Build
 
-Prerequisites: JDK 17, Gradle 8.9, Android SDK platform 35, Android NDK r28 or newer, Rust stable, cargo-ndk. On a clean checkout install cargo-ndk with cargo install cargo-ndk --locked. Set ANDROID_NDK_HOME to the installed NDK and ANDROID_HOME to the SDK. Then:
+The Android-only source branch intentionally does not contain shared terminal portability changes. Until `core/android-portability` is reviewed and merged into the common base, check out the integration branch `ci/android-build` for building and testing. It contains the Android source plus the separately authored core patch and CI workflow. Android-only development continues on `android-client`.
+
+Prerequisites: JDK 17, Gradle 8.9, Android SDK platform 35, Android NDK r28 or newer, Rust stable, cargo-ndk. On a clean checkout install cargo-ndk with `cargo install cargo-ndk --version 4.1.2 --locked`. Set ANDROID_NDK_HOME to the installed NDK and ANDROID_HOME to the SDK. Then:
 
 ```sh
 cd android
@@ -23,8 +25,9 @@ Open android/ in Android Studio after building native libraries. Minimum Android
 - Up to six independent remote PTY sessions with tabs, monotonic session IDs and per-session queues using shared shellumi-terminal VT parsing, styled spans with ANSI/256/truecolor, visible cursor and the last 100 scrollback rows, resize, protocol replies, bounded input queue and cancellation.
 - Private-key authentication: select a PEM/OpenSSH key with the system document picker (maximum 256 KiB), enter an optional passphrase; key stays in memory and is not saved. Actual supported key formats depend on libssh2/OpenSSL. No reusable identities yet.
 - Live IME committed text, optional buffered input, sticky Ctrl/Alt, navigation keys, DECCKM-aware arrows, explicit clipboard paste confirmation and bracketed paste when negotiated. On-screen backspace is available even when an IME does not emit a delete event. Hardware key support and IME behavior need device testing. Android text field context-menu insertion is not the same as the explicit Paste action.
+- Read-only SFTP sessions: authenticated remote directory navigation, parent/refresh, file sizes and permissions, bounded UTF-8 file previews (64 KiB), no remote writes or transfers. Non-UTF-8 and unsafe names are skipped visibly. No local or remote file is modified.
 - Official Shellumi 256px hover logo copied from existing resources.
-- Foreground-only sessions; Hosts navigation keeps tabs alive but leaving the activity closes all sessions, including rotation. No background service, automatic reconnect or session persistence. Socket shutdown interrupts active I/O on close; DNS resolution and TCP connection cancellation may still be delayed; IME behavior, wide-character geometry, selection, cursor shape and scrolling performance are not yet verified.
+- Foreground-only sessions; Hosts navigation keeps tabs alive but leaving the activity closes all sessions (including opening the private-key document picker), including rotation. No background service, automatic reconnect or session persistence. Socket shutdown interrupts active I/O on close; DNS resolution and TCP connection cancellation may still be delayed; IME behavior, wide-character geometry, selection, cursor shape and scrolling performance are not yet verified.
 - UI hides terminal input by default; no clipboard automation or recording. FLAG_SECURE discourages screenshots. Kotlin password strings and temporary copies made by the runtime cannot be guaranteed zeroized; mutable buffers are cleared best-effort. No raw network errors, passwords or terminal output are logged.
 
 ## Verification

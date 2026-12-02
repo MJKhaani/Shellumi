@@ -4,6 +4,8 @@ use serde::Serialize;
 use shellumi_core::mobile::MobileFfiBridge;
 use shellumi_terminal::{Terminal, TerminalEvent};
 mod terminal_frame;
+mod sftp_browser;
+use sftp_browser::{BrowserFrame, BrowserAction};
 use terminal_frame::{Frame, encode_key};
 use ssh2::{HashType, Session};
 use std::{
@@ -28,13 +30,14 @@ struct Snapshot {
     fingerprint: String,
     frame: Option<Frame>,
     host_key_type: String,
+    browser: Option<BrowserFrame>,
 }
 impl Snapshot {
     fn new() -> Self {
-        Self { state: "connecting", message: "Negotiating SSH".into(), fingerprint: String::new(), frame: None, host_key_type: String::new() }
+        Self { state: "connecting", message: "Negotiating SSH".into(), fingerprint: String::new(), frame: None, host_key_type: String::new(), browser: None }
     }
 }
-enum Command { Input(Zeroizing<Vec<u8>>), Resize(u32, u32), Key(String, u8), Paste(Zeroizing<Vec<u8>>) }
+enum Command { Input(Zeroizing<Vec<u8>>), Resize(u32, u32), Key(String, u8), Paste(Zeroizing<Vec<u8>>), Browser(BrowserAction) }
 struct Active {
     snapshot: Arc<Mutex<Snapshot>>,
     cancel: Arc<AtomicBool>,
@@ -42,6 +45,7 @@ struct Active {
     input: SyncSender<Command>,
     socket: Arc<Mutex<Option<TcpStream>>>,
     closed: bool,
+    sftp: bool,
 }
 const MAX_SESSIONS: usize = 6;
 #[derive(Default)]
@@ -74,6 +78,7 @@ fn cancel_session(session: &mut Active) {
     }
     update(&session.snapshot, |state| {
         state.frame = None;
+        state.browser = None;
         state.fingerprint.clear();
         state.host_key_type.clear();
     });
@@ -92,6 +97,7 @@ struct SessionConfig<'a> {
     pin: &'a str,
     password: Zeroizing<Vec<u8>>,
     private_key: Zeroizing<Vec<u8>>,
+    sftp: bool,
     cols: u32,
     rows: u32,
 }
@@ -103,7 +109,7 @@ fn run_session(
     commands: Receiver<Command>,
     cancellation_socket: &Mutex<Option<TcpStream>>,
 ) -> Result<(), &'static str> {
-    let SessionConfig { target, pin, password, private_key, cols, rows } = config;
+    let SessionConfig { target, pin, password, private_key, sftp, cols, rows } = config;
     let parsed: serde_json::Value = serde_json::from_str(&MobileFfiBridge::parse_destination_json(target)).map_err(|_| "Destination validation failed")?;
     if parsed["ok"] != true { return Err("Invalid SSH destination"); }
     let data = &parsed["data"];
@@ -145,6 +151,7 @@ fn run_session(
     }
     if cancel.load(Ordering::Acquire) { return Ok(()); }
     let password_str = std::str::from_utf8(&password).map_err(|_| "Invalid password encoding")?;
+    if password_str.contains('\0') { return Err("Invalid password or passphrase"); }
     if private_key.is_empty() {
         session.userauth_password(user, password_str).map_err(|_| "SSH password authentication failed")?;
     } else {
@@ -157,6 +164,7 @@ fn run_session(
     drop(password);
     if !session.authenticated() { return Err("SSH authentication rejected"); }
     if cancel.load(Ordering::Acquire) { return Ok(()); }
+    if sftp { return sftp_browser::run(&session, snapshot, cancel, commands); }
     let (cols, rows) = dimensions(cols, rows);
     let mut channel = session.channel_session().map_err(|_| "SSH channel failed")?;
     channel.handle_extended_data(ssh2::ExtendedData::Merge).map_err(|_| "SSH stream setup failed")?;
@@ -197,6 +205,7 @@ fn run_session(
                     pending.extend_from_slice(&bytes);
                     if bracketed { pending.extend_from_slice(b"\x1b[201~"); }
                 }
+                Ok(Command::Browser(_)) => return Err("Invalid session operation"),
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
             }
@@ -269,7 +278,7 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_validate(mut env: 
 #[no_mangle]
 pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(
     mut env: JNIEnv, _: JClass, target: JString, pin: JString, password: JByteArray,
-    private_key: JByteArray, cols: jint, rows: jint,
+    private_key: JByteArray, sftp: jboolean, cols: jint, rows: jint,
 ) -> jlong {
     let Some(target) = jtext(&mut env, &target) else { return 0; };
     let Some(pin) = jtext(&mut env, &pin) else { return 0; };
@@ -287,13 +296,14 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(
     let (tx, rx) = mpsc::sync_channel(64);
     let (s, c, d, sock) = (snapshot.clone(), cancel.clone(), done.clone(), socket.clone());
     let (cols, rows) = dimensions(cols.max(0) as u32, rows.max(0) as u32);
+    let sftp = sftp == JNI_TRUE;
     if thread::Builder::new().name("shellumi-ssh".into()).spawn(move || {
-        let result = run_session(SessionConfig { target: &target, pin: &pin, password, private_key, cols, rows }, &s, &c, rx, &sock);
+        let result = run_session(SessionConfig { target: &target, pin: &pin, password, private_key, sftp, cols, rows }, &s, &c, rx, &sock);
         if let Ok(mut stream) = sock.lock() { *stream = None; }
         update(&s, |state| {
             if c.load(Ordering::Acquire) || result.is_ok() {
                 state.state = "disconnected"; state.message = "SSH session closed".into();
-                if c.load(Ordering::Acquire) { state.frame = None; state.fingerprint.clear(); state.host_key_type.clear(); }
+                if c.load(Ordering::Acquire) { state.frame = None; state.browser = None; state.fingerprint.clear(); state.host_key_type.clear(); }
             } else if let Err(message) = result {
                 tracing::warn!(event = "android_ssh_failed", reason = message, session_id = id);
                 state.state = "error"; state.message = message.into();
@@ -304,7 +314,7 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(
         tracing::error!(event = "android_ssh_worker_spawn_failed");
         return 0;
     }
-    registry.sessions.insert(id, Active { snapshot, cancel, done, input: tx, socket, closed: false });
+    registry.sessions.insert(id, Active { snapshot, cancel, done, input: tx, socket, closed: false, sftp });
     id
 }
 #[no_mangle]
@@ -321,7 +331,7 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_snapshot(
         } else {
             Some(serde_json::json!({
                 "state": state.state, "message": state.message,
-                "fingerprint": state.fingerprint, "host_key_type": state.host_key_type, "frame": null
+                "fingerprint": state.fingerprint, "host_key_type": state.host_key_type, "frame": null, "browser": null
             }).to_string())
         }
     }).unwrap_or_else(|| "{\"state\":\"idle\",\"message\":\"No active session\",\"frame\":null,\"fingerprint\":\"\"}".into());
@@ -330,7 +340,7 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_snapshot(
 fn submit(id: i64, command: Command) -> jboolean {
     if let Ok(registry) = active().lock() {
         if let Some(s) = registry.sessions.get(&id) {
-            if !s.closed && !s.done.load(Ordering::Acquire) && !s.cancel.load(Ordering::Acquire) &&
+            if s.sftp == matches!(&command, Command::Browser(_)) && !s.closed && !s.done.load(Ordering::Acquire) && !s.cancel.load(Ordering::Acquire) &&
                 s.snapshot.lock().is_ok_and(|v| v.state == "connected") &&
                 s.input.try_send(command).is_ok() { return JNI_TRUE; }
         }
@@ -360,6 +370,13 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_paste(env: JNIEnv,
 #[no_mangle]
 pub extern "system" fn Java_org_shellumi_android_NativeBridge_resize(_: JNIEnv, _: JClass, id: jlong, cols: jint, rows: jint) -> jboolean {
     submit(id, Command::Resize(cols.max(0) as u32, rows.max(0) as u32))
+}
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_browse(mut env: JNIEnv, _: JClass, id: jlong, path: JString, preview: jboolean) -> jboolean {
+    let Some(path) = jtext(&mut env, &path) else { return JNI_FALSE; };
+    if !sftp_browser::valid_path(&path) { return JNI_FALSE; }
+    let action = if preview == JNI_TRUE { BrowserAction::Preview(path) } else { BrowserAction::List(path) };
+    submit(id, Command::Browser(action))
 }
 #[no_mangle]
 pub extern "system" fn Java_org_shellumi_android_NativeBridge_stop(_: JNIEnv, _: JClass, id: jlong) {
@@ -402,6 +419,7 @@ mod tests {
                 input: tx,
                 socket: Arc::new(Mutex::new(None)),
                 closed: false,
+                sftp: false,
             });
         }
         assert!(registry.allocate().is_none());

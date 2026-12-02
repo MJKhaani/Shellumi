@@ -15,14 +15,14 @@ Status: development alpha source only, compilation and live acceptance NOT TESTE
 - Styled span renderer, cursor overlay, bounded history, committed IME text, sticky Ctrl/Alt, application cursor and explicit bracketed paste added; verify device behavior, optimize redraw/serialization, add accurate wide-character geometry, cursor shapes, terminal selection, reliable IME backspace/composition and full hardware keyboard modifiers.
 - Six bounded independent sessions and tab navigation added; verify real isolation, shutdown and cancellation races. Android foreground service with correct notification and OS lifecycle policy remains. Mosh roaming is not yet available.
 - One-off in-memory private key selection and authentication added; reusable identities, encrypted private key persistence, certificate auth, keyboard-interactive and MFA, agent forwarding only by opt-in remain. Hierarchical groups and inherited Linux/Windows identities must match shared domain rules.
-- SFTP file browser and Storage Access Framework, atomic transfers, progress/cancel, remote editor, SSH jump hosts and port forwarding. No desktop shell executable assumption.
+- Read-only SFTP browser and bounded text preview added. Storage Access Framework downloads/uploads, atomic transfers, progress/cancel, remote editor, SSH jump hosts and port forwarding remain. No desktop shell executable assumption.
 - Official 256px hover logo added; adaptive icon, complete icon pack, accessibility and tablet layouts remain.
 
 ## P2: shared core work in separate branches
 
-Proposed core branches (not created): core/android-portability, core/mobile-vault-bridge, core/mobile-sync-bridge. CI branch ci/android-build exists separately.
+Core branch core/android-portability exists and excludes desktop PTY dependencies on Android. Proposed further core branches (not created): core/mobile-vault-bridge, core/mobile-sync-bridge. CI branch ci/android-build integrates both branches for verification.
 
-1. Portability: isolate PTY process launching from terminal parser with feature gating; add Android credential adapter, TLS roots and Android tracing sink, make cross-compilation part of shared CI.
+1. Portability: Android-only exclusion of desktop PTY implemented on core/android-portability; verify both ABIs and desktop behavior; add Android credential adapter, TLS roots and Android tracing sink, make cross-compilation part of shared CI.
 2. Vault bridge: typed JNI/UniFFI-safe API for per-vault Turso storage, Argon2id password wrapping, vault catalog, identities/groups/snippets/known hosts, transactions, migrations and backup/restore. Do not reinterpret local Android inventory as desktop vault data. Design explicit import with validation and rollback.
 3. Sync: reuse desktop authenticated Google Drive encrypted revisions and server v2+ negotiated protocol, refresh credentials via Android Keystore, device enrollment (Ed25519/X25519), offline queues, conflict/revocation/recovery and WebSocket notifications. Android OAuth registration differs from desktop; never embed desktop client secrets. Test interoperability with desktop and Shellumi Server before enabling either provider.
 4. Native RDP/VNC: adapt existing Rust engines, verified TLS pinning, framebuffer renderer, touch/mouse/keyboard, clipboard policy, display resizing. No synthetic frames or fake connected status.
