@@ -623,6 +623,10 @@ pub struct SyncHostPayload {
     pub portable_settings: Option<PortableProtocolSettings>,
 }
 
+fn portable_inventory_id(value: &str) -> bool {
+    !value.trim().is_empty() && !value.contains(":identity:") && !value.contains(":host:")
+}
+
 fn default_host_protocol() -> String {
     "ssh".to_string()
 }
@@ -8357,6 +8361,29 @@ impl HostStore {
         Ok(affected > 0)
     }
 
+    // Resolve only within the active vault. Legacy IDs derived from row IDs
+    // are not evidence of portable object identity.
+    async fn portable_inventory_ids(
+        &self,
+        table: &str,
+    ) -> Result<std::collections::BTreeMap<i64, String>, StorageError> {
+        let sql = match table {
+            "identities" => "SELECT id, sync_id FROM identities WHERE vault_id = ?1",
+            "hosts" => "SELECT id, sync_id FROM hosts WHERE vault_id = ?1",
+            _ => return Err(StorageError::InvalidName),
+        };
+        let mut rows = self.connection.query(sql, (self.vault_id().as_str(),)).await?;
+        let mut result = std::collections::BTreeMap::new();
+        while let Some(row) = rows.next().await? {
+            if let Some(id) = row.get::<Option<String>>(1)? {
+                if portable_inventory_id(&id) {
+                    result.insert(row.get(0)?, id);
+                }
+            }
+        }
+        Ok(result)
+    }
+
     /// Exports all hosts, groups, tunnels, and snippets into an encrypted `SyncVault` using default KDF iterations.
     pub async fn export_vault(
         &self,
@@ -8432,18 +8459,29 @@ impl HostStore {
             })?);
         }
 
-        // Export identities
+        // Export portable metadata, not OS-specific credential references.
+        let identity_ids = self.portable_inventory_ids("identities").await?;
+        let host_ids = self.portable_inventory_ids("hosts").await?;
+        let identity_reference = |id: Option<i64>| -> Result<Option<String>, StorageError> {
+            id.map(|id| {
+                identity_ids.get(&id).cloned().ok_or_else(|| {
+                    StorageError::Serialization(
+                        "Credential association requires a verified portable identity ID.".into(),
+                    )
+                })
+            }).transpose()
+        };
         let identities = self.list_identities().await?;
         for ident in identities {
             let payload = SyncIdentityPayload {
-                sync_id: None,
+                sync_id: identity_ids.get(&ident.id).cloned(),
                 name: ident.name.clone(),
                 username: ident.username.clone(),
                 auth_method: ident.auth_method.clone(),
-                password_secret_ref: ident.password_secret_ref.clone(),
-                key_path: ident.key_path.clone(),
-                passphrase_secret_ref: ident.passphrase_secret_ref.clone(),
-                certificate_path: ident.certificate_path.clone(),
+                password_secret_ref: None,
+                key_path: None,
+                passphrase_secret_ref: None,
+                certificate_path: None,
                 tags: ident.tags.clone(),
                 comment: ident.comment.clone(),
             };
@@ -8467,13 +8505,18 @@ impl HostStore {
         // Export groups
         let groups = self.list_groups().await?;
         for group in groups {
+            if self.is_group_auth_dependency_unresolved(&group.name).await? {
+                return Err(StorageError::Serialization(
+                    "Resolve group authentication dependencies before export.".into(),
+                ));
+            }
             let payload = SyncGroupPayload {
                 name: group.name.clone(),
                 default_username: group.default_username.clone(),
                 default_port: group.default_port.map(|p| p.get()),
                 tags: group.tags.clone(),
-                identity_id: group.identity_id,
-                identity_sync_id: None,
+                identity_id: None,
+                identity_sync_id: identity_reference(group.identity_id)?,
                 identity_name: None,
             };
             let envelope = shellumi_core::encrypt_entity_with_iterations(
@@ -8493,11 +8536,23 @@ impl HostStore {
             ));
         }
 
-        // Export hosts
+        // Export hosts, preserving portable identity and snippet associations.
+        let snippet_ids: std::collections::BTreeMap<_, _> = self.list_snippets().await?
+            .into_iter().map(|snippet| (snippet.id, snippet.name)).collect();
         let hosts = self.list().await?;
         for host in hosts {
+            if host.auth_dependency_unresolved {
+                return Err(StorageError::Serialization(
+                    "Resolve host authentication dependencies before export.".into(),
+                ));
+            }
+            let mut portable_settings =
+                PortableProtocolSettings::from_local_json(host.protocol_config.as_deref());
+            if let Some(settings) = &mut portable_settings {
+                settings.ssh_binary = None;
+            }
             let payload = SyncHostPayload {
-                sync_id: None,
+                sync_id: host_ids.get(&host.id).cloned(),
                 name: host.name.clone(),
                 hostname: host.destination.host().to_string(),
                 username: host.destination.username().to_string(),
@@ -8505,14 +8560,25 @@ impl HostStore {
                 group_name: host.group_name.clone(),
                 tags: host.tags.clone(),
                 jump_host: host.jump_host.clone(),
-                startup_snippet_id: host.startup_snippet_id,
+                startup_snippet_id: None,
                 protocol: host.protocol.clone(),
-                protocol_config: host.protocol_config.clone(),
-                identity_id: host.identity_id,
-                identity_sync_id: None,
+                protocol_config: portable_settings.as_ref().and_then(PortableProtocolSettings::to_sanitized_json),
+                identity_id: None,
+                identity_sync_id: identity_reference(host.identity_id)?,
                 identity_name: None,
-                portable_settings: None,
+                portable_settings,
             };
+            let mut payload = serde_json::to_value(payload)
+                .map_err(|e| StorageError::Serialization(e.to_string()))?;
+            if let Some(id) = host.startup_snippet_id {
+                let name = snippet_ids.get(&id).ok_or_else(|| {
+                    StorageError::Serialization("Missing startup snippet.".into())
+                })?;
+                if snippet_ids.values().filter(|candidate| *candidate == name).count() != 1 {
+                    return Err(StorageError::Serialization("Ambiguous startup snippet.".into()));
+                }
+                payload["startup_snippet_name"] = serde_json::Value::String(name.clone());
+            }
             let object_id = format!("{}:{}", host.name, host.destination.host());
             let envelope = shellumi_core::encrypt_entity_with_iterations(
                 passphrase, "host", &object_id, &payload, iterations,
@@ -8682,13 +8748,43 @@ impl HostStore {
         passphrase: &str,
         vault: &shellumi_core::SyncVault,
     ) -> Result<ImportVaultSummary, StorageError> {
+        self.connection.execute("BEGIN IMMEDIATE", ()).await?;
+        let result = self.import_vault_in_transaction(passphrase, vault).await;
+        match result {
+            Ok(summary) => {
+                if let Err(error) = self.connection.execute("COMMIT", ()).await {
+                    let _ = self.connection.execute("ROLLBACK", ()).await;
+                    return Err(error.into());
+                }
+                Ok(summary)
+            }
+            Err(error) => {
+                let _ = self.connection.execute("ROLLBACK", ()).await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn import_vault_in_transaction(
+        &mut self,
+        passphrase: &str,
+        vault: &shellumi_core::SyncVault,
+    ) -> Result<ImportVaultSummary, StorageError> {
         self.ensure_portable_groups_supported().await?;
+        if !(1..=2).contains(&vault.schema_version) {
+            return Err(StorageError::Serialization("Unsupported snapshot schema.".into()));
+        }
         let revision_key = self.validate_drive_import(vault, passphrase).await?;
         let encoded_key = revision_key
             .as_ref()
             .map(|key| base64::engine::general_purpose::STANDARD.encode(key.expose_bytes()));
         // Authenticate every payload before writing any rows or replacing metadata.
+        let mut record_ids = std::collections::BTreeSet::new();
+        let mut portable_ids = std::collections::BTreeSet::new();
         for record in vault.records.iter().filter(|record| !record.deleted) {
+            if !record_ids.insert((record.entity_type.to_string(), record.object_id.as_str())) {
+                return Err(StorageError::Serialization("Duplicate live snapshot object.".into()));
+            }
             let envelope = record.envelope.as_ref().ok_or_else(|| {
                 StorageError::Serialization("Live sync record has no ciphertext".into())
             })?;
@@ -8697,11 +8793,37 @@ impl HostStore {
             } else {
                 passphrase
             };
-            shellumi_core::decrypt_entity::<serde_json::Value>(payload_password, envelope)?;
+            let raw = shellumi_core::decrypt_entity::<serde_json::Value>(payload_password, envelope)?;
+            if record.entity_type == shellumi_core::SyncEntityType::Group
+                && ["parent_group", "parent_id", "windows_identity_id", "windows_identity_sync_id"]
+                    .iter().any(|field| raw.get(*field).is_some_and(|value| !value.is_null()))
+            {
+                return Err(StorageError::Serialization(
+                    "Extended cloud group format is not supported.".into(),
+                ));
+            }
+            if matches!(record.entity_type, shellumi_core::SyncEntityType::Host | shellumi_core::SyncEntityType::Identity) {
+                if let Some(id) = raw.get("sync_id").and_then(|value| value.as_str()).filter(|id| portable_inventory_id(id)) {
+                    if !portable_ids.insert((record.entity_type.to_string(), id.to_owned())) {
+                        return Err(StorageError::Serialization(
+                            "Conflicting snapshot records share a portable identifier.".into(),
+                        ));
+                    }
+                }
+            }
         }
         let mut summary = ImportVaultSummary::default();
+        let mut records: Vec<_> = vault.records.iter().collect();
+        // Dependencies must exist before group/host associations are restored.
+        records.sort_by_key(|record| match record.entity_type {
+            shellumi_core::SyncEntityType::Identity => 0,
+            shellumi_core::SyncEntityType::Snippet => 1,
+            shellumi_core::SyncEntityType::Group => 2,
+            shellumi_core::SyncEntityType::Host => 3,
+            _ => 4,
+        });
 
-        for record in &vault.records {
+        for record in records {
             if record.deleted {
                 continue;
             }
@@ -8730,12 +8852,16 @@ impl HostStore {
                             // Avoid nested transactions and never bind a foreign
                             // numeric credential reference to a local row.
                             let tags = validated_tags(&group.tags)?;
-                            let unresolved = payload.identity_id.is_some()
+                            let identity_id = self.resolve_inventory_identity(
+                                payload.identity_sync_id.as_deref(),
+                                shellumi_core::ConnectionProtocol::Ssh,
+                            ).await?;
+                            let unresolved = identity_id.is_none() && (payload.identity_id.is_some()
                                 || payload.identity_sync_id.is_some()
-                                || payload.identity_name.is_some();
+                                || payload.identity_name.is_some());
                             self.connection.execute(
-                                "INSERT INTO groups (name, default_username, default_port, tags, vault_id, sync_id, auth_dependency_unresolved, unresolved_identity_sync_id, unresolved_identity_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(name, vault_id) DO UPDATE SET default_username = excluded.default_username, default_port = excluded.default_port, tags = excluded.tags, identity_id = NULL, auth_dependency_unresolved = excluded.auth_dependency_unresolved, unresolved_identity_sync_id = excluded.unresolved_identity_sync_id, unresolved_identity_name = excluded.unresolved_identity_name, sync_id = COALESCE(groups.sync_id, excluded.sync_id)",
-                                (group.name.as_str(), group.default_username.as_deref(), group.default_port.map(|p| i64::from(p.get())), tags, self.host_vault_id.as_str(), uuid::Uuid::new_v4().to_string(), if unresolved { 1i64 } else { 0i64 }, payload.identity_sync_id.as_deref(), payload.identity_name.as_deref()),
+                                "INSERT INTO groups (name, default_username, default_port, tags, vault_id, sync_id, auth_dependency_unresolved, identity_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(name, vault_id) DO UPDATE SET default_username = excluded.default_username, default_port = excluded.default_port, tags = excluded.tags, identity_id = excluded.identity_id, auth_dependency_unresolved = excluded.auth_dependency_unresolved, unresolved_identity_sync_id = NULL, unresolved_identity_name = NULL, sync_id = COALESCE(groups.sync_id, excluded.sync_id)",
+                                (group.name.as_str(), group.default_username.as_deref(), group.default_port.map(|p| i64::from(p.get())), tags, self.host_vault_id.as_str(), uuid::Uuid::new_v4().to_string(), if unresolved { 1i64 } else { 0i64 }, identity_id),
                             ).await?;
                             summary.groups_imported += 1;
                         }
@@ -8745,48 +8871,13 @@ impl HostStore {
                     }
                 }
                 shellumi_core::SyncEntityType::Host => {
-                    match shellumi_core::decrypt_entity::<SyncHostPayload>(passphrase, envelope) {
-                        Ok(payload) => {
-                            if let Ok(dest) = SshDestination::new(
-                                &payload.hostname,
-                                &payload.username,
-                                payload.port,
-                            ) {
-                                let existing = self.search(&payload.name).await?;
-                                let matched = existing.iter().find(|h| h.name == payload.name);
-                                if let Some(m) = matched {
-                                    self.update_with_protocol(
-                                        m.id,
-                                        &payload.name,
-                                        &dest,
-                                        payload.group_name.as_deref(),
-                                        &payload.tags,
-                                        payload.jump_host.as_deref(),
-                                        payload.startup_snippet_id,
-                                        &payload.protocol,
-                                        payload.protocol_config.as_deref(),
-                                    )
-                                    .await?;
-                                } else {
-                                    self.add_with_protocol(
-                                        &payload.name,
-                                        &dest,
-                                        payload.group_name.as_deref(),
-                                        &payload.tags,
-                                        payload.jump_host.as_deref(),
-                                        payload.startup_snippet_id,
-                                        &payload.protocol,
-                                        payload.protocol_config.as_deref(),
-                                    )
-                                    .await?;
-                                }
-                                summary.hosts_imported += 1;
-                            }
-                        }
-                        Err(e) => summary
-                            .errors
-                            .push(format!("Host {}: {e}", record.object_id)),
-                    }
+                    let raw: serde_json::Value = shellumi_core::decrypt_entity(passphrase, envelope)?;
+                    let snippet_name = raw.get("startup_snippet_name")
+                        .and_then(|value| value.as_str()).map(str::to_owned);
+                    let payload: SyncHostPayload = serde_json::from_value(raw)
+                        .map_err(|e| StorageError::Serialization(e.to_string()))?;
+                    self.import_inventory_host(payload, snippet_name.as_deref()).await?;
+                    summary.hosts_imported += 1;
                 }
                 shellumi_core::SyncEntityType::Tunnel => {
                     match shellumi_core::decrypt_entity::<SyncTunnelPayload>(passphrase, envelope) {
@@ -8968,34 +9059,8 @@ impl HostStore {
                     }
                 }
                 shellumi_core::SyncEntityType::Identity => {
-                    match shellumi_core::decrypt_entity::<SyncIdentityPayload>(passphrase, envelope)
-                    {
-                        Ok(payload) => {
-                            if let Ok(mut new_id) = shellumi_core::NewIdentity::new(
-                                &payload.name,
-                                &payload.username,
-                                payload.auth_method,
-                            ) {
-                                new_id.password_secret_ref = payload.password_secret_ref;
-                                new_id.key_path = payload.key_path;
-                                new_id.passphrase_secret_ref = payload.passphrase_secret_ref;
-                                new_id.certificate_path = payload.certificate_path;
-                                new_id.tags = payload.tags;
-                                new_id.comment = payload.comment;
-
-                                if let Ok(Some(existing)) =
-                                    self.get_identity_by_name(&new_id.name).await
-                                {
-                                    self.update_identity(existing.id, &new_id).await?;
-                                } else {
-                                    self.create_identity(&new_id).await?;
-                                }
-                            }
-                        }
-                        Err(e) => summary
-                            .errors
-                            .push(format!("Identity {}: {e}", record.object_id)),
-                    }
+                    let payload: SyncIdentityPayload = shellumi_core::decrypt_entity(passphrase, envelope)?;
+                    self.import_inventory_identity(payload).await?;
                 }
             }
         }
@@ -9071,6 +9136,159 @@ impl HostStore {
                 .await?;
         }
         Ok(summary)
+    }
+
+    async fn resolve_inventory_identity(
+        &self,
+        sync_id: Option<&str>,
+        protocol: shellumi_core::ConnectionProtocol,
+    ) -> Result<Option<i64>, StorageError> {
+        let Some(sync_id) = sync_id.filter(|id| portable_inventory_id(id)) else {
+            return Ok(None);
+        };
+        let mut rows = self.connection.query(
+            "SELECT id, auth_method FROM identities WHERE sync_id = ?1 AND vault_id = ?2",
+            (sync_id, self.vault_id().as_str()),
+        ).await?;
+        let Some(row) = rows.next().await? else {
+            return Ok(None);
+        };
+        let encoded: String = row.get(1)?;
+        let method: shellumi_core::AuthMethod = serde_json::from_str(&encoded)
+            .or_else(|_| shellumi_core::AuthMethod::parse(&encoded, None))
+            .map_err(|e| StorageError::Serialization(e.to_string()))?;
+        if !shellumi_core::ProtocolCapabilities::for_protocol(protocol).is_auth_method_compatible(&method) {
+            return Ok(None);
+        }
+        Ok(Some(row.get(0)?))
+    }
+
+    async fn import_inventory_identity(
+        &mut self,
+        payload: SyncIdentityPayload,
+    ) -> Result<(), StorageError> {
+        let sync_id = payload.sync_id.as_deref().filter(|id| portable_inventory_id(id));
+        let existing_id = if let Some(sync_id) = sync_id {
+            let mut rows = self.connection.query(
+                "SELECT id FROM identities WHERE sync_id = ?1 AND vault_id = ?2",
+                (sync_id, self.vault_id().as_str()),
+            ).await?;
+            match rows.next().await? {
+                Some(row) => Some(row.get::<i64>(0)?),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let mut identity = shellumi_core::NewIdentity::new(&payload.name, &payload.username, payload.auth_method)?;
+        identity.tags = payload.tags;
+        identity.comment = payload.comment;
+        let existing = if let Some(id) = existing_id {
+            self.get_identity(id).await?
+        } else if let Some(existing) = self.get_identity_by_name(&identity.name).await? {
+            // Legacy names alone are not authorization to overwrite a credential.
+            if sync_id.is_some() || existing.username != identity.username || existing.auth_method != identity.auth_method {
+                return Err(StorageError::Serialization(
+                    "Incoming identity conflicts with an unrelated local identity.".into(),
+                ));
+            }
+            Some(existing)
+        } else {
+            None
+        };
+        let id = if let Some(existing) = existing {
+            if existing.auth_method == identity.auth_method && existing.username == identity.username {
+                identity.password_secret_ref = existing.password_secret_ref;
+                identity.key_path = existing.key_path;
+                identity.passphrase_secret_ref = existing.passphrase_secret_ref;
+                identity.certificate_path = existing.certificate_path;
+            }
+            self.update_identity(existing.id, &identity).await?;
+            existing.id
+        } else {
+            self.create_identity(&identity).await?
+        };
+        if let Some(sync_id) = sync_id {
+            self.connection.execute(
+                "UPDATE identities SET sync_id = ?1 WHERE id = ?2 AND vault_id = ?3",
+                (sync_id, id, self.vault_id().as_str()),
+            ).await?;
+        }
+        Ok(())
+    }
+
+    async fn import_inventory_host(
+        &mut self,
+        payload: SyncHostPayload,
+        snippet_name: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let protocol = shellumi_core::ConnectionProtocol::parse(&payload.protocol)
+            .ok_or_else(|| StorageError::Serialization("Unknown host protocol.".into()))?;
+        let destination = SshDestination::new(&payload.hostname, &payload.username, payload.port)
+            .map_err(StorageError::InvalidDestination)?;
+        let sync_id = payload.sync_id.as_deref().filter(|id| portable_inventory_id(id));
+        let existing = if let Some(sync_id) = sync_id {
+            let id = {
+                let mut rows = self.connection.query(
+                    "SELECT id FROM hosts WHERE sync_id = ?1 AND vault_id = ?2",
+                    (sync_id, self.vault_id().as_str()),
+                ).await?;
+                match rows.next().await? {
+                    Some(row) => Some(row.get::<i64>(0)?),
+                    None => None,
+                }
+            };
+            if let Some(id) = id { self.get_host(id).await? } else { None }
+        } else {
+            let mut matches = self.search(&payload.name).await?.into_iter().filter(|host| {
+                host.name == payload.name && host.destination == destination && host.protocol == payload.protocol
+            });
+            let first = matches.next();
+            if matches.next().is_some() {
+                return Err(StorageError::Serialization("Ambiguous legacy host association.".into()));
+            }
+            first
+        };
+        let identity_id = self.resolve_inventory_identity(payload.identity_sync_id.as_deref(), protocol).await?;
+        let unresolved = identity_id.is_none() && (payload.identity_id.is_some()
+            || payload.identity_sync_id.is_some() || payload.identity_name.is_some());
+        let snippet_id = if let Some(name) = snippet_name {
+            let mut matches = self.list_snippets().await?.into_iter().filter(|snippet| snippet.name == name);
+            let first = matches.next().ok_or_else(|| StorageError::Serialization("Missing startup snippet.".into()))?;
+            if matches.next().is_some() {
+                return Err(StorageError::Serialization("Ambiguous startup snippet.".into()));
+            }
+            Some(first.id)
+        } else if payload.startup_snippet_id.is_some() {
+            return Err(StorageError::Serialization(
+                "Legacy startup snippet has only a foreign numeric reference; re-export from the source installation.".into(),
+            ));
+        } else {
+            None
+        };
+        let mut portable = payload.portable_settings.or_else(|| {
+            PortableProtocolSettings::from_local_json(payload.protocol_config.as_deref())
+        });
+        if let Some(settings) = &mut portable {
+            settings.ssh_binary = None;
+        }
+        let local = existing.as_ref().filter(|host| {
+            host.destination == destination && host.protocol == payload.protocol
+        }).and_then(|host| host.protocol_config.as_deref());
+        let config = merge_synced_protocol_config(local, portable.as_ref(), None);
+        let id = if let Some(existing) = existing {
+            self.update_full(existing.id, &payload.name, &destination, payload.group_name.as_deref(),
+                &payload.tags, payload.jump_host.as_deref(), snippet_id, protocol.as_str(), config.as_deref(), identity_id).await?;
+            existing.id
+        } else {
+            self.add_full(&payload.name, &destination, payload.group_name.as_deref(),
+                &payload.tags, payload.jump_host.as_deref(), snippet_id, protocol.as_str(), config.as_deref(), identity_id).await?
+        };
+        self.connection.execute(
+            "UPDATE hosts SET sync_id = COALESCE(?1, sync_id), auth_dependency_unresolved = ?2, unresolved_identity_sync_id = NULL, unresolved_identity_name = NULL WHERE id = ?3 AND vault_id = ?4",
+            (sync_id, if unresolved { 1i64 } else { 0i64 }, id, self.vault_id().as_str()),
+        ).await?;
+        Ok(())
     }
 
     /// Restores a synchronized vault on a second device using only the user password and sync payload.
@@ -9162,11 +9380,15 @@ impl HostStore {
         let mut store = HostStore::open_with_key(target_str, Some(&recovered_dek)).await?;
         store.set_vault_id(options.vault_id.clone());
 
-        let dek_passphrase = hex::encode(recovered_dek.expose_bytes());
-        let import_res = store.import_vault(&dek_passphrase, sync_vault).await;
-        if import_res.is_err() {
-            store.import_vault(options.password, sync_vault).await?;
-        }
+        // The preflight already normalized and authenticated every record.
+        // Never retry a failed write with a different password against a
+        // potentially partially imported destination.
+        let import_passphrase = if verified_records.cloud_state.is_some() {
+            hex::encode(recovered_dek.expose_bytes())
+        } else {
+            base64::engine::general_purpose::STANDARD.encode(recovered_dek.expose_bytes())
+        };
+        store.import_vault(&import_passphrase, &verified_records).await?;
 
         if let Some(ref enc_dir_json) = sync_vault.encrypted_directory {
             if options.vault_id.as_str() == LEGACY_LOCAL_VAULT_ID

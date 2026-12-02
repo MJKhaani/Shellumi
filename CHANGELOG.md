@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Harden flat vault backup/Drive export and import with portable metadata and stable identity/host association, startup snippet name remapping, dependency ordering, rejection of duplicate/unsupported records, and SQL transaction rollback. Wizard restoration now consumes normalized authenticated records instead of retrying failed writes with another password. Extended cloud group synchronization and cross-store recovery remain gated.
+
 - Harden incoming server records with transactional application, exact object binding and stable-ID-only host matching and tombstones. Identity deletion now blocks affected hosts rather than silently selecting inherited authentication; remote group dependencies are blocked until explicitly repaired. Extended remote group records remain gated. Verification pending.
 
 - Add device-local release channel selection and opt-in startup update checks; retain signed metadata and reverify before opening the staged package folder. Fix Drive device-ID regression test import and clarify nested-group backup restrictions. Native installation remains gated.

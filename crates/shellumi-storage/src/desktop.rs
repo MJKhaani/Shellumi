@@ -389,32 +389,7 @@ pub async fn execute_scoped_with_key(
             } else {
                 let vault: shellumi_core::SyncVault =
                     serde_json::from_value(data).map_err(|e| e.to_string())?;
-                store
-                    .connection
-                    .execute("BEGIN IMMEDIATE", ())
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let result = store.import_vault(passphrase.expose_secret(), &vault).await;
-                match result {
-                    Ok(summary) if summary.errors.is_empty() => {
-                        store
-                            .connection
-                            .execute("COMMIT", ())
-                            .await
-                            .map_err(|e| e.to_string())?;
-                    }
-                    Ok(summary) => {
-                        let _ = store.connection.execute("ROLLBACK", ()).await;
-                        return Err(format!(
-                            "Backup could not be restored: {}",
-                            summary.errors.join("; ")
-                        ));
-                    }
-                    Err(error) => {
-                        let _ = store.connection.execute("ROLLBACK", ()).await;
-                        return Err(error.to_string());
-                    }
-                }
+                store.import_vault(passphrase.expose_secret(), &vault).await.map_err(|e| e.to_string())?;
             }
         }
         Command::SaveGroup(group) => {

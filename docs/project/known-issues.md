@@ -82,7 +82,7 @@ Production canvas and lifecycle changes have unit and wire-level regression asse
 - **Current Status:** Open
 - **Affected Operating Modes:** Encrypted Vault Export/Import, Google Drive Sync, Backup/Restore
 - **Affected Platforms:** macOS, Windows, Linux
-- **Root Cause:** `export_vault` / `import_vault` in `shellumi-storage/src/lib.rs` constructs `SyncHostPayload` / `SyncIdentityPayload` with `sync_id: None`, `identity_sync_id: None`, and `identity_name: None`, and includes `protocol_config` containing device-local credential references.
+- **Root Cause:** Previously full vault export/import omitted stable IDs and carried local credential references. Next-release exports available stable host/identity IDs, portable settings and startup snippet names, imports dependencies first, and rejects ambiguous or foreign numeric associations rather than guessing. SQL import is transactional; mixed-client name-keyed record reconciliation, workspace references, tombstones, credential cleanup and cross-store manifest crash atomicity remain open. Verification pending.
 - **User Impact:** Restoring or importing a full-vault export can lose stable cross-device `sync_id` associations and carry device-local `keychain://` references that do not exist on another machine.
 - **Relevant Source Files:** `crates/shellumi-storage/src/lib.rs`, `crates/shellumi-core/src/sync.rs`
 - **Reproduction Scenario:** Export an encrypted vault with host-to-identity links, import it on a second device, and run incremental sync.
