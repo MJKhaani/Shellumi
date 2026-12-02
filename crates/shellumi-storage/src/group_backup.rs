@@ -363,9 +363,13 @@ impl HostStore {
                         .ok_or_else(|| invalid("Missing startup snippet."))
                 })
                 .transpose()?;
-            let destination = SshDestination::new(&host.hostname, &host.username, host.port)?;
-            let settings = host
-                .settings
+            let destination = SshDestination::new(&host.hostname, &host.username, host.port)
+                .map_err(StorageError::InvalidDestination)?;
+            let mut portable = host.settings;
+            if let Some(settings) = &mut portable {
+                settings.ssh_binary = None;
+            }
+            let settings = portable
                 .as_ref()
                 .and_then(PortableProtocolSettings::to_sanitized_json);
             let id = self
