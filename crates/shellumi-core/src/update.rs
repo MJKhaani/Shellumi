@@ -5,8 +5,7 @@ use crate::{HttpRequest, HttpTransport};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-const RELEASE_API: &str =
-    "https://api.github.com/repos/MJKhaani/Shellumi/releases?per_page=100";
+const RELEASE_API: &str = "https://api.github.com/repos/MJKhaani/Shellumi/releases?per_page=100";
 const RELEASE_BASE: &str = "https://github.com/MJKhaani/Shellumi/releases";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,8 +45,8 @@ pub fn package_name(version: &Version, os: &str, arch: &str) -> Option<String> {
     match (os, arch) {
         ("windows", "x86_64") => Some(format!("shellumi-{version}-windows-x86_64.zip")),
         ("linux", "x86_64") => Some(format!("shellumi_{version}_amd64.deb")),
-        ("macos", "aarch64") => Some(format!("shellumi-{version}-macos-arm64.dmg")),
-        ("macos", "x86_64") => Some(format!("shellumi-{version}-macos-x86_64.dmg")),
+        ("macos", "aarch64") => Some(format!("Shellumi-{version}-macos-arm64.dmg")),
+        ("macos", "x86_64") => Some(format!("Shellumi-{version}-macos-x86_64.dmg")),
         _ => None,
     }
 }
@@ -77,9 +76,11 @@ pub fn select_update(
             }
             let name = package_name(&candidate, os, arch)?;
             let package_url = format!("{RELEASE_BASE}/download/{}/{name}", release.tag_name);
-            if !release.assets.iter().any(|asset| {
-                asset.name == name && asset.browser_download_url == package_url
-            }) {
+            if !release
+                .assets
+                .iter()
+                .any(|asset| asset.name == name && asset.browser_download_url == package_url)
+            {
                 return None;
             }
             Some(AvailableUpdate {
@@ -210,6 +211,20 @@ mod tests {
         )
         .unwrap()
         .is_none());
+    }
+
+    #[test]
+    fn package_names_match_release_packaging() {
+        let v = Version::parse("0.0.2-alpha").unwrap();
+        for (os, arch, expected) in [
+            ("macos", "aarch64", "Shellumi-0.0.2-alpha-macos-arm64.dmg"),
+            ("macos", "x86_64", "Shellumi-0.0.2-alpha-macos-x86_64.dmg"),
+            ("linux", "x86_64", "shellumi_0.0.2-alpha_amd64.deb"),
+            ("windows", "x86_64", "shellumi-0.0.2-alpha-windows-x86_64.zip"),
+        ] {
+            assert_eq!(package_name(&v, os, arch).as_deref(), Some(expected));
+        }
+        assert!(package_name(&v, "windows", "aarch64").is_none());
     }
 
     #[test]

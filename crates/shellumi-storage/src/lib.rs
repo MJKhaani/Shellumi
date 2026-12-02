@@ -4935,8 +4935,7 @@ impl HostStore {
             links.insert(row.get(0)?, row.get(1)?);
         }
         drop(rows);
-        shellumi_core::group_sync::order_group_links(&links)
-            .map_err(StorageError::Serialization)?;
+        shellumi_core::group_sync::order_group_links(&links).map_err(StorageError::Serialization)?;
         tx.commit().await?;
         Ok(true)
     }

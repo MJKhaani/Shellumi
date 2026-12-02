@@ -588,7 +588,9 @@ impl Shellumi {
                 cx.listener(|_, _, _, cx| cx.open_url("https://github.com/MJKhaani/Shellumi")),
             ))
             .child(heading("Application updates"))
-            .child(muted("Check official GitHub releases. Preview builds include alpha and beta releases."))
+            .child(muted(
+                "Check official GitHub releases. Preview builds include alpha and beta releases.",
+            ))
             .child(button("about-check-updates", "Check for updates").on_click(
                 cx.listener(|app, _, _, cx| {
                     if app.desktop.update_checking {
