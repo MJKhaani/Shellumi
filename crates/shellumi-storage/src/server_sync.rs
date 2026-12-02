@@ -3796,6 +3796,38 @@ async fn apply_change_item_inner(
                         }
                     }
 
+                    // A display-name collision must not attach the incoming identity
+                    // to an unrelated local credential. Keep its immutable sync ID
+                    // and choose a distinct local display name.
+                    let existing_id: Option<i64> = match existing.as_ref() {
+                        Some(row) => Some(row.get(0)?),
+                        None => None,
+                    };
+                    let mut local_name = payload.name.clone();
+                    let mut attempt = 0u32;
+                    loop {
+                        let mut names = store
+                            .connection
+                            .query(
+                                "SELECT id FROM identities WHERE name = ?1",
+                                (local_name.as_str(),),
+                            )
+                            .await?;
+                        let occupied = match names.next().await? {
+                            Some(row) => {
+                                let id: i64 = row.get(0)?;
+                                Some(id) != existing_id
+                            }
+                            None => false,
+                        };
+                        if !occupied {
+                            break;
+                        }
+                        attempt += 1;
+                        local_name =
+                            format!("{} (sync {}-{})", payload.name, ident_sync_id, attempt);
+                    }
+
                     let saved_ident_id = if let Some(row) = existing {
                         let id: i64 = row.get(0)?;
                         let prev_auth: String = row.get(1).unwrap_or_default();
@@ -3825,7 +3857,7 @@ async fn apply_change_item_inner(
                             .execute(
                                 "UPDATE identities SET name = ?1, username = ?2, auth_method = ?3, password_secret_ref = ?4, key_path = ?5, passphrase_secret_ref = ?6, certificate_path = ?7, tags = ?8, comment = ?9, sync_id = ?10, updated_at = CURRENT_TIMESTAMP WHERE id = ?11 AND vault_id = ?12",
                                 (
-                                    payload.name.as_str(),
+                                    local_name.as_str(),
                                     payload.username.as_str(),
                                     auth_method_str,
                                     local_pwd_ref.as_deref(),
@@ -3848,7 +3880,7 @@ async fn apply_change_item_inner(
                                 "INSERT INTO identities (name, username, auth_method, password_secret_ref, key_path, passphrase_secret_ref, certificate_path, tags, comment, vault_id, sync_id)
                                  VALUES (?1, ?2, ?3, NULL, NULL, NULL, NULL, ?4, ?5, ?6, ?7)",
                                 (
-                                    payload.name.as_str(),
+                                    local_name.as_str(),
                                     payload.username.as_str(),
                                     auth_method_str,
                                     tags_json.as_str(),
@@ -3884,7 +3916,7 @@ async fn apply_change_item_inner(
                         .connection
                         .query(
                             "SELECT COUNT(*) FROM identities WHERE name = ?1 AND vault_id = ?2",
-                            (payload.name.as_str(), vault_str),
+                            (local_name.as_str(), vault_str),
                         )
                         .await?;
                     let name_count: i64 = count_rows
@@ -3892,7 +3924,7 @@ async fn apply_change_item_inner(
                         .await?
                         .and_then(|r| r.get(0).ok())
                         .unwrap_or(0);
-                    if name_count == 1 {
+                    if name_count == 1 && local_name == payload.name {
                         store
                             .connection
                             .execute(
@@ -4614,6 +4646,7 @@ mod tests {
     async fn test_snapshot_recovery_on_cursor_expired() {
         let mut store = HostStore::open(":memory:").await.unwrap();
         let vault_id = VaultId::new("v-corp").unwrap();
+        store.set_vault_id(vault_id.clone());
         let remote_vault_id = Uuid::new_v4();
         let passphrase = "test-passphrase";
 
@@ -4702,6 +4735,7 @@ mod tests {
     async fn test_server_sync_engine_pull_and_push() {
         let mut store = HostStore::open(":memory:").await.unwrap();
         let vault_id = VaultId::new("v-corp").unwrap();
+        store.set_vault_id(vault_id.clone());
         let remote_vault_id = Uuid::new_v4();
         let server_id = shellumi_core::ServerConnectionId::new("corp-server").unwrap();
         let passphrase = "my-secret-vault-password";
