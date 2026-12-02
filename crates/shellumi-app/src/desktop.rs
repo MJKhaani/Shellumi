@@ -26,6 +26,8 @@ pub(super) struct DesktopUi {
     pub inventory_search: Entity<TextInput>,
     pub busy: bool,
     pub message: Option<String>,
+    pub notice_observed: Option<String>,
+    pub notice_generation: u64,
     pub selected_snippet: Option<i64>,
     pub snippet_tag: Option<String>,
     pub search: Entity<TextInput>,
@@ -104,6 +106,8 @@ impl DesktopUi {
             inventory_search,
             busy: false,
             message: None,
+            notice_observed: None,
+            notice_generation: 0,
             selected_snippet: None,
             snippet_tag: None,
             search,
@@ -963,6 +967,32 @@ impl Shellumi {
             body = body.child(div().px_6().py_2().text_sm().child("Saving…"));
         }
         body
+    }
+
+    pub(crate) fn refresh_notice_timeout(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.notice_observed == self.desktop.message {
+            return;
+        }
+        self.desktop.notice_observed = self.desktop.message.clone();
+        self.desktop.notice_generation = self.desktop.notice_generation.wrapping_add(1);
+        let generation = self.desktop.notice_generation;
+        let Some(message) = self.desktop.message.clone() else {
+            return;
+        };
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            let _ = app.update(cx, |app, cx| {
+                if app.desktop.notice_generation == generation
+                    && app.desktop.message.as_ref() == Some(&message)
+                {
+                    app.desktop.message = None;
+                    app.desktop.notice_observed = None;
+                    cx.notify();
+                }
+            });
+        }).detach();
     }
 
     pub(crate) fn render_transient_notice(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
