@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Wire a versioned authenticated extended-group local inventory backup into Settings; restore hosts, hierarchy, both identity roles and startup snippet associations into an empty matching vault without transferring device-local credentials. Reject unsupported linked entities instead of producing a partial backup. Publish local backup files without overwriting existing files. CI pending.
+
 - Add optional Ed25519 release-manifest signing, compile-time public-key pinning and bounded streaming verified package downloads through About. Invalid packages are rejected and incomplete staging is cleaned. Signing provisioning and native installation/relaunch remain pending.
 
 - Add schema-34 durable group UUIDs, preserve them on rename, and add vault-scoped portable graph export and atomic non-destructive merge. Generate random IDs for missing legacy host/identity identifiers without rewriting existing published IDs; persist a device-local Drive installation UUID instead of the shared desktop fallback. CI pending.

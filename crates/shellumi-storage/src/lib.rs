@@ -2,6 +2,7 @@
 pub mod desktop;
 pub mod discard;
 mod drive_revisions;
+mod group_backup;
 mod group_portability;
 pub mod migration;
 pub mod server_sync;
@@ -4474,7 +4475,7 @@ impl HostStore {
 
         self.connection
             .execute(
-                "INSERT INTO hosts (name, hostname, username, port, group_name, tags, jump_host, startup_snippet_id, protocol, protocol_config, identity_id, vault_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                "INSERT INTO hosts (name, hostname, username, port, group_name, tags, jump_host, startup_snippet_id, protocol, protocol_config, identity_id, vault_id, sync_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 (
                     name,
                     destination.host(),
@@ -4488,6 +4489,7 @@ impl HostStore {
                     protocol_config,
                     identity_id,
                     self.host_vault_id.as_str(),
+                    uuid::Uuid::new_v4().to_string(),
                 ),
             )
             .await?;
@@ -8724,11 +8726,17 @@ impl HostStore {
                             )
                             .map_err(StorageError::InvalidGroup)?;
 
-                            if self.get_group(&group.name).await?.is_some() {
-                                self.update_group(&group).await?;
-                            } else {
-                                self.add_group(&group).await?;
-                            }
+                            // The desktop restore already owns a transaction.
+                            // Avoid nested transactions and never bind a foreign
+                            // numeric credential reference to a local row.
+                            let tags = validated_tags(&group.tags)?;
+                            let unresolved = payload.identity_id.is_some()
+                                || payload.identity_sync_id.is_some()
+                                || payload.identity_name.is_some();
+                            self.connection.execute(
+                                "INSERT INTO groups (name, default_username, default_port, tags, vault_id, sync_id, auth_dependency_unresolved, unresolved_identity_sync_id, unresolved_identity_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(name, vault_id) DO UPDATE SET default_username = excluded.default_username, default_port = excluded.default_port, tags = excluded.tags, identity_id = NULL, auth_dependency_unresolved = excluded.auth_dependency_unresolved, unresolved_identity_sync_id = excluded.unresolved_identity_sync_id, unresolved_identity_name = excluded.unresolved_identity_name, sync_id = COALESCE(groups.sync_id, excluded.sync_id)",
+                                (group.name.as_str(), group.default_username.as_deref(), group.default_port.map(|p| i64::from(p.get())), tags, self.host_vault_id.as_str(), uuid::Uuid::new_v4().to_string(), if unresolved { 1i64 } else { 0i64 }, payload.identity_sync_id.as_deref(), payload.identity_name.as_deref()),
+                            ).await?;
                             summary.groups_imported += 1;
                         }
                         Err(e) => summary

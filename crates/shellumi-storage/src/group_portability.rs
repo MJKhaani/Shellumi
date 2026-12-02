@@ -82,7 +82,10 @@ impl HostStore {
                 })
                 .transpose()?;
             records.push(PortableGroup {
-                id: ids[&group.name],
+                id: ids
+                    .get(&group.name)
+                    .copied()
+                    .ok_or_else(|| invalid("Group changed during graph export."))?,
                 parent_id,
                 name: group.name,
                 default_username: group.default_username,
@@ -107,11 +110,28 @@ impl HostStore {
         &mut self,
         graph: &PortableGroupGraph,
     ) -> Result<usize, StorageError> {
+        self.connection.execute("BEGIN IMMEDIATE", ()).await?;
+        let result = self.merge_group_graph_in_transaction(graph).await;
+        match result {
+            Ok(count) => {
+                self.connection.execute("COMMIT", ()).await?;
+                tracing::info!(groups = count, "Merged portable group graph");
+                Ok(count)
+            }
+            Err(error) => {
+                let _ = self.connection.execute("ROLLBACK", ()).await;
+                Err(error)
+            }
+        }
+    }
+
+    /// The caller owns an immediate transaction and handles rollback.
+    pub(super) async fn merge_group_graph_in_transaction(
+        &self,
+        graph: &PortableGroupGraph,
+    ) -> Result<usize, StorageError> {
         let vault = self.host_vault_id.as_str();
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .await?;
+        let tx = &self.connection;
         let mut rows = tx
             .query(
                 "SELECT id, sync_id, auth_method FROM identities WHERE vault_id = ?1",
@@ -220,8 +240,6 @@ impl HostStore {
         }
         drop(rows);
         order_group_links(&links).map_err(invalid)?;
-        tx.commit().await?;
-        tracing::info!(groups = groups.len(), "Merged portable group graph");
         Ok(groups.len())
     }
 }
