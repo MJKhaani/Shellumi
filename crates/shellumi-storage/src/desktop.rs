@@ -77,6 +77,8 @@ pub struct Preferences {
     pub ui_font_size: u16,
     pub show_hidden_files: bool,
     pub startup_overview: bool,
+    pub update_channel: shellumi_core::update::UpdateChannel,
+    pub automatic_update_check: bool,
     pub bell_mode: String,
     pub bell_volume: u8,
     pub copy_on_select: bool,
@@ -98,6 +100,8 @@ impl Default for Preferences {
             ui_font_size: 13,
             show_hidden_files: false,
             startup_overview: true,
+            update_channel: shellumi_core::update::UpdateChannel::default(),
+            automatic_update_check: false,
             bell_mode: "both".to_string(),
             bell_volume: 70,
             copy_on_select: false,
@@ -151,7 +155,11 @@ impl Preferences {
     pub fn reset_category(&mut self, category: &str) -> bool {
         let defaults = Self::default();
         match category {
-            "General" => self.startup_overview = defaults.startup_overview,
+            "General" => {
+                self.startup_overview = defaults.startup_overview;
+                self.update_channel = defaults.update_channel;
+                self.automatic_update_check = defaults.automatic_update_check;
+            }
             "Appearance" => self.ui_font_size = defaults.ui_font_size,
             "Terminal" => {
                 self.terminal_theme = defaults.terminal_theme;

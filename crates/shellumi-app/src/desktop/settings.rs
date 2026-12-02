@@ -589,34 +589,30 @@ impl Shellumi {
             ))
             .child(heading("Application updates"))
             .child(muted(
-                "Check official GitHub releases. Preview builds include alpha and beta releases.",
+                "Choose a release channel and optionally check once per application launch.",
             ))
             .child(
-                button("about-check-updates", "Check for updates").on_click(cx.listener(
-                    |app, _, _, cx| {
-                        if app.desktop.update_checking || app.desktop.update_downloading {
-                            return;
-                        }
-                        app.desktop.update_checking = true;
-                        app.desktop.update_result = None;
-                        app.desktop.update_staged = None;
-                        cx.notify();
-                        let task = cx.background_executor().spawn(async {
-                            shellumi_core::update::check_current_release(
-                                &shellumi_core::SystemHttpTransport::default(),
-                                env!("CARGO_PKG_VERSION"),
-                            )
-                        });
-                        cx.spawn(async move |app, cx| {
-                            let result = task.await;
-                            let _ = app.update(cx, |app, cx| {
-                                app.desktop.update_checking = false;
-                                app.desktop.update_result = Some(result);
-                                cx.notify();
-                            });
-                        })
-                        .detach();
+                button("about-update-channel", self.desktop.preferences.update_channel.label())
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.change_preference("update_channel", 0, cx);
+                    })),
+            )
+            .child(
+                button(
+                    "about-auto-update",
+                    if self.desktop.preferences.automatic_update_check {
+                        "Startup update checks: On"
+                    } else {
+                        "Startup update checks: Off"
                     },
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.change_preference("automatic_update_check", 0, cx);
+                })),
+            )
+            .child(
+                button("about-check-updates", "Check for updates").on_click(cx.listener(
+                    |app, _, _, cx| app.check_application_update(cx),
                 )),
             );
         if self.desktop.update_checking {
@@ -637,7 +633,7 @@ impl Shellumi {
                         body = body.child(
                             button("about-download-update", "Download verified update").on_click(
                                 cx.listener(move |app, _, _, cx| {
-                                    if app.desktop.update_downloading || app.desktop.update_checking
+                                    if app.desktop.update_downloading || app.desktop.update_checking || app.desktop.update_opening
                                     {
                                         return;
                                     }
@@ -681,7 +677,10 @@ impl Shellumi {
                     .child(muted(
                         "Package verified. Close active sessions before manual installation.",
                     ))
-                    .child(muted(path.display().to_string())),
+                    .child(muted(path.display().to_string()))
+                    .child(button("about-open-update-folder", "Verify again and open folder").on_click(
+                        cx.listener(|app, _, _, cx| app.open_verified_update_folder(cx)),
+                    )),
                 Err(error) => body.child(muted(format!("Update download failed: {error}"))),
             };
         }

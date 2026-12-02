@@ -2,7 +2,7 @@
 
 # Application update signing
 
-The About page checks the official Shellumi GitHub release list, matches OS/architecture and semantic version, and can stage an authenticated package when the build contains a pinned signing key. It does not replace the running installation or launch installers.
+The About page checks the official Shellumi GitHub release list, matches OS/architecture and semantic version, and can stage an authenticated package when the build contains a pinned signing key. It supports persistent Stable/Preview channels, opt-in startup discovery, and re-verification of staged packages before opening their containing folder. It does not replace the running installation or launch installers.
 
 ## Provision the release key
 
@@ -16,7 +16,7 @@ openssl pkey -in shellumi-update-signing.pem -pubout -outform DER | tail -c 32 |
 
 Set the repository Actions variable `SHELLUMI_UPDATE_PUBLIC_KEY_HEX` to the 64 hex characters. Set the Actions secret `SHELLUMI_UPDATE_SIGNING_KEY_PEM` to the private PEM. The build jobs receive only the public key. The publish job validates the private key against it and emits a signed manifest for each supported installer or archive. If both are absent, releases remain manual-install only; if only one is configured, publication fails.
 
-The manifest binds the semantic version, exact filename, byte length and SHA-256 digest. The updater verifies Ed25519 before downloading the package, limits downloads to the signed length and 512 MiB, checks the digest, and keeps only verified packages in a unique local staging directory. Incomplete or invalid packages are removed. A staged path is not a trusted executable; later installation must reverify it before use.
+The manifest binds the semantic version, exact filename, byte length and SHA-256 digest. The updater verifies Ed25519 before downloading the package, limits downloads to the signed length and 512 MiB, checks the digest, and keeps only verified packages in a unique local staging directory. Incomplete or invalid packages are removed. Signed manifest and signature sidecars are retained alongside the package; the app re-verifies them before opening the staging folder. A staged path is not a trusted executable; later installation must reverify it before use.
 
 The key cannot be changed through a runtime setting. A key rotation requires an explicitly trusted transition or manually installed build. Do not lose the old key or silently replace it.
 

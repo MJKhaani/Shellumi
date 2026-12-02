@@ -70,6 +70,14 @@ impl Shellumi {
                 ),
             );
         }
+        if let Some(Ok(Some(update))) = &self.desktop.update_result {
+            metrics = metrics.child(
+                panel()
+                    .flex_1()
+                    .child(heading(format!("Shellumi {} available", update.version)))
+                    .child(muted("Open Settings → About to review and download the update.")),
+            );
+        }
         let mut host_list = panel()
             .flex_1()
             .flex()

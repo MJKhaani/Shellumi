@@ -780,8 +780,8 @@ pub(crate) fn purge_quarantined_vault(q_dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        prepare_parent, resolve_data_file, resolve_legacy_data_file, resolve_manifest_file,
-        resolve_vault_db_file, Platform,
+        drive_device_id, prepare_parent, resolve_data_file, resolve_legacy_data_file,
+        resolve_manifest_file, resolve_vault_db_file, Platform,
     };
     use std::ffi::OsStr;
 

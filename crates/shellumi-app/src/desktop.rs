@@ -45,6 +45,7 @@ pub(super) struct DesktopUi {
     pub update_result: Option<Result<Option<shellumi_core::update::AvailableUpdate>, String>>,
     pub update_downloading: bool,
     pub update_staged: Option<Result<std::path::PathBuf, String>>,
+    pub update_opening: bool,
 }
 pub(super) struct Editor {
     pub kind: EditorKind,
@@ -120,6 +121,7 @@ impl DesktopUi {
             update_result: None,
             update_downloading: false,
             update_staged: None,
+            update_opening: false,
         }
     }
 }
@@ -200,6 +202,85 @@ fn empty(title: &str, text: &str) -> gpui::Div {
 }
 
 impl Shellumi {
+    pub(crate) fn check_application_update(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.update_checking || self.desktop.update_downloading || self.desktop.update_opening {
+            return;
+        }
+        self.desktop.update_checking = true;
+        self.desktop.update_result = None;
+        self.desktop.update_staged = None;
+        let channel = self.desktop.preferences.update_channel;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            shellumi_core::update::check_release_on_channel(
+                &shellumi_core::SystemHttpTransport::default(),
+                env!("CARGO_PKG_VERSION"),
+                channel,
+            )
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                app.desktop.update_checking = false;
+                if app.desktop.preferences.update_channel == channel {
+                    app.desktop.update_result = Some(result);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn check_application_update_at_startup(&mut self, cx: &mut Context<Self>) {
+        static CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if self.desktop.preferences.automatic_update_check
+            && !CHECKED.swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.check_application_update(cx);
+        }
+    }
+
+    pub(super) fn open_verified_update_folder(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.update_opening || self.desktop.update_downloading || self.desktop.update_checking {
+            return;
+        }
+        let (Some(Ok(Some(update))), Some(Ok(path))) =
+            (&self.desktop.update_result, &self.desktop.update_staged)
+        else {
+            return;
+        };
+        let update = update.clone();
+        let path = path.clone();
+        self.desktop.update_opening = true;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            shellumi_core::update::reverify_staged_update(&update, &path)?;
+            let directory = path.parent().ok_or("Missing update directory.")?;
+            let program = match std::env::consts::OS {
+                "windows" => "explorer.exe",
+                "macos" => "open",
+                "linux" => "xdg-open",
+                _ => return Err("Unsupported update platform.".to_string()),
+            };
+            shellumi_core::process::background_command(program)
+                .arg(directory)
+                .spawn()
+                .map_err(|e| format!("Could not open update folder: {e}"))?;
+            Ok::<(), String>(())
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                app.desktop.update_opening = false;
+                if let Err(error) = result {
+                    app.desktop.update_staged = Some(Err(error));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn apply_loaded_preferences(&mut self, saving_preferences: bool) {
         let prefs = &self.desktop.preferences;
         let shape = match prefs.cursor_shape.as_str() {
@@ -649,6 +730,21 @@ impl Shellumi {
             }
             "hidden" => preferences.show_hidden_files = !preferences.show_hidden_files,
             "startup" => preferences.startup_overview = !preferences.startup_overview,
+            "update_channel" => {
+                if self.desktop.update_checking || self.desktop.update_downloading || self.desktop.update_opening {
+                    return;
+                }
+                use shellumi_core::update::UpdateChannel;
+                preferences.update_channel = match preferences.update_channel {
+                    UpdateChannel::Stable => UpdateChannel::Preview,
+                    UpdateChannel::Preview => UpdateChannel::Stable,
+                };
+                self.desktop.update_result = None;
+                self.desktop.update_staged = None;
+            }
+            "automatic_update_check" => {
+                preferences.automatic_update_check = !preferences.automatic_update_check;
+            }
             "bell_mode" => {
                 preferences.bell_mode = match preferences.bell_mode.as_str() {
                     "both" => "visual".to_string(),

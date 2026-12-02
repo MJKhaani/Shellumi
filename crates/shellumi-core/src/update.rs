@@ -12,10 +12,30 @@ const RELEASE_BASE: &str = "https://github.com/MJKhaani/Shellumi/releases";
 const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UpdateChannel {
     Stable,
     Preview,
+}
+
+impl Default for UpdateChannel {
+    fn default() -> Self {
+        if env!("CARGO_PKG_VERSION").contains('-') {
+            Self::Preview
+        } else {
+            Self::Stable
+        }
+    }
+}
+
+impl UpdateChannel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "Stable",
+            Self::Preview => "Preview",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +127,15 @@ pub fn check_current_release(
     } else {
         UpdateChannel::Preview
     };
+    check_for_update(transport, &current, channel)
+}
+
+pub fn check_release_on_channel(
+    transport: &dyn HttpTransport,
+    current: &str,
+    channel: UpdateChannel,
+) -> Result<Option<AvailableUpdate>, String> {
+    let current = Version::parse(current).map_err(|_| "Invalid installed version.".to_string())?;
     check_for_update(transport, &current, channel)
 }
 
@@ -316,6 +345,17 @@ fn stage_with(
         &metadata,
         std::fs::File::open(&path).map_err(|e| e.to_string())?,
     )?;
+    // Retain the signed bytes for fresh verification at installation time.
+    for (suffix, bytes) in [(".manifest.json", &manifest), (".manifest.sig", &signature)] {
+        let path = staging.path().join(format!("{name}{suffix}"));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        file.write_all(bytes).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+    }
     let directory = staging.keep();
     tracing::info!(version = %update.version, "Verified update package staged");
     Ok(directory.join(name))
@@ -326,6 +366,49 @@ fn stage_with(
 pub fn stage_verified_update(update: &AvailableUpdate, root: &Path) -> Result<PathBuf, String> {
     let key = pinned_update_key().ok_or("This build has no trusted update signing key.")?;
     stage_with(update, &key, root, download_bounded)
+}
+
+/// Reauthenticate the staged manifest and package. A previously verified path
+/// alone is not evidence that its contents are still authentic.
+pub fn reverify_staged_update(update: &AvailableUpdate, package: &Path) -> Result<(), String> {
+    let key = pinned_update_key().ok_or("This build has no trusted update signing key.")?;
+    let installed = Version::parse(env!("CARGO_PKG_VERSION"))
+        .map_err(|_| "Invalid installed version.".to_string())?;
+    if update.version.cmp_precedence(&installed).is_le() {
+        return Err("Update would not increase the installed version.".into());
+    }
+    let expected = package_name(&update.version, std::env::consts::OS, std::env::consts::ARCH)
+        .ok_or("Unsupported update platform.")?;
+    if update.package_name != expected
+        || package.file_name().and_then(|name| name.to_str()) != Some(expected.as_str())
+    {
+        return Err("Unexpected staged update filename.".into());
+    }
+    let parent = package.parent().ok_or("Missing update directory.")?;
+    let read = |path: &Path, limit: u64| -> Result<Vec<u8>, String> {
+        let metadata = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        if !metadata.is_file() || metadata.len() > limit {
+            return Err("Invalid staged update metadata.".into());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .map_err(|e| e.to_string())?
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > limit {
+            return Err("Staged update metadata exceeds its size limit.".into());
+        }
+        Ok(bytes)
+    };
+    let manifest = read(&parent.join(format!("{expected}.manifest.json")), MAX_MANIFEST_BYTES)?;
+    let signature = read(&parent.join(format!("{expected}.manifest.sig")), 64)?;
+    let metadata = verify_manifest(&key, &manifest, &signature, update)?;
+    let file_metadata = std::fs::symlink_metadata(package).map_err(|e| e.to_string())?;
+    if !file_metadata.is_file() || file_metadata.len() != metadata.size {
+        return Err("Invalid staged package file.".into());
+    }
+    verify_contents(&metadata, std::fs::File::open(package).map_err(|e| e.to_string())?)
 }
 
 #[cfg(test)]
