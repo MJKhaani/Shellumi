@@ -38,6 +38,8 @@ pub(super) struct DesktopUi {
     pub settings_font_menu: bool,
     pub settings_theme_menu: bool,
     pub settings_scheme_menu: bool,
+    pub about_license_index: usize,
+    pub about_license_menu: bool,
     pub drive_client_id: Entity<TextInput>,
     pub drive_client_secret: Entity<TextInput>,
     pub drive_advanced: bool,
@@ -118,6 +120,8 @@ impl DesktopUi {
             settings_font_menu: false,
             settings_theme_menu: false,
             settings_scheme_menu: false,
+            about_license_index: 0,
+            about_license_menu: false,
             drive_client_id: cx.new(|cx| TextInput::new(cx, "", "Google Desktop OAuth client ID")),
             drive_client_secret: cx.new(|cx| TextInput::new(cx, "", "Client secret").masked()),
             drive_advanced: false,
@@ -474,6 +478,8 @@ impl Shellumi {
         self.desktop.settings_font_menu = false;
         self.desktop.settings_theme_menu = false;
         self.desktop.settings_scheme_menu = false;
+        self.desktop.about_license_index = 0;
+        self.desktop.about_license_menu = false;
         self.desktop.drive_advanced = false;
         self.desktop
             .drive_client_secret
