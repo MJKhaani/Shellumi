@@ -214,7 +214,36 @@ fn empty(title: &str, text: &str) -> gpui::Div {
 }
 
 impl Shellumi {
+    /// Deliver through the OS backend; never substitute an in-app toast for a native test.
+    pub(crate) fn send_native_notification(&mut self, title: String, body: String, test: bool, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async move {
+            #[cfg(target_os = "macos")]
+            notify_rust::set_application("org.shellumi.app").map_err(|error| error.to_string())?;
+            let mut notification = notify_rust::Notification::new();
+            notification.appname("Shellumi").summary(&title).body(&body);
+            notification.show().map(|_| ()).map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                match result {
+                    Ok(()) if test => app.desktop.message = Some("Test notification submitted to the operating system. Check Notification Center.".into()),
+                    Ok(()) => tracing::info!("Native update notification submitted"),
+                    Err(error) => {
+                        tracing::warn!(%error, "Native notification delivery failed");
+                        app.desktop.message = Some(format!("Native notification failed: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     pub(crate) fn check_application_update(&mut self, cx: &mut Context<Self>) {
+        self.check_application_update_impl(false, cx);
+    }
+
+    fn check_application_update_impl(&mut self, startup: bool, cx: &mut Context<Self>) {
         if self.desktop.update_checking
             || self.desktop.update_downloading
             || self.desktop.update_opening
@@ -238,6 +267,15 @@ impl Shellumi {
             let _ = app.update(cx, |app, cx| {
                 app.desktop.update_checking = false;
                 if app.desktop.preferences.update_channel == channel {
+                    if startup {
+                        if let Ok(Some(update)) = &result {
+                            app.send_native_notification(
+                                "Shellumi update available".into(),
+                                format!("Version {} is available. Open Settings → Updates.", update.version),
+                                false, cx,
+                            );
+                        }
+                    }
                     app.desktop.update_result = Some(result);
                 }
                 cx.notify();
@@ -251,7 +289,7 @@ impl Shellumi {
         if self.desktop.preferences.automatic_update_check
             && !CHECKED.swap(true, std::sync::atomic::Ordering::AcqRel)
         {
-            self.check_application_update(cx);
+            self.check_application_update_impl(true, cx);
         }
     }
 
