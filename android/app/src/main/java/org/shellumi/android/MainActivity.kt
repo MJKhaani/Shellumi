@@ -123,7 +123,13 @@ private const val MAX_SESSIONS = 6
 @Composable
 private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground: Boolean, retainingPicker: Boolean, onPicking: (Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
-    var hosts by remember { mutableStateOf(emptyList<Host>()) }
+    var inventory by remember { mutableStateOf(Inventory()) }
+    val hosts = inventory.hosts
+    var groupEditor by remember { mutableStateOf<HostGroup?>(null) }
+    var deletingGroup by remember { mutableStateOf<HostGroup?>(null) }
+    var groupFilter by remember { mutableStateOf<String?>(null) }
+    var identityLabels by remember { mutableStateOf(emptyList<IdentityLabel>()) }
+    var identityReadFailed by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
@@ -139,13 +145,25 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
 
     LaunchedEffect(localVersion) {
         try {
-            hosts = withContext(Dispatchers.IO) { store.load() }
+            inventory = withContext(Dispatchers.IO) { store.loadInventory() }
             loaded = true
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("Shellumi", "event=inventory_load_failed")
             notice = "Encrypted inventory could not be opened. Existing data was not overwritten."
             loaded = false
+        }
+    }
+    LaunchedEffect(foreground, editor, groupEditor, connect) {
+        if (foreground) {
+            try {
+                identityLabels = withContext(Dispatchers.IO) { identities.labels() }
+                identityReadFailed = false
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                identityReadFailed = true
+                identityLabels = emptyList()
+            }
         }
     }
     LaunchedEffect(foreground, retainingPicker, tabs, selected) {
@@ -175,13 +193,13 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
         if (selected == id) selected = tabs.lastOrNull()?.id
     }
 
-    fun persist(next: List<Host>, onSuccess: () -> Unit) {
+    fun persist(next: Inventory, onSuccess: () -> Unit) {
         if (!loaded || saving) return
         saving = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { store.save(next) }
-                hosts = next
+                withContext(Dispatchers.IO) { store.saveInventory(next) }
+                inventory = next
                 notice = ""
                 onSuccess()
             } catch (e: Exception) {
@@ -197,7 +215,7 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Shellumi", style = MaterialTheme.typography.headlineMedium)
             if (selected != null) TextButton(onClick = { selected = null }) { Text("Hosts") }
-            else TextButton(onClick = { editor = Host(name = "", target = "", pin = "") },
+            else TextButton(onClick = { editor = Host(name = "", target = "", pin = "", groupId = groupFilter) },
                 enabled = loaded && !saving) { Text("+ Host") }
         }
         if (tabs.isNotEmpty()) {
@@ -223,6 +241,10 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
                 return@Column
             }
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(enabled = loaded && !saving, onClick = { groupEditor = HostGroup(name = "", parentId = groupFilter) }) { Text("+ Group") }
+            TextButton(enabled = groupFilter != null, onClick = { groupFilter = null }) { Text("All hosts") }
+        }
         Text("LOCAL INVENTORY  •  ANDROID ALPHA", color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.labelMedium)
         if (notice.isNotEmpty()) {
@@ -237,11 +259,31 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
         if (!loaded) {
             if (notice.isEmpty()) CircularProgressIndicator(Modifier.padding(16.dp))
         } else {
+            val visibleIds = groupFilter?.let { inventory.descendants(it) }
+            val visibleGroups = inventory.groups.filter {
+                (visibleIds == null || it.id in visibleIds) &&
+                    (search.isBlank() || inventory.groupPath(it.id).contains(search, true))
+            }.sortedBy { inventory.groupPath(it.id).lowercase() }
             val groups = hosts.filter {
-                it.name.contains(search, true) || it.target.contains(search, true) || it.group.contains(search, true)
-            }.groupBy { it.group.ifBlank { "Ungrouped" } }.toSortedMap()
+                (visibleIds == null || it.groupId in visibleIds) &&
+                    (it.name.contains(search, true) || it.target.contains(search, true) ||
+                        inventory.groupPath(it.groupId).contains(search, true))
+            }.groupBy { inventory.groupPath(it.groupId).ifBlank { "Ungrouped" } }.toSortedMap()
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 12.dp)) {
+                if (groupFilter != null) item { Text("Group: " + inventory.groupPath(groupFilter), color = MaterialTheme.colorScheme.primary) }
+                items(visibleGroups, key = { "group-" + it.id }) { group ->
+                    ElevatedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(inventory.groupPath(group.id), style = MaterialTheme.typography.titleSmall)
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                TextButton(onClick = { groupFilter = group.id }) { Text("Open") }
+                                TextButton(enabled = !saving, onClick = { groupEditor = group }) { Text("Edit") }
+                                TextButton(enabled = !saving, onClick = { deletingGroup = group }) { Text("Delete") }
+                            }
+                        }
+                    }
+                }
                 if (groups.isEmpty()) item {
                     Text("No matching hosts. Add a host or use Quick connect.",
                         modifier = Modifier.padding(12.dp))
@@ -253,6 +295,9 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
                             Column(Modifier.padding(12.dp)) {
                                 Text(host.name, style = MaterialTheme.typography.titleMedium)
                                 Text(host.target, style = MaterialTheme.typography.bodyMedium)
+                                inventory.inheritedIdentity(host)?.let { id ->
+                                    Text("SSH identity: " + (identityLabels.firstOrNull { it.id == id }?.name ?: "Unavailable"), style = MaterialTheme.typography.labelSmall)
+                                }
                                 Text(if (host.pin.isBlank()) "Host key not configured" else "Pinned host key",
                                     style = MaterialTheme.typography.labelSmall)
                                 Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -271,20 +316,38 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
     }
 
     editor?.let { host ->
-        HostEditor(host, saving, { if (!saving) editor = null }) { updated ->
-            persist(hosts.filterNot { it.id == updated.id } + updated) { editor = null }
+        HostEditor(host, inventory, identityLabels, identityReadFailed, saving, { if (!saving) editor = null }) { updated ->
+            persist(inventory.copy(hosts = hosts.filterNot { it.id == updated.id } + updated)) { editor = null }
         }
+    }
+    groupEditor?.let { group ->
+        GroupEditor(group, inventory, identityLabels, identityReadFailed, saving, { if (!saving) groupEditor = null }) { updated ->
+            persist(inventory.putGroup(updated)) { groupEditor = null }
+        }
+    }
+    deletingGroup?.let { group ->
+        val empty = inventory.groups.none { it.parentId == group.id } && hosts.none { it.groupId == group.id }
+        AlertDialog(onDismissRequest = { if (!saving) deletingGroup = null },
+            title = { Text("Delete group?") },
+            text = { Text(if (empty) inventory.groupPath(group.id) else "Move hosts and subgroups out of this group first.") },
+            confirmButton = { TextButton(enabled = empty && !saving, onClick = {
+                persist(inventory.removeGroup(group.id)) {
+                    if (groupFilter == group.id) groupFilter = null
+                    deletingGroup = null
+                }
+            }) { Text("Delete") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { deletingGroup = null }) { Text("Cancel") } })
     }
     deleting?.let { host ->
         AlertDialog(onDismissRequest = { if (!saving) deleting = null },
             title = { Text("Delete host?") }, text = { Text(host.name) },
             confirmButton = { TextButton(enabled = !saving, onClick = {
-                persist(hosts.filterNot { it.id == host.id }) { deleting = null }
+                persist(inventory.copy(hosts = hosts.filterNot { it.id == host.id })) { deleting = null }
             }) { Text("Delete") } },
             dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
     }
     connect?.let { host ->
-        ConnectDialog(host, identities, onPicking = { pickingKey = it; onPicking(it) }, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
+        ConnectDialog(host, identities, inventory.inheritedIdentity(host), onPicking = { pickingKey = it; onPicking(it) }, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
             val bytes = password.toByteArray(Charsets.UTF_8)
             val id = try { NativeBridge.start(target, pin, bytes, privateKey, sftp, 80, 24) } finally { bytes.fill(0) }
             if (id > 0) {
@@ -306,26 +369,37 @@ internal fun validPinShape(value: String): Boolean =
     value.isEmpty() || Regex("SHA256:[A-Za-z0-9+/]{43}").matches(value)
 
 @Composable
-private fun HostEditor(host: Host, busy: Boolean, dismiss: () -> Unit, save: (Host) -> Unit) {
+private fun HostEditor(host: Host, inventory: Inventory, identities: List<IdentityLabel>, identityReadFailed: Boolean, busy: Boolean, dismiss: () -> Unit, save: (Host) -> Unit) {
     var name by remember(host.id) { mutableStateOf(host.name) }
     var target by remember(host.id) { mutableStateOf(host.target) }
     var pin by remember(host.id) { mutableStateOf(host.pin) }
-    var group by remember(host.id) { mutableStateOf(host.group) }
+    var group by remember(host.id) { mutableStateOf(host.groupId) }
+    var identity by remember(host.id) { mutableStateOf(host.identityId) }
+    var disableInherited by remember(host.id) { mutableStateOf(host.disableInheritedIdentity) }
     var error by remember { mutableStateOf("") }
     AlertDialog(onDismissRequest = dismiss, title = { Text("Host") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             OutlinedTextField(name, { name = it }, label = { Text("Name *") }, singleLine = true)
             OutlinedTextField(target, { if (target != it) pin = ""; target = it }, label = { Text("user@host:port *") }, singleLine = true)
-            OutlinedTextField(group, { group = it }, label = { Text("Group label") }, singleLine = true)
+            ChoiceField("Group", group, inventory.groups.sortedBy { inventory.groupPath(it.id) }.map { it.id to inventory.groupPath(it.id) }, "Ungrouped") { group = it }
+            ChoiceField("SSH identity", identity, identities.map { it.id to it.name }, "Use group identity") {
+                identity = it
+                disableInherited = false
+            }
+            if (identity == null) Row {
+                Checkbox(checked = disableInherited, onCheckedChange = { disableInherited = it })
+                Text("Use password / manual credentials instead of group identity")
+            }
+            if (identityReadFailed) Text("Saved identity store unavailable; existing references retained.")
             OutlinedTextField(pin, { pin = it }, label = { Text("SHA256 host fingerprint") }, singleLine = true)
             Text("A blank pin permits discovery only. Verify a fingerprint independently before saving it.")
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         }
     }, confirmButton = {
         TextButton(enabled = !busy, onClick = {
-            if (name.isBlank() || name.length > 128 || group.length > 128 || !validTarget(target.trim()) || !validPinShape(pin.trim()))
+            if (!Inventory.validName(name.trim()) || !validTarget(target.trim()) || !validPinShape(pin.trim()))
                 error = "Enter a valid name, destination and optional SHA256 fingerprint."
-            else save(host.copy(name = name.trim(), target = target.trim(), pin = pin.trim(), group = group.trim()))
+            else save(host.copy(name = name.trim(), target = target.trim(), pin = pin.trim(), group = "", groupId = group, identityId = identity, disableInheritedIdentity = disableInherited))
         }) { Text("Save") }
     }, dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text("Cancel") } })
 }
@@ -334,6 +408,7 @@ private fun HostEditor(host: Host, busy: Boolean, dismiss: () -> Unit, save: (Ho
 private fun ConnectDialog(
     host: Host,
     identities: IdentityStore,
+    preferredIdentity: String?,
     onPicking: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     start: (String, String, String, ByteArray, Boolean) -> Boolean
@@ -341,10 +416,11 @@ private fun ConnectDialog(
     var target by remember { mutableStateOf(host.target) }
     var pin by remember { mutableStateOf(host.pin) }
     var password by remember { mutableStateOf("") }
-    var keyMode by remember { mutableStateOf(false) }
+    var keyMode by remember { mutableStateOf(preferredIdentity != null) }
     var sftp by remember { mutableStateOf(false) }
     var privateKey by remember { mutableStateOf(ByteArray(0)) }
     var savedLabel by remember { mutableStateOf<IdentityLabel?>(null) }
+    var preferredPending by remember { mutableStateOf(preferredIdentity != null) }
     var labels by remember { mutableStateOf(emptyList<IdentityLabel>()) }
     var manageKeys by remember { mutableStateOf(false) }
     var saveKey by remember { mutableStateOf(false) }
@@ -367,6 +443,26 @@ private fun ConnectDialog(
                 Log.e("Shellumi", "event=identity_operation_failed")
                 error = "Identity operation failed. Check name, storage and key availability."
             } finally { loading = false }
+        }
+    }
+    LaunchedEffect(preferredIdentity, pin) {
+        if (preferredPending && preferredIdentity != null && validPinShape(pin.trim()) && pin.isNotBlank()) {
+            preferredPending = false
+            identityTask {
+                reloadLabels()
+                val label = labels.firstOrNull { it.id == preferredIdentity }
+                    ?: throw IllegalStateException("Assigned identity unavailable")
+                withContext(Dispatchers.IO) {
+                    val bytes = identities.load(label.id)
+                    try {
+                        withContext(Dispatchers.Main) {
+                            clearKey()
+                            privateKey = bytes.copyOf()
+                            savedLabel = label
+                        }
+                    } finally { bytes.fill(0) }
+                }
+            }
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -409,14 +505,14 @@ private fun ConnectDialog(
                 FilterChip(selected = !sftp, onClick = { sftp = false }, label = { Text("Terminal") })
                 FilterChip(selected = sftp, onClick = { sftp = true }, label = { Text("SFTP files") })
             }
-            OutlinedTextField(target, { target = it; pin = ""; password = ""; clearKey() },
+            OutlinedTextField(target, { target = it; pin = ""; password = ""; preferredPending = false; clearKey() },
                 label = { Text("user@host:port *") }, enabled = !loading, singleLine = true)
             OutlinedTextField(pin, { pin = it; password = ""; if (it.isBlank()) clearKey() },
                 label = { Text("Verified SHA256 host fingerprint") }, enabled = !loading, singleLine = true)
             if (pin.isBlank()) Text("Discovery only: the connection will stop before authentication and show the fingerprint.")
             else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !keyMode, enabled = !loading, onClick = { keyMode = false; clearKey(); password = "" }, label = { Text("Password") })
+                    FilterChip(selected = !keyMode, enabled = !loading, onClick = { keyMode = false; preferredPending = false; clearKey(); password = "" }, label = { Text("Password") })
                     FilterChip(selected = keyMode, enabled = !loading, onClick = { keyMode = true; password = "" }, label = { Text("Private key") })
                 }
                 if (keyMode) {
@@ -430,6 +526,7 @@ private fun ConnectDialog(
                             error = "Document picker could not be opened."
                         }
                     }) { Text(if (loading) "Reading key..." else if (privateKey.isNotEmpty()) "Replace selected key" else "Select private key file") }
+                    if (preferredIdentity != null && privateKey.isEmpty()) Text("Assigned identity not loaded. Select a saved key or explicitly switch to password.")
                     Text(savedLabel?.let { "Saved identity: " + it.name } ?:
                         if (privateKey.isNotEmpty()) "Key loaded in memory. Not saved." else "Select PEM or OpenSSH private key.")
                     TextButton(enabled = !loading, onClick = {

@@ -35,6 +35,8 @@ class HostStoreTest {
             } catch (_: javax.crypto.AEADBadTagException) {
                 assertTrue(path.readBytes().contentEquals(second))
             }
+            try { store.save(listOf(host)); fail("Corrupt inventory overwritten") } catch (_: javax.crypto.AEADBadTagException) {}
+            assertArrayEquals(second, path.readBytes())
         } finally {
             path.delete()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(keyAlias) }

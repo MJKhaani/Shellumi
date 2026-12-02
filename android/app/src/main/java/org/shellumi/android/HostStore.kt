@@ -19,13 +19,18 @@ internal data class Host(
     val name: String,
     val target: String,
     val pin: String,
-    val group: String = ""
+    val group: String = "", // legacy v1 field, not used after migration
+    val groupId: String? = null,
+    val identityId: String? = null,
+    val disableInheritedIdentity: Boolean = false
 )
 internal class HostStore(context: Context, namespace: String = "hosts-v1") {
     init { require(Regex("[a-zA-Z0-9-]{1,80}").matches(namespace)) }
     private val file = AtomicFile(File(context.noBackupFilesDir, "$namespace.enc"))
     private val alias = "shellumi-android-$namespace"
+    private val lock = synchronized(locks) { locks.getOrPut(alias) { Any() } }
     private val aad = "shellumi-android:hosts:v1".toByteArray()
+    companion object { private val locks = mutableMapOf<String, Any>() }
     private fun key(create: Boolean): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(alias, null) as? SecretKey)?.let { return it }
@@ -40,14 +45,15 @@ internal class HostStore(context: Context, namespace: String = "hosts-v1") {
             generateKey()
         }
     }
-    @Synchronized fun load(): List<Host> {
+    fun load(): List<Host> = loadInventory().hosts
+    fun loadInventory(): Inventory = synchronized(lock) {
         val encrypted = try { file.openRead().use {
             require(file.baseFile.length() <= 2 * 1024 * 1024)
             it.readBytes()
         } }
         catch (e: java.io.FileNotFoundException) {
             if (file.baseFile.exists()) throw e
-            return emptyList()
+            return Inventory()
         }
         require(encrypted.size in 29..(2 * 1024 * 1024) && encrypted[0] == 1.toByte())
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -55,21 +61,45 @@ internal class HostStore(context: Context, namespace: String = "hosts-v1") {
         cipher.updateAAD(aad)
         val clear = cipher.doFinal(encrypted, 13, encrypted.size - 13)
         try {
-            val array = JSONArray(clear.toString(Charsets.UTF_8))
-            return List(array.length()) { i ->
-                val o = array.getJSONObject(i)
-                Host(o.getString("id"), o.getString("name"), o.getString("target"), o.getString("pin"), o.getString("group"))
+            val text = clear.toString(Charsets.UTF_8)
+            fun decodeHosts(array: JSONArray): List<Host> {
+                require(array.length() <= 1000)
+                return List(array.length()) { i ->
+                    val o = array.getJSONObject(i)
+                    Host(o.getString("id"), o.getString("name"), o.getString("target"), o.getString("pin"),
+                        o.optString("group"), o.nullableString("group_id"), o.nullableString("identity_id"),
+                        o.optBoolean("disable_inherited_identity"))
+                }
             }
+            if (text.trimStart().startsWith("[")) return Inventory.migrateLegacy(decodeHosts(JSONArray(text)))
+            val root = JSONObject(text)
+            require(root.getInt("version") == 2)
+            val groupArray = root.getJSONArray("groups")
+            require(groupArray.length() <= 256)
+            val groups = List(groupArray.length()) { index ->
+                val o = groupArray.getJSONObject(index)
+                HostGroup(o.getString("id"), o.getString("name"), o.nullableString("parent_id"), o.nullableString("ssh_identity_id"))
+            }
+            return Inventory(decodeHosts(root.getJSONArray("hosts")), groups).validated()
         } finally { clear.fill(0) }
     }
-    @Synchronized fun save(hosts: List<Host>) {
-        require(hosts.size <= 1000)
+    fun save(hosts: List<Host>) = synchronized(lock) { saveInventory(loadInventory().copy(hosts = hosts)) }
+    fun saveInventory(inventory: Inventory): Unit = synchronized(lock) {
+        inventory.validated()
+        // Fail closed on existing corruption / missing key. Never replace unreadable data.
+        loadInventory()
         val array = JSONArray()
-        hosts.forEach { h ->
+        inventory.hosts.forEach { h ->
             array.put(JSONObject().put("id", h.id).put("name", h.name).put("target", h.target)
-                .put("pin", h.pin).put("group", h.group))
+                .put("pin", h.pin).put("group_id", h.groupId ?: JSONObject.NULL)
+                .put("identity_id", h.identityId ?: JSONObject.NULL).put("disable_inherited_identity", h.disableInheritedIdentity))
         }
-        val clear = array.toString().toByteArray()
+        val groups = JSONArray()
+        inventory.groups.forEach { g ->
+            groups.put(JSONObject().put("id", g.id).put("name", g.name)
+                .put("parent_id", g.parentId ?: JSONObject.NULL).put("ssh_identity_id", g.sshIdentityId ?: JSONObject.NULL))
+        }
+        val clear = JSONObject().put("version", 2).put("hosts", array).put("groups", groups).toString().toByteArray()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         val encrypted = try {
             require(clear.size <= 1024 * 1024)
@@ -88,3 +118,5 @@ internal class HostStore(context: Context, namespace: String = "hosts-v1") {
         }
     }
 }
+
+private fun JSONObject.nullableString(key: String): String? = if (isNull(key)) null else getString(key)

@@ -5,7 +5,8 @@ Record device model, Android version, ABI, build commit, build type, and pass/fa
 | Area | Check | Expected |
 | --- | --- | --- |
 | Startup | Install fresh APK, launch offline | Native UI loads, inventory empty, no account required |
-| Inventory | Create two hosts with different group labels, edit, search, delete, restart | Correct persistence and search; no stale results |
+| Inventory | Create empty parent/subgroup, move hosts, edit, search, delete, restart | Correct persistence; nonempty group deletion rejected |
+| Group identities | Assign saved key to parent, connect child; override at host; opt out; delete assigned key | Nearest ancestor key, explicit override or manual credentials; unavailable key must not silently fall back |
 | Pin discovery | Connect with empty fingerprint | Fingerprint and negotiated key type appear; no authentication sent |
 | Verified connection | Independently confirm fingerprint and reconnect with test password | Real remote PTY opens |
 | Changed key | Use wrong fingerprint with disposable password | Explicit mismatch; no authentication |
