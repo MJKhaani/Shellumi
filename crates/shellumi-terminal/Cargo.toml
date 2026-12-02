@@ -6,13 +6,16 @@ license = "MIT"
 publish = false
 
 [dependencies]
-portable-pty = "0.8.1"
 vte = "0.11.1"
 grid = "0.18.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-which = "6.0"
 tracing = "0.1"
 unicode-width = "0.2"
 regex = "1"
 base64 = "0.22"
+
+# Android uses a remote SSH PTY and does not launch desktop child processes.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+portable-pty = "0.8.1"
+which = "6.0"

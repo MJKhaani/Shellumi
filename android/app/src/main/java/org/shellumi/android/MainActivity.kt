@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
-        val nativeReady = try { NativeBridge.snapshot(); true }
+        val nativeReady = try { NativeBridge.snapshot(0, false); true }
         catch (_: LinkageError) {
             Log.e("Shellumi", "event=native_library_unavailable")
             false
@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() { super.onStart(); foreground = true }
     override fun onStop() {
         foreground = false
-        try { NativeBridge.stop() } catch (_: LinkageError) {
+        try { NativeBridge.stopAll() } catch (_: LinkageError) {
             Log.e("Shellumi", "event=native_stop_unavailable")
         }
         super.onStop()
@@ -84,13 +84,16 @@ private data class SessionStatus(
 ) {
     val running get() = state == "connected" || state == "connecting"
     companion object {
-        fun read(): SessionStatus {
-            val o = JSONObject(NativeBridge.snapshot())
+        fun read(id: Long, includeFrame: Boolean): SessionStatus {
+            val o = JSONObject(NativeBridge.snapshot(id, includeFrame))
             return SessionStatus(o.getString("state"), o.getString("message"),
                 o.getString("fingerprint"), o.optJSONObject("frame")?.let { TerminalFrame.parse(it) }, o.optString("host_key_type"))
         }
     }
 }
+
+private data class SessionTab(val id: Long, val label: String, val target: String)
+private const val MAX_SESSIONS = 6
 
 @Composable
 private fun ShellumiApp(store: HostStore, foreground: Boolean) {
@@ -103,8 +106,9 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
     var editor by remember { mutableStateOf<Host?>(null) }
     var connect by remember { mutableStateOf<Host?>(null) }
     var deleting by remember { mutableStateOf<Host?>(null) }
-    var terminal by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf(SessionStatus()) }
+    var tabs by remember { mutableStateOf(emptyList<SessionTab>()) }
+    var selected by remember { mutableStateOf<Long?>(null) }
+    var statuses by remember { mutableStateOf(emptyMap<Long, SessionStatus>()) }
     var localVersion by remember { mutableIntStateOf(0) }
     var pickingKey by remember { mutableStateOf(false) }
 
@@ -119,17 +123,30 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
             loaded = false
         }
     }
-    LaunchedEffect(foreground, terminal) {
+    LaunchedEffect(foreground, tabs, selected) {
         if (!foreground) {
             if (!pickingKey) connect = null
-            terminal = false
-            status = SessionStatus()
+            tabs = emptyList()
+            selected = null
+            statuses = emptyMap()
             return@LaunchedEffect
         }
         while (true) {
-            status = withContext(Dispatchers.Default) { SessionStatus.read() }
-            delay(if (terminal) 80 else 350)
+            val ids = tabs.map { it.id }
+            val activeId = selected
+            val result = withContext(Dispatchers.Default) {
+                ids.associateWith { SessionStatus.read(it, it == activeId) }
+            }
+            statuses = result
+            delay(if (activeId != null) 80 else 350)
         }
+    }
+
+    fun close(id: Long) {
+        NativeBridge.stop(id)
+        tabs = tabs.filterNot { it.id == id }
+        statuses = statuses - id
+        if (selected == id) selected = tabs.lastOrNull()?.id
     }
 
     fun persist(next: List<Host>, onSuccess: () -> Unit) {
@@ -149,17 +166,33 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
         }
     }
 
-    BackHandler(terminal) { NativeBridge.stop(); terminal = false }
+    BackHandler(selected != null) { selected = null }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Shellumi", style = MaterialTheme.typography.headlineMedium)
-            if (terminal) TextButton(onClick = { NativeBridge.stop(); terminal = false }) { Text("Close session") }
+            if (selected != null) TextButton(onClick = { selected = null }) { Text("Hosts") }
             else TextButton(onClick = { editor = Host(name = "", target = "", pin = "") },
                 enabled = loaded && !saving) { Text("+ Host") }
         }
-        if (terminal) {
-            TerminalScreen(status)
-            return@Column
+        if (tabs.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                tabs.forEach { tab ->
+                    FilterChip(selected = selected == tab.id, onClick = { selected = tab.id },
+                        label = { Text(tab.label.take(24) + " · " + (statuses[tab.id]?.state ?: "connecting")) })
+                }
+            }
+        }
+        selected?.let { id ->
+            val tab = tabs.firstOrNull { it.id == id }
+            if (tab != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(tab.target, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = { close(id) }) { Text("Close session") }
+                }
+                key(id) { TerminalScreen(id, statuses[id] ?: SessionStatus("connecting", "Negotiating SSH")) }
+                return@Column
+            }
         }
         Text("LOCAL INVENTORY  •  ANDROID ALPHA", color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.labelMedium)
@@ -167,13 +200,9 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
             Text(notice, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
             if (!loaded) TextButton(onClick = { localVersion++ }) { Text("Retry loading") }
         }
-        if (status.running) {
-            Button(onClick = { terminal = true }) { Text("Return to session") }
-            TextButton(onClick = { NativeBridge.stop() }) { Text("Disconnect") }
-        } else {
-            Button(onClick = { connect = Host(name = "Quick Connect", target = "", pin = "") },
-                modifier = Modifier.fillMaxWidth()) { Text("Quick connect") }
-        }
+        Button(onClick = { connect = Host(name = "Quick Connect", target = "", pin = "") },
+            enabled = tabs.size < MAX_SESSIONS, modifier = Modifier.fillMaxWidth()) { Text("Quick connect") }
+        if (tabs.size >= MAX_SESSIONS) Text("Session limit reached. Close a tab to connect again.")
         OutlinedTextField(search, { search = it }, label = { Text("Search hosts or groups") },
             singleLine = true, modifier = Modifier.fillMaxWidth())
         if (!loaded) {
@@ -198,7 +227,7 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
                                 Text(if (host.pin.isBlank()) "Host key not configured" else "Pinned host key",
                                     style = MaterialTheme.typography.labelSmall)
                                 Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                    TextButton(enabled = !status.running, onClick = { connect = host }) { Text("Connect") }
+                                    TextButton(enabled = tabs.size < MAX_SESSIONS, onClick = { connect = host }) { Text("Connect") }
                                     TextButton(enabled = !saving, onClick = { editor = host }) { Text("Edit") }
                                     TextButton(enabled = !saving, onClick = { deleting = host }) { Text("Delete") }
                                 }
@@ -228,13 +257,15 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
     connect?.let { host ->
         ConnectDialog(host, onPicking = { pickingKey = it }, onDismiss = { connect = null }) { target, pin, password, privateKey ->
             val bytes = password.toByteArray(Charsets.UTF_8)
-            val started = try { NativeBridge.start(target, pin, bytes, privateKey, 80, 24) } finally { bytes.fill(0) }
-            if (started) {
-                status = SessionStatus("connecting", "Negotiating SSH")
+            val id = try { NativeBridge.start(target, pin, bytes, privateKey, 80, 24) } finally { bytes.fill(0) }
+            if (id > 0) {
+                val label = if (host.name == "Quick Connect") target else host.name
+                tabs = tabs + SessionTab(id, label, target)
+                statuses = statuses + (id to SessionStatus("connecting", "Negotiating SSH"))
                 connect = null
-                terminal = true
+                selected = id
             } else Log.w("Shellumi", "event=session_start_rejected")
-            started
+            id > 0
         }
     }
 }
@@ -362,7 +393,7 @@ private fun ConnectDialog(
             } else {
                 if (!start(target.trim(), pin.trim(), if (pin.isBlank()) "" else password,
                         if (pin.isNotBlank() && keyMode) privateKey else ByteArray(0)))
-                    error = "Cannot start another session yet."
+                    error = "Session limit reached or a closing connection is still stopping."
                 password = ""
                 clearKey()
             }
@@ -371,7 +402,7 @@ private fun ConnectDialog(
 }
 
 @Composable
-private fun ColumnScope.TerminalScreen(status: SessionStatus) {
+private fun ColumnScope.TerminalScreen(id: Long, status: SessionStatus) {
     var input by remember { mutableStateOf(TextFieldValue("")) }
     var inputError by remember { mutableStateOf("") }
     var hidden by remember { mutableStateOf(true) }
@@ -391,11 +422,11 @@ private fun ColumnScope.TerminalScreen(status: SessionStatus) {
         return ok
     }
     fun send(bytes: ByteArray): Boolean {
-        return try { result(NativeBridge.send(bytes)) } finally { bytes.fill(0) }
+        return try { result(NativeBridge.send(id, bytes)) } finally { bytes.fill(0) }
     }
     fun key(name: String): Boolean {
         val mods = (if (ctrl) 1 else 0) or (if (alt) 2 else 0)
-        val ok = result(NativeBridge.key(name, mods))
+        val ok = result(NativeBridge.key(id, name, mods))
         if (ok) { ctrl = false; alt = false }
         return ok
     }
@@ -423,7 +454,7 @@ private fun ColumnScope.TerminalScreen(status: SessionStatus) {
         LaunchedEffect(cols, rows, connected) {
             if (connected) {
                 delay(120)
-                if (!NativeBridge.resize(cols, rows)) inputError = "Terminal resize not queued."
+                if (!NativeBridge.resize(id, cols, rows)) inputError = "Terminal resize not queued."
             }
         }
         TerminalViewport(status.frame, history, metrics, Modifier.fillMaxSize())
@@ -489,7 +520,7 @@ private fun ColumnScope.TerminalScreen(status: SessionStatus) {
             text = { Text("Clipboard text may execute commands on the remote host. Review it before continuing.\n\n" + pasteText.take(400)) },
             confirmButton = { TextButton(onClick = {
                 val bytes = pasteText.toByteArray()
-                try { result(NativeBridge.paste(bytes)) } finally { bytes.fill(0); pasteText = ""; confirmPaste = false }
+                try { result(NativeBridge.paste(id, bytes)) } finally { bytes.fill(0); pasteText = ""; confirmPaste = false }
             }) { Text("Paste") } },
             dismissButton = { TextButton(onClick = { confirmPaste = false; pasteText = "" }) { Text("Cancel") } })
     }

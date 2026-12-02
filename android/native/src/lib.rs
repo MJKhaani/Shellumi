@@ -1,5 +1,5 @@
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine};
-use jni::{objects::{JByteArray, JClass, JString}, sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE}, JNIEnv};
+use jni::{objects::{JByteArray, JClass, JString}, sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE}, JNIEnv};
 use serde::Serialize;
 use shellumi_core::mobile::MobileFfiBridge;
 use shellumi_terminal::{Terminal, TerminalEvent};
@@ -7,8 +7,9 @@ mod terminal_frame;
 use terminal_frame::{Frame, encode_key};
 use ssh2::{HashType, Session};
 use std::{
+    collections::BTreeMap,
     io::{Read, Write, ErrorKind},
-    net::{TcpStream, ToSocketAddrs},
+    net::{Shutdown, TcpStream, ToSocketAddrs},
     sync::{atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, SyncSender}, Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
@@ -39,9 +40,44 @@ struct Active {
     cancel: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     input: SyncSender<Command>,
+    socket: Arc<Mutex<Option<TcpStream>>>,
+    closed: bool,
 }
-static ACTIVE: OnceLock<Mutex<Option<Active>>> = OnceLock::new();
-fn active() -> &'static Mutex<Option<Active>> { ACTIVE.get_or_init(|| Mutex::new(None)) }
+const MAX_SESSIONS: usize = 6;
+#[derive(Default)]
+struct Registry {
+    next_id: i64,
+    sessions: BTreeMap<i64, Active>,
+}
+impl Registry {
+    fn prune(&mut self) {
+        self.sessions.retain(|_, session| !(session.closed && session.done.load(Ordering::Acquire)));
+    }
+    fn allocate(&mut self) -> Option<i64> {
+        self.prune();
+        if self.sessions.len() >= MAX_SESSIONS { return None; }
+        self.next_id = self.next_id.checked_add(1)?;
+        Some(self.next_id)
+    }
+}
+static ACTIVE: OnceLock<Mutex<Registry>> = OnceLock::new();
+fn active() -> &'static Mutex<Registry> { ACTIVE.get_or_init(|| Mutex::new(Registry::default())) }
+fn cancel_session(session: &mut Active) {
+    session.closed = true;
+    session.cancel.store(true, Ordering::Release);
+    if let Ok(socket) = session.socket.lock() {
+        if let Some(stream) = socket.as_ref() {
+            if stream.shutdown(Shutdown::Both).is_err() {
+                tracing::debug!(event = "android_ssh_shutdown_already_closed");
+            }
+        }
+    }
+    update(&session.snapshot, |state| {
+        state.frame = None;
+        state.fingerprint.clear();
+        state.host_key_type.clear();
+    });
+}
 fn update(snapshot: &Mutex<Snapshot>, f: impl FnOnce(&mut Snapshot)) {
     if let Ok(mut state) = snapshot.lock() { f(&mut state); }
 }
@@ -65,6 +101,7 @@ fn run_session(
     snapshot: &Mutex<Snapshot>,
     cancel: &AtomicBool,
     commands: Receiver<Command>,
+    cancellation_socket: &Mutex<Option<TcpStream>>,
 ) -> Result<(), &'static str> {
     let SessionConfig { target, pin, password, private_key, cols, rows } = config;
     let parsed: serde_json::Value = serde_json::from_str(&MobileFfiBridge::parse_destination_json(target)).map_err(|_| "Destination validation failed")?;
@@ -85,6 +122,11 @@ fn run_session(
         }
     }
     let socket = socket.ok_or("TCP connection failed")?;
+    {
+        let mut interrupt = cancellation_socket.lock().map_err(|_| "Session cancellation unavailable")?;
+        if cancel.load(Ordering::Acquire) { return Ok(()); }
+        *interrupt = Some(socket.try_clone().map_err(|_| "Socket cancellation setup failed")?);
+    }
     let mut session = Session::new().map_err(|_| "SSH initialization failed")?;
     socket.set_nodelay(true).map_err(|_| "TCP setup failed")?;
     socket.set_read_timeout(Some(DEADLINE)).map_err(|_| "TCP setup failed")?;
@@ -95,6 +137,7 @@ fn run_session(
     let hash = session.host_key_hash(HashType::Sha256).ok_or("Server host key unavailable")?;
     let observed = format!("SHA256:{}", STANDARD_NO_PAD.encode(hash));
     let host_key_type = session.host_key().map(|(_, kind)| format!("{kind:?}")).unwrap_or_default();
+    if cancel.load(Ordering::Acquire) { return Ok(()); }
     update(snapshot, |s| { s.fingerprint = observed.clone(); s.host_key_type = host_key_type; });
     if !matches_pin(pin, &observed) {
         return Err(if pin.is_empty() { "Unverified host: compare fingerprint through a trusted channel, then enter it and reconnect." }
@@ -122,6 +165,7 @@ fn run_session(
     let mut terminal = Terminal::new(rows as usize, cols as usize);
     terminal.set_scrollback_limit(1000);
     session.set_blocking(false);
+    if cancel.load(Ordering::Acquire) { return Ok(()); }
     update(snapshot, |s| { s.state = "connected"; s.message = "SSH shell connected".into(); s.frame = Some(Frame::capture(&terminal)); });
     tracing::info!(event = "android_ssh_connected");
     let mut buf = [0u8; 8192];
@@ -223,51 +267,70 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_validate(mut env: 
     jresult(&mut env, &result)
 }
 #[no_mangle]
-pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(mut env: JNIEnv, _: JClass, target: JString, pin: JString, password: JByteArray, private_key: JByteArray, cols: jint, rows: jint) -> jboolean {
-    let Some(target) = jtext(&mut env, &target) else { return JNI_FALSE; };
-    let Some(pin) = jtext(&mut env, &pin) else { return JNI_FALSE; };
-    let Ok(bytes) = env.convert_byte_array(&password) else { return JNI_FALSE; };
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(
+    mut env: JNIEnv, _: JClass, target: JString, pin: JString, password: JByteArray,
+    private_key: JByteArray, cols: jint, rows: jint,
+) -> jlong {
+    let Some(target) = jtext(&mut env, &target) else { return 0; };
+    let Some(pin) = jtext(&mut env, &pin) else { return 0; };
+    let Ok(bytes) = env.convert_byte_array(&password) else { return 0; };
     let password = Zeroizing::new(bytes);
-    let Ok(key_bytes) = env.convert_byte_array(&private_key) else { return JNI_FALSE; };
+    let Ok(key_bytes) = env.convert_byte_array(&private_key) else { return 0; };
     let private_key = Zeroizing::new(key_bytes);
-    if private_key.len() > MAX_KEY { return JNI_FALSE; }
-    if target.len() > 1024 || pin.len() > 128 || password.len() > MAX_INPUT { return JNI_FALSE; }
-    let Ok(mut slot) = active().lock() else { return JNI_FALSE; };
-    if slot.as_ref().is_some_and(|s| !s.done.load(Ordering::Acquire)) { return JNI_FALSE; }
+    if private_key.len() > MAX_KEY || target.len() > 1024 || pin.len() > 128 || password.len() > MAX_INPUT { return 0; }
+    let Ok(mut registry) = active().lock() else { return 0; };
+    let Some(id) = registry.allocate() else { return 0; };
     let snapshot = Arc::new(Mutex::new(Snapshot::new()));
     let cancel = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
+    let socket = Arc::new(Mutex::new(None));
     let (tx, rx) = mpsc::sync_channel(64);
-    let (s, c, d) = (snapshot.clone(), cancel.clone(), done.clone());
+    let (s, c, d, sock) = (snapshot.clone(), cancel.clone(), done.clone(), socket.clone());
     let (cols, rows) = dimensions(cols.max(0) as u32, rows.max(0) as u32);
     if thread::Builder::new().name("shellumi-ssh".into()).spawn(move || {
-        let result = run_session(SessionConfig { target: &target, pin: &pin, password, private_key, cols, rows }, &s, &c, rx);
+        let result = run_session(SessionConfig { target: &target, pin: &pin, password, private_key, cols, rows }, &s, &c, rx, &sock);
+        if let Ok(mut stream) = sock.lock() { *stream = None; }
         update(&s, |state| {
             if c.load(Ordering::Acquire) || result.is_ok() {
                 state.state = "disconnected"; state.message = "SSH session closed".into();
                 if c.load(Ordering::Acquire) { state.frame = None; state.fingerprint.clear(); state.host_key_type.clear(); }
             } else if let Err(message) = result {
-                tracing::warn!(event = "android_ssh_failed", reason = message);
+                tracing::warn!(event = "android_ssh_failed", reason = message, session_id = id);
                 state.state = "error"; state.message = message.into();
             }
         });
         d.store(true, Ordering::Release);
-    }).is_err() { return JNI_FALSE; }
-    *slot = Some(Active { snapshot, cancel, done, input: tx });
-    JNI_TRUE
+    }).is_err() {
+        tracing::error!(event = "android_ssh_worker_spawn_failed");
+        return 0;
+    }
+    registry.sessions.insert(id, Active { snapshot, cancel, done, input: tx, socket, closed: false });
+    id
 }
 #[no_mangle]
-pub extern "system" fn Java_org_shellumi_android_NativeBridge_snapshot(mut env: JNIEnv, _: JClass) -> jstring {
-    let value = active().lock().ok().and_then(|slot| {
-        let state = slot.as_ref()?.snapshot.lock().ok()?;
-        serde_json::to_string(&*state).ok()
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_snapshot(
+    mut env: JNIEnv, _: JClass, id: jlong, include_frame: jboolean,
+) -> jstring {
+    let snapshot = active().lock().ok().and_then(|registry| {
+        registry.sessions.get(&id).filter(|s| !s.closed).map(|s| s.snapshot.clone())
+    });
+    let value = snapshot.and_then(|snapshot| {
+        let state = snapshot.lock().ok()?;
+        if include_frame == JNI_TRUE {
+            serde_json::to_string(&*state).ok()
+        } else {
+            Some(serde_json::json!({
+                "state": state.state, "message": state.message,
+                "fingerprint": state.fingerprint, "host_key_type": state.host_key_type, "frame": null
+            }).to_string())
+        }
     }).unwrap_or_else(|| "{\"state\":\"idle\",\"message\":\"No active session\",\"frame\":null,\"fingerprint\":\"\"}".into());
     jresult(&mut env, &value)
 }
-fn submit(command: Command) -> jboolean {
-    if let Ok(slot) = active().lock() {
-        if let Some(s) = slot.as_ref() {
-            if !s.done.load(Ordering::Acquire) && !s.cancel.load(Ordering::Acquire) &&
+fn submit(id: i64, command: Command) -> jboolean {
+    if let Ok(registry) = active().lock() {
+        if let Some(s) = registry.sessions.get(&id) {
+            if !s.closed && !s.done.load(Ordering::Acquire) && !s.cancel.load(Ordering::Acquire) &&
                 s.snapshot.lock().is_ok_and(|v| v.state == "connected") &&
                 s.input.try_send(command).is_ok() { return JNI_TRUE; }
         }
@@ -275,37 +338,41 @@ fn submit(command: Command) -> jboolean {
     JNI_FALSE
 }
 #[no_mangle]
-pub extern "system" fn Java_org_shellumi_android_NativeBridge_send(env: JNIEnv, _: JClass, data: JByteArray) -> jboolean {
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_send(env: JNIEnv, _: JClass, id: jlong, data: JByteArray) -> jboolean {
     let Ok(bytes) = env.convert_byte_array(&data) else { return JNI_FALSE; };
     let bytes = Zeroizing::new(bytes);
     if bytes.is_empty() || bytes.len() > MAX_INPUT { return JNI_FALSE; }
-    submit(Command::Input(bytes))
+    submit(id, Command::Input(bytes))
 }
 #[no_mangle]
-pub extern "system" fn Java_org_shellumi_android_NativeBridge_key(mut env: JNIEnv, _: JClass, name: JString, modifiers: jint) -> jboolean {
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_key(mut env: JNIEnv, _: JClass, id: jlong, name: JString, modifiers: jint) -> jboolean {
     let Some(name) = jtext(&mut env, &name) else { return JNI_FALSE; };
     if name.len() > 16 || encode_key(&name, (modifiers & 3) as u8, false).is_empty() { return JNI_FALSE; }
-    submit(Command::Key(name, (modifiers & 3) as u8))
+    submit(id, Command::Key(name, (modifiers & 3) as u8))
 }
 #[no_mangle]
-pub extern "system" fn Java_org_shellumi_android_NativeBridge_paste(env: JNIEnv, _: JClass, data: JByteArray) -> jboolean {
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_paste(env: JNIEnv, _: JClass, id: jlong, data: JByteArray) -> jboolean {
     let Ok(bytes) = env.convert_byte_array(&data) else { return JNI_FALSE; };
     let bytes = Zeroizing::new(bytes);
-    // Escape/control sequences cannot smuggle a bracketed-paste terminator.
     if bytes.is_empty() || bytes.len() > MAX_INPUT || bytes.iter().any(|b| *b < 32 && !matches!(*b, b'\n' | b'\r' | b'\t') || *b == 127) { return JNI_FALSE; }
-    submit(Command::Paste(bytes))
+    submit(id, Command::Paste(bytes))
 }
 #[no_mangle]
-pub extern "system" fn Java_org_shellumi_android_NativeBridge_resize(_: JNIEnv, _: JClass, cols: jint, rows: jint) -> jboolean {
-    submit(Command::Resize(cols.max(0) as u32, rows.max(0) as u32))
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_resize(_: JNIEnv, _: JClass, id: jlong, cols: jint, rows: jint) -> jboolean {
+    submit(id, Command::Resize(cols.max(0) as u32, rows.max(0) as u32))
 }
 #[no_mangle]
-pub extern "system" fn Java_org_shellumi_android_NativeBridge_stop(_: JNIEnv, _: JClass) {
-    if let Ok(slot) = active().lock() {
-        if let Some(s) = slot.as_ref() {
-            s.cancel.store(true, Ordering::Release);
-            update(&s.snapshot, |state| { state.frame = None; state.fingerprint.clear(); state.host_key_type.clear(); });
-        }
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_stop(_: JNIEnv, _: JClass, id: jlong) {
+    if let Ok(mut registry) = active().lock() {
+        if let Some(s) = registry.sessions.get_mut(&id) { cancel_session(s); }
+        registry.prune();
+    }
+}
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_stopAll(_: JNIEnv, _: JClass) {
+    if let Ok(mut registry) = active().lock() {
+        for s in registry.sessions.values_mut() { cancel_session(s); }
+        registry.prune();
     }
 }
 
@@ -320,6 +387,30 @@ mod tests {
         assert!(!matches_pin("", &a));
         assert!(!matches_pin(&a, &b));
         assert!(!matches_pin("SHA256:bad", "SHA256:bad"));
+    }
+    #[test]
+    fn registry_limits_and_non_reuse() {
+        let mut registry = Registry::default();
+        for expected in 1..=MAX_SESSIONS as i64 {
+            let id = registry.allocate().unwrap();
+            assert_eq!(id, expected);
+            let (tx, _rx) = mpsc::sync_channel(1);
+            registry.sessions.insert(id, Active {
+                snapshot: Arc::new(Mutex::new(Snapshot::new())),
+                cancel: Arc::new(AtomicBool::new(false)),
+                done: Arc::new(AtomicBool::new(false)),
+                input: tx,
+                socket: Arc::new(Mutex::new(None)),
+                closed: false,
+            });
+        }
+        assert!(registry.allocate().is_none());
+        let first = registry.sessions.get_mut(&1).unwrap();
+        cancel_session(first);
+        assert!(registry.allocate().is_none()); // a canceled worker still occupies capacity
+        registry.sessions.get(&1).unwrap().done.store(true, Ordering::Release);
+        assert_eq!(registry.allocate(), Some(MAX_SESSIONS as i64 + 1));
+        assert!(!registry.sessions.contains_key(&1));
     }
     #[test]
     fn terminal_dimensions_are_bounded() {

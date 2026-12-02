@@ -6,21 +6,21 @@ Status: development alpha source only, compilation and live acceptance NOT TESTE
 
 - Resolve all Android cross-compilation issues with shared shellumi-core and shellumi-terminal (portable-pty, platform logging, credential store and Rust TLS roots). No change to either crate belongs in this branch.
 - Generate and commit Android-specific Cargo.lock, Gradle wrapper and Gradle dependency verification metadata. Audit ssh2/libssh2/OpenSSL dependency versions, licenses, advisories and modern/legacy algorithms. Existing desktop OpenSSH options cannot be assumed available.
-- Verify JNI symbols, Android arm64 and emulator x86_64, 16 KiB alignment (ELF and APK zip alignment), SDK/NDK requirements, native crashes, memory budgets and lint. Add Android CI in separate infrastructure branch; no root workflow changes here.
+- Verify JNI symbols, Android arm64 and emulator x86_64, 16 KiB alignment (ELF and APK zip alignment), SDK/NDK requirements, native crashes, memory budgets and lint. Android CI added on separate ci/android-build; no root workflow changes here.
 - End-to-end test local SSH server with password and correct pin, blank pin and changed key (assert no auth requests), authentication failure, Unicode, ANSI, protocol replies, input saturation, resize, DNS timeout, disconnect while connecting and network loss. Test Cisco IOS/NX-OS without enabling insecure algorithms globally.
 - Instrumented storage tests for process restart, authenticated corruption, missing key, interrupted write and inventory loss. Add stronger app unlock/biometric-backed key access, explicit lock policy and safe lifecycle cleanup. Review Kotlin immutable secret strings, native buffering and log redaction.
 
 ## P1: mobile SSH experience
 
 - Styled span renderer, cursor overlay, bounded history, committed IME text, sticky Ctrl/Alt, application cursor and explicit bracketed paste added; verify device behavior, optimize redraw/serialization, add accurate wide-character geometry, cursor shapes, terminal selection, reliable IME backspace/composition and full hardware keyboard modifiers.
-- Multiple isolated session IDs, tab navigation, cancellation-safe per-session I/O and Android foreground service with correct notification and OS lifecycle policy. Mosh roaming is not yet available.
+- Six bounded independent sessions and tab navigation added; verify real isolation, shutdown and cancellation races. Android foreground service with correct notification and OS lifecycle policy remains. Mosh roaming is not yet available.
 - One-off in-memory private key selection and authentication added; reusable identities, encrypted private key persistence, certificate auth, keyboard-interactive and MFA, agent forwarding only by opt-in remain. Hierarchical groups and inherited Linux/Windows identities must match shared domain rules.
 - SFTP file browser and Storage Access Framework, atomic transfers, progress/cancel, remote editor, SSH jump hosts and port forwarding. No desktop shell executable assumption.
 - Official 256px hover logo added; adaptive icon, complete icon pack, accessibility and tablet layouts remain.
 
 ## P2: shared core work in separate branches
 
-Proposed branch names (not created): core/android-portability, core/mobile-vault-bridge, core/mobile-sync-bridge, ci/android-build.
+Proposed core branches (not created): core/android-portability, core/mobile-vault-bridge, core/mobile-sync-bridge. CI branch ci/android-build exists separately.
 
 1. Portability: isolate PTY process launching from terminal parser with feature gating; add Android credential adapter, TLS roots and Android tracing sink, make cross-compilation part of shared CI.
 2. Vault bridge: typed JNI/UniFFI-safe API for per-vault Turso storage, Argon2id password wrapping, vault catalog, identities/groups/snippets/known hosts, transactions, migrations and backup/restore. Do not reinterpret local Android inventory as desktop vault data. Design explicit import with validation and rollback.

@@ -8,6 +8,7 @@ pub mod color;
 pub mod events;
 pub mod grid;
 pub mod parser;
+#[cfg(not(target_os = "android"))]
 pub mod pty;
 pub mod recording;
 pub mod shell_integration;
@@ -21,6 +22,7 @@ pub use events::{
     Osc52Policy, TerminalEvent, TerminalModes,
 };
 pub use grid::{Cursor, SearchBuffer, SearchMatch, SearchOptions, TerminalGrid};
+#[cfg(not(target_os = "android"))]
 pub use pty::{PtySession, TerminalCommand};
 pub use recording::{AsciicastHeader, CastEvent, CastEventType, SessionRecorder, SessionRecording};
 pub use shell_integration::{PromptSemanticMark, ShellIntegrationState};
@@ -312,6 +314,7 @@ impl Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_os = "android"))]
     use std::io::Read;
 
     #[test]
@@ -478,6 +481,7 @@ mod tests {
         assert!(last_line.contains("Log stream row 2000") || last_line.is_empty());
     }
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn spawns_local_pty_and_executes_echo() {
         #[cfg(windows)]

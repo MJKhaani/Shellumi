@@ -11,7 +11,7 @@ This document provides a comprehensive technical assessment and architectural ro
 | Dimension | Evaluation | Strategic Determination |
 | :--- | :--- | :--- |
 | **GPUI on Mobile** | 🔴 Not production-ready | Upstream GPUI 0.2.2 is exclusively tailored for desktop environments (macOS Metal, Linux Wayland/X11, Windows DirectX/DirectWrite). It lacks iOS UIKit / Android NDK windowing, touch event dispatching, and soft-keyboard input method editors (IMEs). |
-| **Rust Core Portability** | 🟢 Fully portable & decoupled | `shellumi-core` has zero GUI and zero OS-dependent I/O dependencies. It compiles cleanly to `aarch64-apple-ios`, `aarch64-apple-ios-sim`, and `aarch64-linux-android`. |
+| **Rust Core Portability** | 🟢 Fully portable & decoupled | `shellumi-core` has zero GUI and zero OS-dependent I/O dependencies. The core has a mobile FFI surface; full Android cross-compilation and live acceptance are not yet verified. |
 | **Recommended Architecture** | 🟢 Decoupled Native Frontends | Maintain `shellumi-core` as the unified cross-platform engine. Deliver native platform frontends using **Swift/SwiftUI** on iOS/iPadOS and **Kotlin/Jetpack Compose** on Android via UniFFI or C-ABI bindings. |
 
 > [!IMPORTANT]
@@ -72,6 +72,10 @@ flowchart TD
 - **System Health Diagnostics:** Serializes cross-platform cryptographic and storage checks into JSON reports for native health dashboards.
 
 ---
+
+### 3.2 Android terminal portability
+
+The Android client uses the shared `shellumi-terminal` VT/ANSI parser and screen grid but supplies remote SSH PTY bytes directly. Desktop child-process PTY code and its `portable-pty` / `termios` and `which` dependencies are excluded for `target_os = "android"`. The desktop build and PTY tests retain their existing code paths. The Android CI run 46778434920 failed before this change because `termios` 0.2.2 has no Android backend. Android cross-compilation and native acceptance remain NOT TESTED until a subsequent build succeeds.
 
 ## 4. Mobile Touch Ergonomics & Virtual Accessory Bar
 
