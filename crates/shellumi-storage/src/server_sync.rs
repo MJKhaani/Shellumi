@@ -3520,7 +3520,9 @@ pub(crate) async fn apply_change_item(
     item: &SyncChangeItem,
 ) -> Result<bool, StorageError> {
     if store.vault_id().as_str() != vault_str {
-        return Err(StorageError::Serialization("Incoming change vault mismatch.".into()));
+        return Err(StorageError::Serialization(
+            "Incoming change vault mismatch.".into(),
+        ));
     }
     store.connection.execute("BEGIN IMMEDIATE", ()).await?;
     let result = apply_change_item_inner(store, vault_str, passphrase, item).await;
@@ -3644,7 +3646,9 @@ async fn apply_change_item_inner(
         Ok(true)
     } else if let Some(env) = &item.encrypted_envelope {
         if env.associated_data != format!("{}:{}", item.entity_type, item.object_id) {
-            return Err(StorageError::Serialization("Incoming record binding mismatch.".into()));
+            return Err(StorageError::Serialization(
+                "Incoming record binding mismatch.".into(),
+            ));
         }
         match item.entity_type.as_str() {
             "host" => {
@@ -3764,7 +3768,9 @@ async fn apply_change_item_inner(
                         .filter(|s| !s.is_empty())
                         .unwrap_or(item.object_id.as_str());
                     if ident_sync_id != item.object_id {
-                        return Err(StorageError::Serialization("Identity sync ID mismatch.".into()));
+                        return Err(StorageError::Serialization(
+                            "Identity sync ID mismatch.".into(),
+                        ));
                     }
 
                     let mut existing_rows = store
@@ -3914,7 +3920,9 @@ async fn apply_change_item_inner(
                 if raw.get("parent_group").is_some_and(|v| !v.is_null())
                     || raw.get("parent_id").is_some_and(|v| !v.is_null())
                     || raw.get("windows_identity_id").is_some_and(|v| !v.is_null())
-                    || raw.get("windows_identity_sync_id").is_some_and(|v| !v.is_null())
+                    || raw
+                        .get("windows_identity_sync_id")
+                        .is_some_and(|v| !v.is_null())
                 {
                     return Err(StorageError::Serialization(
                         "Extended remote group protocol is not negotiated.".into(),
@@ -3922,7 +3930,9 @@ async fn apply_change_item_inner(
                 }
                 if let Ok(payload) = serde_json::from_value::<SyncGroupPayload>(raw) {
                     if payload.name != item.object_id {
-                        return Err(StorageError::Serialization("Group name binding mismatch.".into()));
+                        return Err(StorageError::Serialization(
+                            "Group name binding mismatch.".into(),
+                        ));
                     }
                     let tags_str = payload.tags.join(",");
                     let (

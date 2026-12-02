@@ -28,4 +28,4 @@ Native acceptance is pending. Do not enable this experiment in official builds b
 
 ## Acceptance and remaining work
 
-Use disposable signing keys and fixtures to test invalid manifests, wrong versions, altered packages, truncated/oversized downloads and no-clobber staging. Verify publication and packaged key embedding on each platform. Native update installation, session-safe shutdown, crash recovery, rollback, package-manager elevation and relaunch remain release blockers. See the [roadmap](../project/roadmap.md).
+Use disposable signing keys and fixtures to test invalid manifests, wrong versions, altered packages, truncated/oversized downloads and no-clobber staging. Verify publication and packaged key embedding on each platform. Native acceptance, health-checked startup, automatic rollback, safe multi-process recovery, shortcut switching, and macOS/Linux installation remain release blockers. See the [roadmap](../project/roadmap.md).

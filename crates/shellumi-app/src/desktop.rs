@@ -207,7 +207,10 @@ fn empty(title: &str, text: &str) -> gpui::Div {
 
 impl Shellumi {
     pub(crate) fn check_application_update(&mut self, cx: &mut Context<Self>) {
-        if self.desktop.update_checking || self.desktop.update_downloading || self.desktop.update_opening {
+        if self.desktop.update_checking
+            || self.desktop.update_downloading
+            || self.desktop.update_opening
+        {
             return;
         }
         self.desktop.update_checking = true;
@@ -245,7 +248,10 @@ impl Shellumi {
     }
 
     pub(super) fn open_verified_update_folder(&mut self, cx: &mut Context<Self>) {
-        if self.desktop.update_opening || self.desktop.update_downloading || self.desktop.update_checking {
+        if self.desktop.update_opening
+            || self.desktop.update_downloading
+            || self.desktop.update_checking
+        {
             return;
         }
         let (Some(Ok(Some(update))), Some(Ok(path))) =
@@ -770,7 +776,10 @@ impl Shellumi {
             "hidden" => preferences.show_hidden_files = !preferences.show_hidden_files,
             "startup" => preferences.startup_overview = !preferences.startup_overview,
             "update_channel" => {
-                if self.desktop.update_checking || self.desktop.update_downloading || self.desktop.update_opening {
+                if self.desktop.update_checking
+                    || self.desktop.update_downloading
+                    || self.desktop.update_opening
+                {
                     return;
                 }
                 use shellumi_core::update::UpdateChannel;

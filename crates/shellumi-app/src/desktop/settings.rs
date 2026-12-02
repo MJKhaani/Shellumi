@@ -592,10 +592,13 @@ impl Shellumi {
                 "Choose a release channel and optionally check once per application launch.",
             ))
             .child(
-                button("about-update-channel", self.desktop.preferences.update_channel.label())
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.change_preference("update_channel", 0, cx);
-                    })),
+                button(
+                    "about-update-channel",
+                    self.desktop.preferences.update_channel.label(),
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.change_preference("update_channel", 0, cx);
+                })),
             )
             .child(
                 button(
@@ -611,9 +614,8 @@ impl Shellumi {
                 })),
             )
             .child(
-                button("about-check-updates", "Check for updates").on_click(cx.listener(
-                    |app, _, _, cx| app.check_application_update(cx),
-                )),
+                button("about-check-updates", "Check for updates")
+                    .on_click(cx.listener(|app, _, _, cx| app.check_application_update(cx))),
             );
         if self.desktop.update_checking {
             body = body.child(muted("Checking for updates…"));
@@ -633,7 +635,9 @@ impl Shellumi {
                         body = body.child(
                             button("about-download-update", "Download verified update").on_click(
                                 cx.listener(move |app, _, _, cx| {
-                                    if app.desktop.update_downloading || app.desktop.update_checking || app.desktop.update_opening
+                                    if app.desktop.update_downloading
+                                        || app.desktop.update_checking
+                                        || app.desktop.update_opening
                                     {
                                         return;
                                     }
@@ -678,9 +682,12 @@ impl Shellumi {
                         "Package verified. Close active sessions before manual installation.",
                     ))
                     .child(muted(path.display().to_string()))
-                    .child(button("about-open-update-folder", "Verify again and open folder").on_click(
-                        cx.listener(|app, _, _, cx| app.open_verified_update_folder(cx)),
-                    )),
+                    .child(
+                        button("about-open-update-folder", "Verify again and open folder")
+                            .on_click(
+                                cx.listener(|app, _, _, cx| app.open_verified_update_folder(cx)),
+                            ),
+                    ),
                 Err(error) => body.child(muted(format!("Update download failed: {error}"))),
             };
         }

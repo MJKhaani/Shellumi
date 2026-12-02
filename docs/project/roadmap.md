@@ -12,7 +12,7 @@ Use the [Release Candidate checklist](../qa/release-candidate-checklist.md) as t
 
 ## Next-release development track
 
-The `next-release` branch starts from the group integrity and CI correction. Complete the following release gates before tagging a new alpha:
+The `next-release` branch starts from the group integrity and CI correction. See the [manual acceptance checklist](../qa/next-release-manual-acceptance.md) for development-build testing. Complete the following release gates before tagging a new alpha:
 
 | Gate | Implementation / acceptance |
 | --- | --- |

@@ -389,7 +389,10 @@ pub async fn execute_scoped_with_key(
             } else {
                 let vault: shellumi_core::SyncVault =
                     serde_json::from_value(data).map_err(|e| e.to_string())?;
-                store.import_vault(passphrase.expose_secret(), &vault).await.map_err(|e| e.to_string())?;
+                store
+                    .import_vault(passphrase.expose_secret(), &vault)
+                    .await
+                    .map_err(|e| e.to_string())?;
             }
         }
         Command::SaveGroup(group) => {

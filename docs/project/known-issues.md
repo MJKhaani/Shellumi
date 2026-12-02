@@ -20,7 +20,7 @@ Nested groups and Windows identities are supported locally; the schema-33 migrat
 
 ### `UPDATE-001` — Verified updates and installation (open)
 
-Release discovery and bounded signed download staging are implemented on next-release. Official signing requires a provisioned Ed25519 key and a matching build-time public key; the application must not execute downloaded packages until platform-aware installation, shutdown, startup verification and rollback have native acceptance. See [Update signing](../development/update-signing.md).
+Release discovery, persisted channels, opt-in startup checks and bounded signed download staging are implemented on next-release. An explicitly opt-in experimental Windows side-by-side installer waits for normal exit and launches a separately installed bundle; production activation, native acceptance, health confirmation, automatic rollback, shortcut switching and macOS/Linux installation remain open. Official signing requires a provisioned Ed25519 key and a matching build-time public key. See [Update signing](../development/update-signing.md).
 
 ### `DRIVE-UI-001` — Drive synchronization is not ready for unattended operation
 

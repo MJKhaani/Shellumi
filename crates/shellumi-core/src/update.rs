@@ -392,8 +392,12 @@ pub fn reverify_staged_update(update: &AvailableUpdate, package: &Path) -> Resul
     if update.version.cmp_precedence(&installed).is_le() {
         return Err("Update would not increase the installed version.".into());
     }
-    let expected = package_name(&update.version, std::env::consts::OS, std::env::consts::ARCH)
-        .ok_or("Unsupported update platform.")?;
+    let expected = package_name(
+        &update.version,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )
+    .ok_or("Unsupported update platform.")?;
     if update.package_name != expected
         || package.file_name().and_then(|name| name.to_str()) != Some(expected.as_str())
     {
@@ -416,14 +420,20 @@ pub fn reverify_staged_update(update: &AvailableUpdate, package: &Path) -> Resul
         }
         Ok(bytes)
     };
-    let manifest = read(&parent.join(format!("{expected}.manifest.json")), MAX_MANIFEST_BYTES)?;
+    let manifest = read(
+        &parent.join(format!("{expected}.manifest.json")),
+        MAX_MANIFEST_BYTES,
+    )?;
     let signature = read(&parent.join(format!("{expected}.manifest.sig")), 64)?;
     let metadata = verify_manifest(&key, &manifest, &signature, update)?;
     let file_metadata = std::fs::symlink_metadata(package).map_err(|e| e.to_string())?;
     if !file_metadata.is_file() || file_metadata.len() != metadata.size {
         return Err("Invalid staged package file.".into());
     }
-    verify_contents(&metadata, std::fs::File::open(package).map_err(|e| e.to_string())?)
+    verify_contents(
+        &metadata,
+        std::fs::File::open(package).map_err(|e| e.to_string())?,
+    )
 }
 
 #[cfg(test)]
