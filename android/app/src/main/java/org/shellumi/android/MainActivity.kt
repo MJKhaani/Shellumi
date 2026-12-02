@@ -5,6 +5,10 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.horizontalScroll
@@ -13,6 +17,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -70,14 +79,15 @@ private data class SessionStatus(
     val state: String = "idle",
     val message: String = "",
     val fingerprint: String = "",
-    val screen: String = ""
+    val frame: TerminalFrame? = null,
+    val hostKeyType: String = ""
 ) {
     val running get() = state == "connected" || state == "connecting"
     companion object {
         fun read(): SessionStatus {
             val o = JSONObject(NativeBridge.snapshot())
             return SessionStatus(o.getString("state"), o.getString("message"),
-                o.getString("fingerprint"), o.getString("screen"))
+                o.getString("fingerprint"), o.optJSONObject("frame")?.let { TerminalFrame.parse(it) }, o.optString("host_key_type"))
         }
     }
 }
@@ -96,6 +106,7 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
     var terminal by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf(SessionStatus()) }
     var localVersion by remember { mutableIntStateOf(0) }
+    var pickingKey by remember { mutableStateOf(false) }
 
     LaunchedEffect(localVersion) {
         try {
@@ -110,13 +121,13 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
     }
     LaunchedEffect(foreground, terminal) {
         if (!foreground) {
-            connect = null
+            if (!pickingKey) connect = null
             terminal = false
             status = SessionStatus()
             return@LaunchedEffect
         }
         while (true) {
-            status = SessionStatus.read()
+            status = withContext(Dispatchers.Default) { SessionStatus.read() }
             delay(if (terminal) 80 else 350)
         }
     }
@@ -215,9 +226,9 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
             dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
     }
     connect?.let { host ->
-        ConnectDialog(host, onDismiss = { connect = null }) { target, pin, password ->
+        ConnectDialog(host, onPicking = { pickingKey = it }, onDismiss = { connect = null }) { target, pin, password, privateKey ->
             val bytes = password.toByteArray(Charsets.UTF_8)
-            val started = try { NativeBridge.start(target, pin, bytes, 80, 24) } finally { bytes.fill(0) }
+            val started = try { NativeBridge.start(target, pin, bytes, privateKey, 80, 24) } finally { bytes.fill(0) }
             if (started) {
                 status = SessionStatus("connecting", "Negotiating SSH")
                 connect = null
@@ -260,88 +271,227 @@ private fun HostEditor(host: Host, busy: Boolean, dismiss: () -> Unit, save: (Ho
 }
 
 @Composable
-private fun ConnectDialog(host: Host, onDismiss: () -> Unit, start: (String, String, String) -> Boolean) {
+private fun ConnectDialog(
+    host: Host,
+    onPicking: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    start: (String, String, String, ByteArray) -> Boolean
+) {
     var target by remember { mutableStateOf(host.target) }
     var pin by remember { mutableStateOf(host.pin) }
     var password by remember { mutableStateOf("") }
+    var keyMode by remember { mutableStateOf(false) }
+    var privateKey by remember { mutableStateOf(ByteArray(0)) }
+    var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = { password = ""; onDismiss() }, title = { Text("SSH connection") }, text = {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    fun clearKey() { privateKey.fill(0); privateKey = ByteArray(0) }
+    DisposableEffect(Unit) { onDispose { privateKey.fill(0); onPicking(false) } }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        onPicking(false)
+        if (uri != null) {
+            loading = true
+            scope.launch {
+                try {
+                    val bytes = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            val buffer = ByteArray(256 * 1024 + 1)
+                            try {
+                                var size = 0
+                                while (size < buffer.size) {
+                                    val n = stream.read(buffer, size, buffer.size - size)
+                                    if (n <= 0) break
+                                    size += n
+                                }
+                                require(size in 1..256 * 1024)
+                                buffer.copyOf(size)
+                            } finally { buffer.fill(0) }
+                        } ?: throw IllegalArgumentException("No key data")
+                    }
+                    clearKey()
+                    privateKey = bytes
+                    error = ""
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    Log.e("Shellumi", "event=private_key_read_failed")
+                    clearKey()
+                    error = "Cannot read key file (maximum 256 KiB)."
+                } finally { loading = false }
+            }
+        }
+    }
+    fun dismiss() { password = ""; clearKey(); onDismiss() }
+    AlertDialog(onDismissRequest = { dismiss() }, title = { Text("SSH connection") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            OutlinedTextField(target, { target = it; pin = ""; password = "" }, label = { Text("user@host:port *") }, singleLine = true)
-            OutlinedTextField(pin, { pin = it; if (it.isBlank()) password = "" },
+            OutlinedTextField(target, { target = it; pin = ""; password = ""; clearKey() },
+                label = { Text("user@host:port *") }, singleLine = true)
+            OutlinedTextField(pin, { pin = it; password = ""; if (it.isBlank()) clearKey() },
                 label = { Text("Verified SHA256 host fingerprint") }, singleLine = true)
             if (pin.isBlank()) Text("Discovery only: the connection will stop before authentication and show the fingerprint.")
-            else OutlinedTextField(password, { password = it }, label = { Text("SSH password *") },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true)
+            else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !keyMode, onClick = { keyMode = false; clearKey(); password = "" }, label = { Text("Password") })
+                    FilterChip(selected = keyMode, onClick = { keyMode = true; password = "" }, label = { Text("Private key") })
+                }
+                if (keyMode) {
+                    OutlinedButton(enabled = !loading, onClick = {
+                        password = ""
+                        clearKey()
+                        onPicking(true)
+                        try { picker.launch(arrayOf("*/*")) }
+                        catch (_: Exception) {
+                            onPicking(false)
+                            error = "Document picker could not be opened."
+                        }
+                    }) { Text(if (loading) "Reading key..." else if (privateKey.isNotEmpty()) "Replace selected key" else "Select private key file") }
+                    Text(if (privateKey.isNotEmpty()) "Key loaded in memory. Not saved." else "Select PEM or OpenSSH private key.")
+                }
+                OutlinedTextField(password, { password = it },
+                    label = { Text(if (keyMode) "Key passphrase (optional)" else "SSH password *") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true)
+            }
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         }
     }, confirmButton = {
-        TextButton(onClick = {
-            if (!validTarget(target.trim()) || !validPinShape(pin.trim()) || (pin.isNotBlank() && password.isEmpty())) {
-                error = "Check destination, fingerprint and password."
+        TextButton(enabled = !loading, onClick = {
+            if (!validTarget(target.trim()) || !validPinShape(pin.trim()) ||
+                (pin.isNotBlank() && (if (keyMode) privateKey.isEmpty() else password.isEmpty()))) {
+                error = "Check destination, fingerprint and credentials."
             } else {
-                if (!start(target.trim(), pin.trim(), if (pin.isBlank()) "" else password))
+                if (!start(target.trim(), pin.trim(), if (pin.isBlank()) "" else password,
+                        if (pin.isNotBlank() && keyMode) privateKey else ByteArray(0)))
                     error = "Cannot start another session yet."
                 password = ""
+                clearKey()
             }
         }) { Text(if (pin.isBlank()) "Discover key" else "Connect") }
-    }, dismissButton = { TextButton(onClick = { password = ""; onDismiss() }) { Text("Cancel") } })
+    }, dismissButton = { TextButton(onClick = { dismiss() }) { Text("Cancel") } })
 }
 
 @Composable
 private fun ColumnScope.TerminalScreen(status: SessionStatus) {
-    var input by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf(TextFieldValue("")) }
     var inputError by remember { mutableStateOf("") }
     var hidden by remember { mutableStateOf(true) }
+    var live by remember { mutableStateOf(true) }
+    var ctrl by remember { mutableStateOf(false) }
+    var alt by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(false) }
+    var confirmPaste by remember { mutableStateOf(false) }
+    var pasteText by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
     val connected = status.state == "connected"
-    LaunchedEffect(connected) { if (!connected) input = "" }
+    LaunchedEffect(connected) {
+        if (!connected) { input = TextFieldValue(""); ctrl = false; alt = false; pasteText = ""; confirmPaste = false }
+    }
+    fun result(ok: Boolean): Boolean {
+        inputError = if (ok) "" else "Input not sent. Session busy or closed."
+        return ok
+    }
     fun send(bytes: ByteArray): Boolean {
-        return try {
-            NativeBridge.send(bytes).also { inputError = if (it) "" else "Input not sent. Session busy or closed." }
-        } finally { bytes.fill(0) }
+        return try { result(NativeBridge.send(bytes)) } finally { bytes.fill(0) }
+    }
+    fun key(name: String): Boolean {
+        val mods = (if (ctrl) 1 else 0) or (if (alt) 2 else 0)
+        val ok = result(NativeBridge.key(name, mods))
+        if (ok) { ctrl = false; alt = false }
+        return ok
+    }
+    fun sendText(text: String): Boolean {
+        if (text.isEmpty()) return true
+        if (ctrl || alt) {
+            if (text.length != 1 || text[0].code > 127) {
+                inputError = "Use one ASCII character with Ctrl or Alt."
+                return false
+            }
+            return key(text)
+        }
+        return send(text.toByteArray())
     }
     Text(status.message, color = if (status.state == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
     if (!connected && status.fingerprint.isNotBlank()) {
-        Text("Observed fingerprint (not automatically trusted):", style = MaterialTheme.typography.labelMedium)
+        Text("Observed " + status.hostKeyType + " fingerprint (not automatically trusted):", style = MaterialTheme.typography.labelMedium)
         Text(status.fingerprint, fontFamily = FontFamily.Monospace)
+        TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(status.fingerprint)) }) { Text("Copy fingerprint") }
     }
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
-        val cols = (maxWidth.value / 8).toInt().coerceIn(20, 200)
-        val rows = (maxHeight.value / 17).toInt().coerceIn(5, 100)
+        val metrics = terminalMetrics()
+        val cols = ((maxWidth.value - 12) / metrics.cellWidthDp).toInt().coerceIn(20, 200)
+        val rows = ((maxHeight.value - 12) / metrics.lineHeightDp).toInt().coerceIn(5, 100)
         LaunchedEffect(cols, rows, connected) {
             if (connected) {
                 delay(120)
                 if (!NativeBridge.resize(cols, rows)) inputError = "Terminal resize not queued."
             }
         }
-        Surface(color = Color(0xFF090F14), modifier = Modifier.fillMaxSize()) {
-            Text(status.screen, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
-                lineHeight = 17.sp, color = Color(0xFFDCE9E6), softWrap = false,
-                modifier = Modifier.padding(6.dp).horizontalScroll(rememberScrollState()).verticalScroll(rememberScrollState()))
-        }
+        TerminalViewport(status.frame, history, metrics, Modifier.fillMaxSize())
     }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        val keys = listOf("Esc" to "\u001b", "Tab" to "\t", "^C" to "\u0003", "^D" to "\u0004",
-            "^Z" to "\u001a", "↑" to "\u001b[A", "↓" to "\u001b[B", "←" to "\u001b[D",
-            "→" to "\u001b[C", "Backspace" to "\u007f", "Enter" to "\r")
-        keys.forEach { (label, bytes) ->
-            OutlinedButton(enabled = connected, onClick = { send(bytes.toByteArray()) }) { Text(label) }
+        FilterChip(selected = ctrl, onClick = { ctrl = !ctrl }, enabled = connected, label = { Text("Ctrl") })
+        FilterChip(selected = alt, onClick = { alt = !alt }, enabled = connected, label = { Text("Alt") })
+        listOf("Esc" to "esc", "Tab" to "tab", "↑" to "up", "↓" to "down", "←" to "left",
+            "→" to "right", "Home" to "home", "End" to "end", "PgUp" to "pgup", "PgDn" to "pgdn",
+            "Del" to "delete", "⌫" to "backspace", "Enter" to "enter", "|" to "|", "~" to "~").forEach { (label, name) ->
+            OutlinedButton(enabled = connected, onClick = { key(name) }) { Text(label) }
         }
     }
-    OutlinedTextField(input, { if (it.length <= 2048) input = it },
-        modifier = Modifier.fillMaxWidth(), enabled = connected, singleLine = true,
-        label = { Text("Terminal input") },
-        visualTransformation = if (hidden) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = if (hidden) KeyboardType.Password else KeyboardType.Text))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    OutlinedTextField(input, { next ->
+        if (next.text.length <= 2048) {
+            input = next
+            if (live && next.composition == null && next.text.isNotEmpty() && sendText(next.text)) input = TextFieldValue("")
+        }
+    }, modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+        if (!connected || event.type != KeyEventType.KeyDown) false
+        else {
+            val name = when (event.key) {
+                Key.Enter -> "enter"
+                Key.Tab -> "tab"
+                Key.Escape -> "esc"
+                Key.DirectionUp -> "up"
+                Key.DirectionDown -> "down"
+                Key.DirectionLeft -> "left"
+                Key.DirectionRight -> "right"
+                Key.Backspace -> if (input.text.isEmpty()) "backspace" else null
+                else -> null
+            }
+            if (name != null) {
+                if (name == "enter" && input.text.isNotEmpty()) {
+                    if (sendText(input.text)) { input = TextFieldValue(""); key("enter") }
+                } else key(name)
+                true
+            } else false
+        }
+    }, enabled = connected, singleLine = true,
+        label = { Text(if (live) "Live keyboard" else "Buffered terminal input") },
+        visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = if (hidden) KeyboardType.Password else KeyboardType.Text,
+            imeAction = ImeAction.Send),
+        keyboardActions = KeyboardActions(onSend = {
+            if (sendText(input.text)) { input = TextFieldValue(""); key("enter") }
+        }))
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FilterChip(selected = live, onClick = { live = !live }, label = { Text(if (live) "Live" else "Buffered") })
+        FilterChip(selected = history, onClick = { history = !history }, label = { Text("History") })
         TextButton(onClick = { hidden = !hidden }) { Text(if (hidden) "Show input" else "Hide input") }
-        TextButton(enabled = connected && input.isNotEmpty(), onClick = {
-            if (send(input.toByteArray())) input = ""
+        TextButton(enabled = connected && input.text.isNotEmpty(), onClick = {
+            if (sendText(input.text)) input = TextFieldValue("")
         }) { Text("Send") }
-        Button(enabled = connected, onClick = {
-            if (send((input + "\r").toByteArray())) input = ""
-        }) { Text("Send + Enter") }
+        TextButton(enabled = connected, onClick = {
+            pasteText = clipboard.getText()?.text.orEmpty()
+            if (pasteText.isNotEmpty()) confirmPaste = true else inputError = "Clipboard is empty."
+        }) { Text("Paste") }
+    }
+    if (confirmPaste) {
+        AlertDialog(onDismissRequest = { confirmPaste = false; pasteText = "" },
+            title = { Text("Paste into remote terminal?") },
+            text = { Text("Clipboard text may execute commands on the remote host. Review it before continuing.\n\n" + pasteText.take(400)) },
+            confirmButton = { TextButton(onClick = {
+                val bytes = pasteText.toByteArray()
+                try { result(NativeBridge.paste(bytes)) } finally { bytes.fill(0); pasteText = ""; confirmPaste = false }
+            }) { Text("Paste") } },
+            dismissButton = { TextButton(onClick = { confirmPaste = false; pasteText = "" }) { Text("Cancel") } })
     }
     if (inputError.isNotEmpty()) Text(inputError, color = MaterialTheme.colorScheme.error)
 }

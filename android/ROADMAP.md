@@ -1,6 +1,6 @@
 # Android implementation and integration backlog
 
-Status: initial code only, compilation and live acceptance NOT TESTED. Do not release as production.
+Status: development alpha source only, compilation and live acceptance NOT TESTED. Do not release as production.
 
 ## P0: build and safety acceptance
 
@@ -12,11 +12,11 @@ Status: initial code only, compilation and live acceptance NOT TESTED. Do not re
 
 ## P1: mobile SSH experience
 
-- Native terminal view with per-cell colors, cursor, selection, scrollback, IME composition, live keys, sticky Ctrl/Alt, application cursor and bracketed paste, copy/paste confirmation and hardware keyboard.
+- Styled span renderer, cursor overlay, bounded history, committed IME text, sticky Ctrl/Alt, application cursor and explicit bracketed paste added; verify device behavior, optimize redraw/serialization, add accurate wide-character geometry, cursor shapes, terminal selection, reliable IME backspace/composition and full hardware keyboard modifiers.
 - Multiple isolated session IDs, tab navigation, cancellation-safe per-session I/O and Android foreground service with correct notification and OS lifecycle policy. Mosh roaming is not yet available.
-- Reusable identities, encrypted private key import, key/certificate auth, keyboard-interactive and MFA, agent forwarding only by opt-in. Hierarchical groups and inherited Linux/Windows identities must match shared domain rules.
+- One-off in-memory private key selection and authentication added; reusable identities, encrypted private key persistence, certificate auth, keyboard-interactive and MFA, agent forwarding only by opt-in remain. Hierarchical groups and inherited Linux/Windows identities must match shared domain rules.
 - SFTP file browser and Storage Access Framework, atomic transfers, progress/cancel, remote editor, SSH jump hosts and port forwarding. No desktop shell executable assumption.
-- Official Shellumi icon pack, adaptive icon, accessibility and tablet layouts.
+- Official 256px hover logo added; adaptive icon, complete icon pack, accessibility and tablet layouts remain.
 
 ## P2: shared core work in separate branches
 

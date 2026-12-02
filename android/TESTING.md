@@ -1,0 +1,23 @@
+# Android alpha manual acceptance checklist
+
+Record device model, Android version, ABI, build commit, build type, and pass/fail for each case. Use disposable test accounts and hosts; do not capture passwords, private keys, or terminal output containing secrets in bug reports.
+
+| Area | Check | Expected |
+| --- | --- | --- |
+| Startup | Install fresh APK, launch offline | Native UI loads, inventory empty, no account required |
+| Inventory | Create two hosts with different group labels, edit, search, delete, restart | Correct persistence and search; no stale results |
+| Pin discovery | Connect with empty fingerprint | Fingerprint and negotiated key type appear; no authentication sent |
+| Verified connection | Independently confirm fingerprint and reconnect with test password | Real remote PTY opens |
+| Changed key | Use wrong fingerprint with disposable password | Explicit mismatch; no authentication |
+| Private key | Select test key via document picker, authenticate | Connection opens with supported key; no saved secret |
+| Wrong credentials | Wrong password/passphrase | Connection fails; no fake connected state |
+| Keyboard | Type spaces, Unicode, Enter, Ctrl+C, Tab, arrows, backspace | Remote shell receives correct input; test Gboard and hardware keyboard |
+| Rendering | Run printf with ANSI colors, top, vim, clear | Live colors, cursor and alternate screen respond |
+| Resize | Show/hide IME, rotate | PTY resizes on IME changes; current policy closes on activity stop/rotation |
+| History | Produce >100 rows, open History | Recent history scrolls; no unbounded history |
+| Paste | Use explicit Paste button and cancel, then confirm safe text | Cancel sends nothing; bracketed paste when enabled |
+| Lifecycle | Background, reconnect, network loss | Old session closes or reports failure; no automatic reconnect |
+| Storage | Run instrumented HostStoreTest | AEAD rejects tamper; ciphertext differs on repeat write |
+| Native build | Both arm64-v8a and x86_64 libraries packaged | APK contains real JNI libraries; verify alignment separately |
+
+Current limitations: no background persistence, only one session, no desktop vault/sync, no SFTP/RDP/VNC, no release signing. This checklist is not a test result.

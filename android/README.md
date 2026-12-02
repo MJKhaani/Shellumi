@@ -1,4 +1,4 @@
-# Shellumi Android — initial implementation
+# Shellumi Android — development alpha
 
 Independent installable Android app. All Android work on branch android-client is confined to this directory. The desktop workspace and packaging/mobile/android prototype are read-only. Native Android UI (Kotlin/Jetpack Compose) follows the repository's existing mobile feasibility decision; networking and terminal emulation remain Rust. No webview, cloud account, or telemetry.
 
@@ -19,10 +19,13 @@ Open android/ in Android Studio after building native libraries. Minimum Android
 
 - Native installable launcher, local host CRUD, flat group labels and search.
 - Encrypted device-local inventory: Android Keystore AES-256-GCM, versioned authenticated envelope, AtomicFile, no Android backup, no saved passwords. This is NOT a desktop-compatible vault or password-gated vault. Android Keystore availability/hardware level is device-dependent; no biometric gate is claimed.
-- Quick connect using shared Rust destination validation; direct TCP SSH transport with Rust ssh2/libssh2; explicit SHA256 fingerprint pin before password authentication. Blank fingerprint discovers the key and refuses authentication; mismatch refuses authentication. Independently compare the fingerprint (e.g. console ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub; verify the actual negotiated host-key type) before entering it. The app does not silently trust or replace a pin.
-- One active remote PTY shell, shared shellumi-terminal VT parser, plain-text screen projection, input/Enter and accessory keys, resize requests, protocol replies, bounded input queue and cancellation.
-- Foreground-only sessions; leaving the activity requests disconnect, including rotation. No background service, automatic reconnect or session persistence. DNS and blocking handshake cancellation is not immediate; input is buffered until Send, not a fully interactive IME.
-- UI hides terminal input by default; no clipboard automation or recording. FLAG_SECURE discourages screenshots. Kotlin password strings cannot be guaranteed zeroized; byte buffers are cleared best-effort. No raw network errors, passwords or terminal output are logged.
+- Quick connect using shared Rust destination validation; direct TCP SSH transport with Rust ssh2/libssh2; explicit SHA256 fingerprint pin before password or private-key authentication. Blank fingerprint discovers the key and refuses authentication; mismatch refuses authentication. Independently compare the fingerprint (e.g. console ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub; verify the actual negotiated host-key type) before entering it. The app does not silently trust or replace a pin.
+- One active remote PTY shell using shared shellumi-terminal VT parsing, styled spans with ANSI/256/truecolor, visible cursor and the last 100 scrollback rows, resize, protocol replies, bounded input queue and cancellation.
+- Private-key authentication: select a PEM/OpenSSH key with the system document picker (maximum 256 KiB), enter an optional passphrase; key stays in memory and is not saved. Actual supported key formats depend on libssh2/OpenSSL. No reusable identities yet.
+- Live IME committed text, optional buffered input, sticky Ctrl/Alt, navigation keys, DECCKM-aware arrows, explicit clipboard paste confirmation and bracketed paste when negotiated. On-screen backspace is available even when an IME does not emit a delete event. Hardware key support and IME behavior need device testing. Android text field context-menu insertion is not the same as the explicit Paste action.
+- Official Shellumi 256px hover logo copied from existing resources.
+- Foreground-only sessions; leaving the activity requests disconnect, including rotation. No background service, automatic reconnect or session persistence. DNS and blocking handshake cancellation is not immediate; IME behavior, wide-character geometry, selection, cursor shape and scrolling performance are not yet verified.
+- UI hides terminal input by default; no clipboard automation or recording. FLAG_SECURE discourages screenshots. Kotlin password strings and temporary copies made by the runtime cannot be guaranteed zeroized; mutable buffers are cleared best-effort. No raw network errors, passwords or terminal output are logged.
 
 ## Verification
 
