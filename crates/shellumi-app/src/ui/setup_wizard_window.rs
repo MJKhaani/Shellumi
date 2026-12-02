@@ -1223,6 +1223,10 @@ impl SetupWizardView {
     }
 
     fn render_local_unlock(&self, cx: &mut Context<Self>) -> Div {
+        let coexisting = matches!(
+            self.controller.route,
+            OnboardingRoute::CoexistingLegacyAndModern
+        );
         div()
             .w_full()
             .min_w_0()
@@ -1281,6 +1285,14 @@ impl SetupWizardView {
                         })),
                     ),
             )
+            .child(if coexisting {
+                div()
+                    .text_sm()
+                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child("An older shellumi.db also exists. Continue only if you want to use the current encrypted vault. The legacy database and its sidecars will be retained untouched; its records will not be merged. Back up both databases before upgrading.")
+            } else {
+                div()
+            })
             .child(PasswordField::new(
                 if self.unlock_with_recovery_code {
                     "8-word recovery code"
@@ -1996,7 +2008,14 @@ impl SetupWizardView {
             WizardPage::LocalUnlock => {
                 right = right.child(btn_or_disabled(
                     "wizard-unlock-btn",
-                    "Unlock Vault",
+                    if matches!(
+                        self.controller.route,
+                        OnboardingRoute::CoexistingLegacyAndModern
+                    ) {
+                        "Unlock & Retain Legacy Data"
+                    } else {
+                        "Unlock Vault"
+                    },
                     ButtonVariant::Primary,
                     !is_busy,
                     Box::new(cx.listener(|this, _, _, cx| {

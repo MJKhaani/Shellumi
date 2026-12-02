@@ -163,6 +163,9 @@ pub struct PendingTransactionArtifact {
     pub detail: String,
 }
 
+/// Persisted explicit choice to use the modern vault without importing or deleting legacy data.
+pub const RETAIN_LEGACY_SOURCE_ROUTE: &str = "retain-legacy-source-v1";
+
 /// Read-only filesystem & metadata inventory of a Shellumi data root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstallationInventory {
@@ -570,6 +573,28 @@ impl InstallationInventory {
     pub fn has_valid_default_vault(&self) -> bool {
         self.default_vault().is_some_and(|v| v.is_valid_pair())
     }
+
+    /// Retaining an independent legacy source is not a migration or discard.
+    /// Never use this choice to bypass a pending or corrupt transaction.
+    pub fn can_retain_legacy_source(&self) -> bool {
+        self.root_accessible
+            && self.legacy.is_present()
+            && self.has_valid_default_vault()
+            && self.vaults.iter().all(VaultArtifactStatus::is_valid_pair)
+            && matches!(self.migration, MigrationInventoryStatus::Absent)
+            && matches!(self.discard, DiscardInventoryStatus::Absent)
+            && self.other_journals.is_empty()
+    }
+
+    pub fn retains_legacy_source(&self) -> bool {
+        self.can_retain_legacy_source()
+            && matches!(
+                &self.setup_checkpoint,
+                SetupCheckpointStatus::Valid(state)
+                    if state.completed
+                        && state.selected_route.as_deref() == Some(RETAIN_LEGACY_SOURCE_ROUTE)
+            )
+    }
 }
 
 /// High-level onboarding route derived from `InstallationInventory`.
@@ -803,7 +828,7 @@ pub fn resolve_onboarding_route(
 
     // 3. Valid active DB + matching manifest.
     if valid_modern_exists {
-        if legacy_present && !migration_complete {
+        if legacy_present && !migration_complete && !inventory.retains_legacy_source() {
             // Legacy DB coexists with independent valid modern vault(s) without migration ownership proof.
             diagnostics.push(
                 "Both a legacy shellumi.db and an independent modern vault exist without migration ownership."
@@ -1436,6 +1461,59 @@ mod tests {
         assert_eq!(
             resolve_onboarding_route(&inv_mig, false).route,
             OnboardingRoute::InterruptedMigration
+        );
+    }
+
+    #[test]
+    fn coexisting_vault_requires_explicit_retention_and_no_pending_transaction() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("shellumi.db"), b"SQLite format 3\0legacy").unwrap();
+        let mut inv = InstallationInventory::inspect_basic(temp.path());
+        inv.vaults.push(VaultArtifactStatus {
+            vault_id: "legacy-local".into(),
+            is_default: true,
+            db_path: temp.path().join("vaults/default.db"),
+            db_state: ArtifactState::Valid,
+            manifest_path: Some(temp.path().join("vault_manifests/legacy-local.manifest.json")),
+            manifest_state: ArtifactState::Valid,
+            manifest_layout: Some(ManifestLayout::VaultManifests),
+            has_primary_envelope: true,
+            has_recovery_envelope: false,
+        });
+        let mut state = SetupState::new();
+        state.completed = true;
+        state.current_step = SetupStep::Completed;
+        inv.setup_checkpoint = SetupCheckpointStatus::Valid(state.clone());
+        assert_eq!(
+            resolve_onboarding_route(&inv, false).route,
+            OnboardingRoute::CoexistingLegacyAndModern
+        );
+        state.selected_route = Some(RETAIN_LEGACY_SOURCE_ROUTE.into());
+        state.completed = false;
+        inv.setup_checkpoint = SetupCheckpointStatus::Valid(state.clone());
+        assert!(!inv.retains_legacy_source());
+        state.completed = true;
+        inv.setup_checkpoint = SetupCheckpointStatus::Valid(state);
+        assert!(inv.retains_legacy_source());
+        assert_eq!(
+            resolve_onboarding_route(&inv, false).route,
+            OnboardingRoute::ExistingVault
+        );
+        assert_eq!(
+            resolve_onboarding_route(&inv, true).route,
+            OnboardingRoute::ExplicitReentry
+        );
+        inv.migration = MigrationInventoryStatus::InvalidOrCorrupt {
+            reason: "fixture".into(),
+        };
+        assert!(!inv.retains_legacy_source());
+        assert!(matches!(
+            resolve_onboarding_route(&inv, false).route,
+            OnboardingRoute::InconsistentInstallation { .. }
+        ));
+        assert_eq!(
+            fs::read(temp.path().join("shellumi.db")).unwrap(),
+            b"SQLite format 3\0legacy"
         );
     }
 

@@ -93,9 +93,18 @@ impl Shellumi {
             // never in-process during normal storage initialization.
             let cred_store = shellumi_core::default_credential_store();
             if shellumi_storage::MigrationEngine::is_migration_needed(base_dir) {
-                return Err(
-                    "MigrationRequired: Legacy data detected. Complete migration in the Setup Wizard before opening storage.".to_string(),
-                );
+                let (inventory, resolution) =
+                    crate::actions::setup_wizard_controller::inspect_onboarding(base_dir, false);
+                if !inventory.retains_legacy_source()
+                    || !matches!(
+                        resolution.route,
+                        shellumi_core::onboarding::OnboardingRoute::ExistingVault
+                    )
+                {
+                    return Err(
+                        "MigrationRequired: Legacy data detected. Complete migration in the Setup Wizard before opening storage.".to_string(),
+                    );
+                }
             }
 
             if create_parent {

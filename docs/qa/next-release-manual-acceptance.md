@@ -36,3 +36,8 @@ Full workspace tests and native/live-server tests remain required before release
 - Replay an incoming identity whose name collides with an unrelated local identity. Preserve both identities and their separate stable IDs; do not bind credentials by the colliding name.
 - Restore an authenticated snapshot containing legacy encrypted records. Verify its original publication before normalization, then authenticate the transformed local snapshot without claiming it is the original publication.
 - Confirm that wrong-vault and tampered-publication checks still reject invalid inputs. Live two-device and server verification remain pending.
+
+## Upgrade with coexisting legacy and modern data
+
+- Upgrade a disposable v0.0.1-alpha installation containing a valid modern vault and a legacy database with no migration receipt. Unlock and explicitly retain the legacy database, finish setup, and reopen the app.
+- Verify the modern vault opens, both legacy database and sidecars are unchanged, and no migration receipt is fabricated. Check interrupted or corrupt migration and discard journals still block startup.

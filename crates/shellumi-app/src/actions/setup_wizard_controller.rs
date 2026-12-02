@@ -1862,6 +1862,22 @@ impl SetupWizardView {
             return;
         }
 
+        let (inventory, resolution) = inspect_onboarding(&self.base_dir, self.explicit_reentry);
+        let retain_legacy = matches!(resolution.route, OnboardingRoute::CoexistingLegacyAndModern);
+        if retain_legacy
+            && (!matches!(
+                self.controller.route,
+                OnboardingRoute::CoexistingLegacyAndModern
+            ) || !self.controller.default_vault_unlocked
+                || !inventory.can_retain_legacy_source())
+        {
+            self.set_local_validation_error(
+                "Unlock the existing vault and explicitly choose to retain the legacy database before continuing. Resolve any pending transactions first.",
+                cx,
+            );
+            return;
+        }
+
         self.launch_attempt = self.launch_attempt.saturating_add(1);
         let attempt_id = self.launch_attempt;
 
@@ -1943,6 +1959,11 @@ impl SetupWizardView {
                             s.google_drive_sync_enabled = sync_val;
                             s.completed = true;
                             s.current_step = SetupStep::Completed;
+                            if retain_legacy {
+                                s.selected_route = Some(
+                                    shellumi_core::onboarding::RETAIN_LEGACY_SOURCE_ROUTE.into(),
+                                );
+                            }
                             if confirmed_flag
                                 && !s
                                     .confirmed_recovery_vaults
