@@ -1019,13 +1019,7 @@ impl Shellumi {
         if self.sidebar_visible {
             row = row.child(sidebar);
         }
-        let mut workspace = div().flex().flex_col().flex_1().min_h_0().min_w_0()
-            .child(body);
-        if let Some(notice) = self.render_transient_notice(cx) {
-            let right = self.notice_inspector_inset();
-            workspace = workspace.child(div().flex_shrink_0().pr(px(right)).child(notice));
-        }
-        let mut result = root.child(row.child(workspace));
+        let mut result = root.child(row.child(body));
         if let Some(popover) = self.render_quick_connect_popover(window, cx) {
             result = result.child(popover);
         }
