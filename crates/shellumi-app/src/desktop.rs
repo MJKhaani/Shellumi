@@ -46,6 +46,8 @@ pub(super) struct DesktopUi {
     pub update_downloading: bool,
     pub update_staged: Option<Result<std::path::PathBuf, String>>,
     pub update_opening: bool,
+    #[cfg(target_os = "windows")]
+    pub update_install_scheduled: bool,
 }
 pub(super) struct Editor {
     pub kind: EditorKind,
@@ -122,6 +124,8 @@ impl DesktopUi {
             update_downloading: false,
             update_staged: None,
             update_opening: false,
+            #[cfg(target_os = "windows")]
+            update_install_scheduled: false,
         }
     }
 }
@@ -274,6 +278,41 @@ impl Shellumi {
                 app.desktop.update_opening = false;
                 if let Err(error) = result {
                     app.desktop.update_staged = Some(Err(error));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(super) fn schedule_portable_update(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.update_install_scheduled
+            || self.desktop.update_opening
+            || self.desktop.update_downloading
+            || self.desktop.update_checking
+        {
+            return;
+        }
+        let (Some(Ok(Some(update))), Some(Ok(path))) =
+            (&self.desktop.update_result, &self.desktop.update_staged)
+        else {
+            return;
+        };
+        let update = update.clone();
+        let path = path.clone();
+        self.desktop.update_opening = true;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            crate::desktop_update::schedule(&update, &path)
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                app.desktop.update_opening = false;
+                match result {
+                    Ok(()) => app.desktop.update_install_scheduled = true,
+                    Err(error) => app.desktop.update_staged = Some(Err(error)),
                 }
                 cx.notify();
             });

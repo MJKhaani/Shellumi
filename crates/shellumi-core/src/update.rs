@@ -368,6 +368,21 @@ pub fn stage_verified_update(update: &AvailableUpdate, root: &Path) -> Result<Pa
     stage_with(update, &key, root, download_bounded)
 }
 
+/// Construct an official package selection from a version supplied to the
+/// installer helper. The signed manifest and increasing-version check are
+/// still mandatory; this function grants no trust to the supplied version.
+pub fn update_for_version(version: &str) -> Result<AvailableUpdate, String> {
+    let version = Version::parse(version).map_err(|_| "Invalid update version.".to_string())?;
+    let package_name = package_name(&version, std::env::consts::OS, std::env::consts::ARCH)
+        .ok_or("Unsupported update platform.")?;
+    Ok(AvailableUpdate {
+        release_url: format!("{RELEASE_BASE}/tag/v{version}"),
+        package_url: format!("{RELEASE_BASE}/download/v{version}/{package_name}"),
+        package_name,
+        version,
+    })
+}
+
 /// Reauthenticate the staged manifest and package. A previously verified path
 /// alone is not evidence that its contents are still authentic.
 pub fn reverify_staged_update(update: &AvailableUpdate, package: &Path) -> Result<(), String> {

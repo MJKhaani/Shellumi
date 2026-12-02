@@ -684,6 +684,20 @@ impl Shellumi {
                 Err(error) => body.child(muted(format!("Update download failed: {error}"))),
             };
         }
+        #[cfg(target_os = "windows")]
+        if self.desktop.update_install_scheduled {
+            body = body.child(muted(
+                "Update prepared. Save your work, close every Shellumi window, and quit within ten minutes. The new portable installation will launch separately.",
+            ));
+        } else if crate::desktop_update::enabled()
+            && matches!(&self.desktop.update_staged, Some(Ok(_)))
+        {
+            body = body
+                .child(muted("Experimental: installs side-by-side and retains the old application. Existing shortcuts are not changed."))
+                .child(button("about-install-portable-update", "Install after I quit").on_click(
+                    cx.listener(|app, _, _, cx| app.schedule_portable_update(cx)),
+                ));
+        }
         body = body.child(heading("Third-party notices"));
         for (name, license) in crate::terminal_fonts::NOTICES {
             body = body.child(heading(*name)).child(muted(*license));

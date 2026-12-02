@@ -2,7 +2,7 @@
 
 # Application update signing
 
-The About page checks the official Shellumi GitHub release list, matches OS/architecture and semantic version, and can stage an authenticated package when the build contains a pinned signing key. It supports persistent Stable/Preview channels, opt-in startup discovery, and re-verification of staged packages before opening their containing folder. It does not replace the running installation or launch installers.
+The About page checks the official Shellumi GitHub release list, matches OS/architecture and semantic version, and can stage an authenticated package when the build contains a pinned signing key. It supports persistent Stable/Preview channels, opt-in startup discovery, and re-verification of staged packages before opening their containing folder. On Windows, an explicitly enabled experimental portable adapter can install a signed ZIP side-by-side and launch the new application after the original process exits. It does not replace the old installation or modify shortcuts. macOS and Linux retain manual package handoff.
 
 ## Provision the release key
 
@@ -19,6 +19,12 @@ Set the repository Actions variable `SHELLUMI_UPDATE_PUBLIC_KEY_HEX` to the 64 h
 The manifest binds the semantic version, exact filename, byte length and SHA-256 digest. The updater verifies Ed25519 before downloading the package, limits downloads to the signed length and 512 MiB, checks the digest, and keeps only verified packages in a unique local staging directory. Incomplete or invalid packages are removed. Signed manifest and signature sidecars are retained alongside the package; the app re-verifies them before opening the staging folder. A staged path is not a trusted executable; later installation must reverify it before use.
 
 The key cannot be changed through a runtime setting. A key rotation requires an explicitly trusted transition or manually installed build. Do not lose the old key or silently replace it.
+
+## Experimental Windows portable installation
+
+For a development build with a pinned public key, set `SHELLUMI_EXPERIMENTAL_PORTABLE_UPDATE=1` in the application's environment before launching normally (without custom database or setup arguments). Download a signed newer Windows ZIP in About, then select **Install after I quit**. Close all sessions and all Shellumi windows normally within ten minutes; the helper will never terminate the original process. It re-verifies a private staged copy, validates the archive listing and extracted files, and launches the new version from a fresh directory under the user's Shellumi data root in `installations`. The previous executable is preserved for manual rollback. The result is recorded in `updates/last-installation.txt`. Existing shortcuts still launch the old executable; do not treat this as an in-place or package-manager update.
+
+Native acceptance is pending. Do not enable this experiment in official builds before testing archive safety, concurrent instances, startup, data migration, and recovery. No automated health confirmation, rollback after failed startup, shortcut switch or installer integration is claimed.
 
 ## Acceptance and remaining work
 
