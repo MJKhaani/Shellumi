@@ -26,7 +26,11 @@ fn argb(color: Color, default: (u8, u8, u8)) -> u32 {
 impl From<StyledSpan> for Span {
     fn from(span: StyledSpan) -> Self {
         // The shared renderer already swaps inverse colors and masks hidden characters.
-        let (fg, bg) = if span.attrs.inverse { (BG, FG) } else { (FG, BG) };
+        let (fg, bg) = if span.attrs.inverse {
+            (BG, FG)
+        } else {
+            (FG, BG)
+        };
         Self {
             text: span.text.chars().take(4096).collect(),
             fg: argb(span.fg, fg),
@@ -55,12 +59,18 @@ impl Frame {
         let grid = terminal.grid();
         let cursor = grid.cursor();
         let map = |spans: Option<Vec<StyledSpan>>| {
-            spans.unwrap_or_default().into_iter().map(Span::from).collect()
+            spans
+                .unwrap_or_default()
+                .into_iter()
+                .map(Span::from)
+                .collect()
         };
         let count = grid.scrollback_count();
         Self {
             rows: (0..grid.rows()).map(|r| map(grid.row_spans(r))).collect(),
-            history: (count.saturating_sub(HISTORY)..count).map(|r| map(grid.scrollback_row_spans(r))).collect(),
+            history: (count.saturating_sub(HISTORY)..count)
+                .map(|r| map(grid.scrollback_row_spans(r)))
+                .collect(),
             cursor_row: cursor.row,
             cursor_col: cursor.col,
             cursor_visible: cursor.visible,
@@ -74,17 +84,36 @@ pub(crate) fn encode_key(name: &str, mods: u8, application_cursor: bool) -> Vec<
     let ctrl = mods & 1 != 0;
     let alt = mods & 2 != 0;
     let suffix = match name {
-        "up" => Some('A'), "down" => Some('B'), "right" => Some('C'), "left" => Some('D'),
-        "home" => Some('H'), "end" => Some('F'), _ => None,
+        "up" => Some('A'),
+        "down" => Some('B'),
+        "right" => Some('C'),
+        "left" => Some('D'),
+        "home" => Some('H'),
+        "end" => Some('F'),
+        _ => None,
     };
     if let Some(suffix) = suffix {
-        if mods != 0 { return format!("\x1b[1;{}{suffix}", 1 + if alt { 2 } else { 0 } + if ctrl { 4 } else { 0 }).into_bytes(); }
+        if mods != 0 {
+            return format!(
+                "\x1b[1;{}{suffix}",
+                1 + if alt { 2 } else { 0 } + if ctrl { 4 } else { 0 }
+            )
+            .into_bytes();
+        }
         return format!("\x1b{}{suffix}", if application_cursor { 'O' } else { '[' }).into_bytes();
     }
     let mut bytes = match name {
-        "esc" => vec![27], "tab" => vec![9], "enter" => vec![13], "backspace" => vec![127],
-        "delete" => b"\x1b[3~".to_vec(), "pgup" => b"\x1b[5~".to_vec(), "pgdn" => b"\x1b[6~".to_vec(),
-        "f1" => b"\x1bOP".to_vec(), "f2" => b"\x1bOQ".to_vec(), "f3" => b"\x1bOR".to_vec(), "f4" => b"\x1bOS".to_vec(),
+        "esc" => vec![27],
+        "tab" => vec![9],
+        "enter" => vec![13],
+        "backspace" => vec![127],
+        "delete" => b"\x1b[3~".to_vec(),
+        "pgup" => b"\x1b[5~".to_vec(),
+        "pgdn" => b"\x1b[6~".to_vec(),
+        "f1" => b"\x1bOP".to_vec(),
+        "f2" => b"\x1bOQ".to_vec(),
+        "f3" => b"\x1bOR".to_vec(),
+        "f4" => b"\x1bOS".to_vec(),
         s if s.len() == 1 => {
             let b = s.as_bytes()[0];
             if ctrl {
@@ -94,11 +123,15 @@ pub(crate) fn encode_key(name: &str, mods: u8, application_cursor: bool) -> Vec<
                     b'?' => vec![127],
                     _ => return Vec::new(),
                 }
-            } else { vec![b] }
+            } else {
+                vec![b]
+            }
         }
         _ => return Vec::new(),
     };
-    if alt { bytes.insert(0, 27); }
+    if alt {
+        bytes.insert(0, 27);
+    }
     bytes
 }
 

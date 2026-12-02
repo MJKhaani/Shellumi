@@ -61,7 +61,7 @@ jobs:
         run: |
           cd app/build/outputs/apk/debug
           sha256sum app-debug.apk > SHA256SUMS
-          printf 'Integration commit: %s\nAndroid source: 420c6dd6156a80c00a32d1f93efe74ad00954e59\n' "$GITHUB_SHA" > BUILD-INFO.txt
+          printf 'Integration commit: %s\nAndroid source: 7227f8748d2b271e5202315227704079a28de2b9\n' "$GITHUB_SHA" > BUILD-INFO.txt
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
