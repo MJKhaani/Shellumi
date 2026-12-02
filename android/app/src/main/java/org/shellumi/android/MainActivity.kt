@@ -56,7 +56,10 @@ class MainActivity : ComponentActivity() {
         val setup = configuringLock
         configuringLock = false
         if (result.resultCode == Activity.RESULT_OK && deviceSecurity.isDeviceSecure) {
-            if (!setup || saveSetup(true)) { accessNotice = ""; access = AppAccess.OPEN }
+            val permitted = if (setup && access == AppAccess.SETUP) saveSetup(true)
+                else access == AppAccess.LOCKED && lockEnabled && preferences.getBoolean("completed", false)
+            if (permitted) { accessNotice = ""; access = AppAccess.OPEN }
+            else accessNotice = "Authentication context expired. Try again."
         } else accessNotice = "Device authentication was canceled or unavailable. Shellumi remains locked."
     }
 
@@ -202,7 +205,6 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
     var selected by remember { mutableStateOf<Long?>(null) }
     var statuses by remember { mutableStateOf(emptyMap<Long, SessionStatus>()) }
     var localVersion by remember { mutableIntStateOf(0) }
-    var pickingKey by remember { mutableStateOf(false) }
 
     LaunchedEffect(localVersion) {
         try {
@@ -230,7 +232,11 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
     LaunchedEffect(foreground, retainingPicker, tabs, selected) {
         if (!foreground) {
             if (retainingPicker) return@LaunchedEffect
-            if (!pickingKey) connect = null
+            connect = null
+            editor = null
+            groupEditor = null
+            deleting = null
+            deletingGroup = null
             tabs = emptyList()
             selected = null
             statuses = emptyMap()
@@ -330,7 +336,7 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
                 (visibleIds == null || it.groupId in visibleIds) &&
                     (it.name.contains(search, true) || it.target.contains(search, true) ||
                         inventory.groupPath(it.groupId).contains(search, true))
-            }.groupBy { inventory.groupPath(it.groupId).ifBlank { "Ungrouped" } }.toSortedMap()
+            }.groupBy { it.groupId }.entries.sortedBy { inventory.groupPath(it.key).lowercase() }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 12.dp)) {
                 if (groupFilter != null) item { Text("Group: " + inventory.groupPath(groupFilter), color = MaterialTheme.colorScheme.primary) }
@@ -351,7 +357,7 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
                         modifier = Modifier.padding(12.dp))
                 }
                 groups.forEach { (group, entries) ->
-                    item { Text(group, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
+                    item { Text(inventory.groupPath(group).ifBlank { "Ungrouped" }, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
                     items(entries.sortedBy { it.name }, key = { it.id }) { host ->
                         ElevatedCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp)) {
@@ -419,7 +425,7 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
             dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
     }
     connect?.let { host ->
-        ConnectDialog(host, identities, inventory.inheritedIdentity(host), onPicking = { pickingKey = it; onPicking(it) }, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
+        ConnectDialog(host, identities, inventory.inheritedIdentity(host), onPicking = onPicking, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
             val bytes = password.toByteArray(Charsets.UTF_8)
             val id = try { NativeBridge.start(target, pin, bytes, privateKey, sftp, 80, 24) } finally { bytes.fill(0) }
             if (id > 0) {

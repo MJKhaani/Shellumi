@@ -1,6 +1,6 @@
 # Android implementation and integration backlog
 
-Status: v0.0.3-alpha compiled and packaged; Android and native tests passed, formatting failed. Later increments and live acceptance NOT TESTED. Do not release as production.
+Status: v0.0.4-alpha compiled and packaged; Android unit tests/lint and six native tests passed, formatting failed. Exact rustfmt corrections applied on Android branch; Clippy and v0.0.5-alpha build/acceptance pending. Do not release as production.
 
 ## P0: build and safety acceptance
 
