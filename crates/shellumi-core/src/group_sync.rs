@@ -92,9 +92,7 @@ impl PortableGroupGraph {
             .into_iter()
             .map(|id| {
                 let record = by_id[&id];
-                let parent = record
-                    .parent_id
-                    .map(|id| by_id[&id].name.trim().to_owned());
+                let parent = record.parent_id.map(|id| by_id[&id].name.trim().to_owned());
                 HostGroup::new(
                     &record.name,
                     record.default_username.as_deref(),

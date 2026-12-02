@@ -591,31 +591,33 @@ impl Shellumi {
             .child(muted(
                 "Check official GitHub releases. Preview builds include alpha and beta releases.",
             ))
-            .child(button("about-check-updates", "Check for updates").on_click(
-                cx.listener(|app, _, _, cx| {
-                    if app.desktop.update_checking {
-                        return;
-                    }
-                    app.desktop.update_checking = true;
-                    app.desktop.update_result = None;
-                    cx.notify();
-                    let task = cx.background_executor().spawn(async {
-                        shellumi_core::update::check_current_release(
-                            &shellumi_core::SystemHttpTransport::default(),
-                            env!("CARGO_PKG_VERSION"),
-                        )
-                    });
-                    cx.spawn(async move |app, cx| {
-                        let result = task.await;
-                        let _ = app.update(cx, |app, cx| {
-                            app.desktop.update_checking = false;
-                            app.desktop.update_result = Some(result);
-                            cx.notify();
+            .child(
+                button("about-check-updates", "Check for updates").on_click(cx.listener(
+                    |app, _, _, cx| {
+                        if app.desktop.update_checking {
+                            return;
+                        }
+                        app.desktop.update_checking = true;
+                        app.desktop.update_result = None;
+                        cx.notify();
+                        let task = cx.background_executor().spawn(async {
+                            shellumi_core::update::check_current_release(
+                                &shellumi_core::SystemHttpTransport::default(),
+                                env!("CARGO_PKG_VERSION"),
+                            )
                         });
-                    })
-                    .detach();
-                }),
-            ));
+                        cx.spawn(async move |app, cx| {
+                            let result = task.await;
+                            let _ = app.update(cx, |app, cx| {
+                                app.desktop.update_checking = false;
+                                app.desktop.update_result = Some(result);
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    },
+                )),
+            );
         if self.desktop.update_checking {
             body = body.child(muted("Checking for updates…"));
         }
@@ -625,9 +627,10 @@ impl Shellumi {
                     let url = update.release_url.clone();
                     body = body
                         .child(muted(format!("Version {} is available.", update.version)))
-                        .child(button("about-open-release", "Open official release").on_click(
-                            cx.listener(move |_, _, _, cx| cx.open_url(&url)),
-                        ));
+                        .child(
+                            button("about-open-release", "Open official release")
+                                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+                        );
                 }
                 Ok(None) => body = body.child(muted("No newer compatible release found.")),
                 Err(error) => body = body.child(muted(format!("Update check failed: {error}"))),

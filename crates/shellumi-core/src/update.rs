@@ -220,7 +220,11 @@ mod tests {
             ("macos", "aarch64", "Shellumi-0.0.2-alpha-macos-arm64.dmg"),
             ("macos", "x86_64", "Shellumi-0.0.2-alpha-macos-x86_64.dmg"),
             ("linux", "x86_64", "shellumi_0.0.2-alpha_amd64.deb"),
-            ("windows", "x86_64", "shellumi-0.0.2-alpha-windows-x86_64.zip"),
+            (
+                "windows",
+                "x86_64",
+                "shellumi-0.0.2-alpha-windows-x86_64.zip",
+            ),
         ] {
             assert_eq!(package_name(&v, os, arch).as_deref(), Some(expected));
         }
@@ -269,7 +273,9 @@ mod tests {
         .unwrap();
         let signature = key.sign(&manifest);
         assert!(verify_package(&public, &manifest, signature.as_ref(), &update, package).is_ok());
-        assert!(verify_package(&public, &manifest, signature.as_ref(), &update, b"tampered").is_err());
+        assert!(
+            verify_package(&public, &manifest, signature.as_ref(), &update, b"tampered").is_err()
+        );
         assert!(verify_package(&[0; 32], &manifest, signature.as_ref(), &update, package).is_err());
     }
 }
