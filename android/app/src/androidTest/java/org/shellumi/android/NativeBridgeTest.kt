@@ -13,6 +13,10 @@ class NativeBridgeTest {
         assertTrue(parsed.getBoolean("ok"))
         assertEquals(2222, parsed.getJSONObject("data").getInt("port"))
         assertFalse(JSONObject(NativeBridge.validate("not a destination")).getBoolean("ok"))
-        assertFalse(NativeBridge.send(byteArrayOf(65)))
+        assertFalse(NativeBridge.send(Long.MAX_VALUE, byteArrayOf(65)))
+        assertFalse(NativeBridge.resize(Long.MAX_VALUE, 80, 24))
+        assertFalse(NativeBridge.key(Long.MAX_VALUE, "enter", 0))
+        assertEquals("idle", JSONObject(NativeBridge.snapshot(Long.MAX_VALUE, true)).getString("state"))
+        NativeBridge.stop(Long.MAX_VALUE)
     }
 }
