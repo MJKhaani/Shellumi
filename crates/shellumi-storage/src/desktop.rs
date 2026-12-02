@@ -324,12 +324,18 @@ pub async fn execute_scoped_with_key(
             if passphrase.expose_secret().chars().count() < 12 {
                 return Err("Use a backup passphrase with at least 12 characters.".into());
             }
-            let data = if store.has_extended_groups().await.map_err(|e| e.to_string())? {
+            let data = if store
+                .has_extended_groups()
+                .await
+                .map_err(|e| e.to_string())?
+            {
                 if is_remote {
                     return Err("Extended group backups require a local vault.".into());
                 }
-                let backup = store.export_group_backup(passphrase.expose_secret())
-                    .await.map_err(|e| e.to_string())?;
+                let backup = store
+                    .export_group_backup(passphrase.expose_secret())
+                    .await
+                    .map_err(|e| e.to_string())?;
                 serde_json::to_vec_pretty(&backup)
             } else {
                 let vault = store
@@ -337,12 +343,16 @@ pub async fn execute_scoped_with_key(
                     .await
                     .map_err(|e| e.to_string())?;
                 serde_json::to_vec_pretty(&vault)
-            }.map_err(|e| e.to_string())?;
+            }
+            .map_err(|e| e.to_string())?;
             if data.len() > 50_000_000 {
                 return Err("Backup exceeds the supported 50 MB restore limit.".into());
             }
             use std::io::Write;
-            let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
             let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
             file.write_all(&data).map_err(|e| e.to_string())?;
             file.as_file().sync_all().map_err(|e| e.to_string())?;
@@ -355,17 +365,19 @@ pub async fn execute_scoped_with_key(
             if !metadata.is_file() || metadata.len() > 50_000_000 {
                 return Err("Backup must be a file smaller than 50 MB.".into());
             }
-            let data: serde_json::Value = serde_json::from_slice(
-                &std::fs::read(path).map_err(|e| e.to_string())?,
-            ).map_err(|e| e.to_string())?;
+            let data: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
             if data.get("format").is_some() {
                 if is_remote {
                     return Err("Extended group backups require a local vault.".into());
                 }
                 let backup: crate::group_backup::GroupBackupFile =
                     serde_json::from_value(data).map_err(|e| e.to_string())?;
-                store.restore_group_backup(passphrase.expose_secret(), &backup)
-                    .await.map_err(|e| e.to_string())?;
+                store
+                    .restore_group_backup(passphrase.expose_secret(), &backup)
+                    .await
+                    .map_err(|e| e.to_string())?;
             } else {
                 let vault: shellumi_core::SyncVault =
                     serde_json::from_value(data).map_err(|e| e.to_string())?;
@@ -376,24 +388,24 @@ pub async fn execute_scoped_with_key(
                     .map_err(|e| e.to_string())?;
                 let result = store.import_vault(passphrase.expose_secret(), &vault).await;
                 match result {
-                Ok(summary) if summary.errors.is_empty() => {
-                    store
-                        .connection
-                        .execute("COMMIT", ())
-                        .await
-                        .map_err(|e| e.to_string())?;
-                }
-                Ok(summary) => {
-                    let _ = store.connection.execute("ROLLBACK", ()).await;
-                    return Err(format!(
-                        "Backup could not be restored: {}",
-                        summary.errors.join("; ")
-                    ));
-                }
-                Err(error) => {
-                    let _ = store.connection.execute("ROLLBACK", ()).await;
-                    return Err(error.to_string());
-                }
+                    Ok(summary) if summary.errors.is_empty() => {
+                        store
+                            .connection
+                            .execute("COMMIT", ())
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    Ok(summary) => {
+                        let _ = store.connection.execute("ROLLBACK", ()).await;
+                        return Err(format!(
+                            "Backup could not be restored: {}",
+                            summary.errors.join("; ")
+                        ));
+                    }
+                    Err(error) => {
+                        let _ = store.connection.execute("ROLLBACK", ()).await;
+                        return Err(error.to_string());
+                    }
                 }
             }
         }

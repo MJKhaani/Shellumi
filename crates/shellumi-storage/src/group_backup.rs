@@ -52,9 +52,7 @@ fn invalid(message: &str) -> StorageError {
 
 fn portable_id(value: Option<&str>) -> Result<&str, StorageError> {
     value
-        .filter(|id| {
-            !id.is_empty() && !id.contains(":identity:") && !id.contains(":host:")
-        })
+        .filter(|id| !id.is_empty() && !id.contains(":identity:") && !id.contains(":host:"))
         .ok_or_else(|| invalid("Missing or legacy device-local synchronization identifier."))
 }
 
@@ -78,7 +76,10 @@ impl HostStore {
             "identities" => "SELECT id, sync_id FROM identities WHERE vault_id = ?1",
             _ => return Err(invalid("Invalid backup identity table.")),
         };
-        let mut rows = self.connection.query(sql, (self.vault_id().as_str(),)).await?;
+        let mut rows = self
+            .connection
+            .query(sql, (self.vault_id().as_str(),))
+            .await?;
         let mut ids = BTreeMap::new();
         while let Some(row) = rows.next().await? {
             let value: Option<String> = row.get(1)?;
@@ -100,7 +101,8 @@ impl HostStore {
             }
             identities.push(SyncIdentityPayload {
                 sync_id: Some(
-                    identity_ids.get(&identity.id)
+                    identity_ids
+                        .get(&identity.id)
                         .ok_or_else(|| invalid("Identity changed during backup."))?
                         .clone(),
                 ),
@@ -137,21 +139,40 @@ impl HostStore {
             }
             let protocol = shellumi_core::ConnectionProtocol::parse(&host.protocol)
                 .ok_or_else(|| invalid("Unknown host protocol."))?;
-            let mut settings = PortableProtocolSettings::from_local_json(host.protocol_config.as_deref());
-            if settings.is_none() && host.protocol_config.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            let mut settings =
+                PortableProtocolSettings::from_local_json(host.protocol_config.as_deref());
+            if settings.is_none()
+                && host
+                    .protocol_config
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty())
+            {
                 return Err(invalid("Invalid host protocol settings."));
             }
             if let Some(settings) = &mut settings {
                 settings.ssh_binary = None;
             }
-            let identity_sync_id = host.identity_id
-                .map(|id| identity_ids.get(&id).cloned().ok_or(StorageError::InvalidIdentityReference))
+            let identity_sync_id = host
+                .identity_id
+                .map(|id| {
+                    identity_ids
+                        .get(&id)
+                        .cloned()
+                        .ok_or(StorageError::InvalidIdentityReference)
+                })
                 .transpose()?;
-            let startup_snippet = host.startup_snippet_id
-                .map(|id| snippet_ids.get(&id).cloned().ok_or_else(|| invalid("Missing startup snippet.")))
+            let startup_snippet = host
+                .startup_snippet_id
+                .map(|id| {
+                    snippet_ids
+                        .get(&id)
+                        .cloned()
+                        .ok_or_else(|| invalid("Missing startup snippet."))
+                })
                 .transpose()?;
             hosts.push(BackupHost {
-                sync_id: host_ids.get(&host.id)
+                sync_id: host_ids
+                    .get(&host.id)
                     .ok_or_else(|| invalid("Host changed during backup."))?
                     .clone(),
                 name: host.name,
@@ -181,7 +202,9 @@ impl HostStore {
         passphrase: &str,
     ) -> Result<GroupBackupFile, StorageError> {
         if passphrase.chars().count() < 12 {
-            return Err(invalid("Backup passphrase must contain at least 12 characters."));
+            return Err(invalid(
+                "Backup passphrase must contain at least 12 characters.",
+            ));
         }
         self.connection.execute("BEGIN", ()).await?;
         let result = self.build_inventory().await;
@@ -195,12 +218,8 @@ impl HostStore {
                 return Err(error);
             }
         };
-        let envelope = shellumi_core::encrypt_entity(
-            passphrase,
-            FORMAT,
-            &inventory.vault_id,
-            &inventory,
-        )?;
+        let envelope =
+            shellumi_core::encrypt_entity(passphrase, FORMAT, &inventory.vault_id, &inventory)?;
         tracing::info!("Created authenticated local group inventory backup");
         Ok(GroupBackupFile {
             format: FORMAT.into(),
@@ -224,7 +243,9 @@ impl HostStore {
             || backup.envelope.salt.is_empty()
             || backup.envelope.kdf_iterations != shellumi_core::DEFAULT_KDF_ITERATIONS
         {
-            return Err(invalid("Unsupported or wrong-vault group inventory backup."));
+            return Err(invalid(
+                "Unsupported or wrong-vault group inventory backup.",
+            ));
         }
         let inventory: Inventory = shellumi_core::decrypt_entity(passphrase, &backup.envelope)?;
         if inventory.vault_id != backup.vault_id {
@@ -256,7 +277,9 @@ impl HostStore {
             || !self.list_identities().await?.is_empty()
             || !self.list_snippets().await?.is_empty()
         {
-            return Err(invalid("Restore group inventory into an empty matching local vault."));
+            return Err(invalid(
+                "Restore group inventory into an empty matching local vault.",
+            ));
         }
         let vault = self.vault_id().as_str().to_owned();
         let mut ids = BTreeMap::new();
@@ -271,21 +294,28 @@ impl HostStore {
                 || identity.key_path.is_some()
                 || identity.certificate_path.is_some()
             {
-                return Err(invalid("Portable inventory contains device-local credentials."));
+                return Err(invalid(
+                    "Portable inventory contains device-local credentials.",
+                ));
             }
             let mut new_identity = shellumi_core::NewIdentity::new(
-                &identity.name, &identity.username, identity.auth_method,
+                &identity.name,
+                &identity.username,
+                identity.auth_method,
             )?;
             new_identity.tags = identity.tags;
             new_identity.comment = identity.comment;
             let id = self.create_identity(&new_identity).await?;
-            self.connection.execute(
-                "UPDATE identities SET sync_id = ?1 WHERE id = ?2 AND vault_id = ?3",
-                (sync_id, id, vault.as_str()),
-            ).await?;
+            self.connection
+                .execute(
+                    "UPDATE identities SET sync_id = ?1 WHERE id = ?2 AND vault_id = ?3",
+                    (sync_id, id, vault.as_str()),
+                )
+                .await?;
             ids.insert(sync_id.to_owned(), id);
         }
-        self.merge_group_graph_in_transaction(&inventory.graph).await?;
+        self.merge_group_graph_in_transaction(&inventory.graph)
+            .await?;
         let mut snippets = BTreeMap::new();
         for item in inventory.snippets {
             let snippet = Snippet::new(&item.name, &item.command, item.description, &item.tags)?;
@@ -303,31 +333,60 @@ impl HostStore {
             }
             let protocol = shellumi_core::ConnectionProtocol::parse(&host.protocol)
                 .ok_or_else(|| invalid("Unknown host protocol."))?;
-            let identity_id = host.identity_sync_id.as_deref()
-                .map(|id| ids.get(id).copied().ok_or(StorageError::InvalidIdentityReference))
+            let identity_id = host
+                .identity_sync_id
+                .as_deref()
+                .map(|id| {
+                    ids.get(id)
+                        .copied()
+                        .ok_or(StorageError::InvalidIdentityReference)
+                })
                 .transpose()?;
             if let Some(id) = identity_id {
-                let identity = self.get_identity(id).await?.ok_or(StorageError::InvalidIdentityReference)?;
+                let identity = self
+                    .get_identity(id)
+                    .await?
+                    .ok_or(StorageError::InvalidIdentityReference)?;
                 if !shellumi_core::ProtocolCapabilities::for_protocol(protocol)
                     .is_auth_method_compatible(&identity.auth_method)
                 {
                     return Err(StorageError::InvalidIdentityReference);
                 }
             }
-            let snippet_id = host.startup_snippet.as_deref()
-                .map(|name| snippets.get(name).copied().ok_or_else(|| invalid("Missing startup snippet.")))
+            let snippet_id = host
+                .startup_snippet
+                .as_deref()
+                .map(|name| {
+                    snippets
+                        .get(name)
+                        .copied()
+                        .ok_or_else(|| invalid("Missing startup snippet."))
+                })
                 .transpose()?;
             let destination = SshDestination::new(&host.hostname, &host.username, host.port)?;
-            let settings = host.settings.as_ref().and_then(PortableProtocolSettings::to_sanitized_json);
-            let id = self.add_full(
-                &host.name, &destination, host.group_name.as_deref(), &host.tags,
-                host.jump_host.as_deref(), snippet_id, protocol.as_str(),
-                settings.as_deref(), identity_id,
-            ).await?;
-            self.connection.execute(
-                "UPDATE hosts SET sync_id = ?1 WHERE id = ?2 AND vault_id = ?3",
-                (sync_id, id, vault.as_str()),
-            ).await?;
+            let settings = host
+                .settings
+                .as_ref()
+                .and_then(PortableProtocolSettings::to_sanitized_json);
+            let id = self
+                .add_full(
+                    &host.name,
+                    &destination,
+                    host.group_name.as_deref(),
+                    &host.tags,
+                    host.jump_host.as_deref(),
+                    snippet_id,
+                    protocol.as_str(),
+                    settings.as_deref(),
+                    identity_id,
+                )
+                .await?;
+            self.connection
+                .execute(
+                    "UPDATE hosts SET sync_id = ?1 WHERE id = ?2 AND vault_id = ?3",
+                    (sync_id, id, vault.as_str()),
+                )
+                .await?;
         }
         Ok(())
     }
@@ -341,7 +400,12 @@ mod tests {
     async fn authenticated_inventory_round_trip_preserves_links_and_rejects_wrong_password() {
         let mut source = HostStore::open(":memory:").await.unwrap();
         let mut target = HostStore::open(":memory:").await.unwrap();
-        let identity = shellumi_core::NewIdentity::new("Login", "operator", shellumi_core::AuthMethod::Password).unwrap();
+        let identity = shellumi_core::NewIdentity::new(
+            "Login",
+            "operator",
+            shellumi_core::AuthMethod::Password,
+        )
+        .unwrap();
         let dummy = source.create_identity(&identity).await.unwrap();
         source.delete_identity(dummy).await.unwrap();
         let login = source.create_identity(&identity).await.unwrap();
@@ -356,23 +420,51 @@ mod tests {
         source.add_group(&child).await.unwrap();
         let snippet = Snippet::new("Startup", "echo ready", None, &[]).unwrap();
         let snippet_id = source.add_snippet(&snippet).await.unwrap();
-        source.add_full(
-            "Server", &SshDestination::new("example.org", "operator", 3389).unwrap(),
-            Some("Child"), &[], None, Some(snippet_id), "rdp", None, Some(login),
-        ).await.unwrap();
-        let backup = source.export_group_backup("strong-backup-password").await.unwrap();
+        source
+            .add_full(
+                "Server",
+                &SshDestination::new("example.org", "operator", 3389).unwrap(),
+                Some("Child"),
+                &[],
+                None,
+                Some(snippet_id),
+                "rdp",
+                None,
+                Some(login),
+            )
+            .await
+            .unwrap();
+        let backup = source
+            .export_group_backup("strong-backup-password")
+            .await
+            .unwrap();
         let json = serde_json::to_string(&backup).unwrap();
         assert!(!json.contains("example.org"));
-        assert!(target.restore_group_backup("incorrect-password", &backup).await.is_err());
+        assert!(target
+            .restore_group_backup("incorrect-password", &backup)
+            .await
+            .is_err());
         assert!(target.list_groups().await.unwrap().is_empty());
-        target.restore_group_backup("strong-backup-password", &backup).await.unwrap();
+        target
+            .restore_group_backup("strong-backup-password", &backup)
+            .await
+            .unwrap();
         let host = target.list().await.unwrap().pop().unwrap();
         let effective = target.effective_group("Child").await.unwrap().unwrap();
         assert_eq!(host.identity_id, effective.windows_identity_id);
         assert_eq!(effective.identity_id, effective.windows_identity_id);
         assert_eq!(host.group_name.as_deref(), Some("Child"));
-        assert_eq!(host.startup_snippet_id, Some(target.list_snippets().await.unwrap()[0].id));
-        assert_eq!(source.export_group_graph().await.unwrap(), target.export_group_graph().await.unwrap());
-        assert!(target.restore_group_backup("strong-backup-password", &backup).await.is_err());
+        assert_eq!(
+            host.startup_snippet_id,
+            Some(target.list_snippets().await.unwrap()[0].id)
+        );
+        assert_eq!(
+            source.export_group_graph().await.unwrap(),
+            target.export_group_graph().await.unwrap()
+        );
+        assert!(target
+            .restore_group_backup("strong-backup-password", &backup)
+            .await
+            .is_err());
     }
 }
