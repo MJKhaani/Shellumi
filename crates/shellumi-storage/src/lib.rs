@@ -9480,6 +9480,24 @@ impl HostStore {
             &recovered_dek,
             options.password,
         )?;
+        // Normalization may re-encrypt legacy records, changing the bytes
+        // covered by the verified publication. Seal the transformed local
+        // snapshot without claiming it is the original cloud publication.
+        if let Some(state) = &sync_vault.cloud_state {
+            let changed = serde_json::to_vec(&verified_records.records)
+                .map_err(|e| StorageError::Serialization(e.to_string()))?
+                != serde_json::to_vec(&sync_vault.records)
+                    .map_err(|e| StorageError::Serialization(e.to_string()))?;
+            if changed {
+                let mut parents = state.base_publications.clone();
+                if let Some(publication) = &state.publication {
+                    if publication.cloud {
+                        parents = vec![publication.id.clone()];
+                    }
+                }
+                verified_records.sign_local_snapshot(&recovered_dek, parents)?;
+            }
+        }
         std::fs::create_dir_all(options.manifests_dir).map_err(|e| {
             StorageError::Serialization(format!("Failed to create manifests dir: {e}"))
         })?;
