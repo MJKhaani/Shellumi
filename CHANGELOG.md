@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Harden incoming server records with transactional application, exact object binding and stable-ID-only host matching and tombstones. Identity deletion now blocks affected hosts rather than silently selecting inherited authentication; remote group dependencies are blocked until explicitly repaired. Extended remote group records remain gated. Verification pending.
+
 - Add device-local release channel selection and opt-in startup update checks; retain signed metadata and reverify before opening the staged package folder. Fix Drive device-ID regression test import and clarify nested-group backup restrictions. Native installation remains gated.
 
 - Wire a versioned authenticated extended-group local inventory backup into Settings; restore hosts, hierarchy, both identity roles and startup snippet associations into an empty matching vault without transferring device-local credentials. Reject unsupported linked entities instead of producing a partial backup. Publish local backup files without overwriting existing files. CI pending.

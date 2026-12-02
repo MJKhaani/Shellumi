@@ -56,7 +56,7 @@ Production canvas and lifecycle changes have unit and wire-level regression asse
 - **Current Status:** Open
 - **Affected Operating Modes:** Shellumi Server Sync
 - **Affected Platforms:** macOS, Windows, Linux
-- **Root Cause:** `server_sync::apply_change_item()` falls back to matching an existing local host by display `name` when `sync_id` lookup fails.
+- **Root Cause:** Previously `server_sync::apply_change_item()` fell back to matching an existing local host by display name. Next-release removes that fallback and name-based host tombstones, binds incoming payload IDs to the record ID, and applies each incoming record transactionally. CI/native acceptance pending.
 - **User Impact:** An incoming host from another device with the same display name (e.g., `prod-bastion`) can overwrite an unrelated local host's endpoint, port, or authentication configuration.
 - **Relevant Source Files:** `crates/shellumi-storage/src/server_sync.rs`
 - **Reproduction Scenario:** Device A creates local host `web-1` (IP `10.0.0.1`); Device B creates a different host `web-1` (IP `10.0.0.2`) and syncs before Device A's `sync_id` is reconciled.
@@ -69,7 +69,7 @@ Production canvas and lifecycle changes have unit and wire-level regression asse
 - **Current Status:** Open
 - **Affected Operating Modes:** Standalone Local, Google Drive Sync, Shellumi Server Sync
 - **Affected Platforms:** macOS, Windows, Linux
-- **Root Cause:** Deleting an identity triggers `ON DELETE SET NULL` on referencing `hosts.identity_id`; if a host falls back to group inheritance or `inherit_group` without an explicit blocked-auth marker, its effective authentication can silently shift.
+- **Root Cause:** Previously deleting an identity cleared its host association without a blocked-auth marker. Next-release marks affected hosts unresolved on both local and remote deletion, and remote group dependencies are blocked as well. A deliberate group edit clears the marker. CI/native acceptance pending.
 - **User Impact:** Connecting to a host after deleting its identity may attempt an inherited group identity or unexpected auth method instead of failing closed or prompting.
 - **Relevant Source Files:** `crates/shellumi-storage/src/lib.rs`, `crates/shellumi-storage/src/server_sync.rs`
 - **Reproduction Scenario:** Assign Identity X to Host H inside Group G (which has Group Identity Y), delete Identity X, and inspect Host H's effective authentication.

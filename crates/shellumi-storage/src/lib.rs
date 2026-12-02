@@ -4974,7 +4974,7 @@ impl HostStore {
         if let Some(old) = original {
             let old = old.trim();
             let rows = tx.execute(
-                "UPDATE groups SET name = ?1, default_username = ?2, default_port = ?3, tags = ?4, identity_id = ?5, parent_group = ?6, windows_identity_id = ?7, sync_id = COALESCE(sync_id, ?10) WHERE name = ?8 AND vault_id = ?9",
+                "UPDATE groups SET name = ?1, default_username = ?2, default_port = ?3, tags = ?4, identity_id = ?5, parent_group = ?6, windows_identity_id = ?7, sync_id = COALESCE(sync_id, ?10), auth_dependency_unresolved = 0, unresolved_identity_sync_id = NULL, unresolved_identity_name = NULL WHERE name = ?8 AND vault_id = ?9",
                 (name, group.default_username.as_deref(), port, tags.as_str(),
                     group.identity_id, parent_group.as_deref(), group.windows_identity_id,
                     old, vault, new_sync_id.as_str()),
@@ -5786,7 +5786,7 @@ impl HostStore {
             };
             self.connection
                 .execute(
-                    "UPDATE hosts SET identity_id = NULL WHERE identity_id = ?1 AND vault_id = ?2",
+                    "UPDATE hosts SET identity_id = NULL, auth_dependency_unresolved = 1, unresolved_identity_sync_id = NULL, unresolved_identity_name = NULL WHERE identity_id = ?1 AND vault_id = ?2",
                     (identity_id, self.host_vault_id.as_str()),
                 )
                 .await?;
@@ -15229,7 +15229,7 @@ mod tests {
         assert!(legacy_host.auth_dependency_unresolved);
         assert_eq!(legacy_host.identity_id, None);
 
-        // 6. Identity deletion clears host association.
+        // 6. Identity deletion clears host association and blocks silent fallback.
         store1
             .delete_identity_with_journal_tx(i1_id, None, true)
             .await
@@ -15259,7 +15259,8 @@ mod tests {
         );
         let after_del_host = store2.get_host(resolved_host.id).await.unwrap().unwrap();
         assert_eq!(after_del_host.identity_id, None);
-        let _ = h1_id;
+        assert!(after_del_host.auth_dependency_unresolved);
+        assert!(store1.get_host(h1_id).await.unwrap().unwrap().auth_dependency_unresolved);
     }
 
     #[tokio::test]

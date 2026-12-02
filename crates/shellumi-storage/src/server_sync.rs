@@ -3519,19 +3519,51 @@ pub(crate) async fn apply_change_item(
     passphrase: &str,
     item: &SyncChangeItem,
 ) -> Result<bool, StorageError> {
+    if store.vault_id().as_str() != vault_str {
+        return Err(StorageError::Serialization("Incoming change vault mismatch.".into()));
+    }
+    store.connection.execute("BEGIN IMMEDIATE", ()).await?;
+    let result = apply_change_item_inner(store, vault_str, passphrase, item).await;
+    match result {
+        Ok(true) => {
+            if let Err(error) = store.connection.execute("COMMIT", ()).await {
+                let _ = store.connection.execute("ROLLBACK", ()).await;
+                return Err(error.into());
+            }
+            Ok(true)
+        }
+        Ok(false) => {
+            let _ = store.connection.execute("ROLLBACK", ()).await;
+            Err(StorageError::Serialization(
+                "Unsupported or invalid incoming record; synchronization cursor retained.".into(),
+            ))
+        }
+        Err(error) => {
+            let _ = store.connection.execute("ROLLBACK", ()).await;
+            Err(error)
+        }
+    }
+}
+
+async fn apply_change_item_inner(
+    store: &mut HostStore,
+    vault_str: &str,
+    passphrase: &str,
+    item: &SyncChangeItem,
+) -> Result<bool, StorageError> {
     if item.deleted {
         match item.entity_type.as_str() {
             "host" => {
                 store
                     .connection
                     .execute(
-                        "DELETE FROM hosts WHERE (sync_id = ?1 OR name = ?1) AND vault_id = ?2",
+                        "DELETE FROM hosts WHERE sync_id = ?1 AND vault_id = ?2",
                         (item.object_id.as_str(), vault_str),
                     )
                     .await?;
             }
             "identity" => {
-                // Find the target identity by immutable sync_id first, or unique legacy name.
+                // A tombstone may never delete an unrelated identity by display name.
                 let mut rows = store
                     .connection
                     .query(
@@ -3539,22 +3571,19 @@ pub(crate) async fn apply_change_item(
                         (item.object_id.as_str(), vault_str),
                     )
                     .await?;
-                let mut target_id = rows.next().await?.and_then(|r| r.get::<i64>(0).ok());
-                if target_id.is_none() {
-                    let mut name_rows = store
-                        .connection
-                        .query(
-                            "SELECT id FROM identities WHERE name = ?1 AND vault_id = ?2",
-                            (item.object_id.as_str(), vault_str),
-                        )
-                        .await?;
-                    if let Some(first) = name_rows.next().await? {
-                        if name_rows.next().await?.is_none() {
-                            target_id = first.get::<i64>(0).ok();
-                        }
-                    }
-                }
+                let target_id = rows.next().await?.and_then(|r| r.get::<i64>(0).ok());
+                drop(rows);
                 if let Some(id) = target_id {
+                    // Preserve the fact that authentication was explicitly selected.
+                    // Do not allow the removed credential to fall back to a parent.
+                    store.connection.execute(
+                        "UPDATE hosts SET identity_id = NULL, auth_dependency_unresolved = 1, unresolved_identity_sync_id = NULL, unresolved_identity_name = NULL WHERE identity_id = ?1 AND vault_id = ?2",
+                        (id, vault_str),
+                    ).await?;
+                    store.connection.execute(
+                        "UPDATE groups SET identity_id = CASE WHEN identity_id = ?1 THEN NULL ELSE identity_id END, windows_identity_id = CASE WHEN windows_identity_id = ?1 THEN NULL ELSE windows_identity_id END, auth_dependency_unresolved = 1, unresolved_identity_sync_id = NULL, unresolved_identity_name = NULL WHERE vault_id = ?2 AND (identity_id = ?1 OR windows_identity_id = ?1)",
+                        (id, vault_str),
+                    ).await?;
                     store
                         .connection
                         .execute(
@@ -3565,6 +3594,16 @@ pub(crate) async fn apply_change_item(
                 }
             }
             "group" => {
+                store.ensure_portable_groups_supported().await?;
+                // Legacy group deletion detaches hosts, matching local deletion.
+                store.connection.execute(
+                    "UPDATE hosts SET group_name = NULL, auth_dependency_unresolved = 1, unresolved_identity_sync_id = NULL, unresolved_identity_name = NULL WHERE group_name = ?1 AND vault_id = ?2 AND identity_id IS NULL",
+                    (item.object_id.as_str(), vault_str),
+                ).await?;
+                store.connection.execute(
+                    "UPDATE hosts SET group_name = NULL WHERE group_name = ?1 AND vault_id = ?2",
+                    (item.object_id.as_str(), vault_str),
+                ).await?;
                 store
                     .connection
                     .execute(
@@ -3604,6 +3643,9 @@ pub(crate) async fn apply_change_item(
         }
         Ok(true)
     } else if let Some(env) = &item.encrypted_envelope {
+        if env.associated_data != format!("{}:{}", item.entity_type, item.object_id) {
+            return Err(StorageError::Serialization("Incoming record binding mismatch.".into()));
+        }
         match item.entity_type.as_str() {
             "host" => {
                 if let Ok(payload) = decrypt_entity::<SyncHostPayload>(passphrase, env) {
@@ -3627,6 +3669,9 @@ pub(crate) async fn apply_change_item(
                         .as_deref()
                         .filter(|s| !s.is_empty())
                         .unwrap_or(item.object_id.as_str());
+                    if host_sync_id != item.object_id {
+                        return Err(StorageError::Serialization("Host sync ID mismatch.".into()));
+                    }
 
                     let mut existing_rows = store
                         .connection
@@ -3635,17 +3680,8 @@ pub(crate) async fn apply_change_item(
                             (host_sync_id, vault_str),
                         )
                         .await?;
-                    let mut existing = existing_rows.next().await?;
-                    if existing.is_none() {
-                        let mut by_name = store
-                            .connection
-                            .query(
-                                "SELECT id, protocol_config FROM hosts WHERE name = ?1 AND vault_id = ?2",
-                                (payload.name.as_str(), vault_str),
-                            )
-                            .await?;
-                        existing = by_name.next().await?;
-                    }
+                    let existing = existing_rows.next().await?;
+                    drop(existing_rows);
                     let (existing_id, local_protocol_config) = if let Some(row) = existing {
                         (
                             row.get::<i64>(0).ok(),
@@ -3727,6 +3763,9 @@ pub(crate) async fn apply_change_item(
                         .as_deref()
                         .filter(|s| !s.is_empty())
                         .unwrap_or(item.object_id.as_str());
+                    if ident_sync_id != item.object_id {
+                        return Err(StorageError::Serialization("Identity sync ID mismatch.".into()));
+                    }
 
                     let mut existing_rows = store
                         .connection
@@ -3870,7 +3909,21 @@ pub(crate) async fn apply_change_item(
                 }
             }
             "group" => {
-                if let Ok(payload) = decrypt_entity::<SyncGroupPayload>(passphrase, env) {
+                store.ensure_portable_groups_supported().await?;
+                let raw: serde_json::Value = decrypt_entity(passphrase, env)?;
+                if raw.get("parent_group").is_some_and(|v| !v.is_null())
+                    || raw.get("parent_id").is_some_and(|v| !v.is_null())
+                    || raw.get("windows_identity_id").is_some_and(|v| !v.is_null())
+                    || raw.get("windows_identity_sync_id").is_some_and(|v| !v.is_null())
+                {
+                    return Err(StorageError::Serialization(
+                        "Extended remote group protocol is not negotiated.".into(),
+                    ));
+                }
+                if let Ok(payload) = serde_json::from_value::<SyncGroupPayload>(raw) {
+                    if payload.name != item.object_id {
+                        return Err(StorageError::Serialization("Group name binding mismatch.".into()));
+                    }
                     let tags_str = payload.tags.join(",");
                     let (
                         resolved_identity_id,
