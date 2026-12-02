@@ -1,0 +1,33 @@
+# Android implementation and integration backlog
+
+Status: initial code only, compilation and live acceptance NOT TESTED. Do not release as production.
+
+## P0: build and safety acceptance
+
+- Resolve all Android cross-compilation issues with shared shellumi-core and shellumi-terminal (portable-pty, platform logging, credential store and Rust TLS roots). No change to either crate belongs in this branch.
+- Generate and commit Android-specific Cargo.lock, Gradle wrapper and Gradle dependency verification metadata. Audit ssh2/libssh2/OpenSSL dependency versions, licenses, advisories and modern/legacy algorithms. Existing desktop OpenSSH options cannot be assumed available.
+- Verify JNI symbols, Android arm64 and emulator x86_64, 16 KiB alignment (ELF and APK zip alignment), SDK/NDK requirements, native crashes, memory budgets and lint. Add Android CI in separate infrastructure branch; no root workflow changes here.
+- End-to-end test local SSH server with password and correct pin, blank pin and changed key (assert no auth requests), authentication failure, Unicode, ANSI, protocol replies, input saturation, resize, DNS timeout, disconnect while connecting and network loss. Test Cisco IOS/NX-OS without enabling insecure algorithms globally.
+- Instrumented storage tests for process restart, authenticated corruption, missing key, interrupted write and inventory loss. Add stronger app unlock/biometric-backed key access, explicit lock policy and safe lifecycle cleanup. Review Kotlin immutable secret strings, native buffering and log redaction.
+
+## P1: mobile SSH experience
+
+- Native terminal view with per-cell colors, cursor, selection, scrollback, IME composition, live keys, sticky Ctrl/Alt, application cursor and bracketed paste, copy/paste confirmation and hardware keyboard.
+- Multiple isolated session IDs, tab navigation, cancellation-safe per-session I/O and Android foreground service with correct notification and OS lifecycle policy. Mosh roaming is not yet available.
+- Reusable identities, encrypted private key import, key/certificate auth, keyboard-interactive and MFA, agent forwarding only by opt-in. Hierarchical groups and inherited Linux/Windows identities must match shared domain rules.
+- SFTP file browser and Storage Access Framework, atomic transfers, progress/cancel, remote editor, SSH jump hosts and port forwarding. No desktop shell executable assumption.
+- Official Shellumi icon pack, adaptive icon, accessibility and tablet layouts.
+
+## P2: shared core work in separate branches
+
+Proposed branch names (not created): core/android-portability, core/mobile-vault-bridge, core/mobile-sync-bridge, ci/android-build.
+
+1. Portability: isolate PTY process launching from terminal parser with feature gating; add Android credential adapter, TLS roots and Android tracing sink, make cross-compilation part of shared CI.
+2. Vault bridge: typed JNI/UniFFI-safe API for per-vault Turso storage, Argon2id password wrapping, vault catalog, identities/groups/snippets/known hosts, transactions, migrations and backup/restore. Do not reinterpret local Android inventory as desktop vault data. Design explicit import with validation and rollback.
+3. Sync: reuse desktop authenticated Google Drive encrypted revisions and server v2+ negotiated protocol, refresh credentials via Android Keystore, device enrollment (Ed25519/X25519), offline queues, conflict/revocation/recovery and WebSocket notifications. Android OAuth registration differs from desktop; never embed desktop client secrets. Test interoperability with desktop and Shellumi Server before enabling either provider.
+4. Native RDP/VNC: adapt existing Rust engines, verified TLS pinning, framebuffer renderer, touch/mouse/keyboard, clipboard policy, display resizing. No synthetic frames or fake connected status.
+5. Native packaging and updates: signed APK/AAB, release channel and update mechanism, Android permission and signing policy. Publish only verified artifacts.
+
+## Isolation
+
+Every commit on android-client must add/modify only android/**. Changes needed outside that folder are tracked here and must be implemented on independently reviewed branches. No changes to main, tags, desktop release or shared Cargo.lock in this increment.
