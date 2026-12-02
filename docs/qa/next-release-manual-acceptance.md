@@ -16,7 +16,7 @@ These are development-branch scenarios, not a passed acceptance report. Use a di
 | Cloud compatibility | Attempt extended group sync in a Drive-enabled/server vault | Existing compatibility guard refuses unsupported formats |
 | Server | Replay two different stable host IDs with the same display name, replay tombstones and mismatched record bindings | No name-based overwrite/deletion; mismatched record fails without advancing the cursor |
 | Wizard | Restore a disposable cloud snapshot with the correct password, then a damaged snapshot | Correct snapshot restores; failed import does not retry writes with another password; inspect file/keychain recovery separately |
-| Updater | Select Stable/Preview in About, restart, enable startup checks, restart | Channel and opt-in persist; discovery does not install automatically |
+| Updater | Select Stable/Preview in Settings → Updates, restart, enable startup checks, restart | Channel and opt-in persist; discovery does not install automatically |
 | Signed staging | Use a disposable Ed25519 key and signed newer package; tamper with staged package or signature | Valid download stages; altered metadata/package fails reverification |
 | Windows experiment | Enable `SHELLUMI_EXPERIMENTAL_PORTABLE_UPDATE=1`, download a signed newer Windows bundle, schedule install and close all Shellumi windows normally | New installation launches from a distinct user-local directory; old executable and shortcuts retained; inspect `updates/last-installation.txt` |
 | Windows refusal | Leave Shellumi running after scheduling; try an unsigned or modified package | Helper times out without killing Shellumi; invalid package is not executed |
@@ -26,6 +26,13 @@ Full workspace tests and native/live-server tests remain required before release
 
 ## Notification and update settings regression checks
 
-- NOT TESTED: Create an identity with the inspector open at minimum window size; the transient notice must occupy layout space above the workspace, never cover Save or Connect, and Dismiss must clear it immediately.
+- NOT TESTED: Create an identity with the inspector open at minimum window size; the transient notice must occupy layout space at the bottom of the primary workspace, never cover Save or Connect, and Dismiss must clear it immediately.
 - NOT TESTED: Open Settings → Updates and verify the installed version, channel, startup check, manual check and signed-download controls. About must not contain update controls.
 - Native OS notifications, migration consent and synchronized group hierarchy acceptance remain separate work items.
+
+## Synchronization regression checks
+
+- Verify server pull/push and cursor-expiry recovery with the store explicitly scoped to the registered vault.
+- Replay an incoming identity whose name collides with an unrelated local identity. Preserve both identities and their separate stable IDs; do not bind credentials by the colliding name.
+- Restore an authenticated snapshot containing legacy encrypted records. Verify its original publication before normalization, then authenticate the transformed local snapshot without claiming it is the original publication.
+- Confirm that wrong-vault and tampered-publication checks still reject invalid inputs. Live two-device and server verification remain pending.

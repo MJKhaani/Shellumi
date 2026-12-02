@@ -15554,6 +15554,10 @@ mod tests {
         assert!(!resolved_host.auth_dependency_unresolved);
         let synced_ident_id = resolved_host.identity_id.unwrap();
         assert_ne!(synced_ident_id, 1);
+        assert_ne!(synced_ident_id, 2);
+        let local_identity = store2.get_identity(2).await.unwrap().unwrap();
+        assert_eq!(local_identity.name, "Prod Key");
+        assert_eq!(local_identity.username, "local");
 
         // 4. Rename identity on dev1 -> replay preserves association on dev2!
         let renamed_ident = shellumi_core::NewIdentity {
