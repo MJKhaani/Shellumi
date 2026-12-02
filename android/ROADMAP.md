@@ -20,9 +20,9 @@ Status: development alpha source only, compilation and live acceptance NOT TESTE
 
 ## P2: shared core work in separate branches
 
-Proposed core branches (not created): core/android-portability, core/mobile-vault-bridge, core/mobile-sync-bridge. CI branch ci/android-build exists separately.
+Core branch core/android-portability exists and excludes desktop PTY dependencies on Android. Proposed further core branches (not created): core/mobile-vault-bridge, core/mobile-sync-bridge. CI branch ci/android-build integrates both branches for verification.
 
-1. Portability: isolate PTY process launching from terminal parser with feature gating; add Android credential adapter, TLS roots and Android tracing sink, make cross-compilation part of shared CI.
+1. Portability: Android-only exclusion of desktop PTY implemented on core/android-portability; verify both ABIs and desktop behavior; add Android credential adapter, TLS roots and Android tracing sink, make cross-compilation part of shared CI.
 2. Vault bridge: typed JNI/UniFFI-safe API for per-vault Turso storage, Argon2id password wrapping, vault catalog, identities/groups/snippets/known hosts, transactions, migrations and backup/restore. Do not reinterpret local Android inventory as desktop vault data. Design explicit import with validation and rollback.
 3. Sync: reuse desktop authenticated Google Drive encrypted revisions and server v2+ negotiated protocol, refresh credentials via Android Keystore, device enrollment (Ed25519/X25519), offline queues, conflict/revocation/recovery and WebSocket notifications. Android OAuth registration differs from desktop; never embed desktop client secrets. Test interoperability with desktop and Shellumi Server before enabling either provider.
 4. Native RDP/VNC: adapt existing Rust engines, verified TLS pinning, framebuffer renderer, touch/mouse/keyboard, clipboard policy, display resizing. No synthetic frames or fake connected status.

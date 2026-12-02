@@ -151,6 +151,7 @@ fn run_session(
     }
     if cancel.load(Ordering::Acquire) { return Ok(()); }
     let password_str = std::str::from_utf8(&password).map_err(|_| "Invalid password encoding")?;
+    if password_str.contains('\0') { return Err("Invalid password or passphrase"); }
     if private_key.is_empty() {
         session.userauth_password(user, password_str).map_err(|_| "SSH password authentication failed")?;
     } else {

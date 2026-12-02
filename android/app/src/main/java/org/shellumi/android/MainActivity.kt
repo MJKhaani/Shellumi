@@ -365,14 +365,14 @@ private fun ConnectDialog(
                 FilterChip(selected = sftp, onClick = { sftp = true }, label = { Text("SFTP files") })
             }
             OutlinedTextField(target, { target = it; pin = ""; password = ""; clearKey() },
-                label = { Text("user@host:port *") }, singleLine = true)
+                label = { Text("user@host:port *") }, enabled = !loading, singleLine = true)
             OutlinedTextField(pin, { pin = it; password = ""; if (it.isBlank()) clearKey() },
-                label = { Text("Verified SHA256 host fingerprint") }, singleLine = true)
+                label = { Text("Verified SHA256 host fingerprint") }, enabled = !loading, singleLine = true)
             if (pin.isBlank()) Text("Discovery only: the connection will stop before authentication and show the fingerprint.")
             else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !keyMode, onClick = { keyMode = false; clearKey(); password = "" }, label = { Text("Password") })
-                    FilterChip(selected = keyMode, onClick = { keyMode = true; password = "" }, label = { Text("Private key") })
+                    FilterChip(selected = !keyMode, enabled = !loading, onClick = { keyMode = false; clearKey(); password = "" }, label = { Text("Password") })
+                    FilterChip(selected = keyMode, enabled = !loading, onClick = { keyMode = true; password = "" }, label = { Text("Private key") })
                 }
                 if (keyMode) {
                     OutlinedButton(enabled = !loading, onClick = {
@@ -441,6 +441,10 @@ private fun ColumnScope.TerminalScreen(id: Long, status: SessionStatus) {
     }
     fun sendText(text: String): Boolean {
         if (text.isEmpty()) return true
+        if (text.any { it.isISOControl() }) {
+            inputError = "Use Paste to confirm text containing line breaks or control characters."
+            return false
+        }
         if (ctrl || alt) {
             if (text.length != 1 || text[0].code > 127) {
                 inputError = "Use one ASCII character with Ctrl or Alt."
@@ -479,8 +483,14 @@ private fun ColumnScope.TerminalScreen(id: Long, status: SessionStatus) {
     }
     OutlinedTextField(input, { next ->
         if (next.text.length <= 2048) {
+            if (next.composition == null && next.text.any { it.isISOControl() }) {
+                pasteText = next.text
+                confirmPaste = true
+                input = TextFieldValue("")
+            } else {
             input = next
             if (live && next.composition == null && next.text.isNotEmpty() && sendText(next.text)) input = TextFieldValue("")
+            }
         }
     }, modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
         if (!connected || event.type != KeyEventType.KeyDown) false
@@ -520,13 +530,17 @@ private fun ColumnScope.TerminalScreen(id: Long, status: SessionStatus) {
         }) { Text("Send") }
         TextButton(enabled = connected, onClick = {
             pasteText = clipboard.getText()?.text.orEmpty()
-            if (pasteText.isNotEmpty()) confirmPaste = true else inputError = "Clipboard is empty."
+            if (pasteText.toByteArray().size > 8192) { pasteText = ""; inputError = "Clipboard exceeds the 8 KiB paste limit." }
+            else if (pasteText.isNotEmpty()) confirmPaste = true else inputError = "Clipboard is empty."
         }) { Text("Paste") }
     }
     if (confirmPaste) {
         AlertDialog(onDismissRequest = { confirmPaste = false; pasteText = "" },
             title = { Text("Paste into remote terminal?") },
-            text = { Text("Clipboard text may execute commands on the remote host. Review it before continuing.\n\n" + pasteText.take(400)) },
+            text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                Text("Clipboard text may execute commands on the remote host. Review all text before continuing.")
+                Text(pasteText, fontFamily = FontFamily.Monospace)
+            } },
             confirmButton = { TextButton(onClick = {
                 val bytes = pasteText.toByteArray()
                 try { result(NativeBridge.paste(id, bytes)) } finally { bytes.fill(0); pasteText = ""; confirmPaste = false }
