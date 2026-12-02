@@ -635,9 +635,10 @@ impl Shellumi {
                     if shellumi_core::update::pinned_update_key().is_some() {
                         let update = update.clone();
                         body = body.child(
-                            button("about-download-update", "Download verified update")
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    if app.desktop.update_downloading || app.desktop.update_checking {
+                            button("about-download-update", "Download verified update").on_click(
+                                cx.listener(move |app, _, _, cx| {
+                                    if app.desktop.update_downloading || app.desktop.update_checking
+                                    {
                                         return;
                                     }
                                     app.desktop.update_downloading = true;
@@ -645,7 +646,8 @@ impl Shellumi {
                                     cx.notify();
                                     let update = update.clone();
                                     let task = cx.background_executor().spawn(async move {
-                                        let root = crate::data_path::default_data_dir()?.join("updates");
+                                        let root =
+                                            crate::data_path::default_data_dir()?.join("updates");
                                         shellumi_core::update::stage_verified_update(&update, &root)
                                     });
                                     cx.spawn(async move |app, cx| {
@@ -655,8 +657,10 @@ impl Shellumi {
                                             app.desktop.update_staged = Some(result);
                                             cx.notify();
                                         });
-                                    }).detach();
-                                })),
+                                    })
+                                    .detach();
+                                }),
+                            ),
                         );
                     } else {
                         body = body.child(muted(
@@ -674,7 +678,9 @@ impl Shellumi {
         if let Some(result) = &self.desktop.update_staged {
             body = match result {
                 Ok(path) => body
-                    .child(muted("Package verified. Close active sessions before manual installation."))
+                    .child(muted(
+                        "Package verified. Close active sessions before manual installation.",
+                    ))
                     .child(muted(path.display().to_string())),
                 Err(error) => body.child(muted(format!("Update download failed: {error}"))),
             };

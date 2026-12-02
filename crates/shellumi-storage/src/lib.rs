@@ -3471,7 +3471,10 @@ impl HostStore {
                         .await?;
                 }
                 let mut rows = tx
-                    .query("SELECT name, vault_id FROM groups WHERE sync_id IS NULL", ())
+                    .query(
+                        "SELECT name, vault_id FROM groups WHERE sync_id IS NULL",
+                        (),
+                    )
                     .await?;
                 let mut missing = Vec::new();
                 while let Some(row) = rows.next().await? {

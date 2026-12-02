@@ -348,7 +348,10 @@ pub(crate) fn drive_device_id(root: &Path) -> Result<String, String> {
             Ok(id)
         }
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => read_id(&path),
-        Err(error) => Err(format!("Could not persist Drive device identity: {}", error.error)),
+        Err(error) => Err(format!(
+            "Could not persist Drive device identity: {}",
+            error.error
+        )),
     }
 }
 

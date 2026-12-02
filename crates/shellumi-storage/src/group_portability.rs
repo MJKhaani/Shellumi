@@ -30,7 +30,10 @@ impl HostStore {
         let vault = self.host_vault_id.as_str();
         let mut rows = self
             .connection
-            .query("SELECT name, sync_id FROM groups WHERE vault_id = ?1", (vault,))
+            .query(
+                "SELECT name, sync_id FROM groups WHERE vault_id = ?1",
+                (vault,),
+            )
             .await?;
         let mut ids = BTreeMap::new();
         while let Some(row) = rows.next().await? {
@@ -39,7 +42,10 @@ impl HostStore {
         drop(rows);
         let mut rows = self
             .connection
-            .query("SELECT id, sync_id FROM identities WHERE vault_id = ?1", (vault,))
+            .query(
+                "SELECT id, sync_id FROM identities WHERE vault_id = ?1",
+                (vault,),
+            )
             .await?;
         let mut identities = BTreeMap::<i64, String>::new();
         while let Some(row) = rows.next().await? {
@@ -60,13 +66,20 @@ impl HostStore {
         };
         let mut records = Vec::new();
         for group in self.list_groups().await? {
-            if self.is_group_auth_dependency_unresolved(&group.name).await? {
+            if self
+                .is_group_auth_dependency_unresolved(&group.name)
+                .await?
+            {
                 return Err(invalid("Group has an unresolved credential dependency."));
             }
             let parent_id = group
                 .parent_group
                 .as_ref()
-                .map(|name| ids.get(name).copied().ok_or_else(|| invalid("Missing parent group.")))
+                .map(|name| {
+                    ids.get(name)
+                        .copied()
+                        .ok_or_else(|| invalid("Missing parent group."))
+                })
                 .transpose()?;
             records.push(PortableGroup {
                 id: ids[&group.name],
@@ -100,7 +113,10 @@ impl HostStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .await?;
         let mut rows = tx
-            .query("SELECT id, sync_id, auth_method FROM identities WHERE vault_id = ?1", (vault,))
+            .query(
+                "SELECT id, sync_id, auth_method FROM identities WHERE vault_id = ?1",
+                (vault,),
+            )
             .await?;
         let mut identities = BTreeMap::new();
         let mut methods = BTreeMap::new();
@@ -125,7 +141,10 @@ impl HostStore {
             .map(|record| (record.name.trim(), record.id))
             .collect();
         let mut rows = tx
-            .query("SELECT name, sync_id FROM groups WHERE vault_id = ?1", (vault,))
+            .query(
+                "SELECT name, sync_id FROM groups WHERE vault_id = ?1",
+                (vault,),
+            )
             .await?;
         let mut existing = BTreeMap::new();
         let mut names = BTreeMap::new();
@@ -140,14 +159,21 @@ impl HostStore {
         for group in &groups {
             let id = incoming[group.name.as_str()];
             if names.get(&group.name).is_some_and(|other| *other != id) {
-                return Err(invalid("Group name belongs to a different portable object."));
+                return Err(invalid(
+                    "Group name belongs to a different portable object.",
+                ));
             }
             for (identity, protocol) in [
                 (group.identity_id, shellumi_core::ConnectionProtocol::Ssh),
-                (group.windows_identity_id, shellumi_core::ConnectionProtocol::Rdp),
+                (
+                    group.windows_identity_id,
+                    shellumi_core::ConnectionProtocol::Rdp,
+                ),
             ] {
                 if let Some(identity) = identity {
-                    let method = methods.get(&identity).ok_or(StorageError::InvalidIdentityReference)?;
+                    let method = methods
+                        .get(&identity)
+                        .ok_or(StorageError::InvalidIdentityReference)?;
                     if !shellumi_core::ProtocolCapabilities::for_protocol(protocol)
                         .is_auth_method_compatible(method)
                     {
@@ -168,7 +194,8 @@ impl HostStore {
                     tx.execute(
                         "UPDATE hosts SET group_name = ?1 WHERE group_name = ?2 AND vault_id = ?3",
                         (group.name.as_str(), old.as_str(), vault),
-                    ).await?;
+                    )
+                    .await?;
                     tx.execute(
                         "UPDATE groups SET parent_group = ?1 WHERE parent_group = ?2 AND vault_id = ?3",
                         (group.name.as_str(), old.as_str(), vault),
@@ -182,7 +209,10 @@ impl HostStore {
             }
         }
         let mut rows = tx
-            .query("SELECT name, parent_group FROM groups WHERE vault_id = ?1", (vault,))
+            .query(
+                "SELECT name, parent_group FROM groups WHERE vault_id = ?1",
+                (vault,),
+            )
             .await?;
         let mut links = BTreeMap::<String, Option<String>>::new();
         while let Some(row) = rows.next().await? {
@@ -204,9 +234,16 @@ mod tests {
     async fn graph_round_trip_preserves_ids_and_remaps_windows_identity() {
         let mut source = HostStore::open(":memory:").await.unwrap();
         let mut target = HostStore::open(":memory:").await.unwrap();
-        let identity = shellumi_core::NewIdentity::new("Login", "operator", shellumi_core::AuthMethod::Password).unwrap();
+        let identity = shellumi_core::NewIdentity::new(
+            "Login",
+            "operator",
+            shellumi_core::AuthMethod::Password,
+        )
+        .unwrap();
         let source_id = source.create_identity(&identity).await.unwrap();
-        let dummy = shellumi_core::NewIdentity::new("Dummy", "dummy", shellumi_core::AuthMethod::Password).unwrap();
+        let dummy =
+            shellumi_core::NewIdentity::new("Dummy", "dummy", shellumi_core::AuthMethod::Password)
+                .unwrap();
         target.create_identity(&dummy).await.unwrap();
         let target_id = target.create_identity(&identity).await.unwrap();
         assert_ne!(source_id, target_id);
@@ -222,8 +259,19 @@ mod tests {
         let graph = source.export_group_graph().await.unwrap();
         assert!(target.merge_group_graph(&graph).await.is_err());
         assert!(target.list_groups().await.unwrap().is_empty());
-        let reference = graph.groups.iter().find_map(|g| g.windows_identity_sync_id.as_deref()).unwrap();
-        target.connection.execute("UPDATE identities SET sync_id = ?1 WHERE id = ?2", (reference, target_id)).await.unwrap();
+        let reference = graph
+            .groups
+            .iter()
+            .find_map(|g| g.windows_identity_sync_id.as_deref())
+            .unwrap();
+        target
+            .connection
+            .execute(
+                "UPDATE identities SET sync_id = ?1 WHERE id = ?2",
+                (reference, target_id),
+            )
+            .await
+            .unwrap();
         assert_eq!(target.merge_group_graph(&graph).await.unwrap(), 2);
         let effective = target.effective_group("Child").await.unwrap().unwrap();
         assert_eq!(effective.identity_id, Some(target_id));
@@ -238,6 +286,15 @@ mod tests {
         let graph = source.export_group_graph().await.unwrap();
         target.merge_group_graph(&graph).await.unwrap();
         assert!(target.get_group("Root").await.unwrap().is_none());
-        assert_eq!(target.get_group("Child").await.unwrap().unwrap().parent_group.as_deref(), Some("Renamed"));
+        assert_eq!(
+            target
+                .get_group("Child")
+                .await
+                .unwrap()
+                .unwrap()
+                .parent_group
+                .as_deref(),
+            Some("Renamed")
+        );
     }
 }

@@ -279,8 +279,12 @@ fn stage_with(
 ) -> Result<PathBuf, String> {
     // All destinations are constructed from the already selected official
     // release version, with an exact platform package name.
-    let name = package_name(&update.version, std::env::consts::OS, std::env::consts::ARCH)
-        .ok_or("Unsupported update platform.")?;
+    let name = package_name(
+        &update.version,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )
+    .ok_or("Unsupported update platform.")?;
     let canonical = format!("{RELEASE_BASE}/download/v{}/{name}", update.version);
     if update.package_name != name || update.package_url != canonical {
         return Err("Untrusted update package destination.".into());
