@@ -1,6 +1,8 @@
 package org.shellumi.android
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -40,6 +42,17 @@ import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     private var foreground by mutableStateOf(false)
+    private var retainingPicker by mutableStateOf(false)
+    private var pickerPending = false
+    private val pickerHandler = Handler(Looper.getMainLooper())
+    private val pickerExpiry = Runnable { pickerPending = false; retainingPicker = false; closeNative() }
+
+    private fun pickerChanged(active: Boolean) { pickerPending = active }
+    private fun closeNative() {
+        try { NativeBridge.stopAll() } catch (_: LinkageError) {
+            Log.e("Shellumi", "event=native_stop_unavailable")
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -57,7 +70,7 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     if (nativeReady) {
                         val store = remember { HostStore(applicationContext) }
-                        ShellumiApp(store, foreground)
+                        ShellumiApp(store, foreground, retainingPicker, ::pickerChanged)
                     }
                     else Text("Native engine could not load. Reinstall a complete APK.",
                         Modifier.safeDrawingPadding().padding(24.dp))
@@ -65,13 +78,23 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    override fun onStart() { super.onStart(); foreground = true }
+    override fun onStart() {
+        super.onStart()
+        pickerHandler.removeCallbacks(pickerExpiry)
+        foreground = true
+        retainingPicker = false
+    }
     override fun onStop() {
+        retainingPicker = pickerPending
         foreground = false
-        try { NativeBridge.stopAll() } catch (_: LinkageError) {
-            Log.e("Shellumi", "event=native_stop_unavailable")
-        }
+        if (retainingPicker) pickerHandler.postDelayed(pickerExpiry, 120_000L)
+        else closeNative()
         super.onStop()
+    }
+    override fun onDestroy() {
+        pickerHandler.removeCallbacks(pickerExpiry)
+        closeNative()
+        super.onDestroy()
     }
 }
 
@@ -97,7 +120,7 @@ private data class SessionTab(val id: Long, val label: String, val target: Strin
 private const val MAX_SESSIONS = 6
 
 @Composable
-private fun ShellumiApp(store: HostStore, foreground: Boolean) {
+private fun ShellumiApp(store: HostStore, foreground: Boolean, retainingPicker: Boolean, onPicking: (Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
     var hosts by remember { mutableStateOf(emptyList<Host>()) }
     var loaded by remember { mutableStateOf(false) }
@@ -124,8 +147,9 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
             loaded = false
         }
     }
-    LaunchedEffect(foreground, tabs, selected) {
+    LaunchedEffect(foreground, retainingPicker, tabs, selected) {
         if (!foreground) {
+            if (retainingPicker) return@LaunchedEffect
             if (!pickingKey) connect = null
             tabs = emptyList()
             selected = null
@@ -193,7 +217,7 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
                 }
                 key(id) {
                     val status = statuses[id] ?: SessionStatus("connecting", "Negotiating SSH")
-                    if (tab.sftp) SftpScreen(id, status) else TerminalScreen(id, status)
+                    if (tab.sftp) SftpScreen(id, status, onPicking) else TerminalScreen(id, status)
                 }
                 return@Column
             }
@@ -241,7 +265,7 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
                 }
             }
         }
-        Text("Passwords are not saved. Sessions close when the app leaves the foreground.",
+        Text("Passwords are not saved. Sessions close when the app leaves the foreground, except a two-minute file-picker grace period.",
             style = MaterialTheme.typography.bodySmall)
     }
 
@@ -259,7 +283,7 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean) {
             dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
     }
     connect?.let { host ->
-        ConnectDialog(host, onPicking = { pickingKey = it }, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
+        ConnectDialog(host, onPicking = { pickingKey = it; onPicking(it) }, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
             val bytes = password.toByteArray(Charsets.UTF_8)
             val id = try { NativeBridge.start(target, pin, bytes, privateKey, sftp, 80, 24) } finally { bytes.fill(0) }
             if (id > 0) {
