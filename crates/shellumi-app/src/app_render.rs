@@ -234,9 +234,8 @@ impl Render for Shellumi {
         }
 
         root = root.child(self.render_unified_top_bar(window, cx));
-        if let Some(notice) = self.render_transient_notice(cx) {
-            root = root.child(notice);
-        }
+        self.refresh_notice_timeout(cx);
+        let notice = self.render_transient_notice(cx);
 
         if let Some(page) = self.page {
             let body = self.render_desktop_page(page, cx);
@@ -252,7 +251,15 @@ impl Render for Shellumi {
             } else {
                 container = container.child(body);
             }
-            let mut result = root.child(container);
+            let mut workspace = div().flex().flex_col().flex_1().min_h_0().min_w_0();
+            workspace = workspace.child(container);
+            if let Some(notice) = notice {
+                let left = if show_sidebar {
+                    if self.sidebar_collapsed { 56.0 } else { MacTheme::SIDEBAR_WIDTH }
+                } else { 0.0 };
+                workspace = workspace.child(div().flex_shrink_0().pl(px(left)).child(notice));
+            }
+            let mut result = root.child(workspace);
             if let Some(dropdown) = self.render_vault_dropdown_overlay(window, cx) {
                 result = result.child(dropdown);
             }
@@ -1818,6 +1825,12 @@ impl Render for Shellumi {
                             root.child(row.child(terminal_body))
                         }
                     };
+                if let Some(notice) = notice {
+                    let left = if self.sidebar_visible && !is_sftp_dual_pane {
+                        if self.sidebar_collapsed { 56.0 } else { MacTheme::SIDEBAR_WIDTH }
+                    } else { 0.0 };
+                    result = result.child(div().flex_shrink_0().pl(px(left)).child(notice));
+                }
                 if let Some(picker) = self.render_terminal_split_picker(cx) {
                     result = result.child(picker);
                 }
