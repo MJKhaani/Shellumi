@@ -218,7 +218,16 @@ impl Shellumi {
     pub(crate) fn send_native_notification(&mut self, title: String, body: String, test: bool, cx: &mut Context<Self>) {
         let task = cx.background_executor().spawn(async move {
             #[cfg(target_os = "macos")]
-            notify_rust::set_application("org.shellumi.app").map_err(|error| error.to_string())?;
+            {
+                static APPLICATION: std::sync::OnceLock<Result<(), String>> =
+                    std::sync::OnceLock::new();
+                APPLICATION
+                    .get_or_init(|| {
+                        notify_rust::set_application("org.shellumi.app")
+                            .map_err(|error| error.to_string())
+                    })
+                    .clone()?;
+            }
             let mut notification = notify_rust::Notification::new();
             notification.appname("Shellumi").summary(&title).body(&body);
             notification.show().map(|_| ()).map_err(|error| error.to_string())
