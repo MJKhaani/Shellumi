@@ -14,8 +14,8 @@ Status: development alpha source only, compilation and live acceptance NOT TESTE
 
 - Styled span renderer, cursor overlay, bounded history, committed IME text, sticky Ctrl/Alt, application cursor and explicit bracketed paste added; verify device behavior, optimize redraw/serialization, add accurate wide-character geometry, cursor shapes, terminal selection, reliable IME backspace/composition and full hardware keyboard modifiers.
 - Six bounded independent sessions and tab navigation added; verify real isolation, shutdown and cancellation races. Android foreground service with correct notification and OS lifecycle policy remains. Mosh roaming is not yet available.
-- One-off in-memory private key selection and authentication added; reusable identities, encrypted private key persistence, certificate auth, keyboard-interactive and MFA, agent forwarding only by opt-in remain. Hierarchical groups and inherited Linux/Windows identities must match shared domain rules.
-- Read-only SFTP browser and bounded text preview added. Storage Access Framework downloads/uploads, atomic transfers, progress/cancel, remote editor, SSH jump hosts and port forwarding remain. No desktop shell executable assumption.
+- One-off private key authentication and explicit reusable encrypted private-key identities added. Host/group identity assignment, password identities, biometric vault gate, certificate auth, keyboard-interactive and MFA, agent forwarding only by opt-in remain. Hierarchical groups and inherited Linux/Windows identities must match shared domain rules.
+- SFTP browsing, bounded text preview, 8 MiB upload/download through Storage Access Framework, progress, size verification and exclusive temporary upload added. Verify no overwrite on supported servers, transfer cancellation, provider write failures and interruption. Large streaming transfers, resumability, stronger integrity checks, cleanup, remote editor, SSH jump hosts and port forwarding remain. No desktop shell executable assumption.
 - Official 256px hover logo added; adaptive icon, complete icon pack, accessibility and tablet layouts remain.
 
 ## P2: shared core work in separate branches

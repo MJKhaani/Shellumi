@@ -10,6 +10,9 @@ internal object NativeBridge {
     @JvmStatic external fun paste(id: Long, data: ByteArray): Boolean
     @JvmStatic external fun resize(id: Long, cols: Int, rows: Int): Boolean
     @JvmStatic external fun browse(id: Long, path: String, preview: Boolean): Boolean
+    @JvmStatic external fun download(id: Long, path: String): Boolean
+    @JvmStatic external fun takeDownload(id: Long, token: Long): ByteArray?
+    @JvmStatic external fun upload(id: Long, directory: String, name: String, nonce: String, bytes: ByteArray): Boolean
     @JvmStatic external fun stop(id: Long)
     @JvmStatic external fun stopAll()
 }

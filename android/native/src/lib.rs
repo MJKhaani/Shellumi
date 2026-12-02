@@ -1,5 +1,5 @@
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine};
-use jni::{objects::{JByteArray, JClass, JString}, sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE}, JNIEnv};
+use jni::{objects::{JByteArray, JClass, JString}, sys::{jboolean, jbyteArray, jint, jlong, jstring, JNI_FALSE, JNI_TRUE}, JNIEnv};
 use serde::Serialize;
 use shellumi_core::mobile::MobileFfiBridge;
 use shellumi_terminal::{Terminal, TerminalEvent};
@@ -23,7 +23,7 @@ const MAX_KEY: usize = 256 * 1024;
 const MAX_PENDING: usize = 65536;
 const DEADLINE: Duration = Duration::from_secs(12);
 
-#[derive(Clone, Serialize)]
+#[derive(Serialize)]
 struct Snapshot {
     state: &'static str,
     message: String,
@@ -31,10 +31,12 @@ struct Snapshot {
     frame: Option<Frame>,
     host_key_type: String,
     browser: Option<BrowserFrame>,
+    #[serde(skip)]
+    download: Option<sftp_browser::Download>,
 }
 impl Snapshot {
     fn new() -> Self {
-        Self { state: "connecting", message: "Negotiating SSH".into(), fingerprint: String::new(), frame: None, host_key_type: String::new(), browser: None }
+        Self { state: "connecting", message: "Negotiating SSH".into(), fingerprint: String::new(), frame: None, host_key_type: String::new(), browser: None, download: None }
     }
 }
 enum Command { Input(Zeroizing<Vec<u8>>), Resize(u32, u32), Key(String, u8), Paste(Zeroizing<Vec<u8>>), Browser(BrowserAction) }
@@ -78,7 +80,7 @@ fn cancel_session(session: &mut Active) {
     }
     update(&session.snapshot, |state| {
         state.frame = None;
-        state.browser = None;
+        state.browser = None; state.download = None;
         state.fingerprint.clear();
         state.host_key_type.clear();
     });
@@ -293,7 +295,7 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(
     let cancel = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
     let socket = Arc::new(Mutex::new(None));
-    let (tx, rx) = mpsc::sync_channel(64);
+    let (tx, rx) = mpsc::sync_channel(if sftp == JNI_TRUE { 1 } else { 64 });
     let (s, c, d, sock) = (snapshot.clone(), cancel.clone(), done.clone(), socket.clone());
     let (cols, rows) = dimensions(cols.max(0) as u32, rows.max(0) as u32);
     let sftp = sftp == JNI_TRUE;
@@ -303,7 +305,7 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(
         update(&s, |state| {
             if c.load(Ordering::Acquire) || result.is_ok() {
                 state.state = "disconnected"; state.message = "SSH session closed".into();
-                if c.load(Ordering::Acquire) { state.frame = None; state.browser = None; state.fingerprint.clear(); state.host_key_type.clear(); }
+                if c.load(Ordering::Acquire) { state.frame = None; state.browser = None; state.download = None; state.fingerprint.clear(); state.host_key_type.clear(); }
             } else if let Err(message) = result {
                 tracing::warn!(event = "android_ssh_failed", reason = message, session_id = id);
                 state.state = "error"; state.message = message.into();
@@ -377,6 +379,38 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_browse(mut env: JN
     if !sftp_browser::valid_path(&path) { return JNI_FALSE; }
     let action = if preview == JNI_TRUE { BrowserAction::Preview(path) } else { BrowserAction::List(path) };
     submit(id, Command::Browser(action))
+}
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_download(mut env: JNIEnv, _: JClass, id: jlong, path: JString) -> jboolean {
+    let Some(path) = jtext(&mut env, &path) else { return JNI_FALSE; };
+    if !sftp_browser::valid_path(&path) { return JNI_FALSE; }
+    submit(id, Command::Browser(BrowserAction::Download(path)))
+}
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_takeDownload(env: JNIEnv, _: JClass, id: jlong, token: jlong) -> jbyteArray {
+    let snapshot = active().lock().ok().and_then(|registry| {
+        registry.sessions.get(&id).filter(|s| s.sftp && !s.closed && !s.cancel.load(Ordering::Acquire)).map(|s| s.snapshot.clone())
+    });
+    let download = snapshot.and_then(|snapshot| {
+        let mut state = snapshot.lock().ok()?;
+        if state.download.as_ref()?.token != token { return None; }
+        let download = state.download.take();
+        if let Some(frame) = state.browser.as_mut() { frame.clear_download(); }
+        download
+    });
+    let Some(download) = download else { return std::ptr::null_mut(); };
+    env.byte_array_from_slice(&download.bytes).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_NativeBridge_upload(mut env: JNIEnv, _: JClass, id: jlong, directory: JString, name: JString, nonce: JString, bytes: JByteArray) -> jboolean {
+    let Some(directory) = jtext(&mut env, &directory) else { return JNI_FALSE; };
+    let Some(name) = jtext(&mut env, &name) else { return JNI_FALSE; };
+    let Some(nonce) = jtext(&mut env, &nonce) else { return JNI_FALSE; };
+    if !sftp_browser::valid_path(&directory) || !sftp_browser::valid_name(&name) || !sftp_browser::valid_nonce(&nonce) { return JNI_FALSE; }
+    let Ok(size) = env.get_array_length(&bytes) else { return JNI_FALSE; };
+    if size < 0 || size as usize > sftp_browser::MAX_TRANSFER { return JNI_FALSE; }
+    let Ok(bytes) = env.convert_byte_array(&bytes) else { return JNI_FALSE; };
+    submit(id, Command::Browser(BrowserAction::Upload { directory, name, nonce, bytes: Zeroizing::new(bytes) }))
 }
 #[no_mangle]
 pub extern "system" fn Java_org_shellumi_android_NativeBridge_stop(_: JNIEnv, _: JClass, id: jlong) {

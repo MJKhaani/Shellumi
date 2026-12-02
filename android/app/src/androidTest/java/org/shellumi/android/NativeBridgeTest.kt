@@ -18,6 +18,9 @@ class NativeBridgeTest {
         assertFalse(NativeBridge.key(Long.MAX_VALUE, "enter", 0))
         assertEquals("idle", JSONObject(NativeBridge.snapshot(Long.MAX_VALUE, true)).getString("state"))
         assertFalse(NativeBridge.browse(Long.MAX_VALUE, "/", false))
+        assertFalse(NativeBridge.download(Long.MAX_VALUE, "/test"))
+        assertNull(NativeBridge.takeDownload(Long.MAX_VALUE, 1))
+        assertFalse(NativeBridge.upload(Long.MAX_VALUE, "/", "../bad", "0123456789abcdef0123456789abcdef", byteArrayOf(1)))
         NativeBridge.stop(Long.MAX_VALUE)
     }
 }
