@@ -22,6 +22,7 @@ impl Shellumi {
             ("Session Recording", "session_record", ""),
             ("Synchronization", "cloud_sync", ""),
             ("Updates", "settings", "SYSTEM"),
+            ("Notifications", "bell", ""),
             ("Diagnostics", "diagnostics", ""),
         ] {
             if !query.is_empty() && !settings_keywords(section).contains(&query) {
@@ -114,6 +115,19 @@ impl Shellumi {
                 .child(div().max_w_full().min_w_0().child(control))
         };
         match self.desktop.settings_section {
+            "Notifications" => {
+                content = content.child(row(
+                    "Native OS notifications",
+                    "Send a test through your operating system. On macOS, use the installed Shellumi.app bundle and check System Settings → Notifications if no banner appears.".into(),
+                    button("test-native-notification", "Send test notification").on_click(
+                        cx.listener(|app, _, _, cx| app.send_native_notification(
+                            "Shellumi test notification".into(),
+                            "Native operating system notifications are available.".into(),
+                            true, cx,
+                        )),
+                    ).into_any_element(),
+                ));
+            }
             "General" => {
                 content = content
                     .child(row(
@@ -913,6 +927,7 @@ impl Shellumi {
 
 fn settings_keywords(section: &str) -> &'static str {
     match section {
+        "Notifications" => "notifications native os test alerts permissions",
         "General" => "general startup overview hosts local data setup wizard",
         "Appearance" => "appearance interface ui font size color scheme theme",
         "Terminal" => "terminal theme dracula nord solarized font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection autocomplete shell integration",
