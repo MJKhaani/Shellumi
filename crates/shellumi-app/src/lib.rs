@@ -33,6 +33,10 @@ mod bell_audio;
 mod connection;
 mod data_path;
 mod desktop;
+#[cfg(target_os = "windows")]
+mod desktop_update;
+#[cfg(target_os = "windows")]
+pub use desktop_update::maybe_run_update_helper;
 mod embedded_icons;
 mod hosts_view;
 mod migration_worker;

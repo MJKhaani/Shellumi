@@ -10,6 +10,22 @@ This roadmap tracks **forward-looking** priorities from the historical `v0.0.8-a
 
 Use the [Release Candidate checklist](../qa/release-candidate-checklist.md) as the go/no-go gate for the first desktop RC. Freeze the supported feature scope, resolve safety and data-integrity blockers, and collect release-build native and live-server evidence. Planned or experimental features outside the agreed RC scope must be explicitly labeled or safely disabled. Do not count CI alone as native sign-off.
 
+## Next-release development track
+
+The `next-release` branch starts from the group integrity and CI correction. See the [manual acceptance checklist](../qa/next-release-manual-acceptance.md) for development-build testing. Complete the following release gates before tagging a new alpha:
+
+| Gate | Implementation / acceptance |
+| --- | --- |
+| Group portability | Versioned stable group IDs, parent graph validation, separate SSH/RDP identity resolution, atomic migrations and restore; graph validation, durable schema-34 group UUIDs, storage export and atomic non-destructive graph merge added; production integration pending. |
+| Server synchronization | Negotiate group graph capability, journal every create/edit/move/rename/delete, handle replay, parent and identity dependencies, tombstones and concurrent conflicts. |
+| Google Drive / wizard | Authenticated local group inventory backup/restore added with safe identity and startup snippet remapping; flat snapshot identity and startup snippet remapping added, SQL import centralized in a transaction and wizard restore uses authenticated normalized records without retrying writes. Wider linked entity support, extended cloud groups, manifest/keychain crash recovery and mixed-client integration pending. |
+| Sync hardening | Resolve SYNC-001 through SYNC-006, persisted scheduling, device IDs, conflict/credential cleanup and real two-device tests. |
+| Native acceptance | Exercise group navigation, identity override, SSH/SFTP/RDP/VNC, wizard resume, Windows window chrome, and packaging across platforms. |
+| App updater | Explicit About release discovery, optional pinned-key signed publication and bounded verified download staging added; configure and validate signing infrastructure, persistent channel and opt-in startup checks implemented, re-verification before manual handoff added; experimental Windows portable side-by-side installation and relaunch after normal exit added; native validation, startup health/rollback, shortcut management and macOS/Linux installation remain pending. See [Update signing](../development/update-signing.md). Windows ZIP, macOS DMG/app bundle and Linux package-manager installs require distinct adapters. |
+| Release gate | Full CI, docs verification, native acceptance, no moving existing tags. |
+
+The updater must not request elevation automatically or overwrite package-managed installations. Windows experimental installation is explicitly opt-in and requires a pinned signing key and signed package. Keep it disabled in production until native acceptance; do not enable unattended installation or package-manager elevation.
+
 ## Settings redesign (incremental)
 
 The first increment introduces terminal family/line-height preferences, category search and scoped reset. It does not complete the approved settings redesign. Track each remaining setting with a typed model, validation, persistence scope, effective value resolver, runtime consumer and tests. Never expose a placeholder control as functional.

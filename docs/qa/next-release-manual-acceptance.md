@@ -1,0 +1,31 @@
+# Next-release manual acceptance
+
+[Docs Home](../README.md) / [Release Candidate checklist](release-candidate-checklist.md)
+
+These are development-branch scenarios, not a passed acceptance report. Use a disposable OS account or separate test data directory and synthetic credentials; back up existing vault files and manifests before opening schema 34.
+
+| Area | Scenario | Expected behavior |
+| --- | --- | --- |
+| Build | Run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, then build with `cargo build --locked --release -p shellumi-app` | Clean compile before using real data |
+| Migration | Open a copy of a schema-33 vault with nested groups and both identity slots | Groups, host associations, identity slots and stable IDs preserved across reopen |
+| Groups | Create a root/child/grandchild; rename and move them; attempt a cycle and delete a parent with children | Renames preserve links; invalid moves/deletes rejected |
+| Credentials | Connect with explicit host identity and inherited group identity; remove a host-assigned identity | Missing explicit identity blocks connection rather than falling back |
+| Local backup | Export a nested group inventory with hosts, two identity slots and a startup snippet; restore into empty matching test vault | IDs and links remapped; local passwords/keys not exported; existing backup file never overwritten |
+| Backup rejection | Try wrong password, wrong vault, existing destination inventory and unsupported linked entities | Restore or export rejected without silently losing supported records |
+| Flat Drive | Use two isolated installations with different local identity/host row IDs; export and reconcile | Stable identity references resolved; local secrets never imported from the other device |
+| Cloud compatibility | Attempt extended group sync in a Drive-enabled/server vault | Existing compatibility guard refuses unsupported formats |
+| Server | Replay two different stable host IDs with the same display name, replay tombstones and mismatched record bindings | No name-based overwrite/deletion; mismatched record fails without advancing the cursor |
+| Wizard | Restore a disposable cloud snapshot with the correct password, then a damaged snapshot | Correct snapshot restores; failed import does not retry writes with another password; inspect file/keychain recovery separately |
+| Updater | Select Stable/Preview in About, restart, enable startup checks, restart | Channel and opt-in persist; discovery does not install automatically |
+| Signed staging | Use a disposable Ed25519 key and signed newer package; tamper with staged package or signature | Valid download stages; altered metadata/package fails reverification |
+| Windows experiment | Enable `SHELLUMI_EXPERIMENTAL_PORTABLE_UPDATE=1`, download a signed newer Windows bundle, schedule install and close all Shellumi windows normally | New installation launches from a distinct user-local directory; old executable and shortcuts retained; inspect `updates/last-installation.txt` |
+| Windows refusal | Leave Shellumi running after scheduling; try an unsigned or modified package | Helper times out without killing Shellumi; invalid package is not executed |
+| macOS / Linux | Verify signed package download and open staged folder | Manual DMG/DEB installation only; no unattended elevation |
+
+Full workspace tests and native/live-server tests remain required before release. See [Update signing](../development/update-signing.md), [known issues](../project/known-issues.md), and the [roadmap](../project/roadmap.md).
+
+### Notification and update settings regression checks
+
+- NOT TESTED: Create an identity with the inspector open at minimum window size; the transient notice must occupy layout space above the workspace, never cover Save or Connect, and Dismiss must clear it immediately.
+- NOT TESTED: Open Settings → Updates and verify the installed version, channel, startup check, manual check and signed-download controls. About must not contain update controls.
+- Native OS notifications, migration consent and synchronized group hierarchy acceptance remain separate work items.

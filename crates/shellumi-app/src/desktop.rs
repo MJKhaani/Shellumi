@@ -26,6 +26,8 @@ pub(super) struct DesktopUi {
     pub inventory_search: Entity<TextInput>,
     pub busy: bool,
     pub message: Option<String>,
+    pub notice_observed: Option<String>,
+    pub notice_generation: u64,
     pub selected_snippet: Option<i64>,
     pub snippet_tag: Option<String>,
     pub search: Entity<TextInput>,
@@ -36,11 +38,20 @@ pub(super) struct DesktopUi {
     pub settings_font_menu: bool,
     pub settings_theme_menu: bool,
     pub settings_scheme_menu: bool,
+    pub about_license_index: usize,
+    pub about_license_menu: bool,
     pub drive_client_id: Entity<TextInput>,
     pub drive_client_secret: Entity<TextInput>,
     pub drive_advanced: bool,
     pub drive_connecting: bool,
     pub drive_notice: Option<(bool, String)>,
+    pub update_checking: bool,
+    pub update_result: Option<Result<Option<shellumi_core::update::AvailableUpdate>, String>>,
+    pub update_downloading: bool,
+    pub update_staged: Option<Result<std::path::PathBuf, String>>,
+    pub update_opening: bool,
+    #[cfg(target_os = "windows")]
+    pub update_install_scheduled: bool,
 }
 pub(super) struct Editor {
     pub kind: EditorKind,
@@ -97,6 +108,8 @@ impl DesktopUi {
             inventory_search,
             busy: false,
             message: None,
+            notice_observed: None,
+            notice_generation: 0,
             selected_snippet: None,
             snippet_tag: None,
             search,
@@ -107,11 +120,20 @@ impl DesktopUi {
             settings_font_menu: false,
             settings_theme_menu: false,
             settings_scheme_menu: false,
+            about_license_index: 0,
+            about_license_menu: false,
             drive_client_id: cx.new(|cx| TextInput::new(cx, "", "Google Desktop OAuth client ID")),
             drive_client_secret: cx.new(|cx| TextInput::new(cx, "", "Client secret").masked()),
             drive_advanced: false,
             drive_connecting: false,
             drive_notice: None,
+            update_checking: false,
+            update_result: None,
+            update_downloading: false,
+            update_staged: None,
+            update_opening: false,
+            #[cfg(target_os = "windows")]
+            update_install_scheduled: false,
         }
     }
 }
@@ -192,6 +214,173 @@ fn empty(title: &str, text: &str) -> gpui::Div {
 }
 
 impl Shellumi {
+    /// Deliver through the OS backend; never substitute an in-app toast for a native test.
+    pub(crate) fn send_native_notification(&mut self, title: String, body: String, test: bool, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async move {
+            #[cfg(target_os = "macos")]
+            {
+                static APPLICATION: std::sync::OnceLock<Result<(), String>> =
+                    std::sync::OnceLock::new();
+                APPLICATION
+                    .get_or_init(|| {
+                        notify_rust::set_application("org.shellumi.app")
+                            .map_err(|error| error.to_string())
+                    })
+                    .clone()?;
+            }
+            let mut notification = notify_rust::Notification::new();
+            notification.appname("Shellumi").summary(&title).body(&body);
+            notification.show().map(|_| ()).map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                match result {
+                    Ok(()) if test => app.desktop.message = Some("Test notification submitted to the operating system. Check Notification Center.".into()),
+                    Ok(()) => tracing::info!("Native update notification submitted"),
+                    Err(error) => {
+                        tracing::warn!(%error, "Native notification delivery failed");
+                        app.desktop.message = Some(format!("Native notification failed: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    pub(crate) fn check_application_update(&mut self, cx: &mut Context<Self>) {
+        self.check_application_update_impl(false, cx);
+    }
+
+    fn check_application_update_impl(&mut self, startup: bool, cx: &mut Context<Self>) {
+        if self.desktop.update_checking
+            || self.desktop.update_downloading
+            || self.desktop.update_opening
+        {
+            return;
+        }
+        self.desktop.update_checking = true;
+        self.desktop.update_result = None;
+        self.desktop.update_staged = None;
+        let channel = self.desktop.preferences.update_channel;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            shellumi_core::update::check_release_on_channel(
+                &shellumi_core::SystemHttpTransport::default(),
+                env!("CARGO_PKG_VERSION"),
+                channel,
+            )
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                app.desktop.update_checking = false;
+                if app.desktop.preferences.update_channel == channel {
+                    if startup {
+                        if let Ok(Some(update)) = &result {
+                            app.send_native_notification(
+                                "Shellumi update available".into(),
+                                format!("Version {} is available. Open Settings → Updates.", update.version),
+                                false, cx,
+                            );
+                        }
+                    }
+                    app.desktop.update_result = Some(result);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn check_application_update_at_startup(&mut self, cx: &mut Context<Self>) {
+        static CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if self.desktop.preferences.automatic_update_check
+            && !CHECKED.swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.check_application_update_impl(true, cx);
+        }
+    }
+
+    pub(super) fn open_verified_update_folder(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.update_opening
+            || self.desktop.update_downloading
+            || self.desktop.update_checking
+        {
+            return;
+        }
+        let (Some(Ok(Some(update))), Some(Ok(path))) =
+            (&self.desktop.update_result, &self.desktop.update_staged)
+        else {
+            return;
+        };
+        let update = update.clone();
+        let path = path.clone();
+        self.desktop.update_opening = true;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            shellumi_core::update::reverify_staged_update(&update, &path)?;
+            let directory = path.parent().ok_or("Missing update directory.")?;
+            let program = match std::env::consts::OS {
+                "windows" => "explorer.exe",
+                "macos" => "open",
+                "linux" => "xdg-open",
+                _ => return Err("Unsupported update platform.".to_string()),
+            };
+            shellumi_core::process::background_command(program)
+                .arg(directory)
+                .spawn()
+                .map_err(|e| format!("Could not open update folder: {e}"))?;
+            Ok::<(), String>(())
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                app.desktop.update_opening = false;
+                if let Err(error) = result {
+                    app.desktop.update_staged = Some(Err(error));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(super) fn schedule_portable_update(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.update_install_scheduled
+            || self.desktop.update_opening
+            || self.desktop.update_downloading
+            || self.desktop.update_checking
+        {
+            return;
+        }
+        let (Some(Ok(Some(update))), Some(Ok(path))) =
+            (&self.desktop.update_result, &self.desktop.update_staged)
+        else {
+            return;
+        };
+        let update = update.clone();
+        let path = path.clone();
+        self.desktop.update_opening = true;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            crate::desktop_update::schedule(&update, &path)
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                app.desktop.update_opening = false;
+                match result {
+                    Ok(()) => app.desktop.update_install_scheduled = true,
+                    Err(error) => app.desktop.update_staged = Some(Err(error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn apply_loaded_preferences(&mut self, saving_preferences: bool) {
         let prefs = &self.desktop.preferences;
         let shape = match prefs.cursor_shape.as_str() {
@@ -336,6 +525,8 @@ impl Shellumi {
         self.desktop.settings_font_menu = false;
         self.desktop.settings_theme_menu = false;
         self.desktop.settings_scheme_menu = false;
+        self.desktop.about_license_index = 0;
+        self.desktop.about_license_menu = false;
         self.desktop.drive_advanced = false;
         self.desktop
             .drive_client_secret
@@ -641,6 +832,24 @@ impl Shellumi {
             }
             "hidden" => preferences.show_hidden_files = !preferences.show_hidden_files,
             "startup" => preferences.startup_overview = !preferences.startup_overview,
+            "update_channel" => {
+                if self.desktop.update_checking
+                    || self.desktop.update_downloading
+                    || self.desktop.update_opening
+                {
+                    return;
+                }
+                use shellumi_core::update::UpdateChannel;
+                preferences.update_channel = match preferences.update_channel {
+                    UpdateChannel::Stable => UpdateChannel::Preview,
+                    UpdateChannel::Preview => UpdateChannel::Stable,
+                };
+                self.desktop.update_result = None;
+                self.desktop.update_staged = None;
+            }
+            "automatic_update_check" => {
+                preferences.automatic_update_check = !preferences.automatic_update_check;
+            }
             "bell_mode" => {
                 preferences.bell_mode = match preferences.bell_mode.as_str() {
                     "both" => "visual".to_string(),
@@ -810,17 +1019,45 @@ impl Shellumi {
         if self.desktop.busy {
             body = body.child(div().px_6().py_2().text_sm().child("Saving…"));
         }
-        if let Some(message) = &self.desktop.message {
-            body = body.child(
-                div()
-                    .px_6()
-                    .py_2()
-                    .text_sm()
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .child(message.clone()),
-            );
-        }
         body
+    }
+
+    pub(crate) fn refresh_notice_timeout(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.notice_observed == self.desktop.message {
+            return;
+        }
+        self.desktop.notice_observed = self.desktop.message.clone();
+        self.desktop.notice_generation = self.desktop.notice_generation.wrapping_add(1);
+        let generation = self.desktop.notice_generation;
+        let Some(message) = self.desktop.message.clone() else {
+            return;
+        };
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            let _ = app.update(cx, |app, cx| {
+                if app.desktop.notice_generation == generation
+                    && app.desktop.message.as_ref() == Some(&message)
+                {
+                    app.desktop.message = None;
+                    app.desktop.notice_observed = None;
+                    cx.notify();
+                }
+            });
+        }).detach();
+    }
+
+    pub(crate) fn render_transient_notice(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        self.desktop.message.as_ref().map(|message| {
+            shellumi_ui::components::notice::transient_notice(
+                message.clone(),
+                cx.listener(|app, _, _, cx| {
+                    app.desktop.message = None;
+                    cx.notify();
+                }),
+            )
+        })
     }
     fn tools_page(&self, page: &'static str, cx: &mut Context<Self>) -> gpui::Div {
         if page == "Vaults" {

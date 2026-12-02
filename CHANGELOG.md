@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — next-release
+
+- Add an opt-in experimental Windows portable installer helper. It waits for normal application exit, re-verifies a private package copy, extracts to a new versioned directory, and launches the updated executable without overwriting the previous installation or vault files. Native validation and startup-health rollback remain pending.
+
+- Harden flat vault backup/Drive export and import with portable metadata and stable identity/host association, startup snippet name remapping, dependency ordering, rejection of duplicate/unsupported records, and SQL transaction rollback. Wizard restoration now consumes normalized authenticated records instead of retrying failed writes with another password. Extended cloud group synchronization and cross-store recovery remain gated.
+
+- Harden incoming server records with transactional application, exact object binding and stable-ID-only host matching and tombstones. Identity deletion now blocks affected hosts rather than silently selecting inherited authentication; remote group dependencies are blocked until explicitly repaired. Extended remote group records remain gated. Verification pending.
+
+- Add device-local release channel selection and opt-in startup update checks; retain signed metadata and reverify before opening the staged package folder. Fix Drive device-ID regression test import and clarify nested-group backup restrictions. Native installation remains gated.
+
+- Wire a versioned authenticated extended-group local inventory backup into Settings; restore hosts, hierarchy, both identity roles and startup snippet associations into an empty matching vault without transferring device-local credentials. Reject unsupported linked entities instead of producing a partial backup. Publish local backup files without overwriting existing files. CI pending.
+
+- Add optional Ed25519 release-manifest signing, compile-time public-key pinning and bounded streaming verified package downloads through About. Invalid packages are rejected and incomplete staging is cleaned. Signing provisioning and native installation/relaunch remain pending.
+
+- Add schema-34 durable group UUIDs, preserve them on rename, and add vault-scoped portable graph export and atomic non-destructive merge. Generate random IDs for missing legacy host/identity identifiers without rewriting existing published IDs; persist a device-local Drive installation UUID instead of the shared desktop fallback. CI pending.
+
+- Validate the complete group graph within local save transactions and add a versioned portable graph model with deterministic parent ordering and fail-closed dual identity resolution. Cloud integration remains gated.
+- Add explicit About release discovery with semantic version and channel filtering and official platform package selection; add Ed25519 manifest and SHA-256 package verification primitives. Installation, signed publication and relaunch are not yet enabled. CI and native acceptance pending.
+
 ## 0.0.2-alpha
 
 - Use the hover Shellumi logo in workspace chrome. Require and verify Windows executable icon embedding and assign the resource to native workspace windows. Add dedicated group browse and host connect icon buttons in grid/list inventory without opening the inspector. Native acceptance pending.

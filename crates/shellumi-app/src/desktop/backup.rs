@@ -9,7 +9,7 @@ impl Shellumi {
             .gap_3()
             .child(heading("Encrypted local backups"))
             .child(muted(
-                "Export a password-protected backup of the active local vault, or restore an existing backup into it. Restore merges records; it does not replace the vault file.",
+                "Export a password-protected backup of the active local vault. Legacy restore merges records; nested-group inventory restore requires an empty matching local vault and excludes device-local credentials.",
             ))
             .child(
                 div()

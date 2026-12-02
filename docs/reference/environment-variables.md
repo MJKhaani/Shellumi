@@ -20,15 +20,15 @@ This reference documents environment variables read or constructed by Shellumi's
 | `SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET` | Optional packaged Google OAuth 2.0 desktop Client Secret embedded at compile time | OAuth desktop Client Secret string set by release CI | Build-time (`option_env!`) | **Config/Secret** | `crates/shellumi-core/src/sync.rs`, `.github/workflows/release.yml` |
 | `SHELLUMI_GDRIVE_TOKEN` | Google Drive OAuth bearer token (primary) | OAuth access token; takes precedence over `GOOGLE_DRIVE_TOKEN` | Runtime (macOS, Linux, Windows) | **Secret** | `crates/shellumi-core/src/sync.rs` |
 | `GOOGLE_DRIVE_TOKEN` | Fallback Google Drive OAuth bearer token | OAuth access token; lower precedence than `SHELLUMI_GDRIVE_TOKEN` | Runtime (macOS, Linux, Windows) | **Secret** | `crates/shellumi-core/src/sync.rs` |
-| `SHELLUMI_DEVICE_ID` | Installation identifier for Google Drive sync metadata | Non-empty string; **defaults to `"desktop-app"` when unset** (`SYNC-006`) | Runtime (macOS, Linux, Windows) | Metadata | `crates/shellumi-app/src/actions/sync.rs` |
+| `SHELLUMI_DEVICE_ID` | Installation identifier for Google Drive sync metadata | Non-empty string; defaults to a persisted installation UUID when unset or set to the old `desktop-app` value | Runtime (macOS, Linux, Windows) | Metadata | `crates/shellumi-app/src/actions/sync.rs` |
+| `SHELLUMI_EXPERIMENTAL_PORTABLE_UPDATE` | Enable the experimental signed portable update helper | `1` enables the Windows-only opt-in, provided a signing key is pinned; unset disables it | Runtime (Windows) | Non-secret | `crates/shellumi-app/src/desktop_update.rs` |
 | `SHELLUMI_NATIVE_CHROME` | Request native workspace window decorations as a compatibility fallback | `1` enables native decorations; unset uses integrated workspace chrome | Runtime (Windows, Linux) | Non-secret | `crates/shellumi-app/src/ui/window_chrome.rs` |
 | `SHELLUMI_LOG` | Logging filter directive (higher precedence than `RUST_LOG`) | `tracing_subscriber` filter (e.g. `info`, `shellumi_app=debug`) | Runtime (macOS, Linux, Windows) | Non-secret | `crates/shellumi-core/src/logging.rs` |
 | `RUST_LOG` | Standard Rust tracing filter fallback when `SHELLUMI_LOG` is unset | `tracing_subscriber` filter | Runtime (macOS, Linux, Windows) | Non-secret | `crates/shellumi-core/src/logging.rs` |
 | `SHELLUMI_ICONS_DIR` | Override icon pack asset directory | Directory path; unset uses bundled/manifest `resources/icon_pack/icons` | Runtime (macOS, Linux, Windows) | Path | `crates/shellumi-app/src/ui/icon.rs` |
 
 > [!WARNING]
-> **Google Drive `SHELLUMI_DEVICE_ID` Limitation ([`SYNC-006`](../project/known-issues.md#sync-006--google-drive-defaults-to-the-shared-installation-identifier-desktop-app)):**
-> When `SHELLUMI_DEVICE_ID` is unset, desktop Google Drive sync falls back to the shared static string `"desktop-app"`. Set a distinct `SHELLUMI_DEVICE_ID` per desktop machine until persisted installation UUIDs are implemented.
+> **Google Drive device identity:** The application persists a random installation UUID outside synchronized vaults. Do not copy the `drive-device-id` file between installations or reuse explicit overrides across devices.
 
 ---
 
@@ -52,6 +52,7 @@ These variables are **internal process-control signals** passed between `shellum
 
 | Variable | Purpose | Source |
 | --- | --- | --- |
+| `SHELLUMI_UPDATE_PUBLIC_KEY_HEX` | Pin a trusted Ed25519 public key for verifying signed update manifests | `crates/shellumi-core/src/update.rs`, `.github/workflows/release.yml` |
 | `CARGO_PKG_VERSION` | Embedded version string (`env!("CARGO_PKG_VERSION")`) | `crates/shellumi-app/src/main.rs`, `crates/shellumi-core/src/{diagnostics,ffi}.rs` |
 | `CARGO_MANIFEST_DIR` | Locates `resources/shellumi.ico` and `resources/icon_pack/icons` in dev/packaging builds | `crates/shellumi-app/build.rs`, `crates/shellumi-app/src/ui/icon.rs` |
 | `OUT_DIR` | Cargo build script output directory | `crates/shellumi-app/build.rs` |

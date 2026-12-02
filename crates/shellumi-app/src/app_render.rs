@@ -234,6 +234,7 @@ impl Render for Shellumi {
         }
 
         root = root.child(self.render_unified_top_bar(window, cx));
+        self.refresh_notice_timeout(cx);
 
         if let Some(page) = self.page {
             let body = self.render_desktop_page(page, cx);
@@ -247,7 +248,7 @@ impl Render for Shellumi {
                     self.compose_workspace_with_inspector(body.into_any_element(), window, cx);
                 container = container.child(workspace);
             } else {
-                container = container.child(body);
+                container = container.child(self.workspace_with_notice(body.into_any_element(), cx));
             }
             let mut result = root.child(container);
             if let Some(dropdown) = self.render_vault_dropdown_overlay(window, cx) {
@@ -1771,7 +1772,7 @@ impl Render for Shellumi {
                         let sftp_state = tab.sftp_state.as_ref().unwrap();
                         let row = div().flex().flex_1().min_h_0();
                         root.child(row.child(
-                            body.child(self.render_sftp_dual_pane(active_idx, sftp_state, cx)),
+                            self.workspace_with_notice(body.child(self.render_sftp_dual_pane(active_idx, sftp_state, cx)).into_any_element(), cx),
                         ))
                     } else if let Some(rd_state) = &tab.remote_desktop_state {
                         let mut row = div().flex().flex_1().min_h_0().min_w_0();
@@ -1796,7 +1797,7 @@ impl Render for Shellumi {
                             );
                             root.child(row.child(workspace))
                         } else {
-                            root.child(row.child(session_body))
+                            root.child(row.child(self.workspace_with_notice(session_body.into_any_element(), cx)))
                         }
                     } else {
                         let mut row = div().flex().flex_1().min_h_0();
@@ -1812,7 +1813,7 @@ impl Render for Shellumi {
                             );
                             root.child(row.child(workspace))
                         } else {
-                            root.child(row.child(terminal_body))
+                            root.child(row.child(self.workspace_with_notice(terminal_body.into_any_element(), cx)))
                         }
                     };
                 if let Some(picker) = self.render_terminal_split_picker(cx) {
@@ -1882,6 +1883,19 @@ impl Render for Shellumi {
 }
 
 impl Shellumi {
+    pub(crate) fn workspace_with_notice(
+        &self,
+        primary: gpui::AnyElement,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut column = div().flex().flex_col().flex_1().min_w_0().min_h_0()
+            .child(div().flex().flex_1().min_w_0().min_h_0().overflow_hidden().child(primary));
+        if let Some(notice) = self.render_transient_notice(cx) {
+            column = column.child(notice);
+        }
+        column
+    }
+
     /// Shared workspace + Unified Inspector composition helper.
     /// Measures the inner workspace container via `gpui::canvas`, switches between
     /// `Side` (split) and `FocusedContent` (inspector replaces primary with Back bar),
@@ -1973,11 +1987,12 @@ impl Shellumi {
                                     )),
                                 ),
                         )
-                        .child(div().flex_1().min_h_0().w_full().child(inspector)),
+                        .child(div().flex_1().min_h_0().w_full().child(inspector))
+                        .children(self.render_transient_notice(cx)),
                 );
             } else {
                 container = container
-                    .child(div().flex_1().min_w_0().min_h_0().flex().child(primary))
+                    .child(self.workspace_with_notice(primary, cx))
                     .child(inspector);
             }
         } else {

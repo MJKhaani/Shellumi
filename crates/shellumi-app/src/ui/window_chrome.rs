@@ -312,7 +312,8 @@ pub(crate) fn set_windows_app_icon(window: &Window) {
             tracing::warn!("Unable to locate the application module for window icon");
             return;
         }
-        let icon = LoadIconW(module, 1usize as *const u16);
+        // MAKEINTRESOURCEW encodes an integer resource ID, not a dereferenceable pointer.
+        let icon = LoadIconW(module, std::ptr::without_provenance::<u16>(1));
         if icon.is_null() {
             tracing::warn!("Unable to load embedded application icon");
             return;

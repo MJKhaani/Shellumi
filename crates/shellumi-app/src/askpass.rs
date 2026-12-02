@@ -3,9 +3,16 @@ use shellumi_core::connection::{askpass_reference, ConnectionPlan};
 use shellumi_terminal::TerminalCommand;
 
 pub(super) fn environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>, String> {
+    tracing::debug!(
+        saved_password = plan.password_ref.is_some(),
+        saved_passphrase = plan.passphrase_ref.is_some(),
+        "Resolved OpenSSH credential helper policy"
+    );
     if !plan.uses_askpass() {
         return Ok(Vec::new());
     }
+    // The helper performs the secure-store lookup itself. Doing it here as
+    // well causes duplicate OS authorization prompts without proving delivery.
     let executable = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .into_os_string()
@@ -89,6 +96,7 @@ pub(super) fn run() -> i32 {
         stdout
             .write_all(b"\n")
             .map_err(|_| "Could not supply credential.")?;
+        stdout.flush().map_err(|_| "Could not flush credential response.")?;
         Ok(())
     }
     match invoke() {
@@ -97,6 +105,9 @@ pub(super) fn run() -> i32 {
             0
         }
         Err(reason) => {
+            // stderr is separate from the credential response on stdout.
+            // Only fixed, secret-free reasons from invoke() are emitted.
+            eprintln!("Shellumi SSH credential helper: {reason}");
             tracing::warn!(reason, "OpenSSH credential helper rejected request");
             1
         }

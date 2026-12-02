@@ -110,8 +110,6 @@ impl Shellumi {
                 }
             }
         };
-        let device_id =
-            std::env::var("SHELLUMI_DEVICE_ID").unwrap_or_else(|_| "desktop-app".to_string());
         let active_key = self.active_vault_key();
         let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
 
@@ -124,6 +122,12 @@ impl Shellumi {
             let _drive_guard = DRIVE_SYNC_LOCK
                 .try_lock()
                 .map_err(|_| "Another Google Drive operation is in progress.".to_string())?;
+            let device_id = match std::env::var("SHELLUMI_DEVICE_ID") {
+                Ok(value) if !value.trim().is_empty() && value != "desktop-app" => value,
+                _ => crate::data_path::drive_device_id(&crate::data_path::resolve_root_dir(
+                    std::path::Path::new(&registry_path),
+                ))?,
+            };
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;
@@ -260,12 +264,25 @@ impl Shellumi {
         let vault_id = self.active_vault_id.clone();
         let name = self.active_vault.clone();
         let result_vault = vault_id.clone();
+        let active_path = self.active_vault_db_path();
+        let active_key = self.active_vault_key();
         self.desktop.busy = true;
         self.desktop.message = None;
         cx.notify();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread().build().map_err(|e| e.to_string())?;
             runtime.block_on(async {
+                if enabled {
+                    let active_path = active_path.ok_or("Active vault storage is unavailable.")?;
+                    let active_key = active_key.ok_or("Unlock the active vault before enabling sync.")?;
+                    let mut active = HostStore::open_existing_with_key(&active_path, Some(&active_key))
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    active.set_vault_id(
+                        shellumi_core::VaultId::new(&vault_id).map_err(|e| e.to_string())?,
+                    );
+                    active.ensure_portable_groups_supported().await.map_err(|e| e.to_string())?;
+                }
                 let mut registry = HostStore::open_with_key(&path, Some(&key)).await.map_err(|e| e.to_string())?;
                 if !registry.set_vault_sync_enabled(&vault_id, enabled).await.map_err(|e| e.to_string())? {
                     return Err("Active vault is missing from the default registry.".to_string());
@@ -330,8 +347,6 @@ impl Shellumi {
                 }
             }
         };
-        let device_id =
-            std::env::var("SHELLUMI_DEVICE_ID").unwrap_or_else(|_| "desktop-app".to_string());
         let active_key = self.active_vault_key();
         let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
         let active_vault_id = self.active_vault_id.clone();
@@ -350,6 +365,12 @@ impl Shellumi {
             let _drive_guard = DRIVE_SYNC_LOCK
                 .try_lock()
                 .map_err(|_| "Another Google Drive operation is in progress.".to_string())?;
+            let device_id = match std::env::var("SHELLUMI_DEVICE_ID") {
+                Ok(value) if !value.trim().is_empty() && value != "desktop-app" => value,
+                _ => crate::data_path::drive_device_id(&crate::data_path::resolve_root_dir(
+                    std::path::Path::new(&registry_path),
+                ))?,
+            };
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;

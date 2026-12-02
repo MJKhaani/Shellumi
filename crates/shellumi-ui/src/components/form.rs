@@ -90,7 +90,7 @@ pub fn combo_box_trigger(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .text_ellipsis()
+                .whitespace_nowrap()
                 .text_sm()
                 .text_color(text_primary())
                 .child(value.into()),

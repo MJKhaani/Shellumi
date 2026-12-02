@@ -18,3 +18,4 @@ Build, coding, migration, logging, testing, packaging, and release procedures fo
 | [**CI/CD**](ci-cd.md) | 3-platform GitHub Actions CI (`ci.yml`) and documentation checks |
 | [**Packaging**](packaging.md) | macOS `.dmg`, Linux `.deb` + `.desktop`, and Windows `.zip` bundles |
 | [**Releases**](releases.md) | Tag-driven release pipeline (`release.yml`), SBOM, and `SHA256SUMS.txt` |
+| [**Update Signing**](update-signing.md) | Pinned Ed25519 keys, signed manifests and verified staging |

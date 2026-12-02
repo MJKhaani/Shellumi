@@ -1070,21 +1070,6 @@ impl Shellumi {
         } else if let Some(modal) = &self.invite_modal {
             result = result.child(self.render_invite_team_modal(modal, cx));
         }
-        if let Some(message) = &self.desktop.message {
-            result = result.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .right_0()
-                    .p_3()
-                    .bg(rgb(MacTheme::SURFACE))
-                    .border_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .text_sm()
-                    .child(message.clone()),
-            );
-        }
         result
     }
 }

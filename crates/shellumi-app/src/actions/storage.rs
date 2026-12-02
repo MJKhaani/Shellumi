@@ -254,6 +254,7 @@ impl Shellumi {
                         }
                         if !app.startup_view_resolved {
                             app.startup_view_resolved = true;
+                            app.check_application_update_at_startup(cx);
                             if app.page.is_none() && app.tabs.is_empty() {
                                 app.page = app.desktop.preferences.startup_overview.then_some("Overview");
                             }

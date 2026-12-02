@@ -21,7 +21,9 @@ impl Shellumi {
             ("Security", "security_audit", "DATA & SECURITY"),
             ("Session Recording", "session_record", ""),
             ("Synchronization", "cloud_sync", ""),
-            ("Diagnostics", "diagnostics", "SYSTEM"),
+            ("Updates", "settings", "SYSTEM"),
+            ("Notifications", "bell", ""),
+            ("Diagnostics", "diagnostics", ""),
         ] {
             if !query.is_empty() && !settings_keywords(section).contains(&query) {
                 continue;
@@ -113,6 +115,19 @@ impl Shellumi {
                 .child(div().max_w_full().min_w_0().child(control))
         };
         match self.desktop.settings_section {
+            "Notifications" => {
+                content = content.child(row(
+                    "Native OS notifications",
+                    "Send a test through your operating system. On macOS, use the installed Shellumi.app bundle and check System Settings → Notifications if no banner appears.".into(),
+                    button("test-native-notification", "Send test notification").on_click(
+                        cx.listener(|app, _, _, cx| app.send_native_notification(
+                            "Shellumi test notification".into(),
+                            "Native operating system notifications are available.".into(),
+                            true, cx,
+                        )),
+                    ).into_any_element(),
+                ));
+            }
             "General" => {
                 content = content
                     .child(row(
@@ -506,6 +521,9 @@ impl Shellumi {
                     content = content.child(self.encrypted_backup_controls(cx));
                 }
             }
+            "Updates" => {
+                content = content.child(self.updates_page(cx));
+            }
             "Keyboard Shortcuts" => {
                 for (name, key) in [
                     ("Command palette", "Cmd/Ctrl+K"),
@@ -575,21 +593,189 @@ impl Shellumi {
     }
 
     pub(super) fn about_page(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let mut body = div()
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        let mut licenses: Vec<(&'static str, &'static str)> = vec![
+            ("Shellumi — MIT", include_str!("../../../../LICENSE")),
+            ("GPUI — Apache 2.0", include_str!("../../../../resources/licenses/gpui-APACHE.txt")),
+            ("xattr — MIT", include_str!("../../../../vendor/xattr/LICENSE-MIT")),
+            ("xattr — Apache 2.0", include_str!("../../../../vendor/xattr/LICENSE-APACHE")),
+        ];
+        licenses.extend_from_slice(crate::terminal_fonts::NOTICES);
+        let selected = self.desktop.about_license_index.min(licenses.len() - 1);
+        let expanded = self.desktop.about_license_menu;
+        let trigger = combo_box_trigger("about-license-trigger", licenses[selected].0, expanded)
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.desktop.about_license_menu = !app.desktop.about_license_menu;
+                cx.notify();
+            }));
+        let menu = expanded.then(|| {
+            let mut menu = div().id("about-license-options").flex().flex_col();
+            for (index, (name, _)) in licenses.iter().enumerate() {
+                menu = menu.child(combo_box_option(
+                    ("about-license-option", index), *name, index == selected,
+                ).on_click(cx.listener(move |app, _, _, cx| {
+                    app.desktop.about_license_index = index;
+                    app.desktop.about_license_menu = false;
+                    cx.notify();
+                })));
+            }
+            menu
+        });
+        let (name, license) = licenses[selected];
+        div()
             .flex()
             .flex_col()
             .gap_4()
-            .child(heading("About Shellumi"))
-            .child(muted(format!(
-                "Version {} · MIT license",
-                env!("CARGO_PKG_VERSION")
-            )))
-            .child(button("about-repository", "Source code").on_click(
-                cx.listener(|_, _, _, cx| cx.open_url("https://github.com/MJKhaani/Shellumi")),
+            .child(panel().flex().flex_col().items_center().gap_3().p_6()
+                .child(crate::ui::icon::render_icon("shellumi_logo", true, 80.0))
+                .child(heading("Shellumi"))
+                .child(muted(format!("Version {} · MIT license", env!("CARGO_PKG_VERSION"))))
+                .child(muted(format!("Build {}", option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown"))))
+                .child(muted("Open-source remote infrastructure manager"))
+                .child(div().flex().gap_2()
+                    .child(button("about-repository", "Source code").on_click(
+                        cx.listener(|_, _, _, cx| cx.open_url("https://github.com/MJKhaani/Shellumi")),
+                    ))
+                    .child(button("about-website", "Website").on_click(
+                        cx.listener(|_, _, _, cx| cx.open_url("https://mjkhaani.github.io/Shellumi/")),
+                    ))))
+            .child(panel().flex().flex_col().gap_3().p_4()
+                .child(heading("Licenses and notices"))
+                .child(muted("View the application license and bundled third-party license texts."))
+                .child(div().w(px(300.0)).max_w_full().child(combo_box(trigger, menu, 300.0)))
+                .child(div().flex().items_center().justify_between()
+                    .child(heading(name))
+                    .child(button("about-copy-license", "Copy license").on_click(
+                        move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(license.to_owned())),
+                    )))
+                .child(div().id("about-license-text").h(px(360.0)).overflow_y_scroll()
+                    .p_3().rounded_md().bg(rgb(MacTheme::CONTENT_BG))
+                    .text_sm().child(license)))
+    }
+
+    fn updates_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut body = panel()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child(muted(format!("Installed version: {}", env!("CARGO_PKG_VERSION"))))
+            .child(muted(
+                "Choose a release channel and optionally check once per application launch.",
             ))
-            .child(heading("Third-party notices"));
-        for (name, license) in crate::terminal_fonts::NOTICES {
-            body = body.child(heading(*name)).child(muted(*license));
+            .child(
+                button(
+                    "updates-update-channel",
+                    self.desktop.preferences.update_channel.label(),
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.change_preference("update_channel", 0, cx);
+                })),
+            )
+            .child(
+                button(
+                    "updates-auto-update",
+                    if self.desktop.preferences.automatic_update_check {
+                        "Startup update checks: On"
+                    } else {
+                        "Startup update checks: Off"
+                    },
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.change_preference("automatic_update_check", 0, cx);
+                })),
+            )
+            .child(
+                button("updates-check-updates", "Check for updates")
+                    .on_click(cx.listener(|app, _, _, cx| app.check_application_update(cx))),
+            );
+        if self.desktop.update_checking {
+            body = body.child(muted("Checking for updates…"));
+        }
+        if let Some(result) = &self.desktop.update_result {
+            match result {
+                Ok(Some(update)) => {
+                    let url = update.release_url.clone();
+                    body = body
+                        .child(muted(format!("Version {} is available.", update.version)))
+                        .child(
+                            button("updates-open-release", "Open official release")
+                                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+                        );
+                    if shellumi_core::update::pinned_update_key().is_some() {
+                        let update = update.clone();
+                        body = body.child(
+                            button("updates-download-update", "Download verified update").on_click(
+                                cx.listener(move |app, _, _, cx| {
+                                    if app.desktop.update_downloading
+                                        || app.desktop.update_checking
+                                        || app.desktop.update_opening
+                                    {
+                                        return;
+                                    }
+                                    app.desktop.update_downloading = true;
+                                    app.desktop.update_staged = None;
+                                    cx.notify();
+                                    let update = update.clone();
+                                    let task = cx.background_executor().spawn(async move {
+                                        let root =
+                                            crate::data_path::default_data_dir()?.join("updates");
+                                        shellumi_core::update::stage_verified_update(&update, &root)
+                                    });
+                                    cx.spawn(async move |app, cx| {
+                                        let result = task.await;
+                                        let _ = app.update(cx, |app, cx| {
+                                            app.desktop.update_downloading = false;
+                                            app.desktop.update_staged = Some(result);
+                                            cx.notify();
+                                        });
+                                    })
+                                    .detach();
+                                }),
+                            ),
+                        );
+                    } else {
+                        body = body.child(muted(
+                            "Signed downloads are unavailable in this build. Use the official release page.",
+                        ));
+                    }
+                }
+                Ok(None) => body = body.child(muted("No newer compatible release found.")),
+                Err(error) => body = body.child(muted(format!("Update check failed: {error}"))),
+            }
+        }
+        if self.desktop.update_downloading {
+            body = body.child(muted("Downloading and verifying the signed update…"));
+        }
+        if let Some(result) = &self.desktop.update_staged {
+            body = match result {
+                Ok(path) => body
+                    .child(muted(
+                        "Package verified. Close active sessions before manual installation.",
+                    ))
+                    .child(muted(path.display().to_string()))
+                    .child(
+                        button("updates-open-update-folder", "Verify again and open folder")
+                            .on_click(
+                                cx.listener(|app, _, _, cx| app.open_verified_update_folder(cx)),
+                            ),
+                    ),
+                Err(error) => body.child(muted(format!("Update download failed: {error}"))),
+            };
+        }
+        #[cfg(target_os = "windows")]
+        if self.desktop.update_install_scheduled {
+            body = body.child(muted(
+                "Update prepared. Save your work, close every Shellumi window, and quit within ten minutes. The new portable installation will launch separately.",
+            ));
+        } else if crate::desktop_update::enabled()
+            && matches!(&self.desktop.update_staged, Some(Ok(_)))
+        {
+            body = body
+                .child(muted("Experimental: installs side-by-side and retains the old application. Existing shortcuts are not changed."))
+                .child(button("updates-install-portable-update", "Install after I quit").on_click(
+                    cx.listener(|app, _, _, cx| app.schedule_portable_update(cx)),
+                ));
         }
         body
     }
@@ -741,6 +927,7 @@ impl Shellumi {
 
 fn settings_keywords(section: &str) -> &'static str {
     match section {
+        "Notifications" => "notifications native os test alerts permissions",
         "General" => "general startup overview hosts local data setup wizard",
         "Appearance" => "appearance interface ui font size color scheme theme",
         "Terminal" => "terminal theme dracula nord solarized font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection autocomplete shell integration",
@@ -750,6 +937,7 @@ fn settings_keywords(section: &str) -> &'static str {
         "Session Recording" => "session recording record keyboard input logs",
         "Synchronization" => "synchronization google drive oauth shellumi server websocket vault sharing",
         "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
+        "Updates" => "updates software release stable preview download install startup check",
         "Diagnostics" => "diagnostics logs errors report",
         _ => "",
     }

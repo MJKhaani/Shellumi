@@ -14,6 +14,14 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 At baseline `fa95cdf`, the new-group action was not reachable from the Hosts toolbar and the group card opened a legacy context menu for management. The proposed remediation exposes standalone group creation and inspector details, rejects duplicate creation and invalid ports, preserves existing tags, and retains the selected filter on rename. Verify empty groups, save/cancel, duplicate names, rename/delete and view retention on macOS, Linux and Windows. The reported jump from Hosts to Overview still requires a native reproduction.
 
+### `GROUP-002` — Extended group portability (open)
+
+Nested groups and Windows identities are supported locally; the schema-33 migration fixture covers preservation of both links across separate encrypted vaults. Local identity deletion and Drive consent now reject incompatible group operations before mutating data. The next-release graph model validates complete hierarchies, orders parents before children and resolves both identity slots through vault-local stable-ID mappings. Schema 34 adds persistent group UUIDs; the storage graph export and transactional merge preserve UUIDs across rename and reject collisions and unresolved identities. Authenticated local inventory backup/restore is now wired through Settings for extended groups, with transactional identity and startup snippet remapping into an empty matching vault. Unsupported linked entities are rejected; secrets remain device-local. Production Google Drive and Shellumi Server still require negotiated wire version, authenticated integration, outbox, tombstone handling and multi-device acceptance before the fail-closed restriction can be lifted. CI and native verification pending.
+
+### `UPDATE-001` — Verified updates and installation (open)
+
+Release discovery, persisted channels, opt-in startup checks and bounded signed download staging are implemented on next-release. An explicitly opt-in experimental Windows side-by-side installer waits for normal exit and launches a separately installed bundle; production activation, native acceptance, health confirmation, automatic rollback, shortcut switching and macOS/Linux installation remain open. Official signing requires a provisioned Ed25519 key and a matching build-time public key. See [Update signing](../development/update-signing.md).
+
 ### `DRIVE-UI-001` — Drive synchronization is not ready for unattended operation
 
 The Settings and backup pages contain manual sync actions, but OAuth configuration/token refresh occurs synchronously on the UI thread before checking persisted consent. The core `SyncScheduler` is initialized and notified of some mutations, but no production scheduler polling or completion integration was found in the indexed app source. The proposed patch moves token refresh to the worker after consent, adds an in-process single-flight gate, preserves status across registry refresh, and rejects stale UI completions. In-flight cancellation, atomic local reconciliation, persisted per-vault scheduling and cross-process exclusion remain open. Implement visible manual and automatic modes only with explicit per-vault consent, single-flight execution, safe retry, persistent installation ID, cross-device conflict handling and native/live acceptance. Resolve relevant `SYNC-001`–`SYNC-006` risks before enabling unattended writes.
@@ -35,7 +43,7 @@ Production canvas and lifecycle changes have unit and wire-level regression asse
 - **Current Status:** Open
 - **Affected Operating Modes:** Shellumi Server Sync, Google Drive Sync (multi-device vaults with pre-Schema-32 records)
 - **Affected Platforms:** macOS, Windows, Linux
-- **Root Cause:** Migration 31→32 backfills `sync_id` using `vault_id || ':identity:' || id` and `vault_id || ':host:' || id`, which deterministically derives a supposedly cross-device identifier from device-local SQLite `AUTOINCREMENT` row IDs.
+- **Root Cause:** Prior migration 31→32 backfilled `sync_id` from local row IDs. Next-release generates random UUIDs for missing IDs instead, including schema-34 backfill. Already published deterministic IDs are intentionally retained until provenance can be reconciled; those existing IDs remain a cross-device risk.
 - **User Impact:** Two devices that independently created pre-Schema-32 hosts or identities with the same local row IDs (e.g., `id = 1`) receive colliding `sync_id` values during synchronization.
 - **Relevant Source Files:** `crates/shellumi-storage/src/lib.rs` (migration 31→32), `crates/shellumi-storage/src/server_sync.rs`
 - **Reproduction Scenario:** Create host #1 on Device A and a different host #1 on Device B before Schema 32, upgrade both, and sync into a shared/synced vault.
@@ -48,7 +56,7 @@ Production canvas and lifecycle changes have unit and wire-level regression asse
 - **Current Status:** Open
 - **Affected Operating Modes:** Shellumi Server Sync
 - **Affected Platforms:** macOS, Windows, Linux
-- **Root Cause:** `server_sync::apply_change_item()` falls back to matching an existing local host by display `name` when `sync_id` lookup fails.
+- **Root Cause:** Previously `server_sync::apply_change_item()` fell back to matching an existing local host by display name. Next-release removes that fallback and name-based host tombstones, binds incoming payload IDs to the record ID, and applies each incoming record transactionally. CI/native acceptance pending.
 - **User Impact:** An incoming host from another device with the same display name (e.g., `prod-bastion`) can overwrite an unrelated local host's endpoint, port, or authentication configuration.
 - **Relevant Source Files:** `crates/shellumi-storage/src/server_sync.rs`
 - **Reproduction Scenario:** Device A creates local host `web-1` (IP `10.0.0.1`); Device B creates a different host `web-1` (IP `10.0.0.2`) and syncs before Device A's `sync_id` is reconciled.
@@ -61,7 +69,7 @@ Production canvas and lifecycle changes have unit and wire-level regression asse
 - **Current Status:** Open
 - **Affected Operating Modes:** Standalone Local, Google Drive Sync, Shellumi Server Sync
 - **Affected Platforms:** macOS, Windows, Linux
-- **Root Cause:** Deleting an identity triggers `ON DELETE SET NULL` on referencing `hosts.identity_id`; if a host falls back to group inheritance or `inherit_group` without an explicit blocked-auth marker, its effective authentication can silently shift.
+- **Root Cause:** Previously deleting an identity cleared its host association without a blocked-auth marker. Next-release marks affected hosts unresolved on both local and remote deletion, and remote group dependencies are blocked as well. A deliberate group edit clears the marker. CI/native acceptance pending.
 - **User Impact:** Connecting to a host after deleting its identity may attempt an inherited group identity or unexpected auth method instead of failing closed or prompting.
 - **Relevant Source Files:** `crates/shellumi-storage/src/lib.rs`, `crates/shellumi-storage/src/server_sync.rs`
 - **Reproduction Scenario:** Assign Identity X to Host H inside Group G (which has Group Identity Y), delete Identity X, and inspect Host H's effective authentication.
@@ -74,7 +82,7 @@ Production canvas and lifecycle changes have unit and wire-level regression asse
 - **Current Status:** Open
 - **Affected Operating Modes:** Encrypted Vault Export/Import, Google Drive Sync, Backup/Restore
 - **Affected Platforms:** macOS, Windows, Linux
-- **Root Cause:** `export_vault` / `import_vault` in `shellumi-storage/src/lib.rs` constructs `SyncHostPayload` / `SyncIdentityPayload` with `sync_id: None`, `identity_sync_id: None`, and `identity_name: None`, and includes `protocol_config` containing device-local credential references.
+- **Root Cause:** Previously full vault export/import omitted stable IDs and carried local credential references. Next-release exports available stable host/identity IDs, portable settings and startup snippet names, imports dependencies first, and rejects ambiguous or foreign numeric associations rather than guessing. SQL import is transactional; mixed-client name-keyed record reconciliation, workspace references, tombstones, credential cleanup and cross-store manifest crash atomicity remain open. Verification pending.
 - **User Impact:** Restoring or importing a full-vault export can lose stable cross-device `sync_id` associations and carry device-local `keychain://` references that do not exist on another machine.
 - **Relevant Source Files:** `crates/shellumi-storage/src/lib.rs`, `crates/shellumi-core/src/sync.rs`
 - **Reproduction Scenario:** Export an encrypted vault with host-to-identity links, import it on a second device, and run incremental sync.
@@ -100,7 +108,7 @@ Production canvas and lifecycle changes have unit and wire-level regression asse
 - **Current Status:** Open
 - **Affected Operating Modes:** Google Drive Sync
 - **Affected Platforms:** macOS, Windows, Linux
-- **Root Cause:** Desktop Google Drive sync (`crates/shellumi-app/src/actions/sync.rs`) falls back to the static string `"desktop-app"` whenever `SHELLUMI_DEVICE_ID` is unset.
+- **Root Cause:** Prior desktop Google Drive sync fell back to the static string `"desktop-app"`. Next-release persists a randomly generated installation UUID outside the synchronized vault using atomic no-clobber publication; both sync entry points use it unless explicitly overridden. CI/native verification pending.
 - **User Impact:** Multiple desktop installations using Google Drive sync without `SHELLUMI_DEVICE_ID` set appear under the same device identifier in revision metadata.
 - **Relevant Source Files:** `crates/shellumi-app/src/actions/sync.rs`
 - **Reproduction Scenario:** Configure Google Drive sync on two desktop machines without setting `SHELLUMI_DEVICE_ID`.

@@ -161,6 +161,44 @@ pub fn notice_card(
     card
 }
 
+/// Transient feedback belongs in normal layout flow, never over primary actions.
+pub fn transient_notice(
+    message: impl Into<SharedString>,
+    on_dismiss: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
+    let message = message.into();
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1()
+        .border_b_1()
+        .border_color(accent_blue())
+        .bg(rgb(ShellumiTheme::INPUT_BG))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .text_color(text_primary())
+                .child(preview(&safe_diagnostic(message.as_ref()))),
+        )
+        .child(
+            AppButton::sized(
+                "dismiss-transient-notice",
+                "Dismiss ×",
+                ButtonVariant::Ghost,
+                ButtonSize::Sm,
+            )
+            .on_click(on_dismiss),
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

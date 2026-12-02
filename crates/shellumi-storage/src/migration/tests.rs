@@ -57,11 +57,13 @@ impl Fixture {
             source
                 .connection
                 .execute(
-                    "INSERT INTO groups(name,identity_id,vault_id) VALUES ('group',?1,?2)",
-                    (51 + offset, id),
+                    "INSERT INTO groups(name,identity_id,vault_id,sync_id) VALUES ('group',?1,?2,?3)",
+                    (51 + offset, id, uuid::Uuid::new_v4().to_string()),
                 )
                 .await
                 .unwrap();
+            source.connection.execute("INSERT INTO identities(id,name,username,auth_method,vault_id) VALUES (?1,?2,'windows-user','password',?3)", (52 + offset, format!("windows-identity-{id}"), id)).await.unwrap();
+            source.connection.execute("INSERT INTO groups(name,parent_group,windows_identity_id,vault_id,sync_id) VALUES ('child','group',?1,?2,?3)", (52 + offset, id, uuid::Uuid::new_v4().to_string())).await.unwrap();
             source.connection.execute("INSERT INTO hosts(id,name,hostname,username,port,group_name,startup_snippet_id,identity_id,vault_id,protocol,protocol_config) VALUES (?1,'host','example.org','user',22,'group',?2,?3,?4,'vnc','{}')", (63 + offset,42 + offset,51 + offset,id)).await.unwrap();
             source.connection.execute("INSERT INTO tunnels(id,host_id,name,forwarding_type,bind_port,vault_id) VALUES (?1,?2,'tunnel','local',8080,?3)", (74 + offset,63 + offset,id)).await.unwrap();
             source.connection.execute("INSERT INTO workspaces(id,name,sessions_json,vault_id,created_at,updated_at) VALUES (?1,'workspace',?2,?3,'2001','2002')", (85 + offset, serde_json::to_string(&vec![shellumi_core::WorkspaceSession::new("session", shellumi_core::WorkspaceSessionKind::Ssh, 0).with_host(63 + offset)]).unwrap(),id)).await.unwrap();
@@ -190,7 +192,17 @@ impl Fixture {
                 target.list_workspaces().await.unwrap()[0].sessions[0].host_id,
                 Some(hosts[0].id)
             );
-            assert_eq!(target.list_identities().await.unwrap().len(), 1);
+            assert_eq!(target.list_identities().await.unwrap().len(), 2);
+            let child = target.get_group("child").await.unwrap().unwrap();
+            assert_eq!(child.parent_group.as_deref(), Some("group"));
+            let effective = target.effective_group("child").await.unwrap().unwrap();
+            let offset = if vault.id == LEGACY_LOCAL_VAULT_ID {
+                0
+            } else {
+                100
+            };
+            assert_eq!(effective.identity_id, Some(51 + offset));
+            assert_eq!(effective.windows_identity_id, Some(52 + offset));
             verify_tables(&source, &target, &journal, index, &self.secrets)
                 .await
                 .unwrap();

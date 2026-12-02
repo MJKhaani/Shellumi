@@ -4643,6 +4643,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4"
 
 [[package]]
+name = "mac-notification-sys"
+version = "0.6.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd604973958ddcc11b561193c0fb96ba146506ef2f231ef2e7c35fd2cbc9beca"
+dependencies = [
+ "cc",
+ "log",
+ "objc2",
+ "objc2-foundation",
+ "time",
+ "uuid",
+]
+
+[[package]]
 name = "mach2"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4993,6 +5007,20 @@ name = "noop_proc_macro"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0676bb32a98c1a483ce53e500a81ad9c3d5b3f7c920c28c24e9cb0980d0b5bc8"
+
+[[package]]
+name = "notify-rust"
+version = "4.18.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4587364a9a0074333429b3df75a30a205340c56a536ca3eb6ca0e59b87bbf8af"
+dependencies = [
+ "futures-lite 2.6.1",
+ "log",
+ "mac-notification-sys",
+ "serde",
+ "tauri-winrt-notification",
+ "zbus",
+]
 
 [[package]]
 name = "ntapi"
@@ -7306,7 +7334,7 @@ checksum = "dc6fe69c597f9c37bfeeeeeb33da3530379845f10be461a66d16d03eca2ded77"
 
 [[package]]
 name = "shellumi-app"
-version = "0.0.2-alpha"
+version = "0.0.3-alpha"
 dependencies = [
  "async-channel 2.5.0",
  "base64 0.22.1",
@@ -7314,6 +7342,7 @@ dependencies = [
  "gpui",
  "hex",
  "image",
+ "notify-rust",
  "objc",
  "raw-window-handle",
  "serde",
@@ -7336,7 +7365,7 @@ dependencies = [
 
 [[package]]
 name = "shellumi-cli"
-version = "0.0.2-alpha"
+version = "0.0.3-alpha"
 dependencies = [
  "serde_json",
  "shellumi-core",
@@ -7348,7 +7377,7 @@ dependencies = [
 
 [[package]]
 name = "shellumi-core"
-version = "0.0.2-alpha"
+version = "0.0.3-alpha"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -7356,6 +7385,7 @@ dependencies = [
  "hex",
  "ring",
  "security-framework",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -7373,7 +7403,7 @@ dependencies = [
 
 [[package]]
 name = "shellumi-rdp"
-version = "0.0.2-alpha"
+version = "0.0.3-alpha"
 dependencies = [
  "async-channel 2.5.0",
  "cpal",
@@ -7409,7 +7439,7 @@ dependencies = [
 
 [[package]]
 name = "shellumi-remote-desktop"
-version = "0.0.2-alpha"
+version = "0.0.3-alpha"
 dependencies = [
  "async-channel 2.5.0",
  "serde",
@@ -7422,7 +7452,7 @@ dependencies = [
 
 [[package]]
 name = "shellumi-storage"
-version = "0.0.2-alpha"
+version = "0.0.3-alpha"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -7440,7 +7470,7 @@ dependencies = [
 
 [[package]]
 name = "shellumi-terminal"
-version = "0.0.2-alpha"
+version = "0.0.3-alpha"
 dependencies = [
  "base64 0.22.1",
  "grid",
@@ -7456,14 +7486,14 @@ dependencies = [
 
 [[package]]
 name = "shellumi-ui"
-version = "0.0.2-alpha"
+version = "0.0.3-alpha"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "shellumi-vnc"
-version = "0.0.2-alpha"
+version = "0.0.3-alpha"
 dependencies = [
  "aes 0.8.4",
  "async-channel 2.5.0",
@@ -8121,6 +8151,17 @@ name = "tap"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
+
+[[package]]
+name = "tauri-winrt-notification"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f37a6c354fd28fc9e322ed9bd47e3959576dad28c9d58ea1cf888cce1c7ccb36"
+dependencies = [
+ "thiserror 2.0.21",
+ "windows 0.62.2",
+ "windows-version",
+]
 
 [[package]]
 name = "tempfile"
@@ -10000,6 +10041,15 @@ name = "windows-threading"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
+dependencies = [
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-version"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4060a1da109b9d0326b7262c8e12c84df67cc0dbc9e33cf49e01ccc2eb63631"
 dependencies = [
  "windows-link 0.2.1",
 ]

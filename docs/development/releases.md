@@ -5,6 +5,12 @@ Linux x86_64, Windows x86_64, macOS arm64 and macOS x86_64. Each crate version
 must match the tag after removing its leading `v`. The publish job runs only
 after all build/package jobs succeed. Alpha tags are GitHub prereleases.
 
+The release workflow first requires successful CI and documentation push runs on
+`main` for the exact tagged commit. A missing, pending or failed check blocks
+all builds and publication. Tag only after those checks pass. This applies to
+manual retries as well; historical tags without matching successful checks
+cannot be repackaged through the new workflow.
+
 ## Retry an existing tag without changing its source
 
 A packaging or workflow correction can be committed to `main`, then used to
