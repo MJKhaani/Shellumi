@@ -8,7 +8,7 @@ internal object NativeBridge {
     @JvmStatic external fun send(id: Long, data: ByteArray): Boolean
     @JvmStatic external fun key(id: Long, name: String, modifiers: Int): Boolean
     @JvmStatic external fun paste(id: Long, data: ByteArray): Boolean
-    @JvmStatic external fun resize(cols: Int, rows: Int): Boolean
+    @JvmStatic external fun resize(id: Long, cols: Int, rows: Int): Boolean
     @JvmStatic external fun stop(id: Long)
     @JvmStatic external fun stopAll()
 }
