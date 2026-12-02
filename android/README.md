@@ -15,7 +15,7 @@ gradle :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Open android/ in Android Studio after building native libraries. Minimum Android API 26; arm64-v8a and x86_64. Gradle wrapper, dependency locks and signed release are not provided yet. Do not ship until dependency audit, reproducible builds and 16 KiB native alignment are verified. No APK has been built or tested for this increment.
+Open android/ in Android Studio after building native libraries. Minimum Android API 26; arm64-v8a and x86_64. Gradle wrapper, dependency locks and signed release are not provided yet. Do not ship until dependency audit, reproducible builds and 16 KiB native alignment are verified. The earlier multi-session v0.0.2-alpha integration APK compiled and passed Android unit tests/lint and native tests in run 46778981953; its overall workflow failed the Rust formatting gate. This v0.0.4-alpha transfer/identity increment has not yet been compiled or device-tested.
 
 ## Initial functionality (source implemented; not verified)
 

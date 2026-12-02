@@ -469,9 +469,15 @@ private fun ConnectDialog(
                     Row(Modifier.fillMaxWidth()) {
                         TextButton(enabled = !loading, modifier = Modifier.weight(1f), onClick = {
                             identityTask {
-                                val bytes = withContext(Dispatchers.IO) { identities.load(label.id) }
-                                clearKey()
-                                privateKey = bytes
+                                withContext(Dispatchers.IO) {
+                                    val bytes = identities.load(label.id)
+                                    try {
+                                        withContext(Dispatchers.Main) {
+                                            clearKey()
+                                            privateKey = bytes.copyOf()
+                                        }
+                                    } finally { bytes.fill(0) }
+                                }
                                 savedLabel = label
                                 password = ""
                                 manageKeys = false

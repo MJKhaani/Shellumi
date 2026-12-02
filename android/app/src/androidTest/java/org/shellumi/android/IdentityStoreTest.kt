@@ -27,6 +27,13 @@ class IdentityStoreTest {
             val loaded = reopened.load(label.id)
             try { assertArrayEquals(key, loaded) } finally { loaded.fill(0) }
             try { reopened.save("lab", key); fail("Duplicate name accepted") } catch (_: IllegalArgumentException) {}
+            val original = file.readBytes()
+            val corrupt = original.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+            file.writeBytes(corrupt)
+            try { reopened.labels(); fail("Tampered identity store opened") } catch (_: javax.crypto.AEADBadTagException) {}
+            try { reopened.save("Other", key); fail("Corrupt store overwritten") } catch (_: javax.crypto.AEADBadTagException) {}
+            assertArrayEquals(corrupt, file.readBytes())
+            file.writeBytes(original)
             reopened.delete(label.id)
             assertTrue(reopened.labels().isEmpty())
             try { reopened.load(label.id); fail("Deleted key loaded") } catch (_: IllegalStateException) {}

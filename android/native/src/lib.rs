@@ -23,7 +23,7 @@ const MAX_KEY: usize = 256 * 1024;
 const MAX_PENDING: usize = 65536;
 const DEADLINE: Duration = Duration::from_secs(12);
 
-#[derive(Clone, Serialize)]
+#[derive(Serialize)]
 struct Snapshot {
     state: &'static str,
     message: String,

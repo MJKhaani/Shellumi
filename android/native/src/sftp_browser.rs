@@ -47,7 +47,6 @@ impl BrowserFrame {
         self.notice.clear();
     }
 }
-#[derive(Clone)]
 pub(crate) struct Download {
     pub token: i64,
     pub bytes: Zeroizing<Vec<u8>>,
@@ -206,7 +205,15 @@ fn download(sftp: &Sftp, frame: &mut BrowserFrame, path: &str, cancel: &AtomicBo
     Ok(data)
 }
 
-fn upload(sftp: &Sftp, frame: &mut BrowserFrame, directory: &str, name: &str, nonce: &str, bytes: &[u8], cancel: &AtomicBool, snapshot: &Mutex<Snapshot>) -> Result<(), Failure> {
+struct UploadRequest<'a> {
+    directory: &'a str,
+    name: &'a str,
+    nonce: &'a str,
+    bytes: &'a [u8],
+}
+
+fn upload(sftp: &Sftp, frame: &mut BrowserFrame, request: UploadRequest<'_>, cancel: &AtomicBool, snapshot: &Mutex<Snapshot>) -> Result<(), Failure> {
+    let UploadRequest { directory, name, nonce, bytes } = request;
     if directory != frame.path || !valid_name(name) || !valid_nonce(nonce) || bytes.len() > MAX_TRANSFER {
         return Err(Failure::local("Invalid upload request or directory changed"));
     }
@@ -253,10 +260,8 @@ fn upload(sftp: &Sftp, frame: &mut BrowserFrame, directory: &str, name: &str, no
         drop(file);
         // Avoid deletion after interrupted transport: state is uncertain and a partial
         // uniquely named file is safer than deleting an unverified remote path.
-        if !failure.fatal && !cancel.load(Ordering::Acquire) {
-            if sftp.unlink(&temp).is_err() {
-                return Err(Failure::local("Upload failed; temporary .part file may remain"));
-            }
+        if !failure.fatal && !cancel.load(Ordering::Acquire) && sftp.unlink(&temp).is_err() {
+            return Err(Failure::local("Upload failed; temporary .part file may remain"));
         }
         return Err(failure);
     }
@@ -302,7 +307,7 @@ pub(crate) fn run(session: &Session, snapshot: &Mutex<Snapshot>, cancel: &Atomic
                             if !cancel.load(Ordering::Acquire) { s.download = Some(Download { token: next_token, bytes }); }
                         });
                     }),
-                    BrowserAction::Upload { directory, name, nonce, bytes } => upload(&sftp, &mut frame, &directory, &name, &nonce, &bytes, cancel, snapshot).map(|()| {
+                    BrowserAction::Upload { directory, name, nonce, bytes } => upload(&sftp, &mut frame, UploadRequest { directory: &directory, name: &name, nonce: &nonce, bytes: &bytes }, cancel, snapshot).map(|()| {
                         frame.notice = "Upload published; refresh to see the file".into();
                     }),
                 };

@@ -24,9 +24,10 @@ internal class IdentityStore(context: Context, namespace: String = "identities-v
     init { require(Regex("[a-zA-Z0-9-]{1,80}").matches(namespace)) }
     private val file = AtomicFile(File(context.noBackupFilesDir, "$namespace.enc"))
     private val alias = "shellumi-android-$namespace"
+    private val lock = synchronized(locks) { locks.getOrPut(alias) { Any() } }
     private val aad = ("shellumi-android:identities:v1:" + namespace).toByteArray()
     private data class Entry(val label: IdentityLabel, val key: ByteArray)
-    private class WipingOutput : ByteArrayOutputStream() {
+    private class WipingOutput : ByteArrayOutputStream(MAX_IDENTITIES * (MAX_KEY + 1024) + 4) {
         override fun close() { buf.fill(0); reset() }
     }
 
@@ -119,19 +120,19 @@ internal class IdentityStore(context: Context, namespace: String = "identities-v
         }
     }
 
-    @Synchronized fun labels(): List<IdentityLabel> {
+    fun labels(): List<IdentityLabel> = synchronized(lock) {
         val entries = read()
-        return try { entries.map { it.label }.sortedBy { it.name.lowercase() } }
+        try { entries.map { it.label }.sortedBy { it.name.lowercase() } }
         finally { entries.forEach { it.key.fill(0) } }
     }
 
-    @Synchronized fun load(id: String): ByteArray {
+    fun load(id: String): ByteArray = synchronized(lock) {
         val entries = read()
-        return try { entries.firstOrNull { it.label.id == id }?.key?.copyOf() ?: error("Identity unavailable") }
+        try { entries.firstOrNull { it.label.id == id }?.key?.copyOf() ?: error("Identity unavailable") }
         finally { entries.forEach { it.key.fill(0) } }
     }
 
-    @Synchronized fun save(name: String, key: ByteArray): IdentityLabel {
+    fun save(name: String, key: ByteArray): IdentityLabel = synchronized(lock) {
         require(validLabel(name) && key.size in 1..MAX_KEY)
         val entries = read()
         try {
@@ -140,11 +141,11 @@ internal class IdentityStore(context: Context, namespace: String = "identities-v
             val label = IdentityLabel(UUID.randomUUID().toString(), name)
             entries.add(Entry(label, key.copyOf()))
             write(entries)
-            return label
+            label
         } finally { entries.forEach { it.key.fill(0) } }
     }
 
-    @Synchronized fun delete(id: String) {
+    fun delete(id: String): Unit = synchronized(lock) {
         val entries = read()
         try {
             require(entries.any { it.label.id == id })
@@ -153,6 +154,7 @@ internal class IdentityStore(context: Context, namespace: String = "identities-v
     }
 
     companion object {
+        private val locks = mutableMapOf<String, Any>()
         const val MAX_IDENTITIES = 16
         const val MAX_KEY = 256 * 1024
         private const val MAX_ENVELOPE = 5 * 1024 * 1024

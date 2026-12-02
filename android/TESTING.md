@@ -24,6 +24,6 @@ Record device model, Android version, ABI, build commit, build type, and pass/fa
 | Storage | Run instrumented HostStoreTest | AEAD rejects tamper; ciphertext differs on repeat write |
 | Native build | Both arm64-v8a and x86_64 libraries packaged | APK contains real JNI libraries; verify alignment separately |
 
-Build the integration branch ci/android-build until the separately authored core portability fix is merged. A new CI-generated debug APK may be signed with a different ephemeral debug certificate; back up test data before uninstalling any incompatible previous debug build. Never uninstall a production vault to work around a signature mismatch.
+For a compiled multi-session baseline, CI run 46778981953 contains a debug APK; formatting failed after APK upload and tests. The newer transfer/identity code requires a fresh build. Build the integration branch ci/android-build until the separately authored core portability fix is merged. A new CI-generated debug APK may be signed with a different ephemeral debug certificate; back up test data before uninstalling any incompatible previous debug build. Never uninstall a production vault to work around a signature mismatch.
 
 Current limitations: no background persistence, six foreground sessions, no desktop vault/sync, bounded SFTP transfers, no RDP/VNC, no release signing. This checklist is not a test result.
