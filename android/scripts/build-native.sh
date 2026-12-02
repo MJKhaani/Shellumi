@@ -5,7 +5,9 @@ command -v cargo-ndk >/dev/null || { echo "Install cargo-ndk first" >&2; exit 1;
 # NDK r28+ defaults to 16 KiB compatible ELF alignment.
 : "${ANDROID_NDK_HOME:?Set ANDROID_NDK_HOME to an installed NDK r28 or newer}"
 rustup target add aarch64-linux-android x86_64-linux-android
-cargo ndk -t arm64-v8a -t x86_64 -p 26 -o "$PWD/app/src/main/jniLibs" \
+export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+export CARGO_NDK_PLATFORM=26
+cargo ndk -t arm64-v8a -t x86_64 -o "$PWD/app/src/main/jniLibs" \
     build --manifest-path native/Cargo.toml --release
 for abi in arm64-v8a x86_64; do
     test -s "app/src/main/jniLibs/$abi/libshellumi_android.so"
