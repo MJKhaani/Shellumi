@@ -394,7 +394,9 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_takeDownload(env: 
     let download = snapshot.and_then(|snapshot| {
         let mut state = snapshot.lock().ok()?;
         if state.download.as_ref()?.token != token { return None; }
-        state.download.take()
+        let download = state.download.take();
+        if let Some(frame) = state.browser.as_mut() { frame.clear_download(); }
+        download
     });
     let Some(download) = download else { return std::ptr::null_mut(); };
     env.byte_array_from_slice(&download.bytes).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())

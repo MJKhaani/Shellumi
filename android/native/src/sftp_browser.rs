@@ -40,6 +40,13 @@ pub(crate) struct BrowserFrame {
     download_name: Option<String>,
     notice: String,
 }
+impl BrowserFrame {
+    pub(crate) fn clear_download(&mut self) {
+        self.download_token = None;
+        self.download_name = None;
+        self.notice.clear();
+    }
+}
 #[derive(Clone)]
 pub(crate) struct Download {
     pub token: i64,

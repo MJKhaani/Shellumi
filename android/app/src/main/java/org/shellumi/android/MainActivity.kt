@@ -70,7 +70,8 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     if (nativeReady) {
                         val store = remember { HostStore(applicationContext) }
-                        ShellumiApp(store, foreground, retainingPicker, ::pickerChanged)
+                        val identities = remember { IdentityStore(applicationContext) }
+                        ShellumiApp(store, identities, foreground, retainingPicker, ::pickerChanged)
                     }
                     else Text("Native engine could not load. Reinstall a complete APK.",
                         Modifier.safeDrawingPadding().padding(24.dp))
@@ -120,7 +121,7 @@ private data class SessionTab(val id: Long, val label: String, val target: Strin
 private const val MAX_SESSIONS = 6
 
 @Composable
-private fun ShellumiApp(store: HostStore, foreground: Boolean, retainingPicker: Boolean, onPicking: (Boolean) -> Unit) {
+private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground: Boolean, retainingPicker: Boolean, onPicking: (Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
     var hosts by remember { mutableStateOf(emptyList<Host>()) }
     var loaded by remember { mutableStateOf(false) }
@@ -283,7 +284,7 @@ private fun ShellumiApp(store: HostStore, foreground: Boolean, retainingPicker: 
             dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
     }
     connect?.let { host ->
-        ConnectDialog(host, onPicking = { pickingKey = it; onPicking(it) }, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
+        ConnectDialog(host, identities, onPicking = { pickingKey = it; onPicking(it) }, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
             val bytes = password.toByteArray(Charsets.UTF_8)
             val id = try { NativeBridge.start(target, pin, bytes, privateKey, sftp, 80, 24) } finally { bytes.fill(0) }
             if (id > 0) {
@@ -332,6 +333,7 @@ private fun HostEditor(host: Host, busy: Boolean, dismiss: () -> Unit, save: (Ho
 @Composable
 private fun ConnectDialog(
     host: Host,
+    identities: IdentityStore,
     onPicking: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     start: (String, String, String, ByteArray, Boolean) -> Boolean
@@ -342,12 +344,31 @@ private fun ConnectDialog(
     var keyMode by remember { mutableStateOf(false) }
     var sftp by remember { mutableStateOf(false) }
     var privateKey by remember { mutableStateOf(ByteArray(0)) }
+    var savedLabel by remember { mutableStateOf<IdentityLabel?>(null) }
+    var labels by remember { mutableStateOf(emptyList<IdentityLabel>()) }
+    var manageKeys by remember { mutableStateOf(false) }
+    var saveKey by remember { mutableStateOf(false) }
+    var identityName by remember { mutableStateOf("") }
+    var deleteKey by remember { mutableStateOf<IdentityLabel?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    fun clearKey() { privateKey.fill(0); privateKey = ByteArray(0) }
+    fun clearKey() { privateKey.fill(0); privateKey = ByteArray(0); savedLabel = null }
     DisposableEffect(Unit) { onDispose { privateKey.fill(0); onPicking(false) } }
+    suspend fun reloadLabels() { labels = withContext(Dispatchers.IO) { identities.labels() } }
+    fun identityTask(task: suspend () -> Unit) {
+        if (loading) return
+        loading = true
+        scope.launch {
+            try { task(); error = "" }
+            catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.e("Shellumi", "event=identity_operation_failed")
+                error = "Identity operation failed. Check name, storage and key availability."
+            } finally { loading = false }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         onPicking(false)
         if (uri != null) {
@@ -382,7 +403,7 @@ private fun ConnectDialog(
         }
     }
     fun dismiss() { password = ""; clearKey(); onDismiss() }
-    AlertDialog(onDismissRequest = { dismiss() }, title = { Text("SSH connection") }, text = {
+    AlertDialog(onDismissRequest = { if (!loading) dismiss() }, title = { Text("SSH connection") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = !sftp, onClick = { sftp = false }, label = { Text("Terminal") })
@@ -409,7 +430,14 @@ private fun ConnectDialog(
                             error = "Document picker could not be opened."
                         }
                     }) { Text(if (loading) "Reading key..." else if (privateKey.isNotEmpty()) "Replace selected key" else "Select private key file") }
-                    Text(if (privateKey.isNotEmpty()) "Key loaded in memory. Not saved." else "Select PEM or OpenSSH private key.")
+                    Text(savedLabel?.let { "Saved identity: " + it.name } ?:
+                        if (privateKey.isNotEmpty()) "Key loaded in memory. Not saved." else "Select PEM or OpenSSH private key.")
+                    TextButton(enabled = !loading, onClick = {
+                        identityTask { reloadLabels(); manageKeys = true }
+                    }) { Text("Saved identities") }
+                    if (privateKey.isNotEmpty() && savedLabel == null) {
+                        TextButton(enabled = !loading, onClick = { identityName = ""; saveKey = true }) { Text("Save as identity") }
+                    }
                 }
                 OutlinedTextField(password, { password = it },
                     label = { Text(if (keyMode) "Key passphrase (optional)" else "SSH password *") },
@@ -431,7 +459,63 @@ private fun ConnectDialog(
                 clearKey()
             }
         }) { Text(if (pin.isBlank()) "Discover key" else "Connect") }
-    }, dismissButton = { TextButton(onClick = { dismiss() }) { Text("Cancel") } })
+    }, dismissButton = { TextButton(enabled = !loading, onClick = { dismiss() }) { Text("Cancel") } })
+    if (manageKeys) {
+        AlertDialog(onDismissRequest = { if (!loading) manageKeys = false },
+            title = { Text("Saved SSH identities") },
+            text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                if (labels.isEmpty()) Text("No saved identities. Select a key file and save it first.")
+                labels.forEach { label ->
+                    Row(Modifier.fillMaxWidth()) {
+                        TextButton(enabled = !loading, modifier = Modifier.weight(1f), onClick = {
+                            identityTask {
+                                val bytes = withContext(Dispatchers.IO) { identities.load(label.id) }
+                                clearKey()
+                                privateKey = bytes
+                                savedLabel = label
+                                password = ""
+                                manageKeys = false
+                            }
+                        }) { Text(label.name) }
+                        TextButton(enabled = !loading, onClick = { deleteKey = label }) { Text("Delete") }
+                    }
+                }
+                Text("Keys are encrypted on this device only. Passphrases are never saved.")
+            } },
+            confirmButton = { TextButton(enabled = !loading, onClick = { manageKeys = false }) { Text("Close") } })
+    }
+    if (saveKey) {
+        AlertDialog(onDismissRequest = { if (!loading) saveKey = false },
+            title = { Text("Save private-key identity?") },
+            text = { Column {
+                Text("The key will be encrypted using Android Keystore. It will be available to anyone who can open this app on your unlocked device. No separate biometric or vault-password gate yet.")
+                OutlinedTextField(identityName, { identityName = it }, label = { Text("Identity name") }, singleLine = true)
+            } },
+            confirmButton = { TextButton(enabled = !loading && IdentityStore.validLabel(identityName.trim()), onClick = {
+                identityTask {
+                    val bytes = privateKey.copyOf()
+                    try {
+                        savedLabel = withContext(Dispatchers.IO) { identities.save(identityName.trim(), bytes) }
+                        saveKey = false
+                    } finally { bytes.fill(0) }
+                }
+            }) { Text("Save encrypted key") } },
+            dismissButton = { TextButton(enabled = !loading, onClick = { saveKey = false }) { Text("Cancel") } })
+    }
+    deleteKey?.let { label ->
+        AlertDialog(onDismissRequest = { if (!loading) deleteKey = null },
+            title = { Text("Delete saved identity?") },
+            text = { Text("Remove " + label.name + " from this device. Existing SSH sessions are not affected.") },
+            confirmButton = { TextButton(enabled = !loading, onClick = {
+                identityTask {
+                    withContext(Dispatchers.IO) { identities.delete(label.id) }
+                    if (savedLabel?.id == label.id) { clearKey(); password = "" }
+                    deleteKey = null
+                    reloadLabels()
+                }
+            }) { Text("Delete") } },
+            dismissButton = { TextButton(enabled = !loading, onClick = { deleteKey = null }) { Text("Cancel") } })
+    }
 }
 
 @Composable

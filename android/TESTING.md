@@ -10,6 +10,7 @@ Record device model, Android version, ABI, build commit, build type, and pass/fa
 | Verified connection | Independently confirm fingerprint and reconnect with test password | Real remote PTY opens |
 | Changed key | Use wrong fingerprint with disposable password | Explicit mismatch; no authentication |
 | Private key | Select test key via document picker, authenticate | Connection opens with supported key; no saved secret |
+| Identities | Import disposable key, save under a unique name, restart, select saved key, delete; try duplicate name | Key retained encrypted; passphrase requested; duplicate rejected; deletion removes reusable identity |
 | Wrong credentials | Wrong password/passphrase | Connection fails; no fake connected state |
 | Keyboard | Type spaces, Unicode, Enter, Ctrl+C, Tab, arrows, backspace | Remote shell receives correct input; test Gboard and hardware keyboard |
 | Rendering | Run printf with ANSI colors, top, vim, clear | Live colors, cursor and alternate screen respond |
