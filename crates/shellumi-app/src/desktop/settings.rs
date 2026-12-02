@@ -21,7 +21,8 @@ impl Shellumi {
             ("Security", "security_audit", "DATA & SECURITY"),
             ("Session Recording", "session_record", ""),
             ("Synchronization", "cloud_sync", ""),
-            ("Diagnostics", "diagnostics", "SYSTEM"),
+            ("Updates", "settings", "SYSTEM"),
+            ("Diagnostics", "diagnostics", ""),
         ] {
             if !query.is_empty() && !settings_keywords(section).contains(&query) {
                 continue;
@@ -506,6 +507,9 @@ impl Shellumi {
                     content = content.child(self.encrypted_backup_controls(cx));
                 }
             }
+            "Updates" => {
+                content = content.child(self.updates_page(cx));
+            }
             "Keyboard Shortcuts" => {
                 for (name, key) in [
                     ("Command palette", "Cmd/Ctrl+K"),
@@ -579,21 +583,41 @@ impl Shellumi {
             .flex()
             .flex_col()
             .gap_4()
-            .child(heading("About Shellumi"))
-            .child(muted(format!(
-                "Version {} · MIT license",
-                env!("CARGO_PKG_VERSION")
-            )))
-            .child(button("about-repository", "Source code").on_click(
-                cx.listener(|_, _, _, cx| cx.open_url("https://github.com/MJKhaani/Shellumi")),
-            ))
-            .child(heading("Application updates"))
+            .child(
+                panel()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_3()
+                    .p_6()
+                    .child(crate::ui::icon::render_icon("shellumi_logo", true, 80.0))
+                    .child(heading("Shellumi"))
+                    .child(muted(format!("Version {} · MIT license", env!("CARGO_PKG_VERSION"))))
+                    .child(muted("Open-source remote infrastructure manager"))
+                    .child(button("about-repository", "Source code").on_click(
+                        cx.listener(|_, _, _, cx| cx.open_url("https://github.com/MJKhaani/Shellumi")),
+                    )),
+            );
+        body = body.child(heading("Third-party notices"));
+        for (name, license) in crate::terminal_fonts::NOTICES {
+            body = body.child(heading(*name)).child(muted(*license));
+        }
+        body
+    }
+
+    fn updates_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut body = panel()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child(muted(format!("Installed version: {}", env!("CARGO_PKG_VERSION"))))
             .child(muted(
                 "Choose a release channel and optionally check once per application launch.",
             ))
             .child(
                 button(
-                    "about-update-channel",
+                    "updates-update-channel",
                     self.desktop.preferences.update_channel.label(),
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
@@ -602,7 +626,7 @@ impl Shellumi {
             )
             .child(
                 button(
-                    "about-auto-update",
+                    "updates-auto-update",
                     if self.desktop.preferences.automatic_update_check {
                         "Startup update checks: On"
                     } else {
@@ -614,7 +638,7 @@ impl Shellumi {
                 })),
             )
             .child(
-                button("about-check-updates", "Check for updates")
+                button("updates-check-updates", "Check for updates")
                     .on_click(cx.listener(|app, _, _, cx| app.check_application_update(cx))),
             );
         if self.desktop.update_checking {
@@ -627,13 +651,13 @@ impl Shellumi {
                     body = body
                         .child(muted(format!("Version {} is available.", update.version)))
                         .child(
-                            button("about-open-release", "Open official release")
+                            button("updates-open-release", "Open official release")
                                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
                         );
                     if shellumi_core::update::pinned_update_key().is_some() {
                         let update = update.clone();
                         body = body.child(
-                            button("about-download-update", "Download verified update").on_click(
+                            button("updates-download-update", "Download verified update").on_click(
                                 cx.listener(move |app, _, _, cx| {
                                     if app.desktop.update_downloading
                                         || app.desktop.update_checking
@@ -683,7 +707,7 @@ impl Shellumi {
                     ))
                     .child(muted(path.display().to_string()))
                     .child(
-                        button("about-open-update-folder", "Verify again and open folder")
+                        button("updates-open-update-folder", "Verify again and open folder")
                             .on_click(
                                 cx.listener(|app, _, _, cx| app.open_verified_update_folder(cx)),
                             ),
@@ -701,13 +725,9 @@ impl Shellumi {
         {
             body = body
                 .child(muted("Experimental: installs side-by-side and retains the old application. Existing shortcuts are not changed."))
-                .child(button("about-install-portable-update", "Install after I quit").on_click(
+                .child(button("updates-install-portable-update", "Install after I quit").on_click(
                     cx.listener(|app, _, _, cx| app.schedule_portable_update(cx)),
                 ));
-        }
-        body = body.child(heading("Third-party notices"));
-        for (name, license) in crate::terminal_fonts::NOTICES {
-            body = body.child(heading(*name)).child(muted(*license));
         }
         body
     }
@@ -868,6 +888,7 @@ fn settings_keywords(section: &str) -> &'static str {
         "Session Recording" => "session recording record keyboard input logs",
         "Synchronization" => "synchronization google drive oauth shellumi server websocket vault sharing",
         "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
+        "Updates" => "updates software release stable preview download install startup check",
         "Diagnostics" => "diagnostics logs errors report",
         _ => "",
     }
