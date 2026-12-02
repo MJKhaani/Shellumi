@@ -4,9 +4,13 @@
 use crate::{HttpRequest, HttpTransport};
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
 const RELEASE_API: &str = "https://api.github.com/repos/MJKhaani/Shellumi/releases?per_page=100";
 const RELEASE_BASE: &str = "https://github.com/MJKhaani/Shellumi/releases";
+const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateChannel {
@@ -143,15 +147,23 @@ pub struct SignedPackage {
     pub sha256: String,
 }
 
-/// Authenticate the exact manifest bytes before trusting their contents.
-/// Verify package bytes before staging or launching anything.
-pub fn verify_package(
+/// Return the key embedded in this executable at compile time. No runtime
+/// environment variable or downloaded key can override the trust anchor.
+pub fn pinned_update_key() -> Option<[u8; 32]> {
+    let encoded = option_env!("SHELLUMI_UPDATE_PUBLIC_KEY_HEX")?;
+    let key: [u8; 32] = hex::decode(encoded).ok()?.try_into().ok()?;
+    (key != [0; 32]).then_some(key)
+}
+
+fn verify_manifest(
     public_key: &[u8; 32],
     manifest: &[u8],
     signature: &[u8],
     update: &AvailableUpdate,
-    package: &[u8],
-) -> Result<(), String> {
+) -> Result<SignedPackage, String> {
+    if manifest.len() as u64 > MAX_MANIFEST_BYTES || signature.len() != 64 {
+        return Err("Invalid update metadata size.".into());
+    }
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, public_key)
         .verify(manifest, signature)
         .map_err(|_| "Update manifest signature verification failed.".to_string())?;
@@ -159,12 +171,157 @@ pub fn verify_package(
         serde_json::from_slice(manifest).map_err(|_| "Invalid signed manifest.".to_string())?;
     if metadata.version != update.version.to_string()
         || metadata.package_name != update.package_name
-        || metadata.size != package.len() as u64
-        || metadata.sha256 != hex::encode(ring::digest::digest(&ring::digest::SHA256, package))
+        || metadata.size == 0
+        || metadata.size > MAX_PACKAGE_BYTES
+        || metadata.sha256.len() != 64
+        || !metadata
+            .sha256
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
+        return Err("Signed metadata does not match the selected update.".into());
+    }
+    Ok(metadata)
+}
+
+fn verify_contents(metadata: &SignedPackage, mut input: impl Read) -> Result<(), String> {
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut total = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let n = input.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if total > metadata.size {
+            return Err("Update package exceeds its signed size.".into());
+        }
+        digest.update(&buffer[..n]);
+    }
+    if total != metadata.size || metadata.sha256 != hex::encode(digest.finish()) {
         return Err("Update package does not match the signed manifest.".into());
     }
     Ok(())
+}
+
+/// Authenticate the exact manifest bytes, then verify the package.
+pub fn verify_package(
+    public_key: &[u8; 32],
+    manifest: &[u8],
+    signature: &[u8],
+    update: &AvailableUpdate,
+    package: &[u8],
+) -> Result<(), String> {
+    let metadata = verify_manifest(public_key, manifest, signature, update)?;
+    verify_contents(&metadata, package)
+}
+
+/// A bounded streaming HTTPS transfer. No shell is invoked; curl redirects
+/// cannot change protocol. Never put an unverified asset on an executable path.
+fn download_bounded(url: &str, limit: u64, output: &mut dyn Write) -> Result<(), String> {
+    use std::process::Stdio;
+
+    let mut child = crate::process::background_command("curl")
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--location",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            "5",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "300",
+            "--max-filesize",
+            &limit.to_string(),
+            "--",
+            url,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not start HTTPS download.".to_string())?;
+    let transfer = match child.stdout.take() {
+        Some(stdout) => std::io::copy(&mut stdout.take(limit + 1), output)
+            .map_err(|_| "Could not write staged update.".to_string())
+            .and_then(|bytes| {
+                if bytes > limit {
+                    Err("Update download exceeded its size limit.".into())
+                } else {
+                    Ok(())
+                }
+            }),
+        None => Err("Update download has no output stream.".into()),
+    };
+    if transfer.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    transfer?;
+    if !status.success() {
+        return Err("Update download failed.".into());
+    }
+    Ok(())
+}
+
+fn stage_with(
+    update: &AvailableUpdate,
+    key: &[u8; 32],
+    root: &Path,
+    mut download: impl FnMut(&str, u64, &mut dyn Write) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    // All destinations are constructed from the already selected official
+    // release version, with an exact platform package name.
+    let name = package_name(&update.version, std::env::consts::OS, std::env::consts::ARCH)
+        .ok_or("Unsupported update platform.")?;
+    let canonical = format!("{RELEASE_BASE}/download/v{}/{name}", update.version);
+    if update.package_name != name || update.package_url != canonical {
+        return Err("Untrusted update package destination.".into());
+    }
+    let mut manifest = Vec::new();
+    let mut signature = Vec::new();
+    download(
+        &format!("{canonical}.manifest.json"),
+        MAX_MANIFEST_BYTES,
+        &mut manifest,
+    )?;
+    download(&format!("{canonical}.manifest.sig"), 64, &mut signature)?;
+    let metadata = verify_manifest(key, &manifest, &signature, update)?;
+    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let staging = tempfile::Builder::new()
+        .prefix("shellumi-update-")
+        .tempdir_in(root)
+        .map_err(|e| e.to_string())?;
+    let path = staging.path().join(&name);
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    download(&canonical, metadata.size, &mut file)?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    drop(file);
+    verify_contents(
+        &metadata,
+        std::fs::File::open(&path).map_err(|e| e.to_string())?,
+    )?;
+    let directory = staging.keep();
+    tracing::info!(version = %update.version, "Verified update package staged");
+    Ok(directory.join(name))
+}
+
+/// Download only when the executable has an embedded trusted signing key.
+/// The staged package is not executed; installation is a separate operation.
+pub fn stage_verified_update(update: &AvailableUpdate, root: &Path) -> Result<PathBuf, String> {
+    let key = pinned_update_key().ok_or("This build has no trusted update signing key.")?;
+    stage_with(update, &key, root, download_bounded)
 }
 
 #[cfg(test)]
@@ -245,6 +402,57 @@ mod tests {
         )
         .unwrap()
         .is_none());
+    }
+
+    #[test]
+    fn staged_download_rejects_tampering_and_cleans_partial_files() {
+        let Some(name) = package_name(
+            &Version::parse("1.0.0").unwrap(),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        ) else {
+            return;
+        };
+        let update = AvailableUpdate {
+            version: Version::parse("1.0.0").unwrap(),
+            release_url: format!("{RELEASE_BASE}/tag/v1.0.0"),
+            package_url: format!("{RELEASE_BASE}/download/v1.0.0/{name}"),
+            package_name: name,
+        };
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let key = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let public: [u8; 32] = key.public_key().as_ref().try_into().unwrap();
+        let package = b"verified payload";
+        let manifest = serde_json::to_vec(&SignedPackage {
+            version: update.version.to_string(),
+            package_name: update.package_name.clone(),
+            size: package.len() as u64,
+            sha256: hex::encode(ring::digest::digest(&ring::digest::SHA256, package)),
+        })
+        .unwrap();
+        let signature = key.sign(&manifest);
+        let root = tempfile::tempdir().unwrap();
+        let fake = |tampered: bool| {
+            let manifest = &manifest;
+            let signature = &signature;
+            move |url: &str, _: u64, writer: &mut dyn Write| {
+                let bytes = if url.ends_with(".manifest.json") {
+                    manifest.as_slice()
+                } else if url.ends_with(".manifest.sig") {
+                    signature.as_ref()
+                } else if tampered {
+                    b"tampered payload".as_slice()
+                } else {
+                    package.as_slice()
+                };
+                writer.write_all(bytes).map_err(|e| e.to_string())
+            }
+        };
+        assert!(stage_with(&update, &public, root.path(), fake(true)).is_err());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+        let staged = stage_with(&update, &public, root.path(), fake(false)).unwrap();
+        assert_eq!(std::fs::read(staged).unwrap(), package);
     }
 
     #[test]

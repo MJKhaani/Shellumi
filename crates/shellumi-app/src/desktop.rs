@@ -43,6 +43,8 @@ pub(super) struct DesktopUi {
     pub drive_notice: Option<(bool, String)>,
     pub update_checking: bool,
     pub update_result: Option<Result<Option<shellumi_core::update::AvailableUpdate>, String>>,
+    pub update_downloading: bool,
+    pub update_staged: Option<Result<std::path::PathBuf, String>>,
 }
 pub(super) struct Editor {
     pub kind: EditorKind,
@@ -116,6 +118,8 @@ impl DesktopUi {
             drive_notice: None,
             update_checking: false,
             update_result: None,
+            update_downloading: false,
+            update_staged: None,
         }
     }
 }

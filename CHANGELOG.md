@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Add optional Ed25519 release-manifest signing, compile-time public-key pinning and bounded streaming verified package downloads through About. Invalid packages are rejected and incomplete staging is cleaned. Signing provisioning and native installation/relaunch remain pending.
+
 - Add schema-34 durable group UUIDs, preserve them on rename, and add vault-scoped portable graph export and atomic non-destructive merge. Generate random IDs for missing legacy host/identity identifiers without rewriting existing published IDs; persist a device-local Drive installation UUID instead of the shared desktop fallback. CI pending.
 
 - Validate the complete group graph within local save transactions and add a versioned portable graph model with deterministic parent ordering and fail-closed dual identity resolution. Cloud integration remains gated.

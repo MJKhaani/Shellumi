@@ -594,11 +594,12 @@ impl Shellumi {
             .child(
                 button("about-check-updates", "Check for updates").on_click(cx.listener(
                     |app, _, _, cx| {
-                        if app.desktop.update_checking {
+                        if app.desktop.update_checking || app.desktop.update_downloading {
                             return;
                         }
                         app.desktop.update_checking = true;
                         app.desktop.update_result = None;
+                        app.desktop.update_staged = None;
                         cx.notify();
                         let task = cx.background_executor().spawn(async {
                             shellumi_core::update::check_current_release(
@@ -631,10 +632,52 @@ impl Shellumi {
                             button("about-open-release", "Open official release")
                                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
                         );
+                    if shellumi_core::update::pinned_update_key().is_some() {
+                        let update = update.clone();
+                        body = body.child(
+                            button("about-download-update", "Download verified update")
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    if app.desktop.update_downloading || app.desktop.update_checking {
+                                        return;
+                                    }
+                                    app.desktop.update_downloading = true;
+                                    app.desktop.update_staged = None;
+                                    cx.notify();
+                                    let update = update.clone();
+                                    let task = cx.background_executor().spawn(async move {
+                                        let root = crate::data_path::default_data_dir()?.join("updates");
+                                        shellumi_core::update::stage_verified_update(&update, &root)
+                                    });
+                                    cx.spawn(async move |app, cx| {
+                                        let result = task.await;
+                                        let _ = app.update(cx, |app, cx| {
+                                            app.desktop.update_downloading = false;
+                                            app.desktop.update_staged = Some(result);
+                                            cx.notify();
+                                        });
+                                    }).detach();
+                                })),
+                        );
+                    } else {
+                        body = body.child(muted(
+                            "Signed downloads are unavailable in this build. Use the official release page.",
+                        ));
+                    }
                 }
                 Ok(None) => body = body.child(muted("No newer compatible release found.")),
                 Err(error) => body = body.child(muted(format!("Update check failed: {error}"))),
             }
+        }
+        if self.desktop.update_downloading {
+            body = body.child(muted("Downloading and verifying the signed update…"));
+        }
+        if let Some(result) = &self.desktop.update_staged {
+            body = match result {
+                Ok(path) => body
+                    .child(muted("Package verified. Close active sessions before manual installation."))
+                    .child(muted(path.display().to_string())),
+                Err(error) => body.child(muted(format!("Update download failed: {error}"))),
+            };
         }
         body = body.child(heading("Third-party notices"));
         for (name, license) in crate::terminal_fonts::NOTICES {

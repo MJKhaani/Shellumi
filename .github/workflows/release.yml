@@ -101,6 +101,7 @@ jobs:
           echo "Google OAuth release configuration validated."
       - name: Build release binaries
         env:
+          SHELLUMI_UPDATE_PUBLIC_KEY_HEX: ${{ vars.SHELLUMI_UPDATE_PUBLIC_KEY_HEX }}
           SHELLUMI_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.SHELLUMI_GOOGLE_OAUTH_CLIENT_ID || secrets.SHELLUMI_GOOGLE_OAUTH_CLIENT_ID }}
           SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.SHELLUMI_GOOGLE_OAUTH_CLIENT_SECRET }}
         run: cargo build --locked --release -p shellumi-app -p shellumi-cli --target ${{ matrix.target }}
@@ -175,6 +176,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Sign update manifests
+        env:
+          SHELLUMI_UPDATE_SIGNING_KEY_PEM: ${{ secrets.SHELLUMI_UPDATE_SIGNING_KEY_PEM }}
+          SHELLUMI_UPDATE_PUBLIC_KEY_HEX: ${{ vars.SHELLUMI_UPDATE_PUBLIC_KEY_HEX }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: python3 scripts/sign-update-manifests.py dist "$RELEASE_TAG"
       - name: Generate SBOM and checksums
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
