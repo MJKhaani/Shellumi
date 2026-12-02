@@ -32,7 +32,7 @@ use std::fmt;
 use std::str::FromStr;
 use turso::{transaction::TransactionBehavior, Builder, Connection, Database};
 
-const SCHEMA_VERSION: i64 = 34;
+const SCHEMA_VERSION: i64 = 35;
 
 /// Registry identity reserved for the existing, unscoped local data.
 pub const LEGACY_LOCAL_VAULT_ID: &str = "legacy-local";
@@ -3518,6 +3518,31 @@ impl HostStore {
                     }
                 }
                 tx.execute("PRAGMA user_version = 34", ()).await?;
+            }
+            if version < 35 {
+                // Older clients could store a group name only on its member hosts.
+                // Materialize these root groups without altering existing defaults,
+                // memberships, hierarchy, or published synchronization IDs.
+                let mut rows = tx.query(
+                    "SELECT DISTINCT h.group_name, h.vault_id FROM hosts h WHERE h.group_name IS NOT NULL AND length(trim(h.group_name)) > 0 AND NOT EXISTS (SELECT 1 FROM groups g WHERE g.name = h.group_name AND g.vault_id = h.vault_id)",
+                    (),
+                ).await?;
+                let mut missing = Vec::new();
+                while let Some(row) = rows.next().await? {
+                    missing.push((row.get::<String>(0)?, row.get::<String>(1)?));
+                }
+                drop(rows);
+                for (name, vault) in missing {
+                    if name.trim() != name || name.chars().any(char::is_control) {
+                        tracing::warn!("Preserving invalid legacy group membership for manual recovery");
+                        continue;
+                    }
+                    tx.execute(
+                        "INSERT INTO groups (name, vault_id, sync_id) VALUES (?1, ?2, ?3)",
+                        (name, vault, uuid::Uuid::new_v4().to_string()),
+                    ).await?;
+                }
+                tx.execute("PRAGMA user_version = 35", ()).await?;
             }
             tx.commit().await?;
         }
@@ -13179,6 +13204,35 @@ mod tests {
 
         store.set_vault_id(shellumi_core::VaultId::new(LEGACY_LOCAL_VAULT_ID).unwrap());
         assert_eq!(store.list_groups().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn schema_35_materializes_legacy_group_names_without_overwriting_existing_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("legacy-groups.db");
+        let path = db_path.to_str().unwrap();
+        let mut store = HostStore::open(path).await.unwrap();
+        let group = HostGroup::new("Existing", Some("admin"), Some(2222), &[]).unwrap();
+        store.add_group(&group).await.unwrap();
+        let destination = SshDestination::new("example.com", "admin", 22).unwrap();
+        for (host, group_name) in [("legacy-a", "OldGroup"), ("legacy-b", "OldGroup"), ("existing", "Existing")] {
+            let id = store.add(host, &destination, None, &[], None, None).await.unwrap();
+            store.connection.execute("UPDATE hosts SET group_name = ?1 WHERE id = ?2", (group_name, id)).await.unwrap();
+        }
+        store.connection.execute("PRAGMA user_version = 34", ()).await.unwrap();
+        drop(store);
+        let store = HostStore::open(path).await.unwrap();
+        let groups = store.list_groups().await.unwrap();
+        assert_eq!(groups.len(), 2);
+        let existing = store.get_group("Existing").await.unwrap().unwrap();
+        assert_eq!(existing.default_username.as_deref(), Some("admin"));
+        assert_eq!(existing.default_port.unwrap().get(), 2222);
+        let legacy = store.get_group("OldGroup").await.unwrap().unwrap();
+        assert!(legacy.parent_group.is_none());
+        assert_eq!(store.list().await.unwrap().iter().filter(|h| h.group_name.as_deref() == Some("OldGroup")).count(), 2);
+        drop(store);
+        let reopened = HostStore::open(path).await.unwrap();
+        assert_eq!(reopened.list_groups().await.unwrap().len(), 2);
     }
 
     #[tokio::test]
