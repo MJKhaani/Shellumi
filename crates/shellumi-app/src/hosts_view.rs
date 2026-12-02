@@ -1019,7 +1019,15 @@ impl Shellumi {
         if self.sidebar_visible {
             row = row.child(sidebar);
         }
-        let mut result = root.child(row.child(body));
+        let mut workspace = div().flex().flex_col().flex_1().min_h_0().min_w_0()
+            .child(row.child(body));
+        if let Some(notice) = self.render_transient_notice(cx) {
+            let left = if self.sidebar_visible {
+                if self.sidebar_collapsed { 56.0 } else { MacTheme::SIDEBAR_WIDTH }
+            } else { 0.0 };
+            workspace = workspace.child(div().flex_shrink_0().pl(px(left)).child(notice));
+        }
+        let mut result = root.child(workspace);
         if let Some(popover) = self.render_quick_connect_popover(window, cx) {
             result = result.child(popover);
         }
