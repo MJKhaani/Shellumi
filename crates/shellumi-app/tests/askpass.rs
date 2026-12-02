@@ -34,7 +34,7 @@ fn helper_supplies_only_matching_password_and_passphrase() {
     }
 }
 #[test]
-fn helper_fails_closed_without_output() {
+fn helper_fails_closed_with_only_secret_free_diagnostic() {
     for (prompt, kind, secret) in [
         ("deploy@example.test's password:", "confirm", "fixture"),
         (
@@ -51,6 +51,13 @@ fn helper_fails_closed_without_output() {
         let output = helper(prompt, kind, secret);
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
-        assert!(output.stderr.is_empty());
+        let expected = if secret.contains('\n') {
+            "Shellumi SSH credential helper: Unsupported credential format."
+        } else {
+            "Shellumi SSH credential helper: Unsupported authentication prompt."
+        };
+        let stderr = std::str::from_utf8(&output.stderr).unwrap();
+        assert_eq!(stderr.trim_end_matches(['\r', '\n']), expected);
+        assert!(!stderr.contains(secret));
     }
 }
