@@ -32,8 +32,11 @@ impl Shellumi {
                             if list_mode { "List view" } else { "Grid view" },
                         )
                         .on_click(cx.listener(|app, _, _, cx| {
-                            app.desktop.snippets_list = !app.desktop.snippets_list;
-                            cx.notify();
+                            app.set_inventory_list(
+                                crate::app_appearance::InventorySection::Snippets,
+                                !app.desktop.snippets_list,
+                                cx,
+                            );
                         })),
                     )
                     .child(
