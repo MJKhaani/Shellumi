@@ -81,7 +81,7 @@ impl Shellumi {
                     .when(
                         matches!(
                             self.desktop.settings_section,
-                            "General" | "Appearance" | "Terminal" | "Files" | "Security" | "Session Recording"
+                            "General" | "Appearance" | "Terminal" | "Files" | "Connections" | "Security" | "Session Recording"
                         ),
                         |header| {
                             header.child(shellumi_ui::components::button::AppButton::new(
@@ -372,7 +372,31 @@ impl Shellumi {
                         "SSH sessions do not forward your authentication agent.".into(),
                         muted("Disabled").into_any_element(),
                     ))
-                    .child(muted("RDP, VNC, SSH and other connection-specific options are configured in the host inspector. Global protocol defaults are not implemented yet."));
+                    .child(row(
+                        "Enable legacy SSH algorithms",
+                        "Allow supported older SSHv2 algorithms for trusted network equipment. Modern algorithms remain preferred; host-key verification stays enabled.".into(),
+                        button(
+                            "legacy-ssh-pref",
+                            if prefs.allow_legacy_ssh_algorithms { "On" } else { "Off" },
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.change_preference("legacy_ssh", 0, cx)
+                        }))
+                        .into_any_element(),
+                    ))
+                    .child(row(
+                        "Enable SSHv1 (Plink)",
+                        "Insecure legacy protocol. Requires Plink installed on PATH. Adds an explicit SSHv1 action to SSH hosts; never downgrades automatically. Manual authentication only.".into(),
+                        button(
+                            "ssh-v1-pref",
+                            if prefs.allow_ssh_v1 { "On" } else { "Off" },
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.change_preference("ssh_v1", 0, cx)
+                        }))
+                        .into_any_element(),
+                    ))
+                    .child(muted("Connection-specific options remain in the host inspector."));
             }
             "Security" => {
                 content = content
@@ -1050,7 +1074,7 @@ fn settings_keywords(section: &str) -> &'static str {
         "General" => "general startup overview hosts local data setup wizard",
         "Appearance" => "appearance interface ui font size color scheme theme",
         "Terminal" => "terminal theme dracula nord solarized font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection autocomplete shell integration",
-        "Connections" => "connections ssh rdp vnc mosh telnet serial open ssh agent forwarding protocol",
+        "Connections" => "connections ssh sshv1 plink legacy algorithms cisco rdp vnc mosh telnet serial open ssh agent forwarding protocol",
         "Files" => "files sftp hidden files browser",
         "Security" => "security privacy host key verification osc 52 clipboard",
         "Session Recording" => "session recording record keyboard input logs",

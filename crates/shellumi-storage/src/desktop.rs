@@ -87,6 +87,8 @@ pub struct Preferences {
     pub cursor_shape: String,
     pub cursor_blink: bool,
     pub font_ligatures: bool,
+    pub allow_legacy_ssh_algorithms: bool,
+    pub allow_ssh_v1: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -110,6 +112,8 @@ impl Default for Preferences {
             cursor_shape: "block".to_string(),
             cursor_blink: true,
             font_ligatures: false,
+            allow_legacy_ssh_algorithms: false,
+            allow_ssh_v1: false,
         }
     }
 }
@@ -176,6 +180,10 @@ impl Preferences {
                 self.font_ligatures = defaults.font_ligatures;
             }
             "Files" => self.show_hidden_files = defaults.show_hidden_files,
+            "Connections" => {
+                self.allow_legacy_ssh_algorithms = defaults.allow_legacy_ssh_algorithms;
+                self.allow_ssh_v1 = defaults.allow_ssh_v1;
+            }
             "Security" => self.osc52_policy = defaults.osc52_policy,
             "Session Recording" => self.record_input_enabled = defaults.record_input_enabled,
             _ => return false,

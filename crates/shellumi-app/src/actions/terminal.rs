@@ -37,7 +37,12 @@ impl Shellumi {
             Ok(destination) => {
                 self.quick_connect_error = None;
                 self.quick_connect_popover_open = false;
-                let command = TerminalCommand::new("ssh").args(destination.openssh_arguments());
+                let mut arguments = destination.openssh_arguments();
+                if self.desktop.preferences.allow_legacy_ssh_algorithms {
+                    let options = shellumi_core::connection::supported_legacy_ssh_options();
+                    shellumi_core::connection::append_legacy_ssh_options(&mut arguments, &options);
+                }
+                let command = TerminalCommand::new("ssh").args(arguments);
                 self.start_session(target, SessionKind::Ssh, command, window, cx);
             }
             Err(error) => {

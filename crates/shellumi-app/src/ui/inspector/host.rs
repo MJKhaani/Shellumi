@@ -140,6 +140,16 @@ impl Shellumi {
             })),
         );
 
+        if host.protocol() == ConnectionProtocol::Ssh && self.desktop.preferences.allow_ssh_v1 {
+            let legacy_host = host.clone();
+            actions_row = actions_row.child(
+                AppButton::new("inspector-ssh-v1-btn", "Connect SSHv1", ButtonVariant::Secondary)
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.launch_ssh_v1(&legacy_host, window, cx);
+                    })),
+            );
+        }
+
         // SFTP button (if supported)
         if supports_sftp {
             actions_row = actions_row.child(

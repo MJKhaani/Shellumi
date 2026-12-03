@@ -200,6 +200,102 @@ impl ConnectionPlan {
     }
 }
 
+/// Discover legacy algorithms supported by the actual OpenSSH client. Never pass
+/// an unavailable algorithm to OpenSSH: even one unknown name can abort a connection.
+pub fn supported_legacy_ssh_options() -> Vec<(String, String)> {
+    legacy_ssh_options(|query| {
+        let output = std::process::Command::new("ssh")
+            .args(["-Q", query])
+            .output()
+            .ok()?;
+        output.status.success().then(|| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        })
+    })
+}
+
+fn legacy_ssh_options(
+    mut query: impl FnMut(&str) -> Option<Vec<String>>,
+) -> Vec<(String, String)> {
+    let categories: &[(&str, &[&str])] = &[
+        (
+            "KexAlgorithms",
+            &[
+                "diffie-hellman-group1-sha1",
+                "diffie-hellman-group14-sha1",
+                "diffie-hellman-group-exchange-sha1",
+            ],
+        ),
+        ("HostKeyAlgorithms", &["ssh-rsa", "ssh-dss"]),
+        ("PubkeyAcceptedAlgorithms", &["ssh-rsa", "ssh-dss"]),
+        (
+            "Ciphers",
+            &[
+                "aes128-cbc", "aes192-cbc", "aes256-cbc", "3des-cbc",
+                "blowfish-cbc", "cast128-cbc", "arcfour", "arcfour128", "arcfour256",
+            ],
+        ),
+        (
+            "MACs",
+            &["hmac-sha1", "hmac-sha1-96", "hmac-md5", "hmac-md5-96",
+                "hmac-sha1-etm@openssh.com", "hmac-ripemd160", "hmac-ripemd160@openssh.com"],
+        ),
+    ];
+    categories
+        .iter()
+        .filter_map(|(name, candidates)| {
+            let available = query(name)?;
+            let selected: Vec<_> = candidates
+                .iter()
+                .copied()
+                .filter(|candidate| available.iter().any(|value| value == candidate))
+                .collect();
+            (!selected.is_empty()).then(|| (name.to_string(), format!("+{}", selected.join(","))))
+        })
+        .collect()
+}
+
+/// Append legacy algorithms to modern defaults, replacing the narrower existing
+/// per-host RSA option rather than letting OpenSSH's first-value-wins rule mask it.
+/// Only terminal SSH arguments are modified; SFTP plans remain unchanged.
+pub fn append_legacy_ssh_options(arguments: &mut Vec<String>, options: &[(String, String)]) {
+    let Some(mut end) = arguments.iter().position(|arg| arg == "--") else {
+        return;
+    };
+    for (name, value) in options {
+        let prefix = format!("{name}=");
+        let existing = (1..end).find(|&index| {
+            arguments[index - 1] == "-o" && arguments[index].starts_with(&prefix)
+        });
+        if let Some(index) = existing {
+            arguments[index] = format!("{name}={value}");
+        } else {
+            arguments.splice(end..end, ["-o".to_owned(), format!("{name}={value}")]);
+            end += 2;
+        }
+    }
+}
+
+/// SSHv1 is deliberately an explicit interactive Plink connection, never an
+/// automatic downgrade of OpenSSH. No passwords, keys or forwarding options.
+pub fn ssh_v1_plink_arguments(destination: &SshDestination) -> Vec<String> {
+    vec![
+        "-ssh".into(),
+        "-1".into(),
+        "-t".into(),
+        "-noagent".into(),
+        "-a".into(),
+        "-P".into(),
+        destination.port().to_string(),
+        "-l".into(),
+        destination.username().to_owned(),
+        destination.host().to_owned(),
+    ]
+}
+
 /// Read the device-local per-host compatibility choice. Missing or malformed values fail closed.
 pub fn legacy_rsa_host_key_enabled(config: Option<&str>) -> bool {
     config
@@ -304,6 +400,36 @@ mod tests {
         assert!(
             ConnectionPlan::new(destination(), None, Some("jump; touch /tmp/injected")).is_err()
         );
+    }
+
+    #[test]
+    fn legacy_algorithms_only_include_supported_names_and_preserve_verification() {
+        let options = legacy_ssh_options(|category| match category {
+            "KexAlgorithms" => Some(vec!["diffie-hellman-group1-sha1".into()]),
+            "HostKeyAlgorithms" => Some(vec!["ssh-rsa".into(), "ssh-dss".into()]),
+            "Ciphers" => Some(vec!["aes128-cbc".into()]),
+            _ => None,
+        });
+        let mut plan = ConnectionPlan::new(destination(), None, None)
+            .unwrap()
+            .with_legacy_rsa_host_key(true);
+        let sftp = plan.sftp_arguments.clone();
+        append_legacy_ssh_options(&mut plan.ssh_arguments, &options);
+        assert!(plan.ssh_arguments.contains(&"KexAlgorithms=+diffie-hellman-group1-sha1".into()));
+        assert!(plan.ssh_arguments.contains(&"HostKeyAlgorithms=+ssh-rsa,ssh-dss".into()));
+        assert_eq!(plan.ssh_arguments.iter().filter(|arg| arg.starts_with("HostKeyAlgorithms=")).count(), 1);
+        assert!(plan.ssh_arguments.contains(&"StrictHostKeyChecking=ask".into()));
+        assert_eq!(plan.sftp_arguments, sftp);
+        assert!(!plan.ssh_arguments.iter().any(|arg| arg.contains("3des-cbc")));
+    }
+
+    #[test]
+    fn ssh_v1_requires_explicit_plink_protocol_argument() {
+        let args = ssh_v1_plink_arguments(&destination());
+        assert!(args.contains(&"-1".into()));
+        assert!(args.contains(&"-noagent".into()));
+        assert!(!args.contains(&"-pw".into()));
+        assert!(!args.contains(&"-batch".into()));
     }
 
     #[test]

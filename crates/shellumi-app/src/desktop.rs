@@ -853,6 +853,10 @@ impl Shellumi {
                     (preferences.scrollback_lines as i32 + delta).clamp(100, 50000) as usize
             }
             "hidden" => preferences.show_hidden_files = !preferences.show_hidden_files,
+            "legacy_ssh" => {
+                preferences.allow_legacy_ssh_algorithms = !preferences.allow_legacy_ssh_algorithms;
+            }
+            "ssh_v1" => preferences.allow_ssh_v1 = !preferences.allow_ssh_v1,
             "startup" => preferences.startup_overview = !preferences.startup_overview,
             "update_channel" => {
                 if self.desktop.update_checking
