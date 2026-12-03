@@ -3,7 +3,16 @@ use super::*;
 
 impl Shellumi {
     pub(super) fn workspaces_page(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let mut grid = div().flex().flex_wrap().gap_3();
+        use super::public_inventory::{
+            inventory_grid, inventory_name_cell, inventory_table, inventory_table_row,
+            inventory_text_cell,
+        };
+        let list_mode = self.desktop.workspaces_list;
+        let mut grid = if list_mode {
+            inventory_table(&["NAME", "LAYOUT / SESSIONS", "ACTIONS"])
+        } else {
+            inventory_grid()
+        };
         for (index, workspace) in self.workspaces.iter().enumerate() {
             let id = workspace.id;
             let name = workspace.name.clone();
@@ -14,6 +23,59 @@ impl Shellumi {
                 2 => "▣",
                 _ => "▧",
             };
+            let actions = div()
+    .flex()
+    .flex_wrap()
+    .gap_2()
+    .child(primary(("open-workspace", id as u64), "Open").on_click(
+        cx.listener(move |app, _, window, cx| {
+            app.load_workspace(id, window, cx)
+        }),
+    ))
+    .child(button(("edit-workspace", id as u64), "Edit").on_click(
+        cx.listener(move |app, _, _, cx| {
+            app.open_workspace_inspector_mode(
+                Some(id),
+                crate::ui::inspector::InspectorMode::Edit,
+                cx,
+            );
+        }),
+    ))
+    .child(
+        button(("duplicate-workspace", id as u64), "Duplicate").on_click(
+            cx.listener(move |app, _, _, cx| {
+                app.desktop_command(
+                    Command::DuplicateWorkspace {
+                        id,
+                        name: duplicate.clone(),
+                    },
+                    cx,
+                )
+            }),
+        ),
+    )
+    .child(button(("delete-workspace", id as u64), "Delete").on_click(
+        cx.listener(move |app, _, _, cx| {
+            app.desktop.confirm = Some((
+                format!("Delete workspace '{name}'?"),
+                Command::DeleteWorkspace(id),
+            ));
+            cx.notify();
+        }),
+    ));
+            if list_mode {
+                grid = grid.child(
+                    inventory_table_row(false)
+                        .child(inventory_name_cell("workspaces", workspace.name.clone()))
+                        .child(inventory_text_cell(format!(
+                            "{} · {} sessions",
+                            shellumi_core::workspace::WorkspaceSplitTree::label(&workspace.layout),
+                            workspace.sessions.len(),
+                        )))
+                        .child(div().flex_1().min_w_0().child(actions)),
+                );
+                continue;
+            }
             let mut preview = div()
                 .flex()
                 .flex_wrap()
@@ -89,48 +151,7 @@ impl Shellumi {
                         workspace.sessions.len(),
                         shellumi_core::workspace::WorkspaceSplitTree::label(&workspace.layout)
                     )))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(primary(("open-workspace", id as u64), "Open").on_click(
-                                cx.listener(move |app, _, window, cx| {
-                                    app.load_workspace(id, window, cx)
-                                }),
-                            ))
-                            .child(button(("edit-workspace", id as u64), "Edit").on_click(
-                                cx.listener(move |app, _, _, cx| {
-                                    app.open_workspace_inspector_mode(
-                                        Some(id),
-                                        crate::ui::inspector::InspectorMode::Edit,
-                                        cx,
-                                    );
-                                }),
-                            ))
-                            .child(
-                                button(("duplicate-workspace", id as u64), "Duplicate").on_click(
-                                    cx.listener(move |app, _, _, cx| {
-                                        app.desktop_command(
-                                            Command::DuplicateWorkspace {
-                                                id,
-                                                name: duplicate.clone(),
-                                            },
-                                            cx,
-                                        )
-                                    }),
-                                ),
-                            )
-                            .child(button(("delete-workspace", id as u64), "Delete").on_click(
-                                cx.listener(move |app, _, _, cx| {
-                                    app.desktop.confirm = Some((
-                                        format!("Delete workspace '{name}'?"),
-                                        Command::DeleteWorkspace(id),
-                                    ));
-                                    cx.notify();
-                                }),
-                            )),
-                    ),
+                    .child(actions),
             );
         }
         if self.workspaces.is_empty() {
@@ -148,6 +169,17 @@ impl Shellumi {
             .border_b_1()
             .border_color(rgb(MacTheme::BORDER))
             .child(heading("Saved workspaces"))
+            .child(
+                button_icon(
+                    "workspaces-view-toggle",
+                    if list_mode { "list_view" } else { "grid_view" },
+                    if list_mode { "List view" } else { "Grid view" },
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.desktop.workspaces_list = !app.desktop.workspaces_list;
+                    cx.notify();
+                })),
+            )
             .child(
                 primary("new-workspace", "+ New workspace").on_click(cx.listener(
                     |app, _, _, cx| {
