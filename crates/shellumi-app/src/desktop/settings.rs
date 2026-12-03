@@ -49,6 +49,7 @@ impl Shellumi {
                     app.desktop.settings_font_menu = false;
                     app.desktop.settings_theme_menu = false;
                     app.desktop.settings_scheme_menu = false;
+                    app.desktop.settings_shell_menu = false;
                     cx.notify();
                 })),
             );
@@ -59,8 +60,12 @@ impl Shellumi {
             ),
         ));
         let prefs = &self.desktop.preferences;
+        let stack_controls = self
+            .last_window_geometry
+            .is_some_and(|(width, _, _)| width < 1100.0)
+            || self.inspector_coordinator.is_open();
         let mut content = div()
-            .flex_1()
+            .flex_shrink_0()
             .min_w_0()
             .flex()
             .flex_col()
@@ -90,12 +95,16 @@ impl Shellumi {
             .child(muted(
                 "Application preferences are device-local. Security, recording consent and synchronization policy remain vault-specific.",
             ));
+        // Give both columns a definite width. Intrinsic-width flex-wrap rows
+        // can collapse read-only text controls and overlap neighboring rows.
         let row = |title: &'static str, description: String, control: gpui::AnyElement| {
             div()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
                 .flex()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
+                .when(stack_controls, |row| row.flex_col().items_start())
+                .when(!stack_controls, |row| row.items_center().justify_between())
                 .gap_3()
                 .p_3()
                 .rounded_lg()
@@ -104,15 +113,28 @@ impl Shellumi {
                 .border_color(rgb(MacTheme::SEPARATOR))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w(px(200.0))
+                        .flex_shrink_0()
+                        .min_w_0()
+                        .when(stack_controls, |column| column.w_full())
+                        .when(!stack_controls, |column| column.w(gpui::relative(0.56)))
                         .flex()
                         .flex_col()
                         .gap_1()
                         .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                        .child(muted(description)),
+                        .when(!description.is_empty(), |column| column.child(muted(description))),
                 )
-                .child(div().max_w_full().min_w_0().child(control))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .min_w_0()
+                        .when(stack_controls, |column| column.w_full())
+                        .when(!stack_controls, |column| column.w(gpui::relative(0.40)))
+                        .flex()
+                        .flex_col()
+                        .when(stack_controls, |column| column.items_start())
+                        .when(!stack_controls, |column| column.items_end())
+                        .child(control),
+                )
         };
         match self.desktop.settings_section {
             "Notifications" => {
@@ -540,6 +562,7 @@ impl Shellumi {
         }
         let action_bar = div()
             .id("settings-action-bar")
+            .flex_shrink_0()
             .flex()
             .items_center()
             .justify_between()
@@ -563,6 +586,8 @@ impl Shellumi {
             .min_h_0()
             .overflow_y_scroll()
             .min_w_0()
+            .flex()
+            .flex_col()
             .child(content);
 
         div()
@@ -870,7 +895,7 @@ impl Shellumi {
             }
             menu
         });
-        div().w(px(220.0)).child(combo_box(trigger, menu, 240.0))
+        div().w(px(220.0)).max_w_full().child(combo_box(trigger, menu, 240.0))
     }
 
     fn terminal_theme_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -896,27 +921,42 @@ impl Shellumi {
             }
             menu
         });
-        div().w(px(220.0)).child(combo_box(trigger, menu, 240.0))
+        div().w(px(220.0)).max_w_full().child(combo_box(trigger, menu, 240.0))
     }
 
     fn local_shell_profile_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
         let selected = self.desktop.preferences.local_shell.as_str();
-        let mut options = div().flex().flex_wrap().gap_2();
-        for (id, label, _) in shellumi_terminal::TerminalCommand::local_shell_profiles() {
-            options = options.child(
-                shellumi_ui::components::button::AppButton::control(
-                    gpui::SharedString::from(format!("local-shell-{id}")),
-                    shellumi_ui::components::button::ButtonVariant::Secondary,
-                    shellumi_ui::components::button::ButtonSize::Sm,
-                    selected == id,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.set_local_shell_profile(id, cx);
-                }))
-                .child(label),
-            );
-        }
-        options
+        let profiles = shellumi_terminal::TerminalCommand::local_shell_profiles();
+        let label = profiles
+            .iter()
+            .find(|(id, _, _)| *id == selected)
+            .map(|(_, label, _)| *label)
+            .unwrap_or("Automatic");
+        let expanded = self.desktop.settings_shell_menu;
+        let trigger = combo_box_trigger("local-shell-trigger", label, expanded).on_click(
+            cx.listener(|app, _, _, cx| {
+                app.desktop.settings_shell_menu = !app.desktop.settings_shell_menu;
+                app.desktop.settings_theme_menu = false;
+                app.desktop.settings_font_menu = false;
+                cx.notify();
+            }),
+        );
+        let menu = expanded.then(|| {
+            let mut menu = div().id("local-shell-options").flex().flex_col();
+            for (index, (id, label, _)) in profiles.into_iter().enumerate() {
+                menu = menu.child(
+                    combo_box_option(("local-shell-option", index), label, id == selected)
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.desktop.settings_shell_menu = false;
+                            app.set_local_shell_profile(id, cx);
+                            cx.notify();
+                        })),
+                );
+            }
+            menu
+        });
+        div().w(px(260.0)).max_w_full().child(combo_box(trigger, menu, 280.0))
     }
 
     fn terminal_font_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -927,6 +967,7 @@ impl Shellumi {
             .on_click(cx.listener(|app, _, _, cx| {
                 app.desktop.settings_font_menu = !app.desktop.settings_font_menu;
                 app.desktop.settings_theme_menu = false;
+                app.desktop.settings_shell_menu = false;
                 cx.notify();
             }));
         let menu = expanded.then(|| {
@@ -950,7 +991,7 @@ impl Shellumi {
             }
             menu
         });
-        div().w(px(260.0)).child(combo_box(trigger, menu, 300.0))
+        div().w(px(260.0)).max_w_full().child(combo_box(trigger, menu, 300.0))
     }
 
     pub(super) fn preference_stepper(

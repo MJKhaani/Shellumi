@@ -41,3 +41,9 @@ Full workspace tests and native/live-server tests remain required before release
 
 - Upgrade a disposable v0.0.1-alpha installation containing a valid modern vault and a legacy database with no migration receipt. Unlock and explicitly retain the legacy database, finish setup, and reopen the app.
 - Verify the modern vault opens, both legacy database and sidecars are unchanged, and no migration receipt is fabricated. Check interrupted or corrupt migration and discard journals still block startup.
+
+## Desktop layout regression checks
+
+- On Windows at 100%, 125%, 150% and 200% display scaling, switch among Connections, Terminal, Security and Synchronization. Read-only values and interactive controls must stay inside their own rows; shrink and maximize the window and test scrolling.
+- Switch Keychain and Known Hosts between list and grid modes. Verify compact cards, aligned icons and labels, long names, sorting and identity editing. Check both dark and midnight themes.
+- Open the default local-shell combo box, choose an available shell, restart, and launch a local terminal. Verify the selector persists independently of shell process execution.

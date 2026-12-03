@@ -234,7 +234,11 @@ impl Shellumi {
                 .child(inventory_controls);
 
             let mut keys_grid = div()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
                 .flex()
+                .items_start()
                 .gap_3()
                 .when(list_mode, |grid| grid.flex_col())
                 .when(!list_mode, |grid| grid.flex_wrap());
@@ -244,6 +248,10 @@ impl Shellumi {
                 keys_grid = keys_grid.child(
                     div()
                         .id(("key-card", idx))
+                        .h(px(76.0))
+                        .flex_shrink_0()
+                        .min_w_0()
+                        .overflow_hidden()
                         .when(list_mode, |card| card.w_full())
                         .when(!list_mode, |card| card.w(px(250.0)).max_w_full())
                         .p_3p5()
@@ -270,6 +278,7 @@ impl Shellumi {
                         }))
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .w(px(36.0))
                                 .h(px(36.0))
                                 .rounded_lg()
@@ -299,22 +308,29 @@ impl Shellumi {
                         )
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
                                 .flex()
                                 .flex_col()
                                 .gap_0p5()
-                                .min_w_0()
                                 .child(
                                     div()
                                         .text_sm()
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                        .truncate()
+                                        .w_full()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
                                         .child(record.name.clone()),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                        .w_full()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
                                         .child(format!("Type {}", record.key_type)),
                                 ),
                         ),
@@ -334,7 +350,11 @@ impl Shellumi {
             }
 
             let mut identities_grid = div()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
                 .flex()
+                .items_start()
                 .gap_3()
                 .when(list_mode, |grid| grid.flex_col())
                 .when(!list_mode, |grid| grid.flex_wrap());
@@ -344,8 +364,12 @@ impl Shellumi {
                 identities_grid = identities_grid.child(
                     div()
                         .id(("identity-card", idx))
+                        .h(px(76.0))
+                        .flex_shrink_0()
+                        .min_w_0()
+                        .overflow_hidden()
                         .when(list_mode, |card| card.w_full())
-                        .when(!list_mode, |card| card.w(px(260.0)).max_w_full())
+                        .when(!list_mode, |card| card.w(px(300.0)).max_w_full())
                         .p_3p5()
                         .rounded_xl()
                         .bg(rgb(MacTheme::SURFACE))
@@ -369,6 +393,7 @@ impl Shellumi {
                         }))
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .w(px(36.0))
                                 .h(px(36.0))
                                 .rounded_lg()
@@ -398,28 +423,36 @@ impl Shellumi {
                         )
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
                                 .flex()
                                 .flex_col()
                                 .gap_0p5()
-                                .min_w_0()
                                 .child(
                                     div()
                                         .text_sm()
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                        .truncate()
+                                        .w_full()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
                                         .child(id.name.clone()),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                        .w_full()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
                                         .child(format!("User: {}", id.username)),
                                 ),
                         )
                         .child(
                             div()
                                 .id(("edit-identity-badge", idx))
+                                .flex_shrink_0()
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
@@ -577,7 +610,11 @@ impl Shellumi {
                 .child(inventory_controls);
 
             let mut hosts_grid = div()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
                 .flex()
+                .items_start()
                 .gap_3()
                 .when(list_mode, |grid| grid.flex_col())
                 .when(!list_mode, |grid| grid.flex_wrap());
@@ -586,6 +623,10 @@ impl Shellumi {
                 hosts_grid = hosts_grid.child(
                     div()
                         .id(("known-host-card", idx))
+                        .h(px(76.0))
+                        .flex_shrink_0()
+                        .min_w_0()
+                        .overflow_hidden()
                         .when(list_mode, |card| card.w_full())
                         .when(!list_mode, |card| card.w(px(250.0)).max_w_full())
                         .p_3p5()
@@ -600,6 +641,7 @@ impl Shellumi {
                         .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .w(px(36.0))
                                 .h(px(36.0))
                                 .rounded_lg()
@@ -628,12 +670,14 @@ impl Shellumi {
                                 ),
                         )
                         .child(
-                            div().flex().flex_col().gap_0p5().min_w_0().child(
+                            div().flex_1().min_w_0().overflow_hidden().flex().flex_col().gap_0p5().child(
                                 div()
                                     .text_sm()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .truncate()
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
                                     .child(record.name.clone()),
                             ),
                         ),
