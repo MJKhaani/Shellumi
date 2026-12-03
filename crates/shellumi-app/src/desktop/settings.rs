@@ -121,7 +121,9 @@ impl Shellumi {
                         .flex_col()
                         .gap_1()
                         .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                        .when(!description.is_empty(), |column| column.child(muted(description))),
+                        .when(!description.is_empty(), |column| {
+                            column.child(muted(description))
+                        }),
                 )
                 .child(
                     div()
@@ -895,7 +897,10 @@ impl Shellumi {
             }
             menu
         });
-        div().w(px(220.0)).max_w_full().child(combo_box(trigger, menu, 240.0))
+        div()
+            .w(px(220.0))
+            .max_w_full()
+            .child(combo_box(trigger, menu, 240.0))
     }
 
     fn terminal_theme_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -921,7 +926,10 @@ impl Shellumi {
             }
             menu
         });
-        div().w(px(220.0)).max_w_full().child(combo_box(trigger, menu, 240.0))
+        div()
+            .w(px(220.0))
+            .max_w_full()
+            .child(combo_box(trigger, menu, 240.0))
     }
 
     fn local_shell_profile_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -956,7 +964,10 @@ impl Shellumi {
             }
             menu
         });
-        div().w(px(260.0)).max_w_full().child(combo_box(trigger, menu, 280.0))
+        div()
+            .w(px(260.0))
+            .max_w_full()
+            .child(combo_box(trigger, menu, 280.0))
     }
 
     fn terminal_font_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -991,7 +1002,10 @@ impl Shellumi {
             }
             menu
         });
-        div().w(px(260.0)).max_w_full().child(combo_box(trigger, menu, 300.0))
+        div()
+            .w(px(260.0))
+            .max_w_full()
+            .child(combo_box(trigger, menu, 300.0))
     }
 
     pub(super) fn preference_stepper(

@@ -670,16 +670,23 @@ impl Shellumi {
                                 ),
                         )
                         .child(
-                            div().flex_1().min_w_0().overflow_hidden().flex().flex_col().gap_0p5().child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .w_full()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(record.name.clone()),
-                            ),
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                        .w_full()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(record.name.clone()),
+                                ),
                         ),
                 );
             }

@@ -311,8 +311,12 @@ mod tests {
         let normal = ConnectionPlan::new(destination(), None, None).unwrap();
         assert_eq!(normal.clone().with_legacy_rsa_host_key(false), normal);
         assert!(!legacy_rsa_host_key_enabled(None));
-        assert!(!legacy_rsa_host_key_enabled(Some(r#"{"legacy_rsa_host_key":"true"}"#)));
-        assert!(legacy_rsa_host_key_enabled(Some(r#"{"legacy_rsa_host_key":true}"#)));
+        assert!(!legacy_rsa_host_key_enabled(Some(
+            r#"{"legacy_rsa_host_key":"true"}"#
+        )));
+        assert!(legacy_rsa_host_key_enabled(Some(
+            r#"{"legacy_rsa_host_key":true}"#
+        )));
 
         let plan = normal.with_legacy_rsa_host_key(true);
         for args in [&plan.ssh_arguments, &plan.sftp_arguments] {

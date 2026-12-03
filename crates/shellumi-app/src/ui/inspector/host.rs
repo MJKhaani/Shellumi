@@ -527,7 +527,10 @@ impl Shellumi {
             ));
         }
 
-        if caps.supports_startup_snippet || caps.supports_display_options || proto == ConnectionProtocol::Ssh {
+        if caps.supports_startup_snippet
+            || caps.supports_display_options
+            || proto == ConnectionProtocol::Ssh
+        {
             let mut advanced = div().w_full().min_w_0().flex().flex_col().gap_3();
             if proto == ConnectionProtocol::Ssh {
                 let enabled = shellumi_core::connection::legacy_rsa_host_key_enabled(

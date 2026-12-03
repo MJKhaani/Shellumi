@@ -53,3 +53,5 @@ Full workspace tests and native/live-server tests remain required before release
 - Connect to an older trusted Cisco switch offering only `ssh-rsa`. In the host inspector, edit the host, open Advanced Settings, enable legacy RSA host signatures, save and reconnect.
 - Verify the exception applies to SSH and SFTP for that host, not other hosts. Unknown fingerprints still require approval and changed fingerprints remain rejected. Disable the exception when the server supports modern signatures.
 - Verify synchronization never enables the exception on another device and does not erase the existing local choice.
+
+Formatting must pass for the exact release commit before packaging; screenshots and hardware acceptance remain separate from compilation checks.

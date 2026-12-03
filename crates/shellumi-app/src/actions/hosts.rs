@@ -360,8 +360,7 @@ impl Shellumi {
                     .protocol_config
                     .as_deref()
                     .and_then(|raw| {
-                        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw)
-                            .ok()
+                        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok()
                     })
                     .unwrap_or_default();
                 if config.get("legacy_rsa_host_key").and_then(|v| v.as_bool()) == Some(true) {

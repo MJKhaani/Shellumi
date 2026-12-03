@@ -1449,9 +1449,9 @@ pub async fn resolve_connection_with_key(
         host.jump_host.as_deref(),
     )
     .map(|plan| {
-        plan.with_legacy_rsa_host_key(
-            shellumi_core::connection::legacy_rsa_host_key_enabled(host.protocol_config.as_deref()),
-        )
+        plan.with_legacy_rsa_host_key(shellumi_core::connection::legacy_rsa_host_key_enabled(
+            host.protocol_config.as_deref(),
+        ))
     })
 }
 

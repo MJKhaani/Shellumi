@@ -1474,7 +1474,10 @@ mod tests {
             is_default: true,
             db_path: temp.path().join("vaults/default.db"),
             db_state: ArtifactState::Valid,
-            manifest_path: Some(temp.path().join("vault_manifests/legacy-local.manifest.json")),
+            manifest_path: Some(
+                temp.path()
+                    .join("vault_manifests/legacy-local.manifest.json"),
+            ),
             manifest_state: ArtifactState::Valid,
             manifest_layout: Some(ManifestLayout::VaultManifests),
             has_primary_envelope: true,
