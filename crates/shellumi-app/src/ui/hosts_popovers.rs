@@ -42,9 +42,12 @@ impl Shellumi {
                                 rgb(MacTheme::TEXT_PRIMARY)
                             })
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.view_mode = HostViewMode::Grid;
                                 app.view_mode_menu_open = false;
-                                cx.notify();
+                                app.set_inventory_list(
+                                    crate::app_appearance::InventorySection::Hosts,
+                                    false,
+                                    cx,
+                                );
                             }))
                             .child(
                                 div()
@@ -97,9 +100,12 @@ impl Shellumi {
                                 rgb(MacTheme::TEXT_PRIMARY)
                             })
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.view_mode = HostViewMode::List;
                                 app.view_mode_menu_open = false;
-                                cx.notify();
+                                app.set_inventory_list(
+                                    crate::app_appearance::InventorySection::Hosts,
+                                    true,
+                                    cx,
+                                );
                             }))
                             .child(
                                 div()
