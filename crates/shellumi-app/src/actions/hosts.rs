@@ -352,6 +352,29 @@ impl Shellumi {
             HostEditEvent::SetRdColorDepth(depth) => {
                 form.rd_color_depth = depth;
             }
+            HostEditEvent::ToggleLegacyRsaHostKey => {
+                if form.protocol != ConnectionProtocol::Ssh {
+                    return;
+                }
+                let mut config = form
+                    .protocol_config
+                    .as_deref()
+                    .and_then(|raw| {
+                        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw)
+                            .ok()
+                    })
+                    .unwrap_or_default();
+                if config.get("legacy_rsa_host_key").and_then(|v| v.as_bool()) == Some(true) {
+                    config.remove("legacy_rsa_host_key");
+                } else {
+                    config.insert("legacy_rsa_host_key".into(), serde_json::Value::Bool(true));
+                }
+                form.protocol_config = if config.is_empty() {
+                    None
+                } else {
+                    serde_json::to_string(&config).ok()
+                };
+            }
             HostEditEvent::ToggleRdViewOnly => {
                 form.rd_view_only = !form.rd_view_only;
             }

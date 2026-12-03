@@ -589,6 +589,16 @@ pub fn merge_synced_protocol_config(
         }
     }
 
+    // Legacy host signature compatibility is a local trust decision, never
+    // enabled by imported or synchronized metadata from another device.
+    if local_map
+        .get("legacy_rsa_host_key")
+        .and_then(|value| value.as_bool())
+        == Some(true)
+    {
+        out_map.insert("legacy_rsa_host_key".into(), serde_json::Value::Bool(true));
+    }
+
     if out_map.is_empty() {
         None
     } else {

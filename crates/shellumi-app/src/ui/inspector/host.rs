@@ -527,8 +527,34 @@ impl Shellumi {
             ));
         }
 
-        if caps.supports_startup_snippet || caps.supports_display_options {
+        if caps.supports_startup_snippet || caps.supports_display_options || proto == ConnectionProtocol::Ssh {
             let mut advanced = div().w_full().min_w_0().flex().flex_col().gap_3();
+            if proto == ConnectionProtocol::Ssh {
+                let enabled = shellumi_core::connection::legacy_rsa_host_key_enabled(
+                    form.protocol_config.as_deref(),
+                );
+                advanced = advanced
+                    .child(
+                        crate::ui::components::toggle_switch(
+                            "ssh-legacy-rsa-host-key",
+                            enabled,
+                            "Allow legacy RSA host signatures",
+                        )
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.apply_host_edit(
+                                draft_gen,
+                                crate::HostEditEvent::ToggleLegacyRsaHostKey,
+                                cx,
+                            );
+                        })),
+                    )
+                    .child(inline_notice(
+                        None,
+                        "Only for trusted older SSH servers that require ssh-rsa (SHA-1). Verify the server fingerprint independently. This choice is local to this device.",
+                        true,
+                    ));
+            }
             if caps.supports_startup_snippet {
                 advanced = advanced.child(simple_field(
                     "Startup Snippet",

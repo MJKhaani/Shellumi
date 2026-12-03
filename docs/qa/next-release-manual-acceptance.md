@@ -47,3 +47,9 @@ Full workspace tests and native/live-server tests remain required before release
 - On Windows at 100%, 125%, 150% and 200% display scaling, switch among Connections, Terminal, Security and Synchronization. Read-only values and interactive controls must stay inside their own rows; shrink and maximize the window and test scrolling.
 - Switch Keychain and Known Hosts between list and grid modes. Verify compact cards, aligned icons and labels, long names, sorting and identity editing. Check both dark and midnight themes.
 - Open the default local-shell combo box, choose an available shell, restart, and launch a local terminal. Verify the selector persists independently of shell process execution.
+
+## Legacy SSH interoperability
+
+- Connect to an older trusted Cisco switch offering only `ssh-rsa`. In the host inspector, edit the host, open Advanced Settings, enable legacy RSA host signatures, save and reconnect.
+- Verify the exception applies to SSH and SFTP for that host, not other hosts. Unknown fingerprints still require approval and changed fingerprints remain rejected. Disable the exception when the server supports modern signatures.
+- Verify synchronization never enables the exception on another device and does not erase the existing local choice.

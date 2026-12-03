@@ -179,9 +179,33 @@ impl ConnectionPlan {
         plan.sftp_arguments = sftp;
         Ok(plan)
     }
+    /// Explicit, per-host compatibility for servers that only offer RSA/SHA-1 host signatures.
+    /// Append to modern OpenSSH defaults; never change known-host verification or user authentication.
+    pub fn with_legacy_rsa_host_key(mut self, enabled: bool) -> Self {
+        if enabled {
+            let option = ("HostKeyAlgorithms".to_owned(), "+ssh-rsa".to_owned());
+            let argument = format!("{}={}", option.0, option.1);
+            for args in [&mut self.ssh_arguments, &mut self.sftp_arguments] {
+                if let Some(index) = args.iter().position(|arg| arg == "--") {
+                    args.splice(index..index, ["-o".to_owned(), argument.clone()]);
+                }
+            }
+            self.authentication_options.push(option);
+        }
+        self
+    }
+
     pub fn uses_askpass(&self) -> bool {
         self.password_ref.is_some() || self.passphrase_ref.is_some()
     }
+}
+
+/// Read the device-local per-host compatibility choice. Missing or malformed values fail closed.
+pub fn legacy_rsa_host_key_enabled(config: Option<&str>) -> bool {
+    config
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .and_then(|value| value.get("legacy_rsa_host_key").and_then(|v| v.as_bool()))
+        .unwrap_or(false)
 }
 
 /// Quote a path for OpenSSH's own `-o` configuration parser (not a shell).
@@ -279,6 +303,27 @@ mod tests {
         assert!(!plan.sftp_arguments.contains(&"-l".into()));
         assert!(
             ConnectionPlan::new(destination(), None, Some("jump; touch /tmp/injected")).is_err()
+        );
+    }
+
+    #[test]
+    fn legacy_rsa_is_explicit_and_preserves_host_verification() {
+        let normal = ConnectionPlan::new(destination(), None, None).unwrap();
+        assert_eq!(normal.clone().with_legacy_rsa_host_key(false), normal);
+        assert!(!legacy_rsa_host_key_enabled(None));
+        assert!(!legacy_rsa_host_key_enabled(Some(r#"{"legacy_rsa_host_key":"true"}"#)));
+        assert!(legacy_rsa_host_key_enabled(Some(r#"{"legacy_rsa_host_key":true}"#)));
+
+        let plan = normal.with_legacy_rsa_host_key(true);
+        for args in [&plan.ssh_arguments, &plan.sftp_arguments] {
+            let index = args.iter().position(|arg| arg == "--").unwrap();
+            assert!(args[..index].contains(&"HostKeyAlgorithms=+ssh-rsa".into()));
+            assert!(args[..index].contains(&"StrictHostKeyChecking=ask".into()));
+            assert!(args[..index].contains(&"ForwardAgent=no".into()));
+        }
+        assert_eq!(
+            plan.authentication_options,
+            vec![("HostKeyAlgorithms".into(), "+ssh-rsa".into())]
         );
     }
 
