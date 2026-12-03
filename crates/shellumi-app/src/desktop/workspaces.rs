@@ -23,46 +23,47 @@ impl Shellumi {
                 2 => "▣",
                 _ => "▧",
             };
-            let actions = div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(primary(("open-workspace", id as u64), "Open").on_click(
-                    cx.listener(move |app, _, window, cx| {
-                        app.load_workspace(id, window, cx)
-                    }),
-                ))
-                .child(button(("edit-workspace", id as u64), "Edit").on_click(
-                    cx.listener(move |app, _, _, cx| {
-                        app.open_workspace_inspector_mode(
-                            Some(id),
-                            crate::ui::inspector::InspectorMode::Edit,
-                            cx,
-                        );
-                    }),
-                ))
-                .child(
-                    button(("duplicate-workspace", id as u64), "Duplicate").on_click(
+            let actions =
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(primary(("open-workspace", id as u64), "Open").on_click(
+                        cx.listener(move |app, _, window, cx| app.load_workspace(id, window, cx)),
+                    ))
+                    .child(
+                        button(("edit-workspace", id as u64), "Edit").on_click(cx.listener(
+                            move |app, _, _, cx| {
+                                app.open_workspace_inspector_mode(
+                                    Some(id),
+                                    crate::ui::inspector::InspectorMode::Edit,
+                                    cx,
+                                );
+                            },
+                        )),
+                    )
+                    .child(
+                        button(("duplicate-workspace", id as u64), "Duplicate").on_click(
+                            cx.listener(move |app, _, _, cx| {
+                                app.desktop_command(
+                                    Command::DuplicateWorkspace {
+                                        id,
+                                        name: duplicate.clone(),
+                                    },
+                                    cx,
+                                )
+                            }),
+                        ),
+                    )
+                    .child(button(("delete-workspace", id as u64), "Delete").on_click(
                         cx.listener(move |app, _, _, cx| {
-                            app.desktop_command(
-                                Command::DuplicateWorkspace {
-                                    id,
-                                    name: duplicate.clone(),
-                                },
-                                cx,
-                            )
+                            app.desktop.confirm = Some((
+                                format!("Delete workspace '{name}'?"),
+                                Command::DeleteWorkspace(id),
+                            ));
+                            cx.notify();
                         }),
-                    ),
-                )
-                .child(button(("delete-workspace", id as u64), "Delete").on_click(
-                    cx.listener(move |app, _, _, cx| {
-                        app.desktop.confirm = Some((
-                            format!("Delete workspace '{name}'?"),
-                            Command::DeleteWorkspace(id),
-                        ));
-                        cx.notify();
-                    }),
-                ));
+                    ));
             if list_mode {
                 grid = grid.child(
                     inventory_table_row(false)
