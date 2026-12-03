@@ -121,12 +121,13 @@ impl Shellumi {
                         true,
                     )
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        if keys {
-                            app.desktop.keychain_list = !app.desktop.keychain_list;
+                        use crate::app_appearance::InventorySection;
+                        let (section, list) = if keys {
+                            (InventorySection::Keychain, !app.desktop.keychain_list)
                         } else {
-                            app.desktop.known_hosts_list = !app.desktop.known_hosts_list;
-                        }
-                        cx.notify();
+                            (InventorySection::KnownHosts, !app.desktop.known_hosts_list)
+                        };
+                        app.set_inventory_list(section, list, cx);
                     })),
                 )
                 .child(
