@@ -233,18 +233,29 @@ impl Shellumi {
                 )
                 .child(inventory_controls);
 
-            let mut keys_grid = div()
-                .w_full()
-                .min_w_0()
-                .flex_shrink_0()
-                .flex()
-                .items_start()
-                .gap_3()
-                .when(list_mode, |grid| grid.flex_col())
-                .when(!list_mode, |grid| grid.flex_wrap());
+            let mut keys_grid = if list_mode {
+                inventory_table(&["NAME", "KEY TYPE"])
+            } else {
+                inventory_grid()
+            };
             let no_records = records.is_empty();
             for (idx, record) in records.iter().copied() {
                 let is_sel = idx == self.desktop.public_selected;
+                if list_mode {
+                    keys_grid = keys_grid.child(
+                        inventory_table_row(is_sel)
+                            .id(("key-table-row", idx))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.desktop.public_selected = idx;
+                                cx.notify();
+                            }))
+                            .child(inventory_name_cell("public_key", record.name.clone()))
+                            .child(inventory_text_cell(record.key_type.clone())),
+                    );
+                    continue;
+                }
                 keys_grid = keys_grid.child(
                     div()
                         .id(("key-card", idx))
@@ -252,8 +263,8 @@ impl Shellumi {
                         .flex_shrink_0()
                         .min_w_0()
                         .overflow_hidden()
-                        .when(list_mode, |card| card.w_full())
-                        .when(!list_mode, |card| card.w(px(250.0)).max_w_full())
+                        .w(px(250.0))
+                        .max_w_full()
                         .p_3p5()
                         .rounded_xl()
                         .bg(rgb(if is_sel {
@@ -349,18 +360,32 @@ impl Shellumi {
                 );
             }
 
-            let mut identities_grid = div()
-                .w_full()
-                .min_w_0()
-                .flex_shrink_0()
-                .flex()
-                .items_start()
-                .gap_3()
-                .when(list_mode, |grid| grid.flex_col())
-                .when(!list_mode, |grid| grid.flex_wrap());
+            let mut identities_grid = if list_mode {
+                inventory_table(&["NAME", "USERNAME"])
+            } else {
+                inventory_grid()
+            };
             let no_identities = identities.is_empty();
             for (idx, id) in identities {
                 let edit_id = id.id;
+                if list_mode {
+                    identities_grid = identities_grid.child(
+                        inventory_table_row(false)
+                            .id(("identity-table-row", idx))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.open_identity_inspector_mode(
+                                    Some(edit_id),
+                                    crate::ui::inspector::InspectorMode::View,
+                                    cx,
+                                );
+                            }))
+                            .child(inventory_name_cell("identity_card", id.name.clone()))
+                            .child(inventory_text_cell(id.username.clone())),
+                    );
+                    continue;
+                }
                 identities_grid = identities_grid.child(
                     div()
                         .id(("identity-card", idx))
@@ -368,8 +393,8 @@ impl Shellumi {
                         .flex_shrink_0()
                         .min_w_0()
                         .overflow_hidden()
-                        .when(list_mode, |card| card.w_full())
-                        .when(!list_mode, |card| card.w(px(300.0)).max_w_full())
+                        .w(px(300.0))
+                        .max_w_full()
                         .p_3p5()
                         .rounded_xl()
                         .bg(rgb(MacTheme::SURFACE))
@@ -609,17 +634,22 @@ impl Shellumi {
                 )
                 .child(inventory_controls);
 
-            let mut hosts_grid = div()
-                .w_full()
-                .min_w_0()
-                .flex_shrink_0()
-                .flex()
-                .items_start()
-                .gap_3()
-                .when(list_mode, |grid| grid.flex_col())
-                .when(!list_mode, |grid| grid.flex_wrap());
+            let mut hosts_grid = if list_mode {
+                inventory_table(&["HOSTNAME", "KEY TYPE"])
+            } else {
+                inventory_grid()
+            };
             let no_records = records.is_empty();
             for (idx, record) in records {
+                if list_mode {
+                    hosts_grid = hosts_grid.child(
+                        inventory_table_row(false)
+                            .id(("known-host-table-row", idx))
+                            .child(inventory_name_cell("fingerprint", record.name.clone()))
+                            .child(inventory_text_cell(record.key_type.clone())),
+                    );
+                    continue;
+                }
                 hosts_grid = hosts_grid.child(
                     div()
                         .id(("known-host-card", idx))
@@ -627,8 +657,8 @@ impl Shellumi {
                         .flex_shrink_0()
                         .min_w_0()
                         .overflow_hidden()
-                        .when(list_mode, |card| card.w_full())
-                        .when(!list_mode, |card| card.w(px(250.0)).max_w_full())
+                        .w(px(250.0))
+                        .max_w_full()
                         .p_3p5()
                         .rounded_xl()
                         .bg(rgb(MacTheme::SURFACE))
@@ -738,4 +768,103 @@ impl Shellumi {
                 .child(content_scroll)
         }
     }
+}
+
+// Hosts-inspired inventory layout primitives with matching header and row columns.
+pub(super) fn inventory_grid() -> gpui::Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .items_start()
+        .flex_wrap()
+        .gap_3()
+}
+
+fn inventory_column() -> gpui::Div {
+    div().flex_1().min_w_0().overflow_hidden()
+}
+
+pub(super) fn inventory_table(headers: &[&str]) -> gpui::Div {
+    let header = div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_4()
+        .py_2()
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(MacTheme::TEXT_TERTIARY))
+        .bg(rgb(MacTheme::INPUT_BG))
+        .border_b_1()
+        .border_color(rgb(MacTheme::BORDER))
+        .children(
+            headers
+                .iter()
+                .map(|label| inventory_column().truncate().child((*label).to_owned())),
+        );
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .border_1()
+        .border_color(rgb(MacTheme::BORDER))
+        .rounded_xl()
+        .overflow_hidden()
+        .bg(rgb(MacTheme::SURFACE))
+        .child(header)
+}
+
+pub(super) fn inventory_table_row(selected: bool) -> gpui::Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_4()
+        .py_2p5()
+        .border_b_1()
+        .border_color(rgb(MacTheme::BORDER))
+        .bg(rgb(if selected {
+            MacTheme::SURFACE_ACTIVE
+        } else {
+            MacTheme::SURFACE
+        }))
+}
+
+pub(super) fn inventory_text_cell(value: impl Into<gpui::SharedString>) -> gpui::Div {
+    inventory_column()
+        .text_xs()
+        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+        .truncate()
+        .child(value.into())
+}
+
+pub(super) fn inventory_name_cell(icon: &str, name: impl Into<gpui::SharedString>) -> gpui::Div {
+    inventory_column()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(22.0))
+                .h(px(22.0))
+                .flex_shrink_0()
+                .child(crate::ui::icon::render_icon(icon, false, 22.0)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                .truncate()
+                .child(name.into()),
+        )
 }
