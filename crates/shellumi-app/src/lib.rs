@@ -2384,6 +2384,19 @@ impl Shellumi {
         })
         .detach();
         let sidebar_collapsed = app_appearance::load_sidebar(database.as_deref());
+        use app_appearance::InventorySection;
+        let load_list = |section| app_appearance::load_inventory_list(database.as_deref(), section);
+        let mut desktop = desktop::DesktopUi::new(cx);
+        desktop.keychain_list = load_list(InventorySection::Keychain);
+        desktop.known_hosts_list = load_list(InventorySection::KnownHosts);
+        desktop.snippets_list = load_list(InventorySection::Snippets);
+        desktop.workspaces_list = load_list(InventorySection::Workspaces);
+        desktop.tunnels_list = load_list(InventorySection::Tunnels);
+        let view_mode = if load_list(InventorySection::Hosts) {
+            HostViewMode::List
+        } else {
+            HostViewMode::Grid
+        };
         Self {
             sftp_jobs: std::collections::HashMap::new(),
             connection_ops: ConnectionOpRegistry {
@@ -2392,7 +2405,7 @@ impl Shellumi {
                 host_revisions: std::collections::HashMap::new(),
             },
             rd_credential_edit_gen: std::collections::HashMap::new(),
-            desktop: desktop::DesktopUi::new(cx),
+            desktop,
             database,
             hosts: HostState::NoDatabase,
             selected_host_id: None,
@@ -2488,7 +2501,7 @@ impl Shellumi {
             sftp_narrow_active_left: true,
             sftp_editors: Vec::new(),
             active_sftp_editor_idx: None,
-            view_mode: HostViewMode::Grid,
+            view_mode,
             view_mode_menu_open: false,
             sort_mode: HostSortMode::Newest,
             sort_menu_open: false,

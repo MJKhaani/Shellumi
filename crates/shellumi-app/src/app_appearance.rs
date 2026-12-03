@@ -74,6 +74,105 @@ pub(crate) fn save_sidebar(database: &str, collapsed: bool) -> Result<(), String
     )
 }
 
+/// Stable device-local inventory keys. SFTP and transfers deliberately have no key.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum InventorySection {
+    Hosts,
+    Keychain,
+    KnownHosts,
+    Snippets,
+    Workspaces,
+    Tunnels,
+}
+
+impl InventorySection {
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::Hosts => "hosts",
+            Self::Keychain => "keychain",
+            Self::KnownHosts => "known-hosts",
+            Self::Snippets => "snippets",
+            Self::Workspaces => "workspaces",
+            Self::Tunnels => "port-forwarding",
+        }
+    }
+}
+
+fn inventory_view_path(database: &str, section: InventorySection) -> PathBuf {
+    device_root(database)
+        .join("inventory-views")
+        .join(section.file_name())
+}
+
+pub(crate) fn load_inventory_list(database: Option<&str>, section: InventorySection) -> bool {
+    let Some(database) = database else {
+        return false;
+    };
+    match std::fs::read_to_string(inventory_view_path(database, section)) {
+        Ok(value) => match value.trim() {
+            "list" => true,
+            "grid" => false,
+            _ => {
+                tracing::warn!(?section, "Invalid inventory view preference");
+                false
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            tracing::warn!(%error, ?section, "Could not load inventory view preference");
+            false
+        }
+    }
+}
+
+fn save_inventory_list(
+    database: &str,
+    section: InventorySection,
+    list: bool,
+) -> Result<(), String> {
+    save_bytes(
+        &inventory_view_path(database, section),
+        if list { b"list" } else { b"grid" },
+    )
+}
+
+impl Shellumi {
+    /// Apply immediately and persist only this section, avoiding cross-window
+    /// overwrites of unrelated inventory preferences or general settings.
+    pub(crate) fn set_inventory_list(
+        &mut self,
+        section: InventorySection,
+        list: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match section {
+            InventorySection::Hosts => {
+                self.view_mode = if list {
+                    HostViewMode::List
+                } else {
+                    HostViewMode::Grid
+                };
+            }
+            InventorySection::Keychain => self.desktop.keychain_list = list,
+            InventorySection::KnownHosts => self.desktop.known_hosts_list = list,
+            InventorySection::Snippets => self.desktop.snippets_list = list,
+            InventorySection::Workspaces => self.desktop.workspaces_list = list,
+            InventorySection::Tunnels => self.desktop.tunnels_list = list,
+        }
+        // Tiny atomic write on explicit user input, using the same durable
+        // device-local save primitive as sidebar preferences.
+        if let Some(database) = self.database.as_deref() {
+            if let Err(error) = save_inventory_list(database, section, list) {
+                tracing::warn!(%error, ?section, "Could not save inventory view preference");
+                self.desktop.message = Some("Could not remember inventory view choice.".into());
+            }
+        } else {
+            self.desktop.message = Some("Device settings storage is unavailable.".into());
+        }
+        cx.notify();
+    }
+}
+
 type Preferences = shellumi_storage::desktop::Preferences;
 
 fn preferences_path(database: &str) -> PathBuf {
@@ -184,6 +283,35 @@ mod tests {
         merge_vault_policy(&mut prefs, &loaded);
         assert!(!prefs.record_input_enabled);
         assert_eq!(prefs.osc52_policy, "deny");
+    }
+
+    #[test]
+    fn inventory_views_are_independent_device_preferences() {
+        use InventorySection::*;
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("vaults/default.db");
+        let second = dir.path().join("vaults/second.db");
+        let first = first.to_str().unwrap();
+        let second = second.to_str().unwrap();
+        let sections = [Hosts, Keychain, KnownHosts, Snippets, Workspaces, Tunnels];
+
+        for section in sections {
+            assert!(!load_inventory_list(Some(first), section));
+            save_inventory_list(first, section, true).unwrap();
+            assert!(load_inventory_list(Some(second), section));
+        }
+        save_inventory_list(second, Snippets, false).unwrap();
+        assert!(!load_inventory_list(Some(first), Snippets));
+        assert!(load_inventory_list(Some(first), Hosts));
+        assert!(load_inventory_list(Some(first), Keychain));
+        assert!(load_inventory_list(Some(first), KnownHosts));
+        assert!(load_inventory_list(Some(first), Workspaces));
+        assert!(load_inventory_list(Some(first), Tunnels));
+        assert!(!load_inventory_list(None, Hosts));
+
+        std::fs::write(inventory_view_path(first, Hosts), "invalid").unwrap();
+        assert!(!load_inventory_list(Some(second), Hosts));
+        assert!(load_inventory_list(Some(second), Tunnels));
     }
 
     #[test]

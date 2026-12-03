@@ -21,6 +21,9 @@ pub(super) struct DesktopUi {
     pub public_selected: usize,
     pub keychain_list: bool,
     pub known_hosts_list: bool,
+    pub workspaces_list: bool,
+    pub snippets_list: bool,
+    pub tunnels_list: bool,
     pub keychain_descending: bool,
     pub known_hosts_descending: bool,
     pub inventory_search: Entity<TextInput>,
@@ -104,6 +107,9 @@ impl DesktopUi {
             public_selected: 0,
             keychain_list: false,
             known_hosts_list: false,
+            workspaces_list: false,
+            snippets_list: false,
+            tunnels_list: false,
             keychain_descending: false,
             known_hosts_descending: false,
             inventory_search,
@@ -1092,6 +1098,11 @@ impl Shellumi {
                 if let Some(modal) = &self.tunnel_modal {
                     return div().child(self.render_tunnel_modal(modal, cx));
                 }
+                use self::public_inventory::{
+                    inventory_grid, inventory_name_cell, inventory_table, inventory_table_row,
+                    inventory_text_cell,
+                };
+                let list_mode = self.desktop.tunnels_list;
                 let action_bar = div()
                     .id("port-forwarding-action-bar")
                     .flex()
@@ -1101,7 +1112,23 @@ impl Shellumi {
                     .py_3()
                     .border_b_1()
                     .border_color(rgb(MacTheme::BORDER))
+                    .flex_wrap()
+                    .gap_2()
                     .child(heading("Port Forwarding"))
+                    .child(
+                        button_icon(
+                            "tunnel-view-toggle",
+                            if list_mode { "list_view" } else { "grid_view" },
+                            if list_mode { "List view" } else { "Grid view" },
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.set_inventory_list(
+                                crate::app_appearance::InventorySection::Tunnels,
+                                !app.desktop.tunnels_list,
+                                cx,
+                            );
+                        })),
+                    )
                     .child(
                         button_icon("new-tunnel-btn", "port_forwarding", "+ New Tunnel")
                             .bg(rgb(MacTheme::ACCENT_BLUE))
@@ -1140,15 +1167,11 @@ impl Shellumi {
                             ),
                         )
                 } else {
-                    let mut list = div()
-                        .id("port-forwarding-content-scroll")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .p_6()
-                        .flex()
-                        .flex_col()
-                        .gap_2p5();
+                    let mut list = if list_mode {
+                        inventory_table(&["NAME", "ENDPOINTS", "STATUS", "ACTIONS"])
+                    } else {
+                        inventory_grid()
+                    };
                     for tunnel in &self.tunnels {
                         let tid = tunnel.id;
                         let tname = tunnel.name.clone();
@@ -1192,11 +1215,79 @@ impl Shellumi {
                             })
                             .unwrap_or_else(|| "No gateway host".into());
 
+                        let actions = div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                button(
+                                    ("tunnel-toggle-btn", tid as usize),
+                                    if is_running { "Stop" } else { "Start" },
+                                )
+                                .on_click(
+                                    cx.listener(move |app, _, window, cx| {
+                                        cx.stop_propagation();
+                                        app.toggle_saved_tunnel(tid, window, cx);
+                                    }),
+                                ),
+                            )
+                            .child(
+                                button(("tunnel-edit-btn", tid as usize), "Edit")
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        cx.stop_propagation();
+                                        app.open_tunnel_inspector_mode(
+                                            Some(tid),
+                                            crate::ui::inspector::InspectorMode::Edit,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                button(("tunnel-del-btn", tid as usize), "Delete")
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        cx.stop_propagation();
+                                        app.delete_confirm =
+                                            Some(crate::DeleteTarget::Tunnel(
+                                                tid,
+                                                tname_del.clone(),
+                                            ));
+                                        cx.notify();
+                                    })),
+                            );
+                        if list_mode {
+                            list = list.child(
+                                inventory_table_row(false)
+                                    .id(("tunnel-table-row", tid as usize))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.open_tunnel_inspector_mode(
+                                            Some(tid),
+                                            crate::ui::inspector::InspectorMode::View,
+                                            cx,
+                                        );
+                                    }))
+                                    .child(inventory_name_cell("port_forwarding", tname))
+                                    .child(inventory_text_cell(format!("{bind_str} → {dest_str} · via {gw_name}")))
+                                    .child(inventory_text_cell(format!(
+                                        "{type_label} · {}",
+                                        if is_running { "Running" } else { "Stopped" },
+                                    )))
+                                    .child(div().flex_1().min_w_0().child(actions)),
+                            );
+                            continue;
+                        }
                         list = list.child(
                             div()
                                 .id(("tunnel-row", tid as usize))
+                                .w(px(340.0))
+                                .max_w_full()
+                                .min_w_0()
+                                .flex_shrink_0()
                                 .flex()
-                                .items_center()
+                                .flex_col()
+                                .items_start()
                                 .justify_between()
                                 .gap_3()
                                 .px_4()
@@ -1274,50 +1365,16 @@ impl Shellumi {
                                                 )),
                                         ),
                                 )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            button(
-                                                ("tunnel-toggle-btn", tid as usize),
-                                                if is_running { "Stop" } else { "Start" },
-                                            )
-                                            .on_click(
-                                                cx.listener(move |app, _, window, cx| {
-                                                    cx.stop_propagation();
-                                                    app.toggle_saved_tunnel(tid, window, cx);
-                                                }),
-                                            ),
-                                        )
-                                        .child(
-                                            button(("tunnel-edit-btn", tid as usize), "Edit")
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    app.open_tunnel_inspector_mode(
-                                                        Some(tid),
-                                                        crate::ui::inspector::InspectorMode::Edit,
-                                                        cx,
-                                                    );
-                                                })),
-                                        )
-                                        .child(
-                                            button(("tunnel-del-btn", tid as usize), "Delete")
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    app.delete_confirm =
-                                                        Some(crate::DeleteTarget::Tunnel(
-                                                            tid,
-                                                            tname_del.clone(),
-                                                        ));
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                ),
+                                .child(actions),
                         );
                     }
-                    list
+                    div()
+                        .id("port-forwarding-content-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p_6()
+                        .child(list)
                 };
                 div()
                     .flex_1()
