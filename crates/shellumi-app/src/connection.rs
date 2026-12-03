@@ -237,7 +237,11 @@ impl Shellumi {
         {
             return;
         }
-        if host.jump_host.as_ref().is_some_and(|jump| !jump.trim().is_empty()) {
+        if host
+            .jump_host
+            .as_ref()
+            .is_some_and(|jump| !jump.trim().is_empty())
+        {
             self.desktop.message = Some("SSHv1 does not support configured jump hosts.".into());
             cx.notify();
             return;
@@ -254,7 +258,11 @@ impl Shellumi {
                 return;
             }
         };
-        let program = if cfg!(target_os = "windows") { "plink.exe" } else { "plink" };
+        let program = if cfg!(target_os = "windows") {
+            "plink.exe"
+        } else {
+            "plink"
+        };
         if !std::process::Command::new(program)
             .arg("-V")
             .output()
@@ -314,15 +322,19 @@ impl Shellumi {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;
-            let mut plan = runtime.block_on(shellumi_storage::desktop::resolve_connection_with_key(
-                &path,
-                host_id,
-                Some(&active_vault_id),
-                active_key.as_ref(),
-            ))?;
+            let mut plan =
+                runtime.block_on(shellumi_storage::desktop::resolve_connection_with_key(
+                    &path,
+                    host_id,
+                    Some(&active_vault_id),
+                    active_key.as_ref(),
+                ))?;
             if legacy {
                 let options = shellumi_core::connection::supported_legacy_ssh_options();
-                shellumi_core::connection::append_legacy_ssh_options(&mut plan.ssh_arguments, &options);
+                shellumi_core::connection::append_legacy_ssh_options(
+                    &mut plan.ssh_arguments,
+                    &options,
+                );
             }
             Ok::<_, String>(plan)
         });
@@ -452,15 +464,19 @@ impl Shellumi {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;
-            let mut plan = runtime.block_on(shellumi_storage::desktop::resolve_connection_with_key(
-                &database,
-                host.id,
-                Some(&active_vault_id),
-                active_key.as_ref(),
-            ))?;
+            let mut plan =
+                runtime.block_on(shellumi_storage::desktop::resolve_connection_with_key(
+                    &database,
+                    host.id,
+                    Some(&active_vault_id),
+                    active_key.as_ref(),
+                ))?;
             if legacy {
                 let options = shellumi_core::connection::supported_legacy_ssh_options();
-                shellumi_core::connection::append_legacy_ssh_options(&mut plan.ssh_arguments, &options);
+                shellumi_core::connection::append_legacy_ssh_options(
+                    &mut plan.ssh_arguments,
+                    &options,
+                );
             }
             arguments.extend(plan.ssh_arguments.clone());
             askpass::command("ssh", arguments, &plan)

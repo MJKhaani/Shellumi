@@ -217,9 +217,7 @@ pub fn supported_legacy_ssh_options() -> Vec<(String, String)> {
     })
 }
 
-fn legacy_ssh_options(
-    mut query: impl FnMut(&str) -> Option<Vec<String>>,
-) -> Vec<(String, String)> {
+fn legacy_ssh_options(mut query: impl FnMut(&str) -> Option<Vec<String>>) -> Vec<(String, String)> {
     let categories: &[(&str, &[&str])] = &[
         (
             "KexAlgorithms",
@@ -234,14 +232,28 @@ fn legacy_ssh_options(
         (
             "Ciphers",
             &[
-                "aes128-cbc", "aes192-cbc", "aes256-cbc", "3des-cbc",
-                "blowfish-cbc", "cast128-cbc", "arcfour", "arcfour128", "arcfour256",
+                "aes128-cbc",
+                "aes192-cbc",
+                "aes256-cbc",
+                "3des-cbc",
+                "blowfish-cbc",
+                "cast128-cbc",
+                "arcfour",
+                "arcfour128",
+                "arcfour256",
             ],
         ),
         (
             "MACs",
-            &["hmac-sha1", "hmac-sha1-96", "hmac-md5", "hmac-md5-96",
-                "hmac-sha1-etm@openssh.com", "hmac-ripemd160", "hmac-ripemd160@openssh.com"],
+            &[
+                "hmac-sha1",
+                "hmac-sha1-96",
+                "hmac-md5",
+                "hmac-md5-96",
+                "hmac-sha1-etm@openssh.com",
+                "hmac-ripemd160",
+                "hmac-ripemd160@openssh.com",
+            ],
         ),
     ];
     categories
@@ -267,9 +279,8 @@ pub fn append_legacy_ssh_options(arguments: &mut Vec<String>, options: &[(String
     };
     for (name, value) in options {
         let prefix = format!("{name}=");
-        let existing = (1..end).find(|&index| {
-            arguments[index - 1] == "-o" && arguments[index].starts_with(&prefix)
-        });
+        let existing = (1..end)
+            .find(|&index| arguments[index - 1] == "-o" && arguments[index].starts_with(&prefix));
         if let Some(index) = existing {
             arguments[index] = format!("{name}={value}");
         } else {
@@ -415,12 +426,27 @@ mod tests {
             .with_legacy_rsa_host_key(true);
         let sftp = plan.sftp_arguments.clone();
         append_legacy_ssh_options(&mut plan.ssh_arguments, &options);
-        assert!(plan.ssh_arguments.contains(&"KexAlgorithms=+diffie-hellman-group1-sha1".into()));
-        assert!(plan.ssh_arguments.contains(&"HostKeyAlgorithms=+ssh-rsa,ssh-dss".into()));
-        assert_eq!(plan.ssh_arguments.iter().filter(|arg| arg.starts_with("HostKeyAlgorithms=")).count(), 1);
-        assert!(plan.ssh_arguments.contains(&"StrictHostKeyChecking=ask".into()));
+        assert!(plan
+            .ssh_arguments
+            .contains(&"KexAlgorithms=+diffie-hellman-group1-sha1".into()));
+        assert!(plan
+            .ssh_arguments
+            .contains(&"HostKeyAlgorithms=+ssh-rsa,ssh-dss".into()));
+        assert_eq!(
+            plan.ssh_arguments
+                .iter()
+                .filter(|arg| arg.starts_with("HostKeyAlgorithms="))
+                .count(),
+            1
+        );
+        assert!(plan
+            .ssh_arguments
+            .contains(&"StrictHostKeyChecking=ask".into()));
         assert_eq!(plan.sftp_arguments, sftp);
-        assert!(!plan.ssh_arguments.iter().any(|arg| arg.contains("3des-cbc")));
+        assert!(!plan
+            .ssh_arguments
+            .iter()
+            .any(|arg| arg.contains("3des-cbc")));
     }
 
     #[test]
