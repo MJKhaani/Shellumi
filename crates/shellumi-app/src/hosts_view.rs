@@ -424,7 +424,38 @@ impl Shellumi {
         });
 
         let groups_section = if !groups.is_empty() && query.is_empty() {
-            let mut grid = div().flex().flex_wrap().gap_3();
+            let list_mode = self.view_mode == HostViewMode::List;
+            let mut grid = if list_mode {
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .rounded_xl()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(rgb(MacTheme::BORDER))
+                    .bg(rgb(MacTheme::SURFACE))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .px_4()
+                            .py_2()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(MacTheme::TEXT_TERTIARY))
+                            .bg(rgb(MacTheme::INPUT_BG))
+                            .border_b_1()
+                            .border_color(rgb(MacTheme::BORDER))
+                            .child(div().flex_1().min_w_0().child("NAME"))
+                            .child(div().w(px(72.0)).flex_shrink_0().child("HOSTS"))
+                            .child(div().w(px(80.0)).flex_shrink_0().child("GROUPS"))
+                            .child(div().w(px(40.0)).flex_shrink_0()),
+                    )
+            } else {
+                div().flex().flex_wrap().gap_3()
+            };
             for (idx, group) in groups.iter().enumerate() {
                 let grp_name = group.to_string();
                 let browse_name = grp_name.clone();
@@ -432,6 +463,89 @@ impl Shellumi {
                     .iter()
                     .filter(|h| h.group_name.as_deref() == Some(*group))
                     .count();
+                if list_mode {
+                    let child_count = self
+                        .desktop
+                        .groups
+                        .iter()
+                        .filter(|item| item.parent_group.as_deref() == Some(*group))
+                        .count();
+                    grid = grid.child(
+                        div()
+                            .id(("group-table-row", idx))
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .px_4()
+                            .py_2p5()
+                            .border_b_1()
+                            .border_color(rgb(MacTheme::BORDER))
+                            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.inspector_select_group(&grp_name, cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .w(px(22.0))
+                                            .h(px(22.0))
+                                            .flex_shrink_0()
+                                            .child(Icon::new(IconName::Groups).size(22.0)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                            .truncate()
+                                            .child(group.to_string()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(72.0))
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                    .child(count.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .w(px(80.0))
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                    .child(child_count.to_string()),
+                            )
+                            .child(
+                                div().w(px(40.0)).flex_shrink_0().flex().justify_end().child(
+                                    AppButton::responsive_toolbar(
+                                        ("browse-group-table", idx),
+                                        Icon::new(IconName::Hosts).size(18.0),
+                                        "Open group (hosts and child groups)",
+                                        ButtonVariant::Secondary,
+                                        false,
+                                        true,
+                                    )
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        cx.stop_propagation();
+                                        app.browse_host_group(&browse_name, cx);
+                                    })),
+                                ),
+                            ),
+                    );
+                    continue;
+                }
                 let card = div()
                     .id(("group-card", idx))
                     .w(px(card_width))
