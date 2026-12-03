@@ -3,6 +3,11 @@ use super::*;
 
 impl Shellumi {
     pub(super) fn snippets_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use super::public_inventory::{
+            inventory_grid, inventory_name_cell, inventory_table, inventory_table_row,
+            inventory_text_cell,
+        };
+        let list_mode = self.desktop.snippets_list;
         let action_bar = div()
             .id("snippets-action-bar")
             .flex()
@@ -19,6 +24,18 @@ impl Shellumi {
                 div()
                     .flex()
                     .gap_2()
+                    .flex_wrap()
+                    .child(
+                        button_icon(
+                            "snippets-view-toggle",
+                            if list_mode { "list_view" } else { "grid_view" },
+                            if list_mode { "List view" } else { "Grid view" },
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.desktop.snippets_list = !app.desktop.snippets_list;
+                            cx.notify();
+                        })),
+                    )
                     .child(
                         button_icon("import-snippets", "import", "Import package").on_click(
                             cx.listener(|app, _, _, cx| {
@@ -132,35 +149,88 @@ impl Shellumi {
             .copied()
             .find(|s| Some(s.id) == self.desktop.selected_snippet)
             .or_else(|| snippets.first().copied());
-        let mut list = panel()
-            .w(px(180.0))
-            .min_w(px(130.0))
+        let mut collection = if list_mode {
+            inventory_table(&["NAME", "TAGS"])
+        } else {
+            inventory_grid()
+        };
+        for snippet in snippets {
+            let id = snippet.id;
+            let is_sel = selected.is_some_and(|s| s.id == id);
+            let tags = snippet.tags.join(" · ");
+            if list_mode {
+                collection = collection.child(
+                    inventory_table_row(is_sel)
+                        .id(("snippet-table-row", id as u64))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.desktop.selected_snippet = Some(id);
+                            cx.notify();
+                        }))
+                        .child(inventory_name_cell("edit", snippet.name.clone()))
+                        .child(inventory_text_cell(tags)),
+                );
+            } else {
+                collection = collection.child(
+                    div()
+                        .id(("snippet-grid-card", id as u64))
+                        .w(px(230.0))
+                        .max_w_full()
+                        .min_w_0()
+                        .flex_shrink_0()
+                        .p_3()
+                        .rounded_xl()
+                        .border_1()
+                        .border_color(rgb(if is_sel {
+                            MacTheme::ACCENT_BLUE
+                        } else {
+                            MacTheme::BORDER
+                        }))
+                        .bg(rgb(if is_sel {
+                            MacTheme::SURFACE_ACTIVE
+                        } else {
+                            MacTheme::SURFACE
+                        }))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.desktop.selected_snippet = Some(id);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                .truncate()
+                                .child(snippet.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .text_xs()
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .truncate()
+                                .child(tags),
+                        ),
+                );
+            }
+        }
+        let list = panel()
+            .w(px(280.0))
+            .max_w_full()
+            .min_w_0()
             .flex_shrink_0()
             .flex()
             .flex_col()
             .gap_2()
-            .child(self.desktop.search.clone());
-        for snippet in snippets {
-            let id = snippet.id;
-            let is_sel = selected.is_some_and(|s| s.id == id);
-            list = list.child(
-                button(("snippet", id as u64), snippet.name.clone())
-                    .bg(if is_sel {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(MacTheme::SURFACE)
-                    })
-                    .text_color(if is_sel {
-                        rgb(0xffffff)
-                    } else {
-                        rgb(MacTheme::TEXT_PRIMARY)
-                    })
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.desktop.selected_snippet = Some(id);
-                        cx.notify();
-                    })),
-            );
-        }
+            .child(self.desktop.search.clone())
+            .child(collection);
         let mut editor = panel().flex_1().min_w_0().flex().flex_col().gap_3();
         if let Some(snippet) = selected {
             let id = snippet.id;
