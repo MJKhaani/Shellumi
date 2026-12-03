@@ -528,20 +528,27 @@ impl Shellumi {
                                     .child(child_count.to_string()),
                             )
                             .child(
-                                div().w(px(40.0)).flex_shrink_0().flex().justify_end().child(
-                                    AppButton::responsive_toolbar(
-                                        ("browse-group-table", idx),
-                                        Icon::new(IconName::Hosts).size(18.0),
-                                        "Open group (hosts and child groups)",
-                                        ButtonVariant::Secondary,
-                                        false,
-                                        true,
-                                    )
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        cx.stop_propagation();
-                                        app.browse_host_group(&browse_name, cx);
-                                    })),
-                                ),
+                                div()
+                                    .w(px(40.0))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .justify_end()
+                                    .child(
+                                        AppButton::responsive_toolbar(
+                                            ("browse-group-table", idx),
+                                            Icon::new(IconName::Hosts).size(18.0),
+                                            "Open group (hosts and child groups)",
+                                            ButtonVariant::Secondary,
+                                            false,
+                                            true,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |app, _, _, cx| {
+                                                cx.stop_propagation();
+                                                app.browse_host_group(&browse_name, cx);
+                                            }),
+                                        ),
+                                    ),
                             ),
                     );
                     continue;
