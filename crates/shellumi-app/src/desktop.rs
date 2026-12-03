@@ -1122,8 +1122,11 @@ impl Shellumi {
                             if list_mode { "List view" } else { "Grid view" },
                         )
                         .on_click(cx.listener(|app, _, _, cx| {
-                            app.desktop.tunnels_list = !app.desktop.tunnels_list;
-                            cx.notify();
+                            app.set_inventory_list(
+                                crate::app_appearance::InventorySection::Tunnels,
+                                !app.desktop.tunnels_list,
+                                cx,
+                            );
                         })),
                     )
                     .child(
