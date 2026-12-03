@@ -1225,36 +1225,31 @@ impl Shellumi {
                                     ("tunnel-toggle-btn", tid as usize),
                                     if is_running { "Stop" } else { "Start" },
                                 )
-                                .on_click(
-                                    cx.listener(move |app, _, window, cx| {
+                                .on_click(cx.listener(
+                                    move |app, _, window, cx| {
                                         cx.stop_propagation();
                                         app.toggle_saved_tunnel(tid, window, cx);
-                                    }),
-                                ),
+                                    },
+                                )),
                             )
-                            .child(
-                                button(("tunnel-edit-btn", tid as usize), "Edit")
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        cx.stop_propagation();
-                                        app.open_tunnel_inspector_mode(
-                                            Some(tid),
-                                            crate::ui::inspector::InspectorMode::Edit,
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                button(("tunnel-del-btn", tid as usize), "Delete")
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        cx.stop_propagation();
-                                        app.delete_confirm =
-                                            Some(crate::DeleteTarget::Tunnel(
-                                                tid,
-                                                tname_del.clone(),
-                                            ));
-                                        cx.notify();
-                                    })),
-                            );
+                            .child(button(("tunnel-edit-btn", tid as usize), "Edit").on_click(
+                                cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.open_tunnel_inspector_mode(
+                                        Some(tid),
+                                        crate::ui::inspector::InspectorMode::Edit,
+                                        cx,
+                                    );
+                                }),
+                            ))
+                            .child(button(("tunnel-del-btn", tid as usize), "Delete").on_click(
+                                cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.delete_confirm =
+                                        Some(crate::DeleteTarget::Tunnel(tid, tname_del.clone()));
+                                    cx.notify();
+                                }),
+                            ));
                         if list_mode {
                             list = list.child(
                                 inventory_table_row(false)
@@ -1269,7 +1264,9 @@ impl Shellumi {
                                         );
                                     }))
                                     .child(inventory_name_cell("port_forwarding", tname))
-                                    .child(inventory_text_cell(format!("{bind_str} → {dest_str} · via {gw_name}")))
+                                    .child(inventory_text_cell(format!(
+                                        "{bind_str} → {dest_str} · via {gw_name}"
+                                    )))
                                     .child(inventory_text_cell(format!(
                                         "{type_label} · {}",
                                         if is_running { "Running" } else { "Stopped" },
