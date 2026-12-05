@@ -309,7 +309,7 @@ fn terminal_preview(terminal: TerminalTheme) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap_1
+                .gap_1()
                 .child("ops@switch  $ show status")
                 .child(div().w(px(7.0)).h(px(12.0)).bg(gpui::rgb(palette.cursor))),
         )
