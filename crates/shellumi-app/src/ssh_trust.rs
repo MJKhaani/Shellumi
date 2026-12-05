@@ -44,7 +44,11 @@ pub(super) fn check(
         })
     }) {
         // Never substitute a direct connection for a configured proxy route.
-        return Ok(HostTrust::Ready);
+        return if approval.is_some() {
+            Err("The OpenSSH route changed after approval. Reconnect to verify again.".into())
+        } else {
+            Ok(HostTrust::Ready)
+        };
     }
 
     let directory = tempfile::tempdir().map_err(|_| "Could not prepare the SSH trust check.")?;

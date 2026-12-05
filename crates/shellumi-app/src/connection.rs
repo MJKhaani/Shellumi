@@ -396,7 +396,7 @@ impl Shellumi {
             Ok::<_, String>((plan, trust))
         });
         cx.spawn(async move |app, cx| {
-            let result = async {
+            let result: Result<shellumi_core::connection::ConnectionPlan, String> = async {
                 let (plan, trust) = task.await?;
                 match trust {
                     ssh_trust::HostTrust::Ready => Ok(plan),
