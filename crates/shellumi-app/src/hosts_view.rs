@@ -7,12 +7,12 @@ use std::collections::{HashMap, HashSet};
 
 /// Browse-time index for group links in the active vault. It does not change
 /// host assignments or flatten the subgroup navigation.
-struct GroupTree<'a> {
+pub(crate) struct GroupTree<'a> {
     children: HashMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> GroupTree<'a> {
-    fn new(groups: &'a [HostGroup]) -> Self {
+    pub(crate) fn new(groups: &'a [HostGroup]) -> Self {
         let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
         for group in groups {
             if let Some(parent) = group.parent_group.as_deref() {
@@ -25,7 +25,7 @@ impl<'a> GroupTree<'a> {
         Self { children }
     }
 
-    fn subtree(&self, root: &'a str) -> HashSet<&'a str> {
+    pub(crate) fn subtree(&self, root: &'a str) -> HashSet<&'a str> {
         let mut seen = HashSet::new();
         let mut pending = vec![root];
         while let Some(name) = pending.pop() {
@@ -41,7 +41,7 @@ impl<'a> GroupTree<'a> {
     }
 }
 
-fn visible_inventory_hosts<'a>(
+pub(crate) fn visible_inventory_hosts<'a>(
     hosts: &'a [SavedHost],
     group_scope: Option<&HashSet<&str>>,
     active_tag: Option<&str>,

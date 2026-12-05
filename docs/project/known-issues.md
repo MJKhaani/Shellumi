@@ -20,7 +20,7 @@ Nested groups and Windows identities are supported locally; the schema-33 migrat
 
 ### `GROUP-003` — Parent group omitted nested hosts (fix in review)
 
-The Hosts view previously matched only the selected group name. The proposed fix makes Grid and List use the same descendant-aware host filter and includes nested hosts in group totals. Native click-through acceptance is pending.
+The Hosts view and group inspector previously matched only the selected group name. The proposed fix makes Grid, List, and the inspector use the same descendant-aware host filter and includes nested hosts in group totals. Native click-through acceptance is pending.
 
 ### `UPDATE-001` — Verified updates and installation (open)
 

@@ -2,7 +2,7 @@
 
 ## Unreleased — next-release
 
-- Show hosts from all nested subgroups when opening a group in Grid or List. Group host counts include the entire subtree.
+- Show hosts from all nested subgroups when opening a group in Grid, List, or the group inspector. Group host counts include the entire subtree.
 
 - Add an opt-in experimental Windows portable installer helper. It waits for normal application exit, re-verifies a private package copy, extracts to a new versioned directory, and launches the updated executable without overwriting the previous installation or vault files. Native validation and startup-health rollback remain pending.
 
