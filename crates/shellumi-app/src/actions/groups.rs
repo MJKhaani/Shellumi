@@ -2,6 +2,14 @@
 use super::*;
 
 impl Shellumi {
+    pub(crate) fn allows_local_group_links(&self) -> bool {
+        !self.is_active_vault_remote()
+            && !self
+                .drive_consent
+                .as_ref()
+                .is_some_and(|(id, enabled)| id == &self.active_vault_id && *enabled)
+    }
+
     pub(crate) fn open_group_inspector(&mut self, group_name: &str, cx: &mut Context<Self>) {
         let existing = self.desktop.groups.iter().find(|g| g.name == group_name);
         let default_user = existing
@@ -47,6 +55,7 @@ impl Shellumi {
             identity_id,
             windows_identity_id,
             group_picker: None,
+            inline_identity: None,
             cloud_sync: true,
             error: None,
         });
@@ -54,7 +63,11 @@ impl Shellumi {
     }
 
     pub(crate) fn save_group_inspector(&mut self, cx: &mut Context<Self>) {
-        if self.group_inspector.is_none() {
+        if self
+            .group_inspector
+            .as_ref()
+            .is_none_or(|ins| ins.inline_identity.is_some())
+        {
             return;
         }
         let Some(gen) = self.inspector_coordinator.start_save() else {
@@ -102,11 +115,7 @@ impl Shellumi {
         let parent_group = inspector.parent_group.read(cx).value().trim().to_string();
         let parent_group = (!parent_group.is_empty()).then_some(parent_group);
         if (parent_group.is_some() || windows_identity_id.is_some())
-            && (self.is_active_vault_remote()
-                || self
-                    .drive_consent
-                    .as_ref()
-                    .is_some_and(|(id, enabled)| id == &active_vid && *enabled))
+            && !self.allows_local_group_links()
         {
             let error = "Nested groups and Windows group identities currently require a local vault without cloud synchronization.".to_string();
             self.inspector_coordinator

@@ -34,10 +34,11 @@ Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and V
 1. Click **New Host** in the **Hosts** view.
 2. Enter a **Label** (display name, e.g. `prod-api-01`) and choose the **Protocol**.
 3. Enter **Hostname / IP** and verify or customize **Port**.
-4. Optionally assign a **Group**, **Tags** (comma-separated, e.g. `prod,eu-west`), **Jump Host**, or **Startup Snippet**.
-5. Under **Auth**, choose your credential source:
+4. Choose **Group** above **Username**. Focusing the field offers up to five groups ranked by the number of hosts in each group and its subgroups. Type to filter by name, or type a new name to create a root group when you save the host. Use Up/Down and Enter to choose an option. Tags remain under **Organization**.
+5. Under **Authentication**, choose your credential source:
+   - **Inherit Group:** New hosts default to this when a compatible group identity is available. For SSH/Mosh or RDP, leave **Username** blank to use that identity’s username. Explicit authentication choices are preserved.
    - **Existing Identity:** Select a protocol-compatible reusable identity from the current vault.
-   - **Enter Credentials → Save as Identity:** Create a new reusable identity inline (saved atomically with the host).
+   - **Enter Credentials → Save as Identity:** Enter a username and password to get an inline suggestion. On save, Shellumi reuses an exact matching password identity in the current vault if it can read the credential locally. Otherwise, the new reusable identity is saved together with the host.
    - **Enter Credentials → Save for This Host:** Store a host-specific credential reference in the current vault without adding a reusable identity.
    - **Ask on Connect / Session Only:** Prompt at connection time without storing secrets.
 6. Click **Save** in the Inspector footer.
@@ -54,8 +55,8 @@ Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and V
 
 ## Groups, Inheritance, Tags & Organization
 
-- **Creating & Selecting Groups:** Click **New group** in the Hosts toolbar, enter a unique name and optional username, port and identity, then save. Empty groups do not require a placeholder host. Click a group card to open its Inspector. Use **View group hosts** in the Inspector to filter its members. Use the Inspector for editing, removal, connection and collaboration actions. Existing tags are preserved on editing; the group editor supports choosing a parent and separate protocol identities.
-- **Configuration Inheritance:** Hosts inside a group inherit unset fields (username, port, identity) from their assigned group while displaying per-host overrides clearly.
+- **Creating & Selecting Groups:** Click **New group** in the Hosts toolbar. Select a saved identity or use **Create SSH identity** or **Create Windows identity** to enter a new one without leaving the Inspector. **Create and select** stores the reusable identity immediately. Click **Save** on the group to apply it. An identity created this way remains available in Keychain even if you discard the group draft. Empty groups do not require a placeholder host. Click a group card to open its Inspector. Use **View group hosts** in the Inspector to filter its members. Use the Inspector for editing, removal, connection and collaboration actions. Existing tags are preserved on editing; the group editor supports choosing a parent and separate protocol identities.
+- **Configuration Inheritance:** The nearest compatible group identity supplies inherited credentials, unless the host has an explicit identity, its own credentials, or an explicit Ask on Connect choice. Nested groups and Windows group identities require a local vault without sync.
 - **Tags, Search & Sorting:** Filter hosts by group, tag, or search query in the Hosts toolbar.
 - **Duplicating & Moving Hosts:** Duplicate an existing host to clone its protocol settings, or reassign its **Group** in the Inspector. Moving or copying hosts across *different* vaults requires an explicit cross-vault action so credentials never leak silently.
 

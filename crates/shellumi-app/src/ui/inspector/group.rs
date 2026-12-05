@@ -355,8 +355,12 @@ impl Shellumi {
                 "Default Port (blank inherits)",
                 ins.default_port.clone(),
             ))
-            .child(self.render_group_identity_picker(ins.identity_id, false, cx))
-            .child(self.render_group_identity_picker(ins.windows_identity_id, true, cx));
+            .child(self.render_group_identity_picker(ins.identity_id, false, cx));
+        form_body = form_body.child(if self.allows_local_group_links() {
+            self.render_group_identity_picker(ins.windows_identity_id, true, cx)
+        } else {
+            caption("Windows / RDP group identities require a local vault without sync.")
+        });
 
         let mut footer = div()
             .p_4()
@@ -371,23 +375,29 @@ impl Shellumi {
             footer = footer.child(crate::ui::components::error_notice(err.clone()));
         }
 
-        let buttons_row = div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap_2()
-            .child(
+        let saving = self.inspector_coordinator.is_saving();
+        let can_save = !saving && ins.inline_identity.is_none();
+        let mut buttons_row = div().flex().items_center().justify_end().gap_2();
+        if !saving {
+            buttons_row = buttons_row.child(
                 AppButton::new("group-inspector-cancel-btn", "Cancel", ButtonVariant::Ghost)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.inspector_back(cx);
-                    })),
-            )
-            .child(
-                AppButton::new("group-inspector-save-btn", "Save", ButtonVariant::Primary)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.save_group_inspector(cx);
-                    })),
+                    .on_click(cx.listener(|app, _, _, cx| app.inspector_back(cx))),
             );
+        }
+        buttons_row = buttons_row.child(if can_save {
+            AppButton::new("group-inspector-save-btn", "Save", ButtonVariant::Primary)
+                .on_click(cx.listener(|app, _, _, cx| app.save_group_inspector(cx)))
+        } else {
+            AppButton::new(
+                "group-inspector-save-btn",
+                if saving {
+                    "Saving…"
+                } else {
+                    "Finish identity first"
+                },
+                ButtonVariant::Secondary,
+            )
+        });
 
         footer = footer.child(buttons_row);
 
@@ -564,7 +574,100 @@ impl Shellumi {
                 }
                 menu
             });
-        simple_field(label, combo_box(trigger, menu, 260.0))
+        let mut row = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(simple_field(label, combo_box(trigger, menu, 260.0)));
+        match self
+            .group_inspector
+            .as_ref()
+            .and_then(|g| g.inline_identity.as_ref())
+        {
+            Some((slot, draft)) if *slot == windows => {
+                let mut editor = div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        crate::ui::components::TextField::new("Identity name", draft.name.clone())
+                            .required(true),
+                    )
+                    .child(
+                        crate::ui::components::TextField::new("Username", draft.username.clone())
+                            .required(true),
+                    )
+                    .child(
+                        crate::ui::components::PasswordField::new(
+                            "Password",
+                            draft.password.clone(),
+                        )
+                        .required(windows),
+                    );
+                if !windows {
+                    editor = editor
+                        .child(crate::ui::components::TextField::new(
+                            "Private key path (alternative to password)",
+                            draft.key_path.clone(),
+                        ))
+                        .child(crate::ui::components::PasswordField::new(
+                            "Key passphrase (optional)",
+                            draft.passphrase.clone(),
+                        ));
+                }
+                if let Some(error) = &draft.error {
+                    editor = editor.child(crate::ui::components::error_notice(error.clone()));
+                }
+                let buttons = div().flex().flex_wrap().gap_2();
+                let buttons = if self.inspector_coordinator.is_saving() {
+                    buttons.child(caption("Creating identity…"))
+                } else {
+                    buttons
+                        .child(
+                            AppButton::new(
+                                "cancel-inline-group-identity",
+                                "Cancel identity",
+                                ButtonVariant::Ghost,
+                            )
+                            .on_click(
+                                cx.listener(|app, _, _, cx| app.cancel_group_identity_draft(cx)),
+                            ),
+                        )
+                        .child(
+                            AppButton::new(
+                                "save-inline-group-identity",
+                                "Create and select",
+                                ButtonVariant::Primary,
+                            )
+                            .on_click(cx.listener(
+                                move |app, _, _, cx| app.save_group_identity_draft(windows, cx),
+                            )),
+                        )
+                };
+                row = row.child(simple_section("New reusable identity", editor
+                    .child(caption("Creates an identity in this vault now. Save the group to apply it to hosts."))
+                    .child(buttons)));
+            }
+            None => {
+                row =
+                    row.child(
+                        AppButton::new(
+                            gpui::SharedString::from(format!("create-group-{key}-identity")),
+                            if windows {
+                                "Create Windows identity"
+                            } else {
+                                "Create SSH identity"
+                            },
+                            ButtonVariant::Ghost,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.open_group_identity_draft(windows, cx)
+                        })),
+                    );
+            }
+            _ => {}
+        }
+        row
     }
 
     fn select_group_identity(
@@ -573,6 +676,9 @@ impl Shellumi {
         identity: Option<i64>,
         cx: &mut Context<Self>,
     ) {
+        if self.inspector_coordinator.is_saving() {
+            return;
+        }
         if let Some(ins) = &mut self.group_inspector {
             ins.group_picker = None;
             if windows {

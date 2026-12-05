@@ -157,7 +157,10 @@ impl Shellumi {
                         .unwrap_or_default()
                 });
                 let user = rdp_cfg.username.clone().or_else(|| {
-                    if matches!(host.destination.username().trim(), "" | "-") {
+                    if matches!(
+                        host.destination.username().trim(),
+                        "" | "-" | shellumi_core::group::INHERITED_USERNAME
+                    ) {
                         None
                     } else {
                         Some(host.destination.username().to_string())
