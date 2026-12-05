@@ -1322,7 +1322,15 @@ pub async fn resolve_remote_desktop_auth_with_key(
     let resolved = resolve_protocol_auth(&store, &host, cred_store.as_ref()).await?;
     let vault_store = shellumi_core::VaultCredentialStore::new(&*cred_store, &store.host_vault_id);
     if let Some(ident) = resolved.identity {
-        let uname = if ident.username.is_empty() || ident.username == "-" {
+        let explicit = host.destination.username();
+        let uname = if proto == shellumi_core::ConnectionProtocol::Rdp
+            && matches!(resolved.source, ResolvedAuthSource::InheritedGroup(_))
+            && !matches!(
+                explicit,
+                "" | "-" | shellumi_core::group::INHERITED_USERNAME
+            ) {
+            Some(explicit.to_string())
+        } else if ident.username.is_empty() || ident.username == "-" {
             None
         } else {
             Some(ident.username.clone())
@@ -1754,12 +1762,18 @@ mod connection_tests {
             })
             .await
             .unwrap();
-        let rdp_dest = SshDestination::new("10.0.0.88", "corpuser", 3389).unwrap();
+        let nested_windows_group = shellumi_core::HostGroup::new("WindowsSites", None, None, &[])
+            .unwrap()
+            .with_parent_group(Some("WindowsFleet".into()));
+        store.add_group(&nested_windows_group).await.unwrap();
+        let rdp_dest =
+            SshDestination::new("10.0.0.88", shellumi_core::group::INHERITED_USERNAME, 3389)
+                .unwrap();
         let rdp_inherited_id = store
             .add_full(
                 "RDP Inherited",
                 &rdp_dest,
-                Some("WindowsFleet"),
+                Some("WindowsSites"),
                 &[],
                 None,
                 None,

@@ -141,6 +141,9 @@ impl HostGroup {
     }
 }
 
+/// Persisted marker for a host that obtains its username from its credential source.
+pub const INHERITED_USERNAME: &str = "default_placeholder";
+
 /// Resolves effective connection parameters for a host, inheriting missing username
 /// or port settings from its group when available.
 pub fn resolve_effective_destination(
@@ -163,18 +166,16 @@ pub fn resolve_effective_destination_with_identity(
 ) -> Result<SshDestination, DestinationError> {
     let effective_user = match username {
         Some(u)
-            if !u.trim().is_empty()
-                && u.trim() != "default_placeholder"
-                && u.trim() != "original" =>
+            if !u.trim().is_empty() && u.trim() != INHERITED_USERNAME && u.trim() != "original" =>
         {
             u.trim()
         }
         _ => match identity {
-            Some(ident) if !ident.username.trim().is_empty() => ident.username.trim(),
+            Some(ident) if !matches!(ident.username.trim(), "" | "-") => ident.username.trim(),
             _ => match group.and_then(|g| g.default_username.as_deref()) {
                 Some(gu) => gu,
                 None => match username {
-                    Some(u) if !u.trim().is_empty() => u.trim(),
+                    Some(u) if !matches!(u.trim(), "" | INHERITED_USERNAME) => u.trim(),
                     _ => return Err(DestinationError::InvalidUsername),
                 },
             },

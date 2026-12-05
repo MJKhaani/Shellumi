@@ -748,6 +748,7 @@ struct GroupInspectorState {
     identity_id: Option<i64>,
     windows_identity_id: Option<i64>,
     group_picker: Option<&'static str>,
+    inline_identity: Option<(bool, IdentityModalState)>,
     cloud_sync: bool,
     error: Option<String>,
 }
@@ -1882,6 +1883,11 @@ struct HostForm {
     inspector_expanded: [bool; 5],
     protocol_picker_open: bool,
     identity_picker_open: bool,
+    group_picker_open: bool,
+    group_search_base: String,
+    group_highlight: Option<usize>,
+    group_focus_subscriptions: Option<(gpui::Subscription, gpui::Subscription)>,
+    auth_source_explicit: bool,
     identity_id: Option<i64>,
     id: Option<i64>,
     name: Entity<TextInput>,
@@ -1924,8 +1930,16 @@ struct HostForm {
 }
 
 fn format_endpoint(username: &str, hostname: &str, port: u16) -> String {
-    if hostname.parse::<std::net::Ipv6Addr>().is_ok() {
-        format!("{username}@[{hostname}]:{port}")
+    let hostname = if hostname.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("[{hostname}]")
+    } else {
+        hostname.to_string()
+    };
+    if matches!(
+        username,
+        "" | "-" | shellumi_core::group::INHERITED_USERNAME
+    ) {
+        format!("{hostname}:{port}")
     } else {
         format!("{username}@{hostname}:{port}")
     }

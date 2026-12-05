@@ -9,7 +9,8 @@ Shellumi separates **reusable identities** from **host-specific credentials** an
 ## Credential Modes & Semantics
 
 1. **Reusable Identity (Independent or Inline):**
-   - Create independently in the **Keychain** view (**New Identity**), or inline while adding/editing a host (**Enter Credentials → Save as Identity**).
+   - Create independently in **Keychain**, while adding a host (**Enter Credentials → Save as Identity**), or from either compatible identity slot in the Group Inspector. The Group Inspector creates and selects the identity before the group is saved.
+   - For a host password, explicit **Save as Identity** checks compatible password identities for that username in the active vault and reuses an exact match, including password whitespace. It never reads other vaults or checks credentials while you type.
    - Reference the same identity across multiple hosts and groups without duplicating secrets.
 2. **Save for This Host (Host-Specific):**
    - Stores a vault-scoped credential reference (`keychain://...`) bound to that single host without cluttering the reusable identity list.

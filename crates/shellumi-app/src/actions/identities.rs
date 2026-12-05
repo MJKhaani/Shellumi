@@ -3,6 +3,11 @@ use super::*;
 
 impl Shellumi {
     pub(crate) fn open_identity_modal(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
+        self.identity_modal = Some(self.build_identity_draft(id, cx));
+        cx.notify();
+    }
+
+    fn build_identity_draft(&self, id: Option<i64>, cx: &mut Context<Self>) -> IdentityModalState {
         let existing = id.and_then(|id_val| self.identities.iter().find(|i| i.id == id_val));
         let name = existing.map(|i| i.name.as_str()).unwrap_or("");
         let user = existing.map(|i| i.username.as_str()).unwrap_or("");
@@ -32,7 +37,7 @@ impl Shellumi {
         cx.observe(&tags_input, |app, _, cx| app.inspector_mark_dirty(cx))
             .detach();
 
-        self.identity_modal = Some(IdentityModalState {
+        IdentityModalState {
             editing_id: id,
             name: name_input,
             username: user_input,
@@ -41,15 +46,56 @@ impl Shellumi {
             passphrase: pass_input,
             tags: tags_input,
             error: None,
-        });
-        cx.notify();
+        }
+    }
+
+    pub(crate) fn open_group_identity_draft(&mut self, windows: bool, cx: &mut Context<Self>) {
+        if self
+            .group_inspector
+            .as_ref()
+            .is_none_or(|ins| ins.inline_identity.is_some())
+            || (windows && !self.allows_local_group_links())
+        {
+            return;
+        }
+        let draft = self.build_identity_draft(None, cx);
+        if let Some(group) = self.group_inspector.as_mut() {
+            group.group_picker = None;
+            group.inline_identity = Some((windows, draft));
+            self.inspector_mark_dirty(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn cancel_group_identity_draft(&mut self, cx: &mut Context<Self>) {
+        if self.inspector_coordinator.is_saving() {
+            return;
+        }
+        if let Some(group) = self.group_inspector.as_mut() {
+            group.inline_identity = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn save_group_identity_draft(&mut self, windows: bool, cx: &mut Context<Self>) {
+        self.save_inspector_identity(Some(windows), cx);
     }
 
     pub(crate) fn save_identity_modal(&mut self, cx: &mut Context<Self>) {
+        self.save_inspector_identity(None, cx);
+    }
+
+    fn save_inspector_identity(&mut self, group_slot: Option<bool>, cx: &mut Context<Self>) {
+        if group_slot == Some(true) && !self.allows_local_group_links() {
+            return;
+        }
+        if self.inspector_identity_draft(group_slot).is_none() {
+            return;
+        }
         let Some(gen) = self.inspector_coordinator.start_save() else {
             return;
         };
-        let Some(modal) = &self.identity_modal else {
+        let Some(modal) = self.inspector_identity_draft(group_slot) else {
             return;
         };
         let active_vid = self.active_vault_id.clone();
@@ -72,15 +118,30 @@ impl Shellumi {
             .cloned();
 
         if name.is_empty() || username.is_empty() {
-            if let Some(m) = &mut self.identity_modal {
-                m.error = Some("Identity name and username cannot be empty".into());
-                self.inspector_coordinator.fail_save(
-                    &active_vid,
-                    gen,
-                    "Identity name and username cannot be empty".into(),
-                );
-                cx.notify();
+            self.fail_inspector_identity_save(
+                group_slot,
+                &active_vid,
+                gen,
+                "Identity name and username cannot be empty".into(),
+                cx,
+            );
+            return;
+        }
+        let inline_error = match group_slot {
+            Some(true) if password.is_empty() => Some("Enter the Windows password."),
+            Some(false) if password.is_empty() && key_path.is_empty() => {
+                Some("Enter a password or an SSH private key path.")
             }
+            Some(false) if !password.is_empty() && !key_path.is_empty() => {
+                Some("Choose either a password or a private key, not both.")
+            }
+            Some(false) if key_path.is_empty() && !passphrase.is_empty() => {
+                Some("A key passphrase requires a private key path.")
+            }
+            _ => None,
+        };
+        if let Some(error) = inline_error {
+            self.fail_inspector_identity_save(group_slot, &active_vid, gen, error.into(), cx);
             return;
         }
 
@@ -121,12 +182,20 @@ impl Shellumi {
         };
 
         let Some(db_path) = self.active_vault_db_path() else {
+            self.fail_inspector_identity_save(
+                group_slot,
+                &active_vid,
+                gen,
+                "Vault storage is unavailable.".into(),
+                cx,
+            );
             return;
         };
         let active_vault_id = self.active_vault_id.clone();
         let active_vault_id_task = active_vault_id.clone();
         let vault_key = self.active_vault_key();
         let is_remote = self.is_active_vault_remote();
+        cx.notify();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
@@ -254,7 +323,6 @@ impl Shellumi {
                         is_remote,
                     )
                     .await
-                    .map(|_| ())
                     .map_err(|e| e.to_string());
 
                 if let Err(ref err_msg) = result {
@@ -318,16 +386,50 @@ impl Shellumi {
         cx.spawn(async move |app, cx| {
             let res = task.await;
             let _ = app.update(cx, |app, cx| {
-                if let Err(err) = res {
-                    if let Some(m) = &mut app.identity_modal {
-                        m.error = Some(err.clone());
-                        cx.notify();
+                let saved_id = match res {
+                    Ok(id) => id,
+                    Err(err) => {
+                        app.fail_inspector_identity_save(
+                            group_slot,
+                            &active_vault_id,
+                            gen,
+                            err,
+                            cx,
+                        );
+                        return;
                     }
-                    app.inspector_coordinator
-                        .fail_save(&active_vault_id, gen, err);
+                };
+                if let Some(windows) = group_slot {
+                    if !app
+                        .inspector_coordinator
+                        .complete_inline_save(&active_vault_id, gen)
+                    {
+                        tracing::warn!("Discarded stale inline identity result");
+                        return;
+                    }
+                    if let Some(group) = &mut app.group_inspector {
+                        group.inline_identity = None;
+                        if windows {
+                            group.windows_identity_id = Some(saved_id);
+                        } else {
+                            group.identity_id = Some(saved_id);
+                        }
+                    }
+                    app.inspector_mark_dirty(cx);
+                    app.load_identities(cx);
+                    app.desktop.message =
+                        Some("Identity created. Save the group to apply it.".into());
+                    if is_remote {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        app.sync_scheduler.notify_local_mutation(now);
+                    }
+                    tracing::info!(windows, "Inline group identity created");
+                    cx.notify();
                 } else {
-                    let target_id = editing_id
-                        .or_else(|| app.identities.iter().find(|i| i.name == name).map(|i| i.id));
+                    let target_id = Some(saved_id);
                     let target =
                         crate::ui::inspector::coordinator::InspectorTarget::Identity(target_id);
                     let ok = app
@@ -369,6 +471,44 @@ impl Shellumi {
             });
         })
         .detach();
+    }
+
+    fn inspector_identity_draft(&self, slot: Option<bool>) -> Option<&IdentityModalState> {
+        match slot {
+            Some(windows) => {
+                let (slot, draft) = self.group_inspector.as_ref()?.inline_identity.as_ref()?;
+                (*slot == windows).then_some(draft)
+            }
+            None => self.identity_modal.as_ref(),
+        }
+    }
+
+    fn fail_inspector_identity_save(
+        &mut self,
+        slot: Option<bool>,
+        vault_id: &str,
+        generation: u64,
+        error: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .inspector_coordinator
+            .fail_save(vault_id, generation, error.clone())
+        {
+            return;
+        }
+        let draft = match slot {
+            Some(windows) => self.group_inspector.as_mut().and_then(|group| {
+                let (slot, draft) = group.inline_identity.as_mut()?;
+                (*slot == windows).then_some(draft)
+            }),
+            None => self.identity_modal.as_mut(),
+        };
+        if let Some(draft) = draft {
+            draft.error = Some(error);
+        }
+        tracing::warn!("Inspector identity save failed");
+        cx.notify();
     }
 
     pub(crate) fn delete_identity(&mut self, id: i64, cx: &mut Context<Self>) {
