@@ -7,6 +7,7 @@ These are development-branch scenarios, not a passed acceptance report. Use a di
 | Area | Scenario | Expected behavior |
 | --- | --- | --- |
 | Build | Run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, then build with `cargo build --locked --release -p shellumi-app` | Clean compile before using real data |
+| Nested host browsing | Open a parent that has no direct hosts but contains hosts two or more levels down. Repeat in Grid and List, apply a tag and search term, then open a child and return using the breadcrumb. | Parent lists all descendant hosts once, excludes siblings and ungrouped hosts, and shows only direct child groups. The group host count covers the subtree; search and tags narrow visible hosts. |
 | Migration | Open a copy of a schema-33 vault with nested groups and both identity slots | Groups, host associations, identity slots and stable IDs preserved across reopen |
 | Groups | Create a root/child/grandchild; rename and move them; attempt a cycle and delete a parent with children | Renames preserve links; invalid moves/deletes rejected |
 | Credentials | Connect with explicit host identity and inherited group identity; remove a host-assigned identity | Missing explicit identity blocks connection rather than falling back |

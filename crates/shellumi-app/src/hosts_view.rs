@@ -1,7 +1,75 @@
 //! Hosts inventory page and editor rendering.
 use super::*;
 use crate::ui::icon::{Icon, IconName};
+use shellumi_core::HostGroup;
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use std::collections::{HashMap, HashSet};
+
+/// Browse-time index for group links in the active vault. It does not change
+/// host assignments or flatten the subgroup navigation.
+struct GroupTree<'a> {
+    children: HashMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> GroupTree<'a> {
+    fn new(groups: &'a [HostGroup]) -> Self {
+        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+        for group in groups {
+            if let Some(parent) = group.parent_group.as_deref() {
+                children
+                    .entry(parent)
+                    .or_default()
+                    .push(group.name.as_str());
+            }
+        }
+        Self { children }
+    }
+
+    fn subtree(&self, root: &'a str) -> HashSet<&'a str> {
+        let mut seen = HashSet::new();
+        let mut pending = vec![root];
+        while let Some(name) = pending.pop() {
+            // Also bounds traversal if a legacy vault exposes a cycle.
+            if !seen.insert(name) {
+                continue;
+            }
+            if let Some(children) = self.children.get(name) {
+                pending.extend(children.iter().copied());
+            }
+        }
+        seen
+    }
+}
+
+fn visible_inventory_hosts<'a>(
+    hosts: &'a [SavedHost],
+    group_scope: Option<&HashSet<&str>>,
+    active_tag: Option<&str>,
+    query: &str,
+) -> Vec<&'a SavedHost> {
+    hosts
+        .iter()
+        .filter(|host| {
+            group_scope.is_none_or(|scope| {
+                host.group_name
+                    .as_deref()
+                    .is_some_and(|name| scope.contains(name))
+            }) && active_tag.is_none_or(|tag| host.tags.iter().any(|item| item == tag))
+                && (query.is_empty()
+                    || host.name.to_lowercase().contains(query)
+                    || host.destination.host().to_lowercase().contains(query)
+                    || host.destination.username().to_lowercase().contains(query)
+                    || host
+                        .group_name
+                        .as_ref()
+                        .is_some_and(|group| group.to_lowercase().contains(query))
+                    || host
+                        .tags
+                        .iter()
+                        .any(|tag| tag.to_lowercase().contains(query)))
+        })
+        .collect()
+}
 
 impl Shellumi {
     /// Use the same connection pipeline as the inspector, without selecting a host.
@@ -63,24 +131,17 @@ impl Shellumi {
             search_val
         };
 
-        let filtered: Vec<&SavedHost> = hosts
-            .iter()
-            .filter(|host| {
-                group_matches(host.group_name.as_deref(), self.selected_group.as_deref())
-                    && (query.is_empty()
-                        || host.name.to_lowercase().contains(&query)
-                        || host.destination.host().to_lowercase().contains(&query)
-                        || host.destination.username().to_lowercase().contains(&query)
-                        || host
-                            .group_name
-                            .as_ref()
-                            .is_some_and(|group| group.to_lowercase().contains(&query))
-                        || host
-                            .tags
-                            .iter()
-                            .any(|tag| tag.to_lowercase().contains(&query)))
-            })
-            .collect();
+        let group_tree = GroupTree::new(&self.desktop.groups);
+        let group_scope = self
+            .selected_group
+            .as_deref()
+            .map(|name| group_tree.subtree(name));
+        let mut filtered = visible_inventory_hosts(
+            hosts,
+            group_scope.as_ref(),
+            self.active_tag_filter.as_deref(),
+            &query,
+        );
         let selected = filtered
             .iter()
             .copied()
@@ -456,20 +517,20 @@ impl Shellumi {
             } else {
                 div().flex().flex_wrap().gap_3()
             };
+            let mut direct_host_counts: HashMap<&str, usize> = HashMap::new();
+            for group in hosts.iter().filter_map(|host| host.group_name.as_deref()) {
+                *direct_host_counts.entry(group).or_default() += 1;
+            }
             for (idx, group) in groups.iter().enumerate() {
                 let grp_name = group.to_string();
                 let browse_name = grp_name.clone();
-                let count = hosts
+                let count: usize = group_tree
+                    .subtree(group)
                     .iter()
-                    .filter(|h| h.group_name.as_deref() == Some(*group))
-                    .count();
+                    .filter_map(|name| direct_host_counts.get(name))
+                    .sum();
                 if list_mode {
-                    let child_count = self
-                        .desktop
-                        .groups
-                        .iter()
-                        .filter(|item| item.parent_group.as_deref() == Some(*group))
-                        .count();
+                    let child_count = group_tree.children.get(group).map_or(0, Vec::len);
                     grid = grid.child(
                         div()
                             .id(("group-table-row", idx))
@@ -671,35 +732,6 @@ impl Shellumi {
             None
         };
 
-        // Filtering and sorting
-        let mut filtered: Vec<&SavedHost> = hosts
-            .iter()
-            .filter(|h| {
-                if let Some(grp) = &self.selected_group {
-                    if h.group_name.as_deref() != Some(grp.as_str()) {
-                        return false;
-                    }
-                }
-                if let Some(tag) = &self.active_tag_filter {
-                    if !h.tags.contains(tag) {
-                        return false;
-                    }
-                }
-                if query.is_empty() {
-                    return true;
-                }
-                let query = query.to_lowercase();
-                h.name.to_lowercase().contains(&query)
-                    || h.destination.host().to_lowercase().contains(&query)
-                    || h.destination.username().to_lowercase().contains(&query)
-                    || h.tags.iter().any(|t| t.to_lowercase().contains(&query))
-                    || h.group_name
-                        .as_ref()
-                        .map(|g| g.to_lowercase().contains(&query))
-                        .unwrap_or(false)
-            })
-            .collect();
-
         match self.sort_mode {
             HostSortMode::AlphaAsc => filtered.sort_by_key(|a| a.name.to_lowercase()),
             HostSortMode::AlphaDesc => {
@@ -837,20 +869,28 @@ impl Shellumi {
             hosts_grid = hosts_grid.child(card);
         }
 
-        if filtered.is_empty() {
-            let message = match &self.hosts {
-                HostState::Loading => "Loading hosts…".to_string(),
-                HostState::MigrationRequired(msg) => {
-                    format!("Legacy data detected: {msg}. Please complete migration to access your vaults.")
-                }
-                HostState::Error(error) => format!("Could not load hosts: {error}"),
-                HostState::NoDatabase => "Host storage is unavailable.".to_string(),
-                HostState::Loaded(hosts) if hosts.is_empty() => {
-                    "No saved hosts yet. Click '+ New host' above to add your first connection."
-                        .to_string()
-                }
-                _ => "No hosts match your search.".to_string(),
-            };
+        let empty_message = filtered.is_empty().then(|| match &self.hosts {
+            HostState::Loading => "Loading hosts…".to_string(),
+            HostState::MigrationRequired(msg) => {
+                format!(
+                    "Legacy data detected: {msg}. Please complete migration to access your vaults."
+                )
+            }
+            HostState::Error(error) => format!("Could not load hosts: {error}"),
+            HostState::NoDatabase => "Host storage is unavailable.".to_string(),
+            HostState::Loaded(hosts) if hosts.is_empty() => {
+                "No saved hosts yet. Click '+ New host' above to add your first connection."
+                    .to_string()
+            }
+            _ if !query.is_empty() || self.active_tag_filter.is_some() => {
+                "No hosts match your filters.".into()
+            }
+            _ if self.selected_group.is_some() => {
+                "No saved hosts in this group or its subgroups.".into()
+            }
+            _ => "No saved hosts.".into(),
+        });
+        if let Some(message) = &empty_message {
             hosts_grid = hosts_grid.child(
                 div()
                     .p_8()
@@ -858,7 +898,7 @@ impl Shellumi {
                     .text_center()
                     .text_sm()
                     .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                    .child(message),
+                    .child(message.clone()),
             );
         }
 
@@ -1032,7 +1072,7 @@ impl Shellumi {
                     list_col = list_col.child(row);
                 }
 
-                if filtered.is_empty() {
+                if let Some(message) = empty_message {
                     list_col = list_col.child(
                         div()
                             .p_8()
@@ -1040,7 +1080,7 @@ impl Shellumi {
                             .text_center()
                             .text_sm()
                             .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                            .child("No hosts match your filter criteria."),
+                            .child(message),
                     );
                 }
 
@@ -1192,5 +1232,82 @@ impl Shellumi {
             result = result.child(self.render_invite_team_modal(modal, cx));
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::*;
+
+    fn group(name: &str, parent: Option<&str>) -> HostGroup {
+        HostGroup::new(name, None, None, &[])
+            .unwrap()
+            .with_parent_group(parent.map(str::to_owned))
+    }
+
+    fn saved_host(id: i64, name: &str, group: Option<&str>, tag: &str) -> SavedHost {
+        SavedHost {
+            id,
+            name: name.into(),
+            destination: SshDestination::new("192.0.2.1", "operator", 22).unwrap(),
+            group_name: group.map(str::to_owned),
+            tags: vec![tag.into()],
+            jump_host: None,
+            startup_snippet_id: None,
+            protocol: "ssh".into(),
+            protocol_config: None,
+            identity_id: None,
+            auth_dependency_unresolved: false,
+            unresolved_identity_name: None,
+        }
+    }
+
+    #[test]
+    fn parent_and_child_views_include_all_descendant_hosts_but_not_unrelated_hosts() {
+        let groups = [
+            group("Company", None),
+            group("Production", Some("Company")),
+            group("Network", Some("Production")),
+            group("Switches", Some("Network")),
+            group("Building A", Some("Switches")),
+            group("Staging", None),
+            group("Production Archive", None),
+        ];
+        let hosts = [
+            saved_host(1, "gateway", Some("Production"), "ops"),
+            saved_host(2, "router", Some("Network"), "ops"),
+            saved_host(3, "access-switch", Some("Building A"), "ops"),
+            saved_host(4, "staging-switch", Some("Staging"), "ops"),
+            saved_host(5, "ungrouped-switch", None, "ops"),
+            saved_host(6, "backup-switch", Some("Production Archive"), "ops"),
+            saved_host(7, "lab-switch", Some("Switches"), "lab"),
+        ];
+        let tree = GroupTree::new(&groups);
+        let ids = |root: Option<&str>, tag: Option<&str>, query: &str| {
+            let scope = root.map(|name| tree.subtree(name));
+            visible_inventory_hosts(&hosts, scope.as_ref(), tag, query)
+                .into_iter()
+                .map(|host| host.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(Some("Company"), None, ""), vec![1, 2, 3, 7]);
+        assert_eq!(ids(Some("Production"), None, ""), vec![1, 2, 3, 7]);
+        assert_eq!(ids(Some("Switches"), None, ""), vec![3, 7]);
+        assert_eq!(ids(Some("Production"), Some("ops"), "switch"), vec![3]);
+        assert_eq!(ids(Some("Production"), None, "building a"), vec![3]);
+        assert_eq!(ids(None, None, ""), vec![1, 2, 3, 4, 5, 6, 7]);
+        assert!(ids(Some("missing"), None, "").is_empty());
+    }
+
+    #[test]
+    fn legacy_direct_members_still_work_and_cycles_terminate() {
+        let groups = [
+            group("A", Some("B")),
+            group("B", Some("A")),
+            group("C", None),
+        ];
+        let tree = GroupTree::new(&groups);
+        assert_eq!(tree.subtree("A"), HashSet::from(["A", "B"]));
+        assert_eq!(tree.subtree("legacy"), HashSet::from(["legacy"]));
     }
 }
