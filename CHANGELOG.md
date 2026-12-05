@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Add a Personalize step with app theme previews, a terminal palette preview, and optional legacy SSHv2 compatibility. Choices are saved on this device at setup completion.
+
 - Add an opt-in experimental Windows portable installer helper. It waits for normal application exit, re-verifies a private package copy, extracts to a new versioned directory, and launches the updated executable without overwriting the previous installation or vault files. Native validation and startup-health rollback remain pending.
 
 - Harden flat vault backup/Drive export and import with portable metadata and stable identity/host association, startup snippet name remapping, dependency ordering, rejection of duplicate/unsupported records, and SQL transaction rollback. Wizard restoration now consumes normalized authenticated records instead of retrying failed writes with another password. Extended cloud group synchronization and cross-store recovery remain gated.

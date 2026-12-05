@@ -4842,6 +4842,7 @@ pub fn run_app() {
 
                 let handle = ui::setup_wizard_window::SetupWizardView::open_window(
                     wizard_base_dir,
+                    database.clone(),
                     force_wizard,
                     Some(std::sync::Arc::new(move |keys, attempt_id, cx| {
                         let db_for_main = db_for_main.clone();
