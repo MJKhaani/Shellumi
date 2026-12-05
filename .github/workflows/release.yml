@@ -26,6 +26,18 @@ jobs:
         with:
           ref: ${{ inputs.release_tag || github.ref }}
           persist-credentials: false
+      - name: Verify crate versions match the tag
+        shell: bash
+        env:
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          SHELLUMI_VERSION="${TAG#v}"
+          [[ "$SHELLUMI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Expected a semantic version tag"; exit 1; }
+          for manifest in crates/*/Cargo.toml; do
+            crate_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$manifest")"
+            [[ "$crate_version" == "$SHELLUMI_VERSION" ]] || { echo "Version mismatch in $manifest: $crate_version != $SHELLUMI_VERSION"; exit 1; }
+          done
       - name: Verify tagged source commit
         shell: bash
         env:
@@ -103,13 +115,6 @@ jobs:
           xcrun --find metal
       - name: Install Rust target
         run: rustup update stable && rustup default stable && rustup target add ${{ matrix.target }}
-      - name: Verify crate versions match the tag
-        shell: bash
-        run: |
-          for manifest in crates/*/Cargo.toml; do
-            crate_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$manifest")"
-            [[ "$crate_version" == "$SHELLUMI_VERSION" ]] || { echo "Version mismatch in $manifest: $crate_version != $SHELLUMI_VERSION"; exit 1; }
-          done
       - name: Validate release Google OAuth configuration
         shell: bash
         env:
