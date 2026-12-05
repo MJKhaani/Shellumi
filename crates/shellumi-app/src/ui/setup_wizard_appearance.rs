@@ -1,0 +1,354 @@
+//! Device-local setup appearance draft and semantic theme previews.
+use super::{SetupWizardView, WizardPage};
+use crate::app_appearance::{load_device_preferences, SetupAppearanceChanges};
+use crate::terminal_theme::Palette;
+use gpui::{div, prelude::*, px, Context, Div, FontWeight};
+use shellumi_storage::desktop::{TerminalFont, TerminalTheme};
+use shellumi_ui::{
+    components::{
+        button::{AppButton, ButtonSize, ButtonVariant},
+        form::checkbox_control,
+        notice::{notice_card, NoticeKind},
+    },
+    theme::{rgb, AppScheme, ShellumiTheme as Theme},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Choices {
+    scheme: AppScheme,
+    terminal: TerminalTheme,
+    legacy_ssh: bool,
+}
+
+impl Choices {
+    fn changes_from(self, initial: Self) -> SetupAppearanceChanges {
+        SetupAppearanceChanges {
+            scheme: (self.scheme != initial.scheme).then_some(self.scheme),
+            terminal: (self.terminal != initial.terminal).then_some(self.terminal),
+            legacy_ssh: (self.legacy_ssh != initial.legacy_ssh).then_some(self.legacy_ssh),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum AppearanceState {
+    #[default]
+    Unloaded,
+    Loading,
+    Unavailable,
+    Ready {
+        initial: Choices,
+        draft: Choices,
+    },
+}
+
+impl SetupWizardView {
+    pub(super) fn open_appearance_step(&mut self, cx: &mut Context<Self>) {
+        if !self.controller.navigate_to(WizardPage::Appearance) {
+            return;
+        }
+        if !matches!(
+            self.appearance,
+            AppearanceState::Loading | AppearanceState::Ready { .. }
+        ) {
+            self.load_appearance(cx);
+        }
+        cx.notify();
+    }
+
+    fn load_appearance(&mut self, cx: &mut Context<Self>) {
+        self.appearance = AppearanceState::Loading;
+        let database = self.device_preferences_db.clone();
+        let scheme = AppScheme::current();
+        let task = cx.background_executor().spawn(async move {
+            let path = database
+                .to_str()
+                .ok_or("Invalid device preferences path.")?;
+            load_device_preferences(path)
+        });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |view, cx| {
+                view.appearance = match result {
+                    Ok(prefs) => {
+                        let choices = Choices {
+                            scheme,
+                            terminal: prefs.terminal_theme,
+                            legacy_ssh: prefs.allow_legacy_ssh_algorithms,
+                        };
+                        AppearanceState::Ready { initial: choices, draft: choices }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "Could not load device preferences for setup appearance");
+                        AppearanceState::Unavailable
+                    }
+                };
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
+    }
+
+    pub(crate) fn setup_appearance_changes(&self) -> SetupAppearanceChanges {
+        match self.appearance {
+            AppearanceState::Ready { initial, draft } => draft.changes_from(initial),
+            _ => SetupAppearanceChanges::default(),
+        }
+    }
+
+    pub(super) fn skip_appearance(&mut self, cx: &mut Context<Self>) {
+        if let AppearanceState::Ready { initial, draft } = &mut self.appearance {
+            *draft = *initial;
+        }
+        self.controller.navigate_to(WizardPage::ReviewAndFinish);
+        cx.notify();
+    }
+
+    pub(super) fn appearance_loading(&self) -> bool {
+        matches!(self.appearance, AppearanceState::Loading)
+    }
+
+    pub(super) fn appearance_summary(&self) -> String {
+        match self.appearance {
+            AppearanceState::Ready { draft, .. } => format!(
+                "{} · {} · Legacy SSH {}",
+                draft.scheme.label(),
+                draft.terminal.label(),
+                if draft.legacy_ssh { "on" } else { "off" }
+            ),
+            _ => "Keep current appearance and connection defaults".into(),
+        }
+    }
+
+    pub(super) fn render_appearance_step(&self, cx: &mut Context<Self>) -> Div {
+        let mut page = div().w_full().min_w_0().flex().flex_col().gap_4()
+            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(Theme::TEXT_PRIMARY)).child("Make Shellumi yours"))
+            .child(div().text_sm().text_color(rgb(Theme::TEXT_SECONDARY))
+                .child("Preview your choices here. They’re saved on this device when you launch Shellumi."));
+        let draft = match self.appearance {
+            AppearanceState::Ready { draft, .. } => draft,
+            AppearanceState::Unavailable => {
+                return page
+                    .child(notice_card(NoticeKind::Warning, None,
+                        "Device preferences couldn’t be read. You can retry or continue without changing them."))
+                    .child(AppButton::new("wizard-appearance-retry", "Retry", ButtonVariant::Secondary)
+                        .on_click(cx.listener(|view, _, _, cx| view.load_appearance(cx))));
+            }
+            AppearanceState::Unloaded | AppearanceState::Loading => {
+                return page.child(notice_card(
+                    NoticeKind::Info,
+                    None,
+                    "Loading device preferences…",
+                ));
+            }
+        };
+
+        let mut schemes = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(section_label("Application theme"));
+        for row in AppScheme::ALL.chunks(2) {
+            let mut cards = div().w_full().min_w_0().flex().gap_2();
+            for scheme in row.iter().copied() {
+                cards = cards.child(
+                    AppButton::control(
+                        ("wizard-app-theme", scheme as usize),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Lg,
+                        scheme == draft.scheme,
+                    )
+                    .h(px(58.0))
+                    .flex_1()
+                    .min_w_0()
+                    .justify_start()
+                    .child(theme_preview(scheme))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .truncate()
+                            .child(scheme.label()),
+                    )
+                    .when(scheme == draft.scheme, |card| {
+                        card.child(div().flex_shrink_0().text_xs().child("✓"))
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
+                            draft.scheme = scheme;
+                            cx.notify();
+                        }
+                    })),
+                );
+            }
+            schemes = schemes.child(cards);
+        }
+        page = page.child(schemes);
+
+        let mut terminals = div().w_full().min_w_0().flex().flex_wrap().gap_2();
+        for (i, terminal) in TerminalTheme::ALL.into_iter().enumerate() {
+            terminals = terminals.child(
+                AppButton::control(
+                    ("wizard-terminal-theme", i),
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    terminal == draft.terminal,
+                )
+                .child(terminal.label())
+                .when(terminal == draft.terminal, |option| option.child("✓"))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
+                        draft.terminal = terminal;
+                        cx.notify();
+                    }
+                })),
+            );
+        }
+        page.child(
+            div().w_full().min_w_0().flex().flex_col().gap_2()
+                .child(section_label("Terminal style"))
+                .child(terminals)
+                .child(terminal_preview(draft.terminal))
+        )
+        .child(
+            div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
+                .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
+                .child(checkbox_control("wizard-legacy-ssh", draft.legacy_ssh,
+                    "Enable legacy SSH compatibility")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
+                            draft.legacy_ssh = !draft.legacy_ssh;
+                            cx.notify();
+                        }
+                    })))
+                .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY)).child(
+                    "Only for trusted older equipment. This allows supported legacy SSHv2 algorithms; it does not enable SSHv1 or bypass host-key checks.",
+                ))
+        )
+    }
+}
+
+fn section_label(label: &'static str) -> Div {
+    div()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(Theme::TEXT_PRIMARY))
+        .child(label)
+}
+
+fn theme_preview(scheme: AppScheme) -> Div {
+    let mut pane = div()
+        .w(px(38.0))
+        .h(px(27.0))
+        .flex_shrink_0()
+        .flex()
+        .rounded_sm()
+        .overflow_hidden()
+        .border_1()
+        .border_color(scheme.preview_color(Theme::SEPARATOR))
+        .bg(scheme.preview_color(Theme::CONTENT_BG));
+    pane = pane.child(
+        div()
+            .w(px(10.0))
+            .h_full()
+            .bg(scheme.preview_color(Theme::SIDEBAR_BG)),
+    );
+    pane.child(
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_1()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(3.0))
+                    .rounded_sm()
+                    .bg(scheme.preview_color(Theme::ACCENT_BLUE)),
+            )
+            .child(
+                div()
+                    .w(px(13.0))
+                    .h(px(2.0))
+                    .rounded_sm()
+                    .bg(scheme.preview_color(Theme::TEXT_SECONDARY)),
+            ),
+    )
+}
+
+fn terminal_preview(terminal: TerminalTheme) -> Div {
+    let palette = Palette::from(terminal);
+    let mut colors = div().flex().items_center().gap_1p5();
+    for color in &palette.ansi[1..=6] {
+        colors = colors.child(
+            div()
+                .w(px(10.0))
+                .h(px(5.0))
+                .rounded_sm()
+                .bg(gpui::rgb(*color)),
+        );
+    }
+    div()
+        .w_full()
+        .min_w_0()
+        .rounded_md()
+        .p_3()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .bg(gpui::rgb(palette.background))
+        .text_color(gpui::rgb(palette.foreground))
+        .font_family(crate::terminal_fonts::effective(TerminalFont::default()))
+        .text_xs()
+        .child(colors)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1
+                .child("ops@switch  $ show status")
+                .child(div().w(px(7.0)).h(px(12.0)).bg(gpui::rgb(palette.cursor))),
+        )
+        .child("Link status    Up")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_modified_wizard_fields_become_device_changes() {
+        let initial = Choices {
+            scheme: AppScheme::System,
+            terminal: TerminalTheme::Shellumi,
+            legacy_ssh: false,
+        };
+        assert_eq!(
+            initial.changes_from(initial),
+            SetupAppearanceChanges::default()
+        );
+        let draft = Choices {
+            terminal: TerminalTheme::Nord,
+            ..initial
+        };
+        assert_eq!(
+            draft.changes_from(initial).terminal,
+            Some(TerminalTheme::Nord)
+        );
+        assert_eq!(draft.changes_from(initial).scheme, None);
+        assert_eq!(draft.changes_from(initial).legacy_ssh, None);
+        assert_eq!(
+            Choices {
+                legacy_ssh: true,
+                ..draft
+            }
+            .changes_from(initial)
+            .legacy_ssh,
+            Some(true)
+        );
+    }
+}

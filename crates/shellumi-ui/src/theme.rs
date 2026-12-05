@@ -57,6 +57,11 @@ impl AppScheme {
         Self::ALL.into_iter().find(|scheme| scheme.id() == id)
     }
 
+    /// Resolve one semantic preview color without changing any window's active theme.
+    pub fn preview_color(self, token: u32) -> Rgba {
+        gpui::rgb(resolve_app_color(self.effective(), token))
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::System => "Follow system",

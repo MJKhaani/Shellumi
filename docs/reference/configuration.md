@@ -39,4 +39,4 @@
 
 Terminal palette preference: `terminal_theme` accepts `shellumi` (default), `dracula`, `nord`, `solarized_dark`, and `solarized_light`. New preferences default to Overview; existing explicit startup choices are retained.
 
-The app color scheme is saved as a non-secret device preference in the base database path with extension `.appearance`. Valid values: `system`, `dark` (default), `light`, `midnight`. It is not included in vault sync.
+The app color scheme is saved as a non-secret device preference in the base database path with extension `.appearance`. Valid values: `system`, `dark` (default), `light`, `midnight`. It is not included in vault sync. The setup wizard’s Personalize step updates this same app color scheme and the existing device-local terminal palette and legacy SSHv2 preferences. Unchanged settings and the separate SSHv1 option are not overwritten.

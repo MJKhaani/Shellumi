@@ -25,3 +25,7 @@ flowchart TD
 - **UI Thread (GPUI):** Renders views at 60/120 FPS. Database I/O, cryptography, and network operations never block the main UI thread.
 - **Background Executors:** `cx.background_executor()` spawns async tasks running single-threaded or multi-threaded `tokio` runtimes (`features = ["rt", "rt-multi-thread"]`).
 - **Multi-Window Vault Binding:** `open_vault_in_new_window` (`Cmd+Shift+N` / `Ctrl+Shift+N`) opens independent `Shellumi` root views in the same process, each bound to its own `active_vault_id`, host list, `InspectorCoordinator`, `ConnectionOpRegistry`, and WebSocket notification subscription.
+
+## Wizard appearance preferences
+
+The native Personalize page holds only an in-memory draft. Application and terminal previews do not write settings or switch other windows. Finalization merges explicit changes into the existing device settings after vault verification and before committing the setup completion checkpoint. No vault schema, recovery artifact, or sync format changes.

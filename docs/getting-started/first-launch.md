@@ -22,6 +22,12 @@ You can optionally store vault unlock material or server credentials in your ope
 - **Windows:** Credential Manager (`PasswordVault` — `NOT TESTED` interactively)
 - **Linux:** Secret Service (`secret-tool` — `NOT TESTED` interactively)
 
+## 4. Personalize Shellumi
+
+On the **Personalize** step, choose an app theme (Follow system, Graphite Dark, Light, or Midnight Blue) and preview a terminal palette independently. You can use **Keep current settings** to skip the step, or use **Back** from the review screen to adjust your choices.
+
+**Legacy SSH compatibility** is off by default on a new installation. Turn it on only for trusted older devices that require legacy SSHv2 algorithms. The wizard does not enable SSHv1 or relax host-key checks. Changes are saved locally during setup finalization; reopening the wizard starts with the device’s current settings. App theme, terminal style, and SSH compatibility can also be changed in Settings.
+
 ## Next Steps
 
 - Follow the [Quick Start Guide](quick-start.md) to add your first SSH host and open a terminal.
