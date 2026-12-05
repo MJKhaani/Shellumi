@@ -2609,10 +2609,6 @@ fn host_form_field(label: &'static str, input: Entity<TextInput>) -> gpui::Div {
         .child(input)
 }
 
-fn group_matches(host_group: Option<&str>, selected_group: Option<&str>) -> bool {
-    selected_group.is_none_or(|group| host_group == Some(group))
-}
-
 #[allow(dead_code)]
 fn host_detail(label: &'static str, value: String) -> gpui::Div {
     div()

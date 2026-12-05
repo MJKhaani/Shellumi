@@ -18,6 +18,10 @@ At baseline `fa95cdf`, the new-group action was not reachable from the Hosts too
 
 Nested groups and Windows identities are supported locally; the schema-33 migration fixture covers preservation of both links across separate encrypted vaults. Local identity deletion and Drive consent now reject incompatible group operations before mutating data. The next-release graph model validates complete hierarchies, orders parents before children and resolves both identity slots through vault-local stable-ID mappings. Schema 34 adds persistent group UUIDs; the storage graph export and transactional merge preserve UUIDs across rename and reject collisions and unresolved identities. Authenticated local inventory backup/restore is now wired through Settings for extended groups, with transactional identity and startup snippet remapping into an empty matching vault. Unsupported linked entities are rejected; secrets remain device-local. Production Google Drive and Shellumi Server still require negotiated wire version, authenticated integration, outbox, tombstone handling and multi-device acceptance before the fail-closed restriction can be lifted. CI and native verification pending.
 
+### `GROUP-003` — Parent group omitted nested hosts (fix in review)
+
+The Hosts view and group inspector previously matched only the selected group name. The proposed fix makes Grid, List, and the inspector use the same descendant-aware host filter and includes nested hosts in group totals. Native click-through acceptance is pending.
+
 ### `UPDATE-001` — Verified updates and installation (open)
 
 Release discovery, persisted channels, opt-in startup checks and bounded signed download staging are implemented on next-release. An explicitly opt-in experimental Windows side-by-side installer waits for normal exit and launches a separately installed bundle; production activation, native acceptance, health confirmation, automatic rollback, shortcut switching and macOS/Linux installation remain open. Official signing requires a provisioned Ed25519 key and a matching build-time public key. See [Update signing](../development/update-signing.md).
