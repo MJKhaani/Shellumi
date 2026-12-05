@@ -29,3 +29,7 @@ Every operation captures `vault_id`, `vault_load_generation`, `host_id`, `host_r
    - Explicit `auth_mode` (`ask` or `no_auth` where `caps.allows_no_auth`).
    - Group inheritance (`group.identity_id`), failing closed if the group's identity dependency is unresolved.
 2. For SSH, SFTP, Tunnels, and Mosh, secrets are never passed on command lines. Instead, `crates/shellumi-app/src/askpass.rs` configures `SSH_ASKPASS` pointing to the `shellumi-app` executable with `SHELLUMI_ASKPASS_MODE=1` and a scoped secret reference. Mosh (`build_mosh_terminal_command`) propagates askpass setup errors explicitly and aborts launch on failure.
+
+## Saved SSH host-key verification
+
+Direct saved SSH terminal connections run a bounded authentication-free OpenSSH preflight before handing off secrets. A native GPUI approval is scoped to the endpoint and public fingerprint, with connection-operation state rechecked before approval and launch. The second probe passes only the approved fingerprint and OpenSSH persists it. The distinct credential subprocess keeps strict known-host verification.

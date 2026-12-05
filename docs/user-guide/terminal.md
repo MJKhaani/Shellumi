@@ -36,7 +36,7 @@ Shellumi's GPU-accelerated terminal (`shellumi-terminal` + GPUI) handles interac
 
 ## Host-Key Verification, Cancellation & Reconnection
 
-- **TOFU Host-Key Verification:** On first connection to an SSH host, Shellumi displays the server's SHA-256 fingerprint for explicit acceptance. If a known host's key changes, the connection is **blocked immediately** with a mismatch alert—host-key verification is never silently disabled.
+- **TOFU Host-Key Verification:** For a direct saved SSH session that uses a saved password or private-key passphrase, Shellumi checks the server without credentials first. Compare the displayed SHA-256 fingerprint with a trusted source before selecting **Trust verified key**. Canceling does not save the key or start login. If a saved key changes, the connection is blocked, and the warning shows the offered fingerprint and default-file saved fingerprints when available. Confirm a legitimate rotation out-of-band before editing the relevant OpenSSH known-host entry. Interactive connections use the system OpenSSH prompt; proxy/jump routes and other transports retain their existing trust handling.
 - **Connection Cancellation:** Long-running connection handshakes can be canceled via `ConnectionOpRegistry` without leaving stale tabs or orphaned auth prompts.
 - **Reconnection:** Disconnected tabs display clear status and allow one-click reconnect without re-entering saved credentials.
 

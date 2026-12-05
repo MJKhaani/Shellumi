@@ -10,6 +10,10 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ## Confirmed Defects
 
+### `SSH-001` — Saved SSH trust prompts outside direct terminal sessions (open)
+
+The new in-app fingerprint check is limited to direct saved SSH terminals using saved credentials. Jump hosts, SFTP and tunnels still require separately established trust on saved-credential paths. An old fingerprint from custom/system known-host files may not appear in the warning; inspect the matching OpenSSH known-host files or consult the administrator.
+
 ### `GROUP-001` — Group creation and inspector navigation (native acceptance pending)
 
 At baseline `fa95cdf`, the new-group action was not reachable from the Hosts toolbar and the group card opened a legacy context menu for management. The proposed remediation exposes standalone group creation and inspector details, rejects duplicate creation and invalid ports, preserves existing tags, and retains the selected filter on rename. Verify empty groups, save/cancel, duplicate names, rename/delete and view retention on macOS, Linux and Windows. The reported jump from Hosts to Overview still requires a native reproduction.
