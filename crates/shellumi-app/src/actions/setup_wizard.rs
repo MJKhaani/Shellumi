@@ -400,6 +400,8 @@ impl Shellumi {
             cloud_snapshots: Vec::new(),
             cloud_vaults: Vec::new(),
             cloud_vault_password_input: cloud_vault_password,
+            cloud_credential_backup_code: cx
+                .new(|cx| TextInput::new(cx, "", "Credential backup code")),
             is_fetching_snapshots: false,
             sync_default_opt_in: false,
             additional_tab: AdditionalVaultsTab::CreateLocal,
@@ -987,24 +989,58 @@ impl Shellumi {
         cx.notify();
     }
 
+    pub(crate) fn wizard_restore_credential_backup(&mut self, cx: &mut Context<Self>) {
+        let Some(wizard) = &mut self.setup_wizard_modal else {
+            return;
+        };
+        let code = wizard
+            .cloud_credential_backup_code
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        if code.is_empty() {
+            wizard.error = Some("Enter the saved credential backup code.".into());
+            cx.notify();
+            return;
+        }
+        self.wizard_restore_cloud_default_inner(Some(code), cx);
+    }
+
     /// Restores the default vault from Google Drive using the user password.
     pub(crate) fn wizard_restore_cloud_default_vault(&mut self, cx: &mut Context<Self>) {
+        self.wizard_restore_cloud_default_inner(None, cx);
+    }
+
+    fn wizard_restore_cloud_default_inner(
+        &mut self,
+        backup_code: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(wizard) = &mut self.setup_wizard_modal else {
             return;
         };
 
-        let password = wizard
-            .cloud_vault_password_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_string();
-        if password.is_empty() {
+        if wizard.is_busy {
+            return;
+        }
+        let password = shellumi_core::SecretString::new(
+            wizard
+                .cloud_vault_password_input
+                .read(cx)
+                .value()
+                .to_string(),
+        );
+        if password.expose_secret().is_empty() {
             wizard.error =
-                Some("Please enter your vault password to restore from Google Drive.".into());
+                Some("Enter your vault or backup password to restore from Google Drive.".into());
             cx.notify();
             return;
         }
+        wizard
+            .cloud_vault_password_input
+            .update(cx, |input, cx| input.set_value("", cx));
+        let restoring_credential_backup = backup_code.is_some();
 
         let remember_in_keychain = wizard.remember_in_keychain;
         let base_dir = wizard.base_dir.clone();
@@ -1029,32 +1065,13 @@ impl Shellumi {
             Some("Downloading cloud default vault snapshot and decrypting DEK envelope…".into());
         cx.notify();
 
-        let mut client_id = wizard
-            .google_client_id_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_string();
-        if client_id.is_empty() {
-            if let Ok(Some(persisted_cid)) = shellumi_core::sync::OAuthTokenBundle::load_client_id(
-                shellumi_core::default_credential_store().as_ref(),
-            ) {
-                client_id = persisted_cid;
-            }
-        }
-        if client_id.is_empty() {
-            wizard.error =
-                Some("Please enter your Google OAuth Client ID before restoring.".into());
-            cx.notify();
-            return;
-        }
-
         let task = cx.background_executor().spawn(async move {
             let cred_store = shellumi_core::default_credential_store();
-            let client = GoogleDriveSyncClient::new(
-                SystemHttpTransport::new(),
-                &client_id,
-            );
+            let config = shellumi_core::sync::resolve_google_oauth_config(cred_store.as_ref(), None)
+                .map_err(|_| "Could not load Drive OAuth configuration.".to_owned())?
+                .ok_or_else(|| "Sign into Google Drive before restoring.".to_owned())?;
+            let client = GoogleDriveSyncClient::new(SystemHttpTransport::new(), config.client_id)
+                .with_client_secret(config.client_secret);
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -1068,11 +1085,32 @@ impl Shellumi {
             )
             .map_err(|e| format!("Google Drive authentication error: {e}"))?;
 
+            let password = password.expose_secret();
+            if let Some(code) = backup_code {
+                let id = VaultId::new(shellumi_storage::LEGACY_LOCAL_VAULT_ID).map_err(|error| error.to_string())?;
+                let recovery = shellumi_storage::DriveCredentialRecovery::download_backup(
+                    &client, &access_token, &id, password, &code,
+                ).map_err(|error| format!("Credential backup could not be verified: {error}"))?;
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()
+                    .map_err(|_| "Could not start the credential restore worker.".to_owned())?;
+                return runtime.block_on(async {
+                    let new_code = recovery.install_fresh_default(
+                        &default_db_path, &default_manifest_path, cred_store.as_ref(),
+                    ).await.map_err(|error| error.to_string())?;
+                    let store = HostStore::open_with_key(
+                        default_db_path.to_str().ok_or_else(|| "Invalid restore path.".to_string())?,
+                        Some(recovery.key()),
+                    ).await.map_err(|error| error.to_string())?;
+                    let dir = store.build_vault_directory().await.map_err(|error| error.to_string())?;
+                    Ok((recovery.key().clone(), dir, new_code))
+                });
+            }
+
             // 2. Download and authenticate current snapshot history (refuse concurrent forks or stale envelopes)
             let snapshot = match client.download_current_vault(
                 &access_token,
                 shellumi_storage::LEGACY_LOCAL_VAULT_ID,
-                &password,
+                password,
             ) {
                 Ok(s) => s,
                 Err(shellumi_core::SyncError::DecryptionFailed)
@@ -1086,7 +1124,7 @@ impl Shellumi {
                 }
                 Err(_) => {
                     client
-                        .download_current_vault(&access_token, "default", &password)
+                        .download_current_vault(&access_token, "default", password)
                         .map_err(|e| match e {
                             shellumi_core::SyncError::DecryptionFailed
                             | shellumi_core::SyncError::KeyDerivationFailed => {
@@ -1109,7 +1147,7 @@ impl Shellumi {
             let options = shellumi_storage::RestoreVaultOptions {
                 vault_id: &default_vid,
                 vault_name: "Default Vault",
-                password: &password,
+                password,
                 target_db_path: &default_db_path,
                 manifests_dir: &manifests_dir,
                 cred_store: if remember_in_keychain {
@@ -1135,7 +1173,7 @@ impl Shellumi {
             let envelope = snapshot.key_envelope.as_ref().ok_or_else(|| {
                 "Missing key_envelope in cloud snapshot".to_string()
             })?;
-            let recovered_dek = VaultKey::unwrap_with_password(&default_vid, &password, envelope)
+            let recovered_dek = VaultKey::unwrap_with_password(&default_vid, password, envelope)
                 .map_err(|e| format!("DEK unwrap failed: {e}"))?;
 
             // Generate fresh emergency recovery code for restored default vault
@@ -1165,7 +1203,7 @@ impl Shellumi {
                                 state.default_vault_created = true;
                                 state.recovery_code_confirmed = false;
                                 state.google_drive_connected = true;
-                                state.google_drive_sync_enabled = true;
+                                state.google_drive_sync_enabled = !restoring_credential_backup;
                                 state.configured_vaults.clear();
                                 for entry in dir.entries {
                                     state.configured_vaults.push(ConfiguredVaultSummary {
@@ -1191,7 +1229,7 @@ impl Shellumi {
                                 .insert(shellumi_storage::LEGACY_LOCAL_VAULT_ID.to_string(), key);
                             wizard.default_recovery_code = Some(rec_code);
                             wizard.recovery_code_confirmed = false;
-                            wizard.sync_default_opt_in = true;
+                            wizard.sync_default_opt_in = !restoring_credential_backup;
                             wizard.status_message = Some(
                                 "Default vault restored from Google Drive! Please safely save your new recovery code below and check the confirmation box."
                                     .into(),

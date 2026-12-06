@@ -323,6 +323,11 @@ pub fn certificate_option(path: &str) -> String {
     )
 }
 
+/// OpenSSH AskPass accepts a single, non-empty credential line.
+pub fn is_askpass_secret_supported(value: &str) -> bool {
+    !value.is_empty() && !value.contains(['\r', '\n', '\0'])
+}
+
 /// Authorize only a client-generated password/key-passphrase prompt. Host trust,
 /// confirmation, keyboard-interactive challenges and arbitrary remote prompts fail closed.
 pub fn askpass_reference<'a>(

@@ -95,9 +95,48 @@ fn connection_was_stable(connected_since: Option<Instant>) -> bool {
 
 /// Run an authentic RDP session using IronRDP client engine with automatic network reconnection.
 pub async fn run_rdp_session(
+    config: SessionConfig,
+    worker: SessionWorkerHandle,
+    framebuffer: Framebuffer,
+) -> Result<(), RdpError> {
+    run_rdp_session_inner(config, worker, framebuffer, None).await
+}
+
+/// Connect once using NLA over a certificate and hostname verified against
+/// the OS trust store. Never retries or uses the legacy verifier.
+pub async fn run_shared_rdp_session(
+    mut config: SessionConfig,
+    worker: SessionWorkerHandle,
+    framebuffer: Framebuffer,
+) -> Result<(), RdpError> {
+    config.tls_strict = true;
+    config.reconnect_policy = shellumi_remote_desktop::ReconnectPolicy::disabled();
+    let loaded = rustls_native_certs::load_native_certs();
+    if !loaded.errors.is_empty() {
+        tracing::warn!(
+            errors = loaded.errors.len(),
+            "Could not load some native RDP trust roots"
+        );
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add_parsable_certificates(loaded.certs);
+    if roots.is_empty() {
+        let message = "No trusted certificates are available for verified shared RDP.";
+        let _ = worker
+            .send_event(SessionEvent::StateChanged(SessionState::Error(
+                message.into(),
+            )))
+            .await;
+        return Err(crate::security::CertificateError::VerificationFailed(message.into()).into());
+    }
+    run_rdp_session_inner(config, worker, framebuffer, Some(roots)).await
+}
+
+async fn run_rdp_session_inner(
     mut config: SessionConfig,
     worker: SessionWorkerHandle,
     mut framebuffer: Framebuffer,
+    roots: Option<rustls::RootCertStore>,
 ) -> Result<(), RdpError> {
     let policy = config.reconnect_policy;
     let mut attempt = 0;
@@ -123,6 +162,7 @@ pub async fn run_rdp_session(
             &mut view_only,
             &mut clipboard_policy,
             transport_epoch,
+            roots.clone(),
         )
         .await;
 
@@ -140,15 +180,19 @@ pub async fn run_rdp_session(
             }
             Err(err) => {
                 let err_msg = err.to_string();
-                tracing::error!(
-                    host = %config.host,
-                    port = config.port,
-                    attempt = attempt + 1,
-                    error = %err,
-                    "RDP connection attempt failed"
-                );
+                if roots.is_some() {
+                    tracing::warn!("Verified shared RDP attempt failed; no fallback or retry");
+                } else {
+                    tracing::error!(
+                        host = %config.host,
+                        port = config.port,
+                        attempt = attempt + 1,
+                        error = %err,
+                        "RDP connection attempt failed"
+                    );
+                }
 
-                if matches!(err, RdpError::AccessDenied) {
+                if matches!(err, RdpError::AccessDenied) && roots.is_none() {
                     let _ = worker
                         .send_event(SessionEvent::AuthenticationRequired)
                         .await;
@@ -159,6 +203,11 @@ pub async fn run_rdp_session(
                 let is_auth_or_fatal = requires_manual_reconnect(&err);
 
                 if is_auth_or_fatal || !policy.enabled || attempt >= policy.max_attempts {
+                    let err_msg = if roots.is_some() {
+                        "Shared RDP could not connect. Check the server's trusted certificate, NLA, and shared account.".to_owned()
+                    } else {
+                        err_msg
+                    };
                     let _ = worker
                         .send_event(SessionEvent::Error(err_msg.clone()))
                         .await;
@@ -232,6 +281,7 @@ async fn run_rdp_session_attempt(
     view_only: &mut bool,
     clipboard_policy: &mut shellumi_remote_desktop::ClipboardPolicy,
     transport_epoch: u64,
+    roots: Option<rustls::RootCertStore>,
 ) -> (Result<(), RdpError>, bool) {
     let _ = worker
         .send_event(SessionEvent::StateChanged(SessionState::Connecting))
@@ -278,13 +328,14 @@ async fn run_rdp_session_attempt(
             path.clone(),
         )
     });
-    let ironrdp_cfg = match rdp_config.to_ironrdp_config_with_backends(
+    let ironrdp_cfg = match rdp_config.to_ironrdp_config_with_security(
         Some(clipboard_backend.clone()),
         Some(sound_control.clone()),
         Some(display_control.clone()),
         drive_control.clone(),
         Some(microphone_control.clone()),
         Some(worker.event_sender().clone()),
+        roots.is_some(),
     ) {
         Ok(c) => c,
         Err(e) => return (Err(e.into()), false),
@@ -317,6 +368,7 @@ async fn run_rdp_session_attempt(
     // Spawn IronRDP background runner in a dedicated OS thread with current-thread runtime
     // to bypass higher-ranked lifetime Send limitations in ironrdp-client's internal futures.
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let expected_host = config.host.clone();
     let rdp_thread = match std::thread::Builder::new()
         .name("shellumi-rdp-runner".into())
         .spawn(move || {
@@ -336,8 +388,20 @@ async fn run_rdp_session_attempt(
 
             let run_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 rt.block_on(async move {
+                    let connect = async move {
+                        if let Some(roots) = roots {
+                            ironrdp_tls::with_verified_peer_once(
+                                expected_host,
+                                roots,
+                                client.run(),
+                            )
+                            .await;
+                        } else {
+                            client.run().await;
+                        }
+                    };
                     tokio::select! {
-                        _ = client.run() => {}
+                        _ = connect => {}
                         _ = &mut stop_rx => {}
                     }
                 });

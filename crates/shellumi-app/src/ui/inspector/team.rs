@@ -70,6 +70,55 @@ impl InvitationRequest {
 }
 
 impl Shellumi {
+    fn render_member_key_approval(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.is_active_vault_remote() {
+            return None;
+        }
+        let mut body = div().flex().flex_col().gap_2().child(
+            "Compare the device fingerprint with the recipient before granting this device access to saved vault credentials.",
+        ).child(AppButton::new("shared-key-device-refresh", "Find eligible member devices", ButtonVariant::Secondary)
+            .on_click(cx.listener(|app, _, _, cx| app.refresh_member_key_devices(cx))));
+        if let Some((_, _, devices)) =
+            self.member_key_choices
+                .as_ref()
+                .filter(|(vault, generation, _)| {
+                    vault == &self.active_vault_id && *generation == self.vault_load_generation
+                })
+        {
+            if devices.is_empty() {
+                body = body.child("No other active enrolled member devices found.");
+            }
+            for dev in devices {
+                let approved = dev.clone();
+                body = body.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(format!("{} ({})", dev.device_name, dev.user_id))
+                        .child(format!("Device: {}", dev.device_id))
+                        .child(format!("Fingerprint: {}", dev.fingerprint))
+                        .child(
+                            AppButton::new(
+                                gpui::SharedString::from(format!(
+                                    "shared-key-grant-{}",
+                                    dev.device_id
+                                )),
+                                "Grant vault key to this device",
+                                ButtonVariant::Secondary,
+                            )
+                            .on_click(cx.listener(
+                                move |app, _, _, cx| {
+                                    app.approve_member_key_device(approved.clone(), cx)
+                                },
+                            )),
+                        ),
+                );
+            }
+        }
+        Some(simple_section("Shared Vault Member Keys", body))
+    }
+
     /// Render the unified Team Member Inspector for viewing or inviting collaborators.
     fn invite_is_in_scope(&self, invite: &crate::CreatedInvite) -> bool {
         !self
@@ -257,7 +306,8 @@ impl Shellumi {
                     .text_color(text_secondary())
                     .child("No team collaborator selected or enrolled yet.")
                     .children(self.team_enrollment_error.clone().map(error_notice))
-                    .children(self.render_enrollment_recovery(cx)),
+                    .children(self.render_enrollment_recovery(cx))
+                    .children(self.render_member_key_approval(cx)),
                 None::<Div>,
                 self.active_inspector_width(),
             );
@@ -340,6 +390,7 @@ impl Shellumi {
         }
 
         body = body.children(self.render_enrollment_recovery(cx));
+        body = body.children(self.render_member_key_approval(cx));
 
         // Action buttons
         let edit_id_action = mem_id.clone();
@@ -519,7 +570,20 @@ impl Shellumi {
                                 div()
                                     .text_xs()
                                     .text_color(text_secondary())
-                                    .child(format!("ID: {}", dev.device_id)),
+                                    .child(format!("ID: {}", dev.device_id))
+                                    .children(
+                                        shellumi_core::server::compute_key_fingerprint(
+                                            &dev.agreement_public_key,
+                                        )
+                                        .ok()
+                                        .map(
+                                            |fingerprint| {
+                                                div().text_xs().text_color(text_secondary()).child(
+                                                    format!("Agreement fingerprint: {fingerprint}"),
+                                                )
+                                            },
+                                        ),
+                                    ),
                             ),
                     );
                 if !dev.revoked {

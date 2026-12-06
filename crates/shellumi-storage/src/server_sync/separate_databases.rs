@@ -389,6 +389,7 @@ impl HttpTransport for Transport {
             vault_id: id,
             tenant_id: Uuid::nil(),
             owner_id: server.user,
+            record_format: shellumi_core::server::VaultRecordFormat::LegacyV1,
             vault_type: "team".into(),
             encrypted_name: None,
             active_key_epoch: 2,

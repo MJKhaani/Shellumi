@@ -1178,3 +1178,27 @@ async fn p0_02_resume_after_manifest_seal_rewraps_recovery_code_and_rejects_wron
     .unwrap();
     assert_eq!(key_pwd.expose_bytes(), key_rec.expose_bytes());
 }
+
+#[tokio::test]
+async fn legacy_migration_rejects_existing_vault_host_passwords_without_touching_source() {
+    let mut fixture = Fixture::new().await;
+    let path = fixture.base().join("shellumi.db");
+    let source = HostStore::open(path.to_str().unwrap()).await.unwrap();
+    source
+        .connection
+        .execute(
+            "INSERT INTO vault_host_passwords (host_id, vault_id, binding, envelope)
+             VALUES (63, ?1, 'test-binding', 'unportable-envelope')",
+            (LEGACY_LOCAL_VAULT_ID,),
+        )
+        .await
+        .unwrap();
+    checkpoint(&source).await.unwrap();
+    drop(source);
+    fixture.source_bytes = fs::read(&path).unwrap();
+    let err = fixture.migrate(&mut |_| Ok(())).await.unwrap_err();
+    assert!(err
+        .to_string()
+        .contains("contains local vault-backed host passwords"));
+    fixture.originals_intact();
+}

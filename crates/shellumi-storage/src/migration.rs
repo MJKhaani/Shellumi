@@ -2107,6 +2107,7 @@ impl MigrationEngine {
                 (),
             )
             .await?;
+        let mut has_vault_host_password_table = false;
         while let Some(row) = catalog.next().await? {
             let name: String = row.get(0)?;
             let kind: String = row.get(1)?;
@@ -2114,6 +2115,10 @@ impl MigrationEngine {
                 return Err(failure(format!(
                     "Unsupported legacy schema object {name}; source preserved"
                 )));
+            }
+            if name == "vault_host_passwords" {
+                has_vault_host_password_table = true;
+                continue;
             }
             let internal_sequence = name
                 .strip_prefix("__turso_internal_seq___turso_internal_autoincrement_")
@@ -2125,6 +2130,19 @@ impl MigrationEngine {
             }
         }
         drop(catalog);
+        if has_vault_host_password_table {
+            // Opening a legacy source may expose the new schema with an empty
+            // table. Its credential format is not portable through migration.
+            let mut rows = source
+                .connection
+                .query("SELECT 1 FROM vault_host_passwords LIMIT 1", ())
+                .await?;
+            if rows.next().await?.is_some() {
+                return Err(failure(
+                    "Legacy source contains local vault-backed host passwords; migration stopped without changing source",
+                ));
+            }
+        }
         let mut ids = BTreeMap::new();
         ids.insert(LEGACY_LOCAL_VAULT_ID.to_string(), "Personal".to_string());
         for (name, context) in source.list_vault_contexts().await? {

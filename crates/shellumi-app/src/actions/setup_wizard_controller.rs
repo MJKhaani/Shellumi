@@ -1280,13 +1280,40 @@ impl SetupWizardView {
         .detach();
     }
 
+    pub(crate) fn restore_cloud_credential_backup(&mut self, cx: &mut Context<Self>) {
+        let code = self
+            .cloud_credential_backup_code
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        if code.is_empty() {
+            self.set_local_validation_error("Enter the saved credential backup code.", cx);
+            return;
+        }
+        self.restore_cloud_vault(LEGACY_LOCAL_VAULT_ID.to_owned(), Some(code), cx);
+    }
+
     pub(crate) fn restore_selected_cloud_vault(
         &mut self,
         vault_id_str: String,
         cx: &mut Context<Self>,
     ) {
-        let password = self.cloud_vault_password_input.read(cx).value().to_string();
-        if password.is_empty() {
+        self.restore_cloud_vault(vault_id_str, None, cx);
+    }
+
+    fn restore_cloud_vault(
+        &mut self,
+        vault_id_str: String,
+        backup_code: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let password = shellumi_core::SecretString::new(
+            self.cloud_vault_password_input.read(cx).value().to_string(),
+        );
+        self.cloud_vault_password_input
+            .update(cx, |input, cx| input.set_value("", cx));
+        if password.expose_secret().is_empty() {
             self.set_local_validation_error(
                 &format!("Enter the password for cloud vault '{vault_id_str}'."),
                 cx,
@@ -1363,8 +1390,31 @@ impl SetupWizardView {
             let access_token = OAuthTokenBundle::resolve_valid_token(store.as_ref(), &client, now)
                 .map_err(|e| format!("Google Drive authentication error: {e}"))?;
 
+            let password = password.expose_secret();
+            if let Some(code) = backup_code {
+                let backup = shellumi_storage::DriveCredentialRecovery::download_backup(
+                    &client,
+                    &access_token,
+                    &vid,
+                    password,
+                    &code,
+                )
+                .map_err(|error| format!("Credential backup could not be verified: {error}"))?;
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|_| "Could not start the credential restore worker.".to_owned())?;
+                let rec_code = runtime
+                    .block_on(backup.install_fresh_default(
+                        &db_path,
+                        &manifest_path,
+                        store.as_ref(),
+                    ))
+                    .map_err(|error| format!("Credential restore failed: {error}"))?;
+                return Ok((vault_id_str, is_default, backup.key().clone(), rec_code));
+            }
             let snapshot = client
-                .download_current_vault(&access_token, vid.as_str(), &password)
+                .download_current_vault(&access_token, vid.as_str(), password)
                 .map_err(|e| format!("Failed to download cloud snapshot: {e}"))?;
 
             let manifests_dir = base_dir.join("vault_manifests");
@@ -1379,7 +1429,7 @@ impl SetupWizardView {
                 } else {
                     &vault_id_str
                 },
-                password: &password,
+                password,
                 target_db_path: &db_path,
                 manifests_dir: &manifests_dir,
                 cred_store: if remember { Some(store.as_ref()) } else { None },
@@ -1401,7 +1451,7 @@ impl SetupWizardView {
                 .key_envelope
                 .as_ref()
                 .ok_or_else(|| "Cloud snapshot missing key envelope".to_string())?;
-            let key = VaultKey::unwrap_with_password(&vid, &password, envelope)
+            let key = VaultKey::unwrap_with_password(&vid, password, envelope)
                 .map_err(|e| format!("DEK unwrap failed: {e}"))?;
 
             let rec_code = VaultKey::generate_recovery_code().map_err(|e| e.to_string())?;
