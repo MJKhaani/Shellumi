@@ -388,6 +388,26 @@ mod tests {
                 server_vault_id: shellumi_core::VaultId::new("remote-fixture-vault").unwrap(),
             },
         );
+        store
+            .connection
+            .execute("BEGIN IMMEDIATE", ())
+            .await
+            .unwrap();
+        assert!(store
+            .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Google Drive cannot carry"));
+        assert!(store
+            .register_vault_context("Remote draft", &remote)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("cannot be linked to a server"));
+        assert!(!store.connection.is_autocommit().unwrap());
+        store.connection.execute("ROLLBACK", ()).await.unwrap();
+
         assert!(store
             .register_vault_context("Remote draft", &remote)
             .await
@@ -442,6 +462,34 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+        store
+            .connection
+            .execute("BEGIN IMMEDIATE", ())
+            .await
+            .unwrap();
+        let local =
+            shellumi_core::VaultContext::new(registry_id, shellumi_core::VaultLocation::Local);
+        store
+            .register_vault_context("Uncommitted", &local)
+            .await
+            .unwrap();
+        assert!(store
+            .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
+            .await
+            .unwrap());
+        assert!(!store.connection.is_autocommit().unwrap());
+        store.connection.execute("ROLLBACK", ()).await.unwrap();
+        assert!(!store
+            .is_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID)
+            .await
+            .unwrap());
+        assert!(!store
+            .list_vault_contexts()
+            .await
+            .unwrap()
+            .iter()
+            .any(|(name, _)| name == "Uncommitted"));
+
         assert!(store
             .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
             .await

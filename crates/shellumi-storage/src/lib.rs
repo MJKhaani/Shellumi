@@ -3747,25 +3747,40 @@ impl HostStore {
         };
         // Keep the credential guard and registry update together. Turso does
         // not support EXISTS subqueries in this UPSERT predicate.
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .await?;
+        // A snapshot import already owns a transaction on this connection.
+        // In that case leave commit and rollback to the import.
+        let tx = if self.connection.is_autocommit()? {
+            Some(
+                turso::transaction::Transaction::new_unchecked(
+                    &self.connection,
+                    TransactionBehavior::Immediate,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let connection = tx.as_deref().unwrap_or(&self.connection);
         if server.is_some()
-            && host_password::contains_vault_host_passwords(&tx, context.id().as_str()).await?
+            && host_password::contains_vault_host_passwords(connection, context.id().as_str())
+                .await?
         {
-            tx.rollback().await?;
+            if let Some(tx) = tx {
+                tx.rollback().await?;
+            }
             return Err(StorageError::Serialization(
                 "This vault contains local vault-backed host passwords and cannot be linked to a server.".into(),
             ));
         }
-        tx.execute(
+        connection.execute(
             "INSERT INTO vault_contexts (id, name, server_connection_id, server_vault_id) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(id) DO UPDATE SET name = excluded.name, server_connection_id = excluded.server_connection_id, server_vault_id = excluded.server_vault_id",
             (context.id().as_str(), name, server, remote),
         )
         .await?;
-        tx.commit().await?;
+        if let Some(tx) = tx {
+            tx.commit().await?;
+        }
         Ok(())
     }
 
@@ -3964,23 +3979,37 @@ impl HostStore {
         if enabled && vault_id == self.host_vault_id.as_str() {
             self.ensure_portable_groups_supported().await?;
         }
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .await?;
-        if enabled && host_password::contains_vault_host_passwords(&tx, vault_id).await? {
-            tx.rollback().await?;
+        // A snapshot import already owns a transaction on this connection.
+        // In that case leave commit and rollback to the import.
+        let tx = if self.connection.is_autocommit()? {
+            Some(
+                turso::transaction::Transaction::new_unchecked(
+                    &self.connection,
+                    TransactionBehavior::Immediate,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let connection = tx.as_deref().unwrap_or(&self.connection);
+        if enabled && host_password::contains_vault_host_passwords(connection, vault_id).await? {
+            if let Some(tx) = tx {
+                tx.rollback().await?;
+            }
             return Err(StorageError::Serialization(
                 "Google Drive cannot carry the host passwords in this vault yet. No sync changes were made.".into(),
             ));
         }
-        let rows = tx
+        let rows = connection
             .execute(
                 "UPDATE vault_contexts SET sync_enabled = ?1 WHERE id = ?2",
                 (if enabled { 1 } else { 0 }, vault_id),
             )
             .await?;
-        tx.commit().await?;
+        if let Some(tx) = tx {
+            tx.commit().await?;
+        }
         Ok(rows > 0)
     }
 
