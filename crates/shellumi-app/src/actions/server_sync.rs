@@ -6,6 +6,7 @@ use shellumi_storage::{
     server_sync::fenced_inventory::{
         project_shared_remote_desktops, pull_verified_inventory, SharedDesktopSelection,
     },
+    server_sync::owner_key_setup::resume_owner_key_setup,
     ServerSyncEngine, ServerSyncReport,
 };
 
@@ -364,10 +365,10 @@ impl Shellumi {
                     return Err("Server returned a different vault.".into());
                 }
                 if remote.record_format == shellumi_core::server::VaultRecordFormat::StableGroupGraphV1 {
-                    if active_key.is_none() {
+                    let Some(cache_key) = active_key.as_ref() else {
                         return Err("Unlock the selected vault before viewing shared hosts.".into());
-                    }
-                let mut vault_store = HostStore::open_with_key(&vault_db_path, active_key.as_ref())
+                    };
+                let mut vault_store = HostStore::open_with_key(&vault_db_path, Some(cache_key))
                     .await
                     .map_err(|e| format!("Failed to open active vault database: {e}"))?;
                 vault_store.set_vault_id(vault_id_obj.clone());
@@ -375,6 +376,8 @@ impl Shellumi {
                     let binding = reg_store.resolve_verified_remote_vault_binding(
                         &active_vault_id, Some(&server_conn_id),
                     ).await.map_err(|error| error.to_string())?;
+                    resume_owner_key_setup(&reg_store, &vault_store, &binding, cache_key, &client, cred_store.as_ref())
+                        .await.map_err(|error| error.to_string())?;
                     pull_verified_inventory(&reg_store, &mut vault_store, &binding, &client, cred_store.as_ref())
                         .await.map_err(|error| error.to_string())?;
                     let rows = project_shared_remote_desktops(&reg_store, &vault_store, &binding, &client, cred_store.as_ref())

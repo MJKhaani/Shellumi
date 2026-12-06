@@ -369,6 +369,35 @@ pub fn verify_x25519_keypair_correspondence(
     Ok(())
 }
 
+/// Canonical Server v1 initial team-key signature bytes; no plaintext key is signed.
+pub fn initial_team_vault_key_preimage(
+    vault_id: Uuid,
+    device_id: Uuid,
+    wrapped_dek: &str,
+    ephemeral: &str,
+) -> Result<Vec<u8>, CryptoError> {
+    if vault_id.is_nil() || device_id.is_nil() || wrapped_dek.len() != 80 || ephemeral.len() != 44 {
+        return Err(CryptoError::KeyGen(
+            "Invalid initial team key envelope scope or length".into(),
+        ));
+    }
+    let wrapped = BASE64_STANDARD
+        .decode(wrapped_dek)
+        .map_err(|_| CryptoError::KeyGen("Invalid initial team key wrap encoding".into()))?;
+    let ephemeral = validate_x25519_agreement_public_key(ephemeral)?;
+    if wrapped.len() != 60 {
+        return Err(CryptoError::KeyGen(
+            "Invalid initial team key payload length".into(),
+        ));
+    }
+    let mut preimage = b"shellumi-stable-team-key-bootstrap-v1\0".to_vec();
+    preimage.extend_from_slice(vault_id.as_bytes());
+    preimage.extend_from_slice(device_id.as_bytes());
+    preimage.extend_from_slice(&wrapped);
+    preimage.extend_from_slice(&ephemeral);
+    Ok(preimage)
+}
+
 /// Derives an AES-256-GCM wrapping key using HKDF-SHA256 from an X25519 shared secret.
 fn derive_wrap_key(
     shared_secret: &[u8; 32],

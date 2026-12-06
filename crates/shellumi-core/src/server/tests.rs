@@ -929,3 +929,56 @@ fn vault_format_fence_is_per_vault_on_all_sync_requests() {
     );
     assert_fence("snapshots");
 }
+
+#[test]
+fn shared_owner_setup_requires_secure_transport_capabilities_and_a_bound_ack() {
+    let mock = MockHttpTransport::new();
+    let mut client = ShellumiServerClient::with_transport("https://fixture.invalid", mock.clone());
+    for bad in [
+        "http://fixture.invalid",
+        "https:fixture.invalid",
+        "https://user@fixture.invalid",
+        "https://fixture.invalid/?target=elsewhere",
+    ] {
+        assert!(!ShellumiServerClient::<MockHttpTransport>::valid_shared_team_server_url(bad));
+    }
+    let vault = Uuid::new_v4();
+    let item = InitializeTeamVaultKeyRequest {
+        wrapped_dek: "fixture".into(),
+        ephemeral_public_key: "fixture-pk".into(),
+        device_signature: "fixture-proof".into(),
+    };
+    assert!(client.initialize_team_vault_key(vault, &item).is_err());
+    assert!(mock.last_req().is_none());
+    mock.queue_json_response(
+        200,
+        &fixture_format_capabilities(&[VAULT_RECORD_FORMAT_FENCE_CAPABILITY]),
+    );
+    assert!(client.require_shared_team_setup().is_err());
+    mock.queue_json_response(
+        200,
+        &fixture_format_capabilities(&[
+            VAULT_RECORD_FORMAT_FENCE_CAPABILITY,
+            VAULT_HEAD_CAS_CAPABILITY,
+            STABLE_TEAM_KEY_BOOTSTRAP_CAPABILITY,
+        ]),
+    );
+    assert!(client.require_shared_team_setup().is_ok());
+
+    client.set_token("fixture");
+    client.set_device_id(Uuid::new_v4());
+    mock.queue_json_response(
+        201,
+        &serde_json::json!({"vault_id":Uuid::new_v4(),"epoch":1}),
+    );
+    assert!(client.initialize_team_vault_key(vault, &item).is_err());
+    let request = mock.last_req().unwrap();
+    assert!(request
+        .url
+        .ends_with(&format!("/vaults/{vault}/keys/initialize")));
+    assert!(request.headers.iter().any(|(name, value)| {
+        name == "X-Shellumi-Record-Format" && value == "stable_group_graph_v1"
+    }));
+    mock.queue_json_response(200, &serde_json::json!({"vault_id":vault,"epoch":1}));
+    assert!(client.initialize_team_vault_key(vault, &item).is_ok());
+}

@@ -569,6 +569,7 @@ pub(crate) enum CreateVaultModalTab {
 
 pub(crate) struct CreateVaultModalState {
     pub(crate) active_tab: CreateVaultModalTab,
+    pub(crate) new_shared_team_vault: bool,
     pub(crate) server_url_input: Entity<TextInput>,
     pub(crate) username_input: Entity<TextInput>,
     pub(crate) password_input: Entity<TextInput>,

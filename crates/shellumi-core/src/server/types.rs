@@ -224,6 +224,11 @@ pub struct UpdateVaultRequest {
 /// Server-advertised capability for per-vault record-format negotiation.
 pub const VAULT_RECORD_FORMAT_FENCE_CAPABILITY: &str = "vault_record_format_fence_v1";
 
+/// Server capability for a one-time, device-signed initial team key envelope.
+pub const STABLE_TEAM_KEY_BOOTSTRAP_CAPABILITY: &str = "stable_team_key_bootstrap_v1";
+/// Server capability for a compare-and-set vault head on fenced writes.
+pub const VAULT_HEAD_CAS_CAPABILITY: &str = "vault_head_cas_v1";
+
 /// Stable, immutable record contract for a vault in the v1 server transport.
 /// Older servers omit the field; unknown values must not deserialize as legacy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -441,6 +446,22 @@ pub struct KeyEnvelopeItem {
     pub wrapped_dek: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_agreement_ephemeral_pk: Option<String>,
+}
+
+/// An epoch-one encrypted self-wrap and device signature, never raw vault key material.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InitializeTeamVaultKeyRequest {
+    pub wrapped_dek: String,
+    pub ephemeral_public_key: String,
+    pub device_signature: String,
+}
+
+/// Server acknowledgement for initial key setup.
+#[derive(Deserialize)]
+pub struct InitializeTeamVaultKeyResponse {
+    pub vault_id: Uuid,
+    pub epoch: u32,
 }
 
 /// Request to publish wrapped key envelopes (`POST /api/v1/vaults/{id}/keys/envelopes`).

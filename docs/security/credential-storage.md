@@ -37,3 +37,11 @@ Fenced Server inventory draft: the staging cache stores authenticated ciphertext
 The shared remote-desktop resolver rechecks vault membership and device authority before returning a one-use grant for the verified endpoint and account. A stale inventory cannot issue a new grant. The projection only opens authenticated metadata and does not return a password; local credentials are not used as a fallback. The resolver drives the shared RDP draft only; ordinary saved-host credentials are unchanged.
 
 Shared RDP uses a separate one-attempt TLS path. It verifies the certificate chain, hostname, and handshake signatures on the same connection that carries NLA, using the operating system's trusted roots. It does not reuse the legacy IronRDP verifier, which cannot authenticate a peer for this feature. Reconnect requests must reauthorize through the shared inventory worker, and a vault switch or lock cancels shared sessions. Workers receive the password after authorization; GPUI does not accept or retain it. VNC and SSH do not consume shared-vault passwords in this draft.
+
+First-device setup generates a Server DEK independently of the local cache
+key. Only the device-wrapped DEK and its signature are kept in the protected
+local journal or sent to the Server. Setup requires matching current owner
+authority and signing/agreement keys, and the exact remote envelope must be
+read back and opened on the same device. HTTPS account and device credentials
+remain subject to the existing OS credential-store policy. Do not interpret
+a staged vault as provisioned before successful readback.

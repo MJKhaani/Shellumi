@@ -36,3 +36,12 @@ A separate fenced-inventory staging path recognizes typed, revision-bound host a
 The fenced Server remote-desktop projection is read-only and carries no password. An RDP selection may use its explicit Password identity or inherit the nearest Windows Password identity through nested groups, but must match the resolved username. The connection worker contract verifies current enrollment, role and exact authenticated Server head before issuing a short-lived, one-use password grant bound to the selected protocol, machine, port, account and domain. A newer Server head, tombstone, account change, or different vault requires a new selection. GPUI exposes the preview in Synchronization settings; writer/outbox, key rotation and SSH dispatch remain disabled.
 
 The shared RDP draft connects the selected preview row to the native session worker with per-tab cancellation. It consumes a current endpoint-bound grant and uses the OS trust store and CredSSP/NLA on the actual socket. The narrow vendored IronRDP TLS 0.2.2 adapter adds a task-local, one-upgrade verification scope; the unmodified legacy route does not use this shared-vault grant. No writer/outbox, live Server acceptance or migration of existing vaults is provided.
+
+Explicit Desktop owner setup requires the stable-group, head-CAS and team-key
+bootstrap capabilities before sending the create request. The local encrypted
+vault database journals the exact Server installation, remote UUID, account
+and connection before enrolling. Once that device is verified, the worker
+journals the device-signed self-wrap before POST. A lost reply only reconciles
+the same request against a device-scoped readback; it cannot regenerate a wrap.
+The successful journal becomes a read-only inventory marker for the legacy
+editors. This does not create a typed writer or member-device enrollment flow.

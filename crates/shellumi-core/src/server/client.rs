@@ -40,6 +40,52 @@ impl<T: HttpTransport> ShellumiServerClient<T> {
         self.token = Some(token.into());
     }
 
+    /// Shared-key operations require an HTTPS origin with no URI credentials or query.
+    pub fn valid_shared_team_server_url(value: &str) -> bool {
+        if !value.starts_with("https://")
+            || value.trim() != value
+            || value
+                .bytes()
+                .any(|b| b.is_ascii_control() || matches!(b, 92 | b'{' | b'}'))
+        {
+            return false;
+        }
+        url::Url::parse(value).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+    }
+
+    /// Fetch the installation identity and require both guarded team-key and edit capabilities.
+    pub fn require_shared_team_setup(&self) -> Result<CapabilitiesResponse, ServerError> {
+        if !Self::valid_shared_team_server_url(&self.base_url) {
+            return Err(Self::record_format_mismatch(
+                "New shared vaults require a valid HTTPS server URL.",
+            ));
+        }
+        let caps = self.capabilities()?;
+        if caps.server_instance_id.is_nil()
+            || caps.protocol_version < 1
+            || caps.min_protocol_version > 1
+            || [
+                VAULT_RECORD_FORMAT_FENCE_CAPABILITY,
+                VAULT_HEAD_CAS_CAPABILITY,
+                STABLE_TEAM_KEY_BOOTSTRAP_CAPABILITY,
+            ]
+            .into_iter()
+            .any(|needed| !caps.supported_features.iter().any(|name| name == needed))
+        {
+            return Err(Self::record_format_mismatch(
+                "This Shellumi Server does not support safe shared team vault setup.",
+            ));
+        }
+        Ok(caps)
+    }
+
     /// Clears the authentication token.
     pub fn clear_token(&mut self) {
         self.token = None;
@@ -602,6 +648,49 @@ impl<T: HttpTransport> ShellumiServerClient<T> {
             "GET",
             &format!("api/v1/vaults/{vault_id}/keys/envelopes"),
             None,
+        )
+    }
+
+    /// Initialize the first stable team vault key and check the exact acknowledgement.
+    pub fn initialize_team_vault_key(
+        &self,
+        vault: Uuid,
+        req: &InitializeTeamVaultKeyRequest,
+    ) -> Result<(), ServerError> {
+        if vault.is_nil() || !Self::valid_shared_team_server_url(&self.base_url) {
+            return Err(Self::record_format_mismatch(
+                "Invalid HTTPS shared vault setup scope.",
+            ));
+        }
+        let remote: InitializeTeamVaultKeyResponse = self.send_request_with_record_format(
+            "POST",
+            &format!("api/v1/vaults/{vault}/keys/initialize"),
+            Some(req),
+            VaultRecordFormat::StableGroupGraphV1,
+        )?;
+        if remote.vault_id != vault || remote.epoch != 1 {
+            return Err(Self::record_format_mismatch(
+                "The server did not confirm the selected vault key epoch.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Read the exact initial epoch from the authorized device-scoped endpoint.
+    pub fn list_initial_team_key_envelopes(
+        &self,
+        vault: Uuid,
+    ) -> Result<KeyEnvelopeListResponse, ServerError> {
+        if vault.is_nil() || !Self::valid_shared_team_server_url(&self.base_url) {
+            return Err(Self::record_format_mismatch(
+                "Invalid HTTPS shared key readback scope.",
+            ));
+        }
+        self.send_request_with_record_format::<(), _>(
+            "GET",
+            &format!("api/v1/vaults/{vault}/keys/envelopes?epoch=1"),
+            None,
+            VaultRecordFormat::StableGroupGraphV1,
         )
     }
 

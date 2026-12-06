@@ -65,7 +65,7 @@ impl FencedVaultAccess {
     }
 }
 
-fn owned_device(
+pub(super) fn owned_device(
     devices: &[DeviceResponse],
     user: Uuid,
     device: Uuid,
