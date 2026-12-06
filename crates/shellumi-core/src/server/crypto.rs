@@ -351,15 +351,14 @@ pub fn verify_x25519_keypair_correspondence(
     secret_b64: &str,
     expected_public_b64: &str,
 ) -> Result<(), CryptoError> {
-    let secret_bytes = BASE64_STANDARD
-        .decode(secret_b64.trim())
+    let mut secret_bytes = Zeroizing::new([0u8; 32]);
+    let length = BASE64_STANDARD
+        .decode_slice(secret_b64.trim(), secret_bytes.as_mut())
         .map_err(|e| CryptoError::InvalidBase64(e.to_string()))?;
-    if secret_bytes.len() != 32 {
-        return Err(CryptoError::InvalidPublicKeyLength(secret_bytes.len()));
+    if length != 32 {
+        return Err(CryptoError::InvalidPublicKeyLength(length));
     }
-    let mut arr = [0u8; 32];
-    arr.copy_from_slice(&secret_bytes);
-    let secret = X25519StaticSecret::from(arr);
+    let secret = X25519StaticSecret::from(*secret_bytes);
     let derived_pub = X25519PublicKey::from(&secret);
     let expected_arr = validate_x25519_agreement_public_key(expected_public_b64)?;
     if derived_pub.as_bytes() != &expected_arr {
@@ -469,6 +468,17 @@ pub fn verify_device_key_envelope(
     vault_id: Uuid,
     epoch: u32,
 ) -> Result<(), CryptoError> {
+    open_device_key_envelope(wrapped_dek, ephemeral_key, agreement_key, vault_id, epoch).map(|_| ())
+}
+
+/// Opens a vault DEK envelope from the registered device's protected agreement key.
+pub fn open_device_key_envelope(
+    wrapped_dek: &str,
+    ephemeral_key: &str,
+    agreement_key: &str,
+    vault_id: Uuid,
+    epoch: u32,
+) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
     let mut secret = Zeroizing::new([0u8; 32]);
     if BASE64_STANDARD
         .decode_slice(agreement_key, secret.as_mut())
@@ -477,7 +487,7 @@ pub fn verify_device_key_envelope(
     {
         return Err(CryptoError::InvalidPublicKeyLength(0));
     }
-    unwrap_dek_for_device(wrapped_dek, ephemeral_key, &secret, vault_id, epoch).map(|_| ())
+    unwrap_dek_for_device(wrapped_dek, ephemeral_key, &secret, vault_id, epoch)
 }
 
 /// Unwraps a wrapped vault DEK using device static X25519 secret and ephemeral sender public key.

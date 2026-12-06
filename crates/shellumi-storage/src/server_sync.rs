@@ -25,6 +25,9 @@ use shellumi_core::sync::{decrypt_entity, encrypt_entity, HttpTransport};
 use shellumi_core::{EnrolledDevice, EnrollmentStatus, TeamMember, TeamRole, VaultId};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+pub mod shared_credentials;
+#[doc(hidden)]
+pub mod stable_groups;
 
 /// Authoritative server-to-vault binding resolved from the registry `VaultContext`.
 /// Construction is sealed to `HostStore::resolve_verified_remote_vault_binding`.
