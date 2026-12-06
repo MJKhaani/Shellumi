@@ -41,6 +41,28 @@ impl FencedVaultAccess {
     pub fn key(&self) -> &[u8; 32] {
         self.key.expose_bytes()
     }
+
+    pub(super) fn matches_cache(&self, cache: &HostStore) -> Result<bool, StorageError> {
+        Ok(cache.vault_id().as_str() == self.local_vault_id
+            && cache.canonical_database_path()? == self.cache_path)
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_authority(
+        cache: &HostStore,
+        vault_id: Uuid,
+        epoch: u32,
+        role: TeamRole,
+    ) -> Self {
+        Self {
+            vault_id,
+            epoch,
+            role,
+            key: VaultKey::from_bytes([71; 32]),
+            local_vault_id: cache.vault_id().as_str().to_owned(),
+            cache_path: cache.canonical_database_path().unwrap(),
+        }
+    }
 }
 
 fn owned_device(

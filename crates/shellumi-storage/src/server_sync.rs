@@ -25,6 +25,8 @@ use shellumi_core::sync::{decrypt_entity, encrypt_entity, HttpTransport};
 use shellumi_core::{EnrolledDevice, EnrollmentStatus, TeamMember, TeamRole, VaultId};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+#[doc(hidden)]
+pub mod fenced_inventory;
 pub mod shared_credentials;
 #[doc(hidden)]
 pub mod stable_groups;

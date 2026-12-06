@@ -31,3 +31,5 @@ This is an internal adapter, not an available sync or connection setting. It req
 host records, transactional import and tombstones, and a reviewed Desktop credential flow.
 Revocation blocks future key access; it cannot retract a password a member has already used
 or copied. Rotate the actual remote login when access to a shared password must be withdrawn.
+
+Fenced Server inventory draft: the staging cache stores authenticated ciphertext with a vault- and epoch-scoped cursor. The host and Password identity formats have no local credential references or key paths; passwords and connection metadata are not exposed in the relay's outer envelope. The cache is not an automatic source for a live connection. Unknown formats, a different epoch, and dangling credential deletions stop the staging transaction.
