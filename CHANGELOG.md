@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Add an explicit local-only vault password option for RDP/VNC in the encrypted personal default vault, preserving existing Keychain credentials. Legacy backup/export and cloud sync cannot carry these passwords.
+
 - Add compact, equal-width CPU, memory and network line graphs for supported SSH hosts. Direct ICMP checks now frame the OS logo in Grid and List with an expanding double heartbeat while the last ping is a reply. The independent device settings and wizard examples remain opt-in. Real-device acceptance pending.
 - Keep names visible in the Hosts grid after moving reachability to the host logo.
 

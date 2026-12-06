@@ -38,7 +38,8 @@ Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and V
 5. Under **Auth**, choose your credential source:
    - **Existing Identity:** Select a protocol-compatible reusable identity from the current vault.
    - **Enter Credentials → Save as Identity:** Create a new reusable identity inline (saved atomically with the host).
-   - **Enter Credentials → Save for This Host:** Store a host-specific credential reference in the current vault without adding a reusable identity.
+   - **Enter Credentials → Save on This Device:** Store a host-specific credential in your OS credential store without adding a reusable identity.
+   - **Enter Credentials → Save in Vault (Local Only):** For RDP/VNC in the encrypted unsynced default vault, explicitly store the password inside the vault. This does not sync to other devices yet. Legacy snapshot backup/restore and enabling cloud sync are blocked while local-only passwords exist.
    - **Ask on Connect / Session Only:** Prompt at connection time without storing secrets.
 6. Click **Save** in the Inspector footer.
 

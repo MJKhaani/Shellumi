@@ -89,6 +89,7 @@ impl HostStore {
     }
 
     async fn build_inventory(&self) -> Result<Inventory, StorageError> {
+        self.ensure_vault_host_password_export_allowed().await?;
         self.backup_scope_supported().await?;
         let graph = self.export_group_graph().await?;
         let identity_ids = self.backup_ids("identities").await?;

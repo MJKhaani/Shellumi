@@ -280,6 +280,11 @@ impl Shellumi {
                 .map(|i| format!("{} ({})", i.name, i.auth_method))
                 .unwrap_or_else(|| format!("Identity #{}", identity_id));
             ("Saved Identity", id_summary)
+        } else if auth_meta.vault_host_password {
+            (
+                "Credential",
+                "Password stored in this encrypted vault".into(),
+            )
         } else if auth_meta.host_secret_ref.is_some()
             || auth_meta.host_key_path.is_some()
             || auth_meta.host_passphrase_ref.is_some()
@@ -975,7 +980,12 @@ impl Shellumi {
                     );
                 }
 
-                if form.host_secret_ref.is_some()
+                let has_vault_password = form
+                    .protocol_config
+                    .as_deref()
+                    .and_then(|value| serde_json::from_str::<crate::HostAuthMetadata>(value).ok())
+                    .is_some_and(|metadata| metadata.vault_host_password);
+                if (form.host_secret_ref.is_some() || has_vault_password)
                     && form.credential_kind != shellumi_core::CredentialKind::SshKey
                 {
                     let mut action_row = div().flex().gap_1p5();
@@ -1122,13 +1132,29 @@ impl Shellumi {
                     }
                 }
 
+                if form.persistence_choice == crate::HostPersistenceChoice::SaveInLocalVault {
+                    section = section.child(div().text_xs().text_color(text_secondary()).child(
+                        "This password stays in the encrypted local vault. Sync and snapshot export are blocked until the vault no longer contains local-only passwords.",
+                    ));
+                }
                 // Persistence choice
                 let mut persist_row = div().flex().flex_wrap().gap_1p5();
+                let can_offer_vault_password = matches!(
+                    form.protocol,
+                    ConnectionProtocol::Rdp | ConnectionProtocol::Vnc
+                ) && self.active_vault_id
+                    == shellumi_storage::LEGACY_LOCAL_VAULT_ID
+                    && !self.is_active_vault_remote()
+                    && !matches!(&self.drive_consent, Some((vault_id, true)) if vault_id == &self.active_vault_id);
                 for (idx, (choice, label)) in [
                     (crate::HostPersistenceChoice::SessionOnly, "Session Only"),
                     (
                         crate::HostPersistenceChoice::SaveForThisHost,
-                        "Save for This Host",
+                        "Save on This Device",
+                    ),
+                    (
+                        crate::HostPersistenceChoice::SaveInLocalVault,
+                        "Save in Vault (Local Only)",
                     ),
                     (
                         crate::HostPersistenceChoice::SaveAsIdentity,
@@ -1138,6 +1164,11 @@ impl Shellumi {
                 .into_iter()
                 .enumerate()
                 {
+                    if choice == crate::HostPersistenceChoice::SaveInLocalVault
+                        && !can_offer_vault_password
+                    {
+                        continue;
+                    }
                     let is_sel = form.persistence_choice == choice;
                     persist_row = persist_row.child(
                         div()
