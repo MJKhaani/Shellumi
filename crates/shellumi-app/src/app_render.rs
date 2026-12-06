@@ -235,6 +235,7 @@ impl Render for Shellumi {
 
         root = root.child(self.render_unified_top_bar(window, cx));
         self.refresh_notice_timeout(cx);
+        self.sync_terminal_resources(cx);
 
         if let Some(page) = self.page {
             let body = self.render_desktop_page(page, cx);
@@ -948,6 +949,10 @@ impl Render for Shellumi {
                                     .child("Dismiss"),
                             ),
                     );
+                }
+
+                if let Some(resources) = self.render_terminal_resources() {
+                    body = body.child(resources);
                 }
 
                 let use_layout_tree =

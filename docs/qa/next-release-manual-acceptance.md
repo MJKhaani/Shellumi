@@ -56,3 +56,30 @@ Full workspace tests and native/live-server tests remain required before release
 - Verify synchronization never enables the exception on another device and does not erase the existing local choice.
 
 Formatting must pass for the exact release commit before packaging; screenshots and hardware acceptance remain separate from compilation checks.
+
+## Optional resource and reachability monitors
+
+- **NOT TESTED:** Open Personalize on a fresh device, check that all three toggles are off and Terminal resources is marked Experimental in both the wizard and Settings, and confirm the charts/host indicators are labeled examples. Use Back and Keep current settings, then finish and confirm only explicit choices persisted.
+- **NOT TESTED:** From Settings → Monitoring enable each feature independently, adjust intervals and reset the category. On a disposable Linux host with a known SSH key and approved key-based login, confirm the live CPU, RAM and network line graphs, text-only hovers and unavailable/stale states. Resize with and without the inspector open; the strip should stay one line tall with equal graph widths and no terminal overlap. Confirm unsupported transports do not show invented data. Check that vault lock or tab change stops collection.
+- **NOT TESTED:** Connect to a disposable macOS host with a saved password and then a key. Verify CPU, memory and network, and no new background password/Keychain prompt. Try an already-open terminal after turning monitoring on, reconnect, and verify monitoring stops on disconnect or vault lock.
+- **NOT TESTED:** Connect interactively to IOS and IOS XE. Confirm the experimental resource collector does not run Cisco commands or show CPU, memory, or network samples. ICMP reachability remains independent. On devices that deny noninteractive command execution, confirm Shellumi reports unavailable instead of a false credential failure. With terminal and logo monitoring enabled on a server that accepts only one SSH session channel, verify that Shellumi stops auxiliary probes without closing or writing into the foreground shell.
+- **NOT TESTED:** Open Hosts with saved lab hosts and a host that intentionally does not answer ICMP. Compare the icon outlines in Grid and List. A reply should give the OS logo a steady green border plus a recurring two-beat expanding halo without moving the logo or row; no reply should stay amber, with the icon tooltip saying no reply rather than offline. Check that protocol and custom host icons have the same frame size and shape within each view. With the Hosts inspector open, confirm short names stay fully readable, long names are clipped to their card with the full name on hover, and Grid/List toggling preserves labels. Check invalid destinations, a jump-only host, vault switch, moving away from Hosts and turning the feature back off. Cover Windows, macOS and Linux ping behavior separately.
+
+## Host logo selection
+
+- **NOT TESTED:** With detection off, add/edit a host and select an icon. Verify it appears in Grid and List, survives restart, and remains selected when detection is turned on. Change to **Automatic / protocol icon** and verify the fallback before a connection.
+- **NOT TESTED:** With resource graphs disabled but automatic logos enabled, open an already-trusted lab Linux SSH host with noninteractive key authentication. Verify its distro icon appears when you return to Hosts. Verify an unrecognized OS, a jump-only host and an RDP-only host are not guessed from the host name; changing vault or disabling detection clears inferred results.
+
+### Automated monitoring acceptance
+
+Linux CI exercises the production SSH probe against disposable loopback OpenSSH with generated, strictly pinned identities, including bounded failures, and the production ICMP subprocess against loopback. The graphical GPUI harness opens Personalize and activates all three actual monitor switches by keyboard, verifies they only update a wizard draft, and checks preference persistence and skip behavior. Linux and macOS both run the native harness, including a host-card text check for a fully visible short label and unwrapped long label. The resource graph paint test verifies that all three equal-width plots paint a connected stroke for the populated sample history. Its native paint check verifies that the outline follows the actual logo bounds and the halo expands twice without changing the frame bounds. macOS CI also runs the production Darwin collector command locally and validates its real CPU, memory, and network output. These fixtures do not certify a particular real-device route, macOS or Windows ping behavior, or manual visual fit and hover behavior across window sizes.
+
+To run these fixtures explicitly in a disposable Linux desktop environment:
+
+```bash
+cargo test --locked -p shellumi-app --lib monitor_acceptance_loopback -- --ignored
+cargo test --locked -p shellumi-app --lib native_ping_loopback -- --ignored
+python3 scripts/gpui-supervisor.py --test gpui_monitoring_harness --features monitoring-acceptance --mode graphical
+```
+
+The SSH fixture requires system OpenSSH tools and a usable `/run/sshd`. ICMP requires a native Linux ping helper with loopback permissions. The graphical fixture requires a supported desktop display; Linux CI uses Xvfb.

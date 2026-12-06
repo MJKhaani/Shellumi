@@ -437,6 +437,8 @@ pub struct SnapshotHistoryEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PortableProtocolSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_logo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_credentials_required: Option<bool>,
@@ -492,7 +494,15 @@ impl PortableProtocolSettings {
         if raw.is_empty() {
             return None;
         }
-        let map = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok()?;
+        let mut map =
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok()?;
+        if !map
+            .get("host_logo")
+            .and_then(|v| v.as_str())
+            .is_some_and(|name| shellumi_core::host_logo::icon_name(name).is_some())
+        {
+            map.remove("host_logo");
+        }
         let mut settings: Self =
             serde_json::from_value(serde_json::Value::Object(map.clone())).ok()?;
         let has_key = map
@@ -521,13 +531,103 @@ impl PortableProtocolSettings {
     }
 
     pub fn to_sanitized_json(&self) -> Option<String> {
-        let val = serde_json::to_value(self).ok()?;
+        let mut val = serde_json::to_value(self).ok()?;
+        if let Some(map) = val.as_object_mut() {
+            if !self
+                .host_logo
+                .as_deref()
+                .is_some_and(|name| shellumi_core::host_logo::icon_name(name).is_some())
+            {
+                map.remove("host_logo");
+            }
+        }
         if val.as_object().is_some_and(|m| m.is_empty()) {
             None
         } else {
             serde_json::to_string(&val).ok()
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn portable_logo_accepts_only_bundled_icon_identifiers() {
+    let raw = r#"{"host_logo":"os_ubuntu","host_secret_ref":"device-only","auth_mode":"ask"}"#;
+    let settings = PortableProtocolSettings::from_local_json(Some(raw)).unwrap();
+    let sanitized = settings.to_sanitized_json().unwrap();
+    assert!(sanitized.contains("os_ubuntu"));
+    assert!(!sanitized.contains("device-only"));
+    assert!(merge_synced_protocol_config(None, Some(&settings), None)
+        .unwrap()
+        .contains("os_ubuntu"));
+
+    let invalid =
+        PortableProtocolSettings::from_local_json(Some(r#"{"host_logo":7,"auth_mode":"ask"}"#))
+            .unwrap();
+    assert_eq!(invalid.host_logo, None);
+    assert_eq!(invalid.auth_mode.as_deref(), Some("ask"));
+
+    let foreign = PortableProtocolSettings {
+        host_logo: Some("../../logo".into()),
+        ..Default::default()
+    };
+    assert!(foreign.to_sanitized_json().is_none());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn saved_host_logo_survives_database_reopen_and_can_be_cleared() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("logo-vault.db");
+    let path = path.to_str().unwrap();
+    let destination = SshDestination::new("example.invalid", "test", 22).unwrap();
+    let mut store = HostStore::open(path).await.unwrap();
+    let (host, _) = store
+        .save_host_with_identity_tx(
+            None,
+            "Logo fixture",
+            &destination,
+            None,
+            &[],
+            None,
+            None,
+            "ssh",
+            Some(r#"{"host_logo":"os_freebsd"}"#),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    drop(store);
+    let mut store = HostStore::open(path).await.unwrap();
+    let saved = store.get_host(host).await.unwrap().unwrap();
+    assert_eq!(
+        PortableProtocolSettings::from_local_json(saved.protocol_config.as_deref())
+            .unwrap()
+            .host_logo
+            .as_deref(),
+        Some("os_freebsd")
+    );
+    store
+        .save_host_with_identity_tx(
+            Some(host),
+            "Logo fixture",
+            &destination,
+            None,
+            &[],
+            None,
+            None,
+            "ssh",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    drop(store);
+    let store = HostStore::open(path).await.unwrap();
+    let saved = store.get_host(host).await.unwrap().unwrap();
+    assert!(saved.protocol_config.is_none());
 }
 
 /// Merge an incoming portable host configuration with the receiving device's
@@ -548,8 +648,10 @@ pub fn merge_synced_protocol_config(
 
     let mut out_map = portable
         .as_ref()
-        .and_then(|p| serde_json::to_value(p).ok())
-        .and_then(|v| v.as_object().cloned())
+        .and_then(PortableProtocolSettings::to_sanitized_json)
+        .and_then(|json| {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&json).ok()
+        })
         .unwrap_or_default();
 
     let incoming_auth_mode = portable.as_ref().and_then(|p| p.auth_mode.as_deref());

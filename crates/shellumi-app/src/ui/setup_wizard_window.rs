@@ -31,7 +31,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 #[path = "setup_wizard_appearance.rs"]
-mod appearance;
+pub(crate) mod appearance;
 use appearance::AppearanceState;
 
 pub(crate) type CompletionCallback =
@@ -98,6 +98,7 @@ pub struct SetupWizardView {
     pub(crate) verification_report: Option<SetupVerificationReport>,
     pub(crate) device_preferences_db: PathBuf,
     appearance: AppearanceState,
+    monitoring_focus: [gpui::FocusHandle; 3],
 }
 
 impl SetupWizardView {
@@ -216,6 +217,7 @@ impl SetupWizardView {
             verification_report: None,
             device_preferences_db,
             appearance: AppearanceState::default(),
+            monitoring_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
     }
 

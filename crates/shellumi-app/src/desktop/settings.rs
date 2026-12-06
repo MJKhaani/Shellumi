@@ -20,6 +20,7 @@ impl Shellumi {
             ("Files", "sftp", ""),
             ("Security", "security_audit", "DATA & SECURITY"),
             ("Session Recording", "session_record", ""),
+            ("Monitoring", "terminal", ""),
             ("Synchronization", "cloud_sync", ""),
             ("Updates", "settings", "SYSTEM"),
             ("Notifications", "bell", ""),
@@ -81,7 +82,7 @@ impl Shellumi {
                     .when(
                         matches!(
                             self.desktop.settings_section,
-                            "General" | "Appearance" | "Terminal" | "Files" | "Connections" | "Security" | "Session Recording"
+                            "General" | "Appearance" | "Terminal" | "Files" | "Connections" | "Security" | "Session Recording" | "Monitoring"
                         ),
                         |header| {
                             header.child(shellumi_ui::components::button::AppButton::new(
@@ -413,6 +414,42 @@ impl Shellumi {
                             |app, _, _, cx| app.change_preference("osc52", 0, cx),
                         ))
                         .into_any_element(),
+                    ));
+            }
+            "Monitoring" => {
+                content = content
+                    .child(row(
+                        "Automatic host logos",
+                        "Identify supported systems only after opening a saved SSH terminal. A manual logo in the Host inspector always wins.".into(),
+                        button("monitor-host-logos-pref", if prefs.host_logo_detection_enabled { "On" } else { "Off" })
+                            .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_host_logos", 0, cx)))
+                            .into_any_element(),
+                    ))
+                    .child(row(
+                        "Terminal resources (Experimental)",
+                        "Show compact line graphs for Linux and macOS SSH hosts. Cisco IOS and IOS XE are not monitored for now. Off by default.".into(),
+                        button("monitor-terminal-pref", if prefs.terminal_resources_enabled { "On" } else { "Off" })
+                            .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_terminal", 0, cx)))
+                            .into_any_element(),
+                    ))
+                    .child(row(
+                        "Resource sample interval",
+                        "Time between samples, from 5 seconds to 5 minutes.".into(),
+                        self.preference_stepper("monitor_terminal_seconds", format!("{} s", prefs.terminal_resources_seconds), 1, cx)
+                            .into_any_element(),
+                    ))
+                    .child(row(
+                        "Host reachability (ICMP)",
+                        "Frame the host logo with the latest direct ping result. A green double heartbeat repeats while the latest ping is a reply. No reply does not mean offline.".into(),
+                        button("monitor-host-pref", if prefs.host_reachability_enabled { "On" } else { "Off" })
+                            .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_hosts", 0, cx)))
+                            .into_any_element(),
+                    ))
+                    .child(row(
+                        "Reachability interval",
+                        "Time between checks, from 15 seconds to 10 minutes.".into(),
+                        self.preference_stepper("monitor_host_seconds", format!("{} s", prefs.host_reachability_seconds), 5, cx)
+                            .into_any_element(),
                     ));
             }
             "Session Recording" => {
@@ -1078,6 +1115,7 @@ fn settings_keywords(section: &str) -> &'static str {
         "Files" => "files sftp hidden files browser",
         "Security" => "security privacy host key verification osc 52 clipboard",
         "Session Recording" => "session recording record keyboard input logs",
+        "Monitoring" => "cpu ram memory network graphs resource monitoring ping icmp host reachability interval logo operating system detection",
         "Synchronization" => "synchronization google drive oauth shellumi server websocket vault sharing",
         "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
         "Updates" => "updates software release stable preview download install startup check",

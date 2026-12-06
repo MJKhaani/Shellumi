@@ -29,3 +29,7 @@ flowchart TD
 ## Wizard appearance preferences
 
 The native Personalize page holds only an in-memory draft. Application and terminal previews do not write settings or switch other windows. Finalization merges explicit changes into the existing device settings after vault verification and before committing the setup completion checkpoint. No vault schema, recovery artifact, or sync format changes.
+
+### Optional monitor lifecycles
+
+Wizard previews are deterministic UI samples and never invoke a collector. The terminal bar renders live data only from a matching, authorized saved SSH host in the active unlocked vault. Collection happens independently of the terminal byte stream. On macOS and Linux clients, a monitoring-enabled direct SSH terminal can service separate command channels through its own private OpenSSH control socket. An already-open terminal may need reconnecting after a setting changes. Logo detection and resource sampling serialize background probes per terminal; an additional-channel refusal stops them without a second login. The Hosts inventory presents opt-in, bounded ICMP results on the existing host icon while that inventory is visible. A fresh reply enables a short recurring double pulse around the actual logo. The existing inventory tick starts the pulses without changing ICMP cadence; the painter stops frame requests between bursts and when clipped or unfocused. Both monitors discard stale results after vault, host or UI context changes. No samples are persisted in the vault or included in sync.

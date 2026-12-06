@@ -10,6 +10,10 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ## Confirmed Defects
 
+### `MON-001` — Terminal resource platform limits (native acceptance pending)
+
+The original sampler required noninteractive key authentication and only collected Linux counters. The draft extends collection to macOS and uses the authenticated direct terminal on Unix clients when available, including password-based terminals. Compatibility depends on the remote server allowing separate SSH command sessions. Cisco IOS / IOS XE resource collection is paused. No Cisco metrics commands run; an unrecognized SSH host may still receive the generic Linux/macOS capability check. If a connected switch refuses an extra SSH channel, Shellumi stops probing for that terminal; repeated SSH logins and read-only SNMPv3 collection are not automatic fallbacks. Verify with disposable real hosts using [the acceptance checklist](../qa/next-release-manual-acceptance.md#optional-resource-and-reachability-monitors).
+
 ### `GROUP-001` — Group creation and inspector navigation (native acceptance pending)
 
 At baseline `fa95cdf`, the new-group action was not reachable from the Hosts toolbar and the group card opened a legacy context menu for management. The proposed remediation exposes standalone group creation and inspector details, rejects duplicate creation and invalid ports, preserves existing tags, and retains the selected filter on rename. Verify empty groups, save/cancel, duplicate names, rename/delete and view retention on macOS, Linux and Windows. The reported jump from Hosts to Overview still requires a native reproduction.

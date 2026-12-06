@@ -18,6 +18,9 @@ pub(super) struct Choices {
     scheme: AppScheme,
     terminal: TerminalTheme,
     legacy_ssh: bool,
+    terminal_resources: bool,
+    host_reachability: bool,
+    host_logo_detection: bool,
 }
 
 impl Choices {
@@ -26,6 +29,12 @@ impl Choices {
             scheme: (self.scheme != initial.scheme).then_some(self.scheme),
             terminal: (self.terminal != initial.terminal).then_some(self.terminal),
             legacy_ssh: (self.legacy_ssh != initial.legacy_ssh).then_some(self.legacy_ssh),
+            terminal_resources: (self.terminal_resources != initial.terminal_resources)
+                .then_some(self.terminal_resources),
+            host_reachability: (self.host_reachability != initial.host_reachability)
+                .then_some(self.host_reachability),
+            host_logo_detection: (self.host_logo_detection != initial.host_logo_detection)
+                .then_some(self.host_logo_detection),
         }
     }
 }
@@ -75,6 +84,9 @@ impl SetupWizardView {
                             scheme,
                             terminal: prefs.terminal_theme,
                             legacy_ssh: prefs.allow_legacy_ssh_algorithms,
+                            terminal_resources: prefs.terminal_resources_enabled,
+                            host_reachability: prefs.host_reachability_enabled,
+                            host_logo_detection: prefs.host_logo_detection_enabled,
                         };
                         AppearanceState::Ready { initial: choices, draft: choices }
                     }
@@ -111,12 +123,56 @@ impl SetupWizardView {
     pub(super) fn appearance_summary(&self) -> String {
         match self.appearance {
             AppearanceState::Ready { draft, .. } => format!(
-                "{} · {} · Legacy SSH {}",
+                "{} · {} · Legacy SSH {} · Resource graphs {} · ICMP {} · Auto logos {}",
                 draft.scheme.label(),
                 draft.terminal.label(),
-                if draft.legacy_ssh { "on" } else { "off" }
+                if draft.legacy_ssh { "on" } else { "off" },
+                if draft.terminal_resources {
+                    "on"
+                } else {
+                    "off"
+                },
+                if draft.host_reachability { "on" } else { "off" },
+                if draft.host_logo_detection {
+                    "on"
+                } else {
+                    "off"
+                }
             ),
             _ => "Keep current appearance and connection defaults".into(),
+        }
+    }
+
+    fn monitoring_toggle(
+        &self,
+        control: usize,
+        id: &'static str,
+        checked: bool,
+        label: &'static str,
+        field: fn(&mut Choices) -> &mut bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        checkbox_control(id, checked, label)
+            .track_focus(&self.monitoring_focus[control])
+            .focus(|style| style.bg(rgb(Theme::SURFACE_ACTIVE)))
+            .on_click(cx.listener(move |view, _, _, cx| view.change_monitoring_choice(field, cx)))
+            .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "space" | "enter") && !event.is_held {
+                    cx.stop_propagation();
+                    view.change_monitoring_choice(field, cx);
+                }
+            }))
+    }
+
+    fn change_monitoring_choice(
+        &mut self,
+        field: fn(&mut Choices) -> &mut bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let AppearanceState::Ready { draft, .. } = &mut self.appearance {
+            let value = field(draft);
+            *value = !*value;
+            cx.notify();
         }
     }
 
@@ -228,7 +284,64 @@ impl SetupWizardView {
                     "Only for trusted older equipment. This allows supported legacy SSHv2 algorithms; it does not enable SSHv1 or bypass host-key checks.",
                 ))
         )
+        .child(
+            div().w_full().min_w_0().flex().flex_col().gap_3()
+                .child(section_label("Optional monitoring"))
+                .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
+                    .child("Examples only. Setup never contacts a host. Change these choices and intervals later in Settings → Monitoring."))
+                .child(
+                    div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
+                        .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
+                        .child(self.monitoring_toggle(0, "wizard-terminal-resources", draft.terminal_resources,
+                            "Terminal resources (Experimental)", |draft| &mut draft.terminal_resources, cx))
+                        .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
+                            .child("Compact CPU, memory, and network line graphs on supported Linux and macOS SSH hosts. Cisco IOS and IOS XE monitoring is paused."))
+                        .child(crate::terminal_resources::terminal_resources_preview()),
+                )
+                .child(
+                    div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
+                        .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
+                        .child(self.monitoring_toggle(1, "wizard-host-reachability", draft.host_reachability,
+                            "Check host reachability (ICMP)", |draft| &mut draft.host_reachability, cx))
+                        .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
+                            .child("Show the latest ping result around each host logo. A reply shows a repeating double heartbeat; no reply does not mean offline."))
+                        .child(crate::host_reachability::host_reachability_preview()),
+                )
+                .child(
+                    div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
+                        .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
+                        .child(self.monitoring_toggle(2, "wizard-auto-host-logo", draft.host_logo_detection,
+                            "Detect host logos automatically", |draft| &mut draft.host_logo_detection, cx))
+                        .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
+                            .child("Identify supported systems after you open a saved SSH terminal. A logo selected in the Host inspector overrides detection."))
+                        .child(example_host_logos()),
+                )
+        )
     }
+}
+
+fn example_host_logos() -> Div {
+    let mut row = div()
+        .flex()
+        .flex_wrap()
+        .gap_3()
+        .text_xs()
+        .text_color(rgb(Theme::TEXT_SECONDARY));
+    for (icon, name) in [
+        ("os_ubuntu", "Ubuntu"),
+        ("os_freebsd", "FreeBSD"),
+        ("server", "Unknown"),
+    ] {
+        row = row.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(crate::ui::icon::render_icon(icon, false, 22.0))
+                .child(name),
+        );
+    }
+    row
 }
 
 fn section_label(label: &'static str) -> Div {
@@ -326,6 +439,9 @@ mod tests {
             scheme: AppScheme::System,
             terminal: TerminalTheme::Shellumi,
             legacy_ssh: false,
+            terminal_resources: false,
+            host_reachability: false,
+            host_logo_detection: false,
         };
         assert_eq!(
             initial.changes_from(initial),
@@ -341,6 +457,23 @@ mod tests {
         );
         assert_eq!(draft.changes_from(initial).scheme, None);
         assert_eq!(draft.changes_from(initial).legacy_ssh, None);
+        let enabled = Choices {
+            terminal_resources: true,
+            host_reachability: true,
+            ..draft
+        };
+        assert_eq!(enabled.changes_from(initial).terminal_resources, Some(true));
+        assert_eq!(enabled.changes_from(initial).host_reachability, Some(true));
+        assert_eq!(draft.changes_from(initial).host_reachability, None);
+        assert_eq!(
+            Choices {
+                host_logo_detection: true,
+                ..initial
+            }
+            .changes_from(initial)
+            .host_logo_detection,
+            Some(true)
+        );
         assert_eq!(
             Choices {
                 legacy_ssh: true,
@@ -352,3 +485,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(feature = "monitoring-acceptance")]
+#[path = "setup_wizard_monitoring_acceptance.rs"]
+pub mod acceptance;

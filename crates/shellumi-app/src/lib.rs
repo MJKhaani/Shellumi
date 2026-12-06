@@ -2,12 +2,23 @@
 
 mod actions;
 pub use actions::setup_wizard_controller::inspect_onboarding;
+#[cfg(feature = "monitoring-acceptance")]
+pub use host_reachability::acceptance::verify_host_logo_heartbeat;
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub use hosts_view::acceptance::verify_host_grid_labels;
 pub use shellumi_core::{
     OnboardingRoute, OperationPhase, OperationState, SetupState, SetupStep, SetupWizardMode,
     WizardPage,
 };
 pub use shellumi_storage::LegacyDiscardEngine;
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub use terminal_resources::graph_acceptance::verify_terminal_resource_line_graphs;
 pub use ui::icon::ShellumiAssetSource;
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub use ui::setup_wizard_window::appearance::acceptance::verify_monitoring_wizard;
 pub use ui::setup_wizard_window::SetupWizardView;
 
 pub(crate) struct CreatedInvite {
@@ -38,6 +49,8 @@ mod desktop_update;
 #[cfg(target_os = "windows")]
 pub use desktop_update::maybe_run_update_helper;
 mod embedded_icons;
+mod host_logo;
+mod host_reachability;
 mod hosts_view;
 mod migration_worker;
 #[allow(unexpected_cfgs)]
@@ -100,6 +113,7 @@ use theme::rgb;
 
 mod app_appearance;
 mod terminal_fonts;
+mod terminal_resources;
 mod terminal_theme;
 
 #[cfg(target_os = "macos")]
@@ -862,6 +876,8 @@ struct Shellumi {
     connection_ops: ConnectionOpRegistry,
     rd_credential_edit_gen: std::collections::HashMap<u64, u64>,
     desktop: desktop::DesktopUi,
+    pub(crate) terminal_resources: terminal_resources::TerminalResources,
+    pub(crate) host_reachability: host_reachability::HostReachability,
     database: Option<String>,
     hosts: HostState,
     selected_host_id: Option<i64>,
@@ -1882,6 +1898,8 @@ struct HostForm {
     inspector_expanded: [bool; 5],
     protocol_picker_open: bool,
     identity_picker_open: bool,
+    host_logo: Option<&'static str>,
+    host_logo_picker_open: bool,
     identity_id: Option<i64>,
     id: Option<i64>,
     name: Entity<TextInput>,
@@ -2406,6 +2424,8 @@ impl Shellumi {
             },
             rd_credential_edit_gen: std::collections::HashMap::new(),
             desktop,
+            terminal_resources: terminal_resources::TerminalResources::default(),
+            host_reachability: host_reachability::HostReachability::default(),
             database,
             hosts: HostState::NoDatabase,
             selected_host_id: None,
@@ -2745,59 +2765,6 @@ fn resolve_logo_path() -> Option<std::path::PathBuf> {
         return Some(local);
     }
     None
-}
-
-pub(crate) fn resolve_host_os_icon(host: &SavedHost) -> &'static str {
-    let lower_name = host.name.to_lowercase();
-    let tags_str = host.tags.join(" ").to_lowercase();
-    let combined = format!("{} {}", lower_name, tags_str);
-    if combined.contains("ubuntu") {
-        "os_ubuntu"
-    } else if combined.contains("debian") {
-        "os_debian"
-    } else if combined.contains("arch") {
-        "os_arch"
-    } else if combined.contains("fedora") {
-        "os_fedora"
-    } else if combined.contains("centos") {
-        "os_centos"
-    } else if combined.contains("rhel") || combined.contains("redhat") {
-        "os_rhel"
-    } else if combined.contains("rocky") {
-        "os_rocky"
-    } else if combined.contains("almalinux") || combined.contains("alma") {
-        "os_almalinux"
-    } else if combined.contains("alpine") {
-        "os_alpine"
-    } else if combined.contains("opensuse") || combined.contains("suse") {
-        "os_opensuse"
-    } else if combined.contains("kali") {
-        "os_kali"
-    } else if combined.contains("windows server") || combined.contains("winserver") {
-        "os_windows_server"
-    } else if combined.contains("windows") || combined.contains("win") {
-        "os_windows"
-    } else if combined.contains("macos")
-        || combined.contains("darwin")
-        || combined.contains("apple")
-        || combined.contains("mac")
-    {
-        "os_macos"
-    } else if combined.contains("freebsd") {
-        "os_freebsd"
-    } else if combined.contains("netbsd") {
-        "os_netbsd"
-    } else if combined.contains("openbsd") {
-        "os_openbsd"
-    } else if combined.contains("android") {
-        "os_android"
-    } else if combined.contains("ios") {
-        "os_ios"
-    } else if combined.contains("linux") {
-        "os_linux"
-    } else {
-        "server"
-    }
 }
 
 pub(crate) fn format_file_timestamp(secs_opt: Option<u64>) -> String {
