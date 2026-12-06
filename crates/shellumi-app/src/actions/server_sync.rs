@@ -222,6 +222,10 @@ impl Shellumi {
         self.selected_host_id = None;
 
         self.finalize_all_active_recordings("Vault switched", cx);
+        let old_vault = self.active_vault_id.clone();
+        if old_vault != vault_id {
+            self.cancel_shared_rdp_in_vault(&old_vault, cx);
+        }
         self.invalidate_invitation_scope();
         self.active_vault_id = vault_id;
         self.drive_consent = None;
