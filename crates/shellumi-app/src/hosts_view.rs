@@ -3,6 +3,48 @@ use super::*;
 use crate::ui::icon::{Icon, IconName};
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 
+#[cfg(feature = "monitoring-acceptance")]
+pub(crate) mod acceptance;
+
+fn host_grid_caption(
+    id: i64,
+    name: gpui::SharedString,
+    name_text: gpui::StyledText,
+    detail: String,
+) -> gpui::Div {
+    use shellumi_ui::components::button::AppTooltip;
+
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(
+            div()
+                .id(("host-grid-label", id as u64))
+                .w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                // Clip at the final card width instead of asking the text engine
+                // to ellipsize during the zero-width flex measurement pass.
+                .tooltip(move |_, cx| cx.new(|_| AppTooltip(name.clone())).into())
+                .child(name_text),
+        )
+        .child(
+            div()
+                .w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_xs()
+                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child(detail),
+        )
+}
+
 impl Shellumi {
     /// Use the same connection pipeline as the inspector, without selecting a host.
     fn connect_inventory_host(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -801,38 +843,20 @@ impl Shellumi {
                         slot.bg(badge_bg)
                     }
                 })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                .truncate()
-                                .child(host.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .truncate()
-                                .child(format!(
-                                    "{}, {}",
-                                    host.protocol().display_name().to_lowercase(),
-                                    if host.destination.username().is_empty() {
-                                        "default"
-                                    } else {
-                                        host.destination.username()
-                                    }
-                                )),
-                        ),
-                )
+                .child(host_grid_caption(
+                    id,
+                    host.name.clone().into(),
+                    gpui::StyledText::new(host.name.clone()),
+                    format!(
+                        "{}, {}",
+                        host.protocol().display_name().to_lowercase(),
+                        if host.destination.username().is_empty() {
+                            "default"
+                        } else {
+                            host.destination.username()
+                        }
+                    ),
+                ))
                 .child(self.inventory_connect_button(id, cx));
             hosts_grid = hosts_grid.child(card);
         }

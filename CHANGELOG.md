@@ -3,6 +3,8 @@
 ## Unreleased — next-release
 
 - Add compact, equal-width CPU, memory and network graphs for supported SSH hosts. Direct ICMP checks now frame the OS logo in Grid and List with an expanding double heartbeat while the last ping is a reply. The independent device settings and wizard examples remain opt-in. Real-device acceptance pending.
+- Keep names visible in the Hosts grid after moving reachability to the host logo.
+
 - Add opt-in host logo detection for supported SSH systems and a bundled logo override in the Host Inspector.
 
 - Add a Personalize step with app theme previews, a terminal palette preview, and optional legacy SSHv2 compatibility. Choices are saved on this device at setup completion.

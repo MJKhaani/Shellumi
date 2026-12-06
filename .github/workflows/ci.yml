@@ -80,6 +80,10 @@ jobs:
           python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode graphical --timeout 60
           python3 scripts/gpui-supervisor.py --test gpui_remote_desktop_harness --features remote-desktop-harness --mode graphical --timeout 60
 
+      - name: Verify GPUI monitoring and host names (macOS)
+        timeout-minutes: 10
+        run: python3 scripts/gpui-supervisor.py --test gpui_monitoring_harness --features monitoring-acceptance --mode graphical --timeout 60
+
       - name: Run native macOS SSH/SFTP acceptance tests
         run: cargo test --locked -p shellumi-app --test ssh_sftp_acceptance -- --ignored --nocapture
 
