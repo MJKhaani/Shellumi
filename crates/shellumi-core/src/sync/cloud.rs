@@ -36,6 +36,7 @@ fn load<T: HttpTransport>(
                 "Drive snapshot belongs to a different vault",
             ));
         }
+        snapshot.validate_drive_format()?;
         snapshots.push(snapshot);
     }
     Ok(snapshots)
@@ -130,6 +131,47 @@ fn authenticate(
         ));
     }
     Ok((snapshots, heads))
+}
+
+/// The deployed portable group format cannot resolve a parent or Windows
+/// identity. Detect an extended payload before it can be merged or uploaded,
+/// even when the enclosing snapshot advertises an older supported schema.
+fn validate_flat_groups(
+    vault: &SyncVault,
+    key: &crate::VaultKey,
+    pass: &str,
+) -> Result<(), SyncError> {
+    let dek_pass = BASE64_STANDARD.encode(key.expose_bytes());
+    for group in vault
+        .records
+        .iter()
+        .filter(|record| record.entity_type == SyncEntityType::Group && !record.deleted)
+    {
+        let envelope = group
+            .envelope
+            .as_ref()
+            .ok_or_else(|| protocol_error("Live cloud group has no encrypted payload"))?;
+        let record_pass = if envelope.salt.is_empty() && envelope.kdf_iterations == 0 {
+            &dek_pass
+        } else {
+            pass
+        };
+        let payload: serde_json::Value = decrypt_entity(record_pass, envelope)?;
+        if [
+            "parent_group",
+            "parent_id",
+            "windows_identity_id",
+            "windows_identity_sync_id",
+        ]
+        .iter()
+        .any(|field| payload.get(*field).is_some_and(|value| !value.is_null()))
+        {
+            return Err(protocol_error(
+                "This snapshot contains nested groups or Windows group identities that this client cannot synchronize. No cloud data was replaced.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn component(vault: &SyncVault, key: bool) -> &RevisionHistory {
@@ -367,7 +409,20 @@ pub(super) fn execute_bound<T: HttpTransport>(
     choices: Option<&[ConflictResolutionChoice]>,
     expected: Option<&str>,
 ) -> Result<SyncCycleResult, SyncError> {
+    execute_bound_checked(client, token, original, pass, choices, expected, |_| Ok(()))
+}
+
+pub(super) fn execute_bound_checked<T: HttpTransport>(
+    client: &GoogleDriveSyncClient<T>,
+    token: &str,
+    original: &SyncVault,
+    pass: &str,
+    choices: Option<&[ConflictResolutionChoice]>,
+    expected: Option<&str>,
+    validate_candidate: impl FnOnce(&SyncVault) -> Result<(), SyncError>,
+) -> Result<SyncCycleResult, SyncError> {
     let start = std::time::Instant::now();
+    original.validate_drive_format()?;
     let raw = load(client, token, &original.vault_id)?;
     let key = auth_key(original, &raw, pass)?;
     let (mut snapshots, heads) = authenticate(raw, &key)?;
@@ -379,6 +434,7 @@ pub(super) fn execute_bound<T: HttpTransport>(
                 pass,
             )?;
         }
+        validate_flat_groups(&snapshots[id].vault, &key, pass)?;
     }
     let bootstrap = original.cloud_state.is_none()
         && original.records.is_empty()
@@ -392,6 +448,7 @@ pub(super) fn execute_bound<T: HttpTransport>(
     };
     local.prepare_cloud_revision(&key)?;
     revisions::normalize_records(&mut local, &key, pass)?;
+    validate_flat_groups(&local, &key, pass)?;
     let record_pass = BASE64_STANDARD.encode(key.expose_bytes());
     for base in &local
         .cloud_state
@@ -485,6 +542,24 @@ pub(super) fn execute_bound<T: HttpTransport>(
         }
     }
     merged.vault.sign_publication(&key, heads.clone())?;
+    // The hook sees exactly what would be written, with its signed ancestry.
+    // A caller must only validate here: local commits belong after publish and
+    // readback, when we know which authenticated revision was accepted.
+    merged.vault.validate_drive_format()?;
+    merged.vault.validate_cloud_revision(&key, true)?;
+    validate_flat_groups(&merged.vault, &key, pass)?;
+    validate_candidate(&merged.vault)?;
+
+    // Validation can take time. A client that appended while we checked the
+    // candidate changes its parents. Do not allocate an ID or upload it.
+    // Drive does not offer compare-and-swap on a directory: the immutable
+    // append and existing readback still retain any later racing fork.
+    let (_, current_heads) = authenticate(load(client, token, &local.vault_id)?, &key)?;
+    if current_heads != heads {
+        return Err(protocol_error(
+            "Drive revisions changed before publication; retry without replacing either revision",
+        ));
+    }
     client.publish_immutable(token, &merged.vault)?;
     // Re-read after publication. A racing fork is retained and reported, never
     // overwritten. A later-arriving publication is detected on the next cycle.
@@ -520,6 +595,7 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
     /// Create-only publication with a provider-generated ID. Drive documents
     /// retrying a generated ID as 409, so neither retries nor races replace bytes.
     pub fn publish_immutable(&self, token: &str, vault: &SyncVault) -> Result<(), SyncError> {
+        vault.validate_drive_format()?;
         let response = self.transport.send(HttpRequest::get("https://www.googleapis.com/drive/v3/files/generateIds?count=1&space=appDataFolder&type=files")
             .with_header("Authorization",format!("Bearer {token}")))?;
         if response.status_code != 200 {
@@ -600,6 +676,7 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
                     password,
                 )?;
             }
+            validate_flat_groups(&snapshots[id].vault, &key, password)?;
         }
         let mut base = snapshots[&heads[0]].vault.clone();
         base.prepare_cloud_revision(&key)?;
@@ -638,6 +715,8 @@ pub fn execute_snapshot_sync(
             "Portable snapshots belong to different vaults",
         ));
     }
+    original.validate_snapshot_version()?;
+    remote.validate_snapshot_version()?;
     let key = auth_key(original, std::slice::from_ref(remote), pass)?;
     let mut local = original.clone();
     let mut other = remote.clone();
@@ -647,6 +726,7 @@ pub fn execute_snapshot_sync(
         }
         vault.prepare_cloud_revision(&key)?;
         revisions::normalize_records(vault, &key, pass)?;
+        validate_flat_groups(vault, &key, pass)?;
     }
     let id = remote.publication_id()?;
     let mut snapshots = BTreeMap::new();
