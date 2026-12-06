@@ -153,16 +153,7 @@ impl HostStore {
         &self,
         vault_id: &str,
     ) -> Result<bool, StorageError> {
-        Ok(self
-            .connection
-            .query(
-                "SELECT 1 FROM vault_host_passwords WHERE vault_id = ?1 LIMIT 1",
-                (vault_id,),
-            )
-            .await?
-            .next()
-            .await?
-            .is_some())
+        contains_vault_host_passwords(&self.connection, vault_id).await
     }
 
     pub(crate) async fn ensure_vault_host_password_export_allowed(
@@ -232,6 +223,21 @@ impl HostStore {
         let text = std::str::from_utf8(&decoded).map_err(|_| unavailable())?;
         Ok(Some(SecretString::new(text.to_owned())))
     }
+}
+
+pub(crate) async fn contains_vault_host_passwords(
+    connection: &turso::Connection,
+    vault_id: &str,
+) -> Result<bool, StorageError> {
+    Ok(connection
+        .query(
+            "SELECT 1 FROM vault_host_passwords WHERE vault_id = ?1 LIMIT 1",
+            (vault_id,),
+        )
+        .await?
+        .next()
+        .await?
+        .is_some())
 }
 
 #[cfg(test)]
@@ -367,6 +373,32 @@ mod tests {
             .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
             .await
             .is_err());
+        assert!(!store
+            .is_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID)
+            .await
+            .unwrap());
+
+        let server = shellumi_core::ServerConnectionId::new("fixture-server").unwrap();
+        store.register_vault_server(&server).await.unwrap();
+        let registry_id = shellumi_core::VaultId::new(crate::LEGACY_LOCAL_VAULT_ID).unwrap();
+        let remote = shellumi_core::VaultContext::new(
+            registry_id.clone(),
+            shellumi_core::VaultLocation::Remote {
+                server,
+                server_vault_id: shellumi_core::VaultId::new("remote-fixture-vault").unwrap(),
+            },
+        );
+        assert!(store
+            .register_vault_context("Remote draft", &remote)
+            .await
+            .is_err());
+        assert!(store
+            .list_vault_contexts()
+            .await
+            .unwrap()
+            .iter()
+            .any(|(_, ctx)| ctx.id() == &registry_id
+                && matches!(ctx.location(), shellumi_core::VaultLocation::Local)));
         assert!(store
             .ensure_vault_host_password_export_allowed()
             .await

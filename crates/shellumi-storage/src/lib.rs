@@ -3745,16 +3745,27 @@ impl HostStore {
                 server_vault_id,
             } => (Some(server.as_str()), Some(server_vault_id.as_str())),
         };
-        let changed = self.connection.execute(
-            "INSERT INTO vault_contexts (id, name, server_connection_id, server_vault_id) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(id) DO UPDATE SET name = excluded.name, server_connection_id = excluded.server_connection_id, server_vault_id = excluded.server_vault_id
-             WHERE excluded.server_connection_id IS NULL OR NOT EXISTS
-                (SELECT 1 FROM vault_host_passwords WHERE vault_id = excluded.id)",
-            (context.id().as_str(), name, server, remote),
-        ).await?;
-        if changed == 0 {
-            return Err(StorageError::Serialization("This vault contains local vault-backed host passwords and cannot be linked to a server.".into()));
+        // Keep the credential guard and registry update together. Turso does
+        // not support EXISTS subqueries in this UPSERT predicate.
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .await?;
+        if server.is_some()
+            && host_password::contains_vault_host_passwords(&tx, context.id().as_str()).await?
+        {
+            tx.rollback().await?;
+            return Err(StorageError::Serialization(
+                "This vault contains local vault-backed host passwords and cannot be linked to a server.".into(),
+            ));
         }
+        tx.execute(
+            "INSERT INTO vault_contexts (id, name, server_connection_id, server_vault_id) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, server_connection_id = excluded.server_connection_id, server_vault_id = excluded.server_vault_id",
+            (context.id().as_str(), name, server, remote),
+        )
+        .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -3953,17 +3964,23 @@ impl HostStore {
         if enabled && vault_id == self.host_vault_id.as_str() {
             self.ensure_portable_groups_supported().await?;
         }
-        let rows = self
+        let tx = self
             .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .await?;
+        if enabled && host_password::contains_vault_host_passwords(&tx, vault_id).await? {
+            tx.rollback().await?;
+            return Err(StorageError::Serialization(
+                "Google Drive cannot carry the host passwords in this vault yet. No sync changes were made.".into(),
+            ));
+        }
+        let rows = tx
             .execute(
-                "UPDATE vault_contexts SET sync_enabled = ?1 WHERE id = ?2 AND
-                 (?1 = 0 OR NOT EXISTS (SELECT 1 FROM vault_host_passwords WHERE vault_id = ?2))",
+                "UPDATE vault_contexts SET sync_enabled = ?1 WHERE id = ?2",
                 (if enabled { 1 } else { 0 }, vault_id),
             )
             .await?;
-        if enabled && rows == 0 && self.has_vault_host_passwords(vault_id).await? {
-            return Err(StorageError::Serialization("Google Drive cannot carry the host passwords in this vault yet. No sync changes were made.".into()));
-        }
+        tx.commit().await?;
         Ok(rows > 0)
     }
 
