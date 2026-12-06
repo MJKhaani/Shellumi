@@ -18,3 +18,10 @@ Technical architecture of Shellumi's 8-crate Rust workspace, storage, connection
 | [**Synchronization Engine**](synchronization-engine.md) | Local outbox, Google Drive DAG transport, and Shellumi Server CAS/WS engine |
 | [**Remote Desktop Engine**](remote-desktop-engine.md) | `shellumi-rdp`, `shellumi-vnc`, `CanvasTransform`, resize coordinator, and limits |
 | [**Platform Integration**](platform-integration.md) | Window chrome, `CREATE_NO_WINDOW`, desktop entries, data paths, and icon assets |
+
+## Experimental WinRM foundation
+
+`shellumi_core::winrm` owns the typed HTTPS endpoint and the single anonymous
+WS-Management Identify exchange used by the [CLI probe](../reference/cli.md#winrm-https-endpoint-check-experimental).
+It does not read the host inventory, run a poller, accept credentials or create
+a session. Neither RDP nor SSH transport state participates in this check.

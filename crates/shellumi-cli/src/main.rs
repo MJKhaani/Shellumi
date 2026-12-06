@@ -108,6 +108,7 @@ const USAGE: &str = "Usage:
   shellumi-cli <database-path> mosh <user@host[:port]> [--ssh-port <port>] [--predict <adaptive|always|never|experimental>]
   shellumi-cli <database-path> telnet <host> [port]
   shellumi-cli <database-path> serial <port> [--baud <baud>]
+  shellumi-cli winrm probe <https://hostname[:port][/wsman]>
   shellumi-cli serial-ports
   shellumi-cli <database-path> import-ssh-config <config-path>
   shellumi-cli <database-path> export-ssh-config
@@ -322,6 +323,21 @@ fn pkt_type_name(t: u8) -> &'static str {
     }
 }
 
+async fn handle_winrm_command(args: &[String]) -> Result<(), Box<dyn Error>> {
+    let [verb, url] = args else {
+        return Err(
+            invalid("Usage: shellumi-cli winrm probe <https://hostname[:port][/wsman]>").into(),
+        );
+    };
+    if verb != "probe" {
+        return Err(invalid("Expected WinRM subcommand: probe.").into());
+    }
+    let endpoint = shellumi_core::winrm::WinRmEndpoint::parse(url)?;
+    shellumi_core::winrm::identify_winrm(&endpoint).await?;
+    println!("WS-Management service responded over verified HTTPS. No credentials were sent.");
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     if let Err(e) = shellumi_core::logging::init_cli_logging() {
@@ -348,6 +364,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         println!("Public Key:  {}", key_meta.public_key);
         println!("Fingerprint: {}", key_meta.fingerprint);
         return Ok(());
+    }
+
+    if args[0] == "winrm" {
+        return handle_winrm_command(&args[1..]).await;
     }
 
     if args[0] == "serial-ports" {
