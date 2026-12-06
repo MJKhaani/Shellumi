@@ -358,9 +358,16 @@ impl DriveCredentialRecovery {
                 }
             }
             drop(store);
-            std::fs::File::open(&db)
+            // Windows FlushFileBuffers needs a writable file handle. This is
+            // the private staged DB; opening it this way never truncates it.
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&db)
                 .and_then(|file| file.sync_all())
-                .map_err(|_| prepare())?;
+                .map_err(|error| {
+                    tracing::warn!(kind = ?error.kind(), os_code = ?error.raw_os_error(), "Staged credential backup DB flush failed");
+                    invalid("Could not flush the staged credential backup database")
+                })?;
             std::fs::hard_link(&portable_manifest, manifest_path).map_err(|_| rejected())?;
             if std::fs::hard_link(&db, target_db).is_err() {
                 // Remove only a manifest this request installed and still owns.
