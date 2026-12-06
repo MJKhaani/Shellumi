@@ -4,6 +4,7 @@
 pub mod client;
 pub mod crypto;
 pub mod error;
+pub mod group_record;
 pub mod types;
 pub mod ws;
 

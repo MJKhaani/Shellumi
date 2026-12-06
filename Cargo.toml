@@ -11,9 +11,10 @@ members = [
     "crates/shellumi-rdp",
 ]
 resolver = "2"
-exclude = ["vendor/xattr"]
+exclude = ["vendor/xattr", "vendor/ironrdp-tls"]
 
 [patch.crates-io]
+ironrdp-tls = { path = "vendor/ironrdp-tls" }
 xattr = { path = "vendor/xattr" }
 
 [profile.dev.package.argon2]

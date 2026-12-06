@@ -221,6 +221,32 @@ pub struct UpdateVaultRequest {
     pub encrypted_name: Option<String>,
 }
 
+/// Server-advertised capability for per-vault record-format negotiation.
+pub const VAULT_RECORD_FORMAT_FENCE_CAPABILITY: &str = "vault_record_format_fence_v1";
+
+/// Stable, immutable record contract for a vault in the v1 server transport.
+/// Older servers omit the field; unknown values must not deserialize as legacy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultRecordFormat {
+    #[default]
+    LegacyV1,
+    StableGroupGraphV1,
+}
+
+impl VaultRecordFormat {
+    pub fn is_legacy(&self) -> bool {
+        *self == Self::LegacyV1
+    }
+
+    pub(crate) fn header_value(self) -> Option<&'static str> {
+        match self {
+            Self::LegacyV1 => None,
+            Self::StableGroupGraphV1 => Some("stable_group_graph_v1"),
+        }
+    }
+}
+
 /// Representation of a vault returned by API endpoints.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultResponse {
@@ -228,6 +254,8 @@ pub struct VaultResponse {
     pub tenant_id: Uuid,
     pub owner_id: Uuid,
     pub vault_type: String,
+    #[serde(default, skip_serializing_if = "VaultRecordFormat::is_legacy")]
+    pub record_format: VaultRecordFormat,
     pub encrypted_name: Option<String>,
     pub active_key_epoch: u32,
     pub server_sequence: u64,
