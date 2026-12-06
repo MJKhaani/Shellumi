@@ -2,6 +2,15 @@
 use super::*;
 
 impl Shellumi {
+    pub(crate) fn extended_group_sync_limitation(&self) -> Option<&'static str> {
+        group_sync_limitation(
+            self.is_active_vault_remote(),
+            self.drive_consent
+                .as_ref()
+                .is_some_and(|(id, enabled)| id == &self.active_vault_id && *enabled),
+        )
+    }
+
     pub(crate) fn open_group_inspector(&mut self, group_name: &str, cx: &mut Context<Self>) {
         let existing = self.desktop.groups.iter().find(|g| g.name == group_name);
         let default_user = existing
@@ -101,18 +110,15 @@ impl Shellumi {
         let windows_identity_id = inspector.windows_identity_id;
         let parent_group = inspector.parent_group.read(cx).value().trim().to_string();
         let parent_group = (!parent_group.is_empty()).then_some(parent_group);
-        if (parent_group.is_some() || windows_identity_id.is_some())
-            && (self.is_active_vault_remote()
-                || self
-                    .drive_consent
-                    .as_ref()
-                    .is_some_and(|(id, enabled)| id == &active_vid && *enabled))
+        if let Some(error) = self
+            .extended_group_sync_limitation()
+            .filter(|_| parent_group.is_some() || windows_identity_id.is_some())
         {
-            let error = "Nested groups and Windows group identities currently require a local vault without cloud synchronization.".to_string();
+            tracing::debug!("Blocked unsupported extended group settings in a synchronized vault");
             self.inspector_coordinator
-                .fail_save(&active_vid, gen, error.clone());
+                .fail_save(&active_vid, gen, error.to_owned());
             if let Some(ins) = &mut self.group_inspector {
-                ins.error = Some(error);
+                ins.error = Some(error.to_owned());
             }
             cx.notify();
             return;
@@ -355,6 +361,16 @@ impl Shellumi {
 
 /// An empty field means inheritance. Malformed or out-of-range input is never
 /// silently converted into an unset port.
+fn group_sync_limitation(server: bool, drive: bool) -> Option<&'static str> {
+    if server {
+        Some("Shellumi Server cannot yet sync nested groups or Windows group identities. You can still save a flat group with an SSH identity.")
+    } else if drive {
+        Some("Google Drive cannot yet sync nested groups or Windows group identities. Use a flat group, or turn off Google Drive sync for this vault before adding these settings.")
+    } else {
+        None
+    }
+}
+
 fn parse_group_default_port(value: &str) -> Result<Option<u16>, &'static str> {
     let value = value.trim();
     if value.is_empty() {
@@ -368,7 +384,18 @@ fn parse_group_default_port(value: &str) -> Result<Option<u16>, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_group_default_port;
+    use super::{group_sync_limitation, parse_group_default_port};
+
+    #[test]
+    fn extended_group_guidance_names_the_backend_that_blocks_the_save() {
+        assert!(group_sync_limitation(false, false).is_none());
+        assert!(group_sync_limitation(true, true)
+            .unwrap()
+            .contains("Shellumi Server"));
+        assert!(group_sync_limitation(false, true)
+            .unwrap()
+            .contains("Google Drive"));
+    }
 
     #[test]
     fn group_port_validation_distinguishes_inheritance_from_invalid_input() {
