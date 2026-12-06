@@ -457,6 +457,26 @@ pub struct InitializeTeamVaultKeyRequest {
     pub device_signature: String,
 }
 
+pub const STABLE_TEAM_MEMBER_KEY_CAPABILITY: &str = "stable_team_member_key_v1";
+
+/// A device-signed wrap of the current team vault key for another enrolled device.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamMemberEnvelopeRequest {
+    pub epoch: u32,
+    pub recipient_device_id: Uuid,
+    pub wrapped_dek: String,
+    pub ephemeral_public_key: String,
+    pub device_signature: String,
+}
+
+#[derive(Deserialize)]
+pub struct TeamMemberEnvelopeResponse {
+    pub vault_id: Uuid,
+    pub epoch: u32,
+    pub recipient_device_id: Uuid,
+}
+
 /// Server acknowledgement for initial key setup.
 #[derive(Deserialize)]
 pub struct InitializeTeamVaultKeyResponse {

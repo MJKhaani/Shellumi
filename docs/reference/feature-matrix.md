@@ -35,4 +35,4 @@ Implementation completeness and verification evidence are tracked **independentl
 
 Stable team vault creation in Desktop is **Experimental / Partial**: explicit
 new owner-device setup with encrypted journal and authenticated readback;
-read-only shared inventory, no added member-device keys or authoring.
+typed shared RDP host, Password identity and nested group authoring with revision checks.

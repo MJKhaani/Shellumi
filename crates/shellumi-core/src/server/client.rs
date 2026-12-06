@@ -639,6 +639,39 @@ impl<T: HttpTransport> ShellumiServerClient<T> {
         )
     }
 
+    /// Publish a device-signed member envelope on the negotiated stable team route.
+    pub fn publish_team_member_envelope(
+        &self,
+        vault: Uuid,
+        request: &TeamMemberEnvelopeRequest,
+    ) -> Result<(), ServerError> {
+        if !Self::valid_shared_team_server_url(&self.base_url)
+            || vault.is_nil()
+            || request.recipient_device_id.is_nil()
+            || request.epoch == 0
+            || self.device_id() == Some(request.recipient_device_id)
+        {
+            return Err(Self::record_format_mismatch(
+                "Invalid HTTPS member key delivery scope.",
+            ));
+        }
+        let ack: TeamMemberEnvelopeResponse = self.send_request_with_record_format(
+            "POST",
+            &format!("api/v1/vaults/{vault}/keys/member-envelope"),
+            Some(request),
+            VaultRecordFormat::StableGroupGraphV1,
+        )?;
+        if ack.vault_id != vault
+            || ack.epoch != request.epoch
+            || ack.recipient_device_id != request.recipient_device_id
+        {
+            return Err(Self::record_format_mismatch(
+                "Server acknowledgement did not match the authorized device and key epoch.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Fetches wrapped key envelopes for the current device in a vault (`GET /api/v1/vaults/{vault_id}/keys/envelopes`).
     pub fn list_key_envelopes(
         &self,

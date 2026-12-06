@@ -1,7 +1,7 @@
 //! Vault creation and remote server enrollment actions.
 use super::*;
 use shellumi_core::server::{
-    CreateVaultRequest, LoginRequest, ShellumiServerClient, VaultRecordFormat,
+    AcceptInviteRequest, CreateVaultRequest, LoginRequest, ShellumiServerClient, VaultRecordFormat,
 };
 use shellumi_core::sync::SystemHttpTransport;
 use shellumi_core::{ServerConnectionId, VaultContext, VaultId, VaultLocation};
@@ -56,6 +56,9 @@ impl Shellumi {
         self.create_vault_modal = Some(CreateVaultModalState {
             active_tab: CreateVaultModalTab::RemoteServer,
             new_shared_team_vault: false,
+            shared_team_invite_input: cx.new(|cx| {
+                TextInput::new(cx, "", "Invitation token or assigned vault UUID").masked()
+            }),
             server_url_input: server_url,
             username_input: username,
             password_input: password,
@@ -442,6 +445,22 @@ impl Shellumi {
             }
             CreateVaultModalTab::RemoteServer => {
                 let new_shared = modal.new_shared_team_vault;
+                let invite = modal
+                    .shared_team_invite_input
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned();
+                let join_shared = !invite.is_empty();
+                if join_shared
+                    && (new_shared
+                        || invite.len() > 1024
+                        || invite.chars().any(char::is_whitespace))
+                {
+                    modal.error = Some("To join a shared vault, turn off new vault creation and enter its invitation token or exact assigned UUID.".into());
+                    cx.notify();
+                    return;
+                }
                 let server_url = modal.server_url_input.read(cx).value().trim().to_string();
                 let username = modal.username_input.read(cx).value().trim().to_string();
                 let password = modal.password_input.read(cx).value().trim().to_string();
@@ -459,7 +478,7 @@ impl Shellumi {
                     cx.notify();
                     return;
                 }
-                if new_shared
+                if (new_shared || join_shared)
                     && !ShellumiServerClient::<SystemHttpTransport>::valid_shared_team_server_url(
                         &server_url,
                     )
@@ -508,7 +527,7 @@ impl Shellumi {
                 let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
                 let task = cx.background_executor().spawn(async move {
                     let mut client = ShellumiServerClient::new(&server_url);
-                    let shared_capabilities = if new_shared {
+                    let shared_capabilities = if new_shared || join_shared {
                         Some(client.require_shared_team_setup().map_err(|e| e.to_string())?)
                     } else { None };
 
@@ -523,13 +542,39 @@ impl Shellumi {
 
                     client.set_token(login_resp.access_token.clone());
 
+                    let remote_vault_id = if join_shared {
+                        let latest = client.require_shared_team_setup().map_err(|_| "The server could not be reverified before accepting the invitation.".to_string())?;
+                        if shared_capabilities.as_ref().is_none_or(|before| before.server_instance_id != latest.server_instance_id)
+                            || !latest.supported_features.iter().any(|feature| feature == shellumi_core::server::STABLE_TEAM_MEMBER_KEY_CAPABILITY)
+                        {
+                            return Err("The bound Server does not support guarded team member enrollment.".into());
+                        }
+                        let (id, expected_role) = match Uuid::parse_str(&invite) {
+                            Ok(id) if !id.is_nil() => (id, None),
+                            Ok(_) => return Err("A real vault UUID is required.".into()),
+                            Err(_) => {
+                                let accepted = client.accept_invite(&AcceptInviteRequest { invite_token: invite })
+                                    .map_err(|_| "Invitation acceptance was not confirmed. If the token was already used, ask the owner for the exact vault UUID, then retry with the same account.".to_string())?;
+                                (accepted.vault_id, Some(accepted.role))
+                            }
+                        };
+                        let remote = client.get_vault(id).map_err(|_| "This account does not have access to the selected vault.".to_string())?;
+                        if remote.vault_id != id || id.is_nil() || remote.vault_type != "team"
+                            || remote.record_format != VaultRecordFormat::StableGroupGraphV1
+                            || expected_role.as_deref().is_some_and(|role| role != remote.role)
+                            || remote.role.parse::<shellumi_core::TeamRole>().is_err()
+                        {
+                            return Err("This invitation or UUID is not bound to an authorized stable-format team vault.".into());
+                        }
+                        id
+                    } else {
                     let existing_vaults = client
                         .list_vaults()
                         .map_err(|_| "Unable to verify server vaults".to_string())?
                         .vaults;
                     let matching = existing_vaults.iter()
                         .find(|v| v.encrypted_name.as_deref() == Some(&vault_name));
-                    let remote_vault_id = match (new_shared, matching) {
+                    match (new_shared, matching) {
                         (true, Some(_)) => return Err("A vault with this name already exists on the server. New shared setup never attaches by name. Choose a different name or reopen the existing local vault.".into()),
                         (false, Some(vault)) if vault.record_format.is_legacy() => vault.vault_id,
                         (false, Some(_)) => return Err("This name belongs to an existing shared-format vault. Use its enrolled device or invitation to access it.".into()),
@@ -546,6 +591,7 @@ impl Shellumi {
                             }.map_err(|e| format!("Could not confirm vault creation. Check the vault list before retrying: {e}"))?;
                             new_vault.vault_id
                         }
+                    }
                     };
 
                     // 5. Store connection and vault in default registry database
@@ -561,6 +607,18 @@ impl Shellumi {
                     .await
                     .map_err(|e| e.to_string())?;
 
+                    if join_shared {
+                        for (_, context) in reg_store.list_vault_contexts().await.map_err(|e| e.to_string())? {
+                            if let VaultLocation::Remote { server, server_vault_id } = context.location() {
+                                if server_vault_id.as_str() == remote_vault_id.to_string()
+                                    && reg_store.get_vault_server_connection(server.as_str()).await.map_err(|e| e.to_string())?
+                                        .is_some_and(|conn| conn.base_url.trim_end_matches('/') == server_url.trim_end_matches('/'))
+                                {
+                                    return Err("This shared vault is already registered on this device. Reopen it from the vault list.".to_string());
+                                }
+                            }
+                        }
+                    }
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_secs() as i64)
@@ -694,12 +752,17 @@ impl Shellumi {
                         )
                         .await
                         .map_err(|e| e.to_string())?;
+                    if join_shared {
+                        shellumi_storage::server_sync::member_key_delivery::mark_joined_team_cache(
+                            &reg_store, &new_store, &binding, &client, &key,
+                        ).await.map_err(|e| e.to_string())?;
+                    }
                     if new_shared {
                         stage_new_owner_key_setup(&reg_store, &new_store, &binding, &key, &client)
                             .await.map_err(|e| format!("Shared vault created, but local key setup could not be saved: {e}"))?;
                     }
                     reg_store.set_vault_id(local_vault_id.clone());
-                    reg_store
+                    let enrolled = reg_store
                         .enroll_initial_connection_device(
                             &binding,
                             &mut client,
@@ -709,20 +772,24 @@ impl Shellumi {
                         )
                         .await
                         .map_err(|e| {
-                            if new_shared {
+                            if new_shared || join_shared {
                                 format!("Shared vault setup is pending device enrollment. Reopen it from the local vault list to continue: {e}")
                             } else {
                                 e.to_string()
                             }
                         })?;
 
-                    Ok::<_, String>((vault_name, local_vault_id.as_str().to_string(), key))
+                    let joined = join_shared.then(|| shellumi_core::server::compute_key_fingerprint(
+                        &enrolled.agreement_public_key
+                    ).map(|fp| format!("Device {} enrolled. Ask the vault owner to approve this device and compare fingerprint {} before syncing.", enrolled.device_id, fp)))
+                    .transpose().map_err(|_| "The device is enrolled but its fingerprint was not verified.".to_string())?;
+                    Ok::<_, String>((vault_name, local_vault_id.as_str().to_string(), key, joined))
                 });
 
                 cx.spawn(async move |app, cx| {
                     let result = task.await;
                     let _ = app.update(cx, |app, cx| match result {
-                        Ok((created_name, vault_id, key)) => {
+                        Ok((created_name, vault_id, key, joined)) => {
                             app.available_vaults.push(VaultContextSummary {
                                 id: vault_id.clone(),
                                 name: created_name.clone(),
@@ -744,6 +811,9 @@ impl Shellumi {
                             app.load_workspaces(cx);
                             if app.is_active_vault_remote() {
                                 app.sync_active_vault(cx);
+                            }
+                            if let Some(joined) = joined {
+                                app.desktop.message = Some(joined);
                             }
                             cx.notify();
                         }

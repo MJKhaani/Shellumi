@@ -167,7 +167,7 @@ The following topics are **not** confirmed implementation defects; they represen
 
 - **Open / release blocker:** Schema 33 stores local parent links and separate Windows/RDP identities. The group editor rejects extended settings for server-backed and opted-in Google Drive vaults. Portable export/import refuses vaults with extended groups because the existing format lacks a safe remapping strategy. Stable cross-device group IDs, portable identity reference remapping, server change application, and legacy-client negotiation must be implemented before enabling extended groups in synchronized vaults. Do not remove the guard to bypass the limitation. See [GitHub issue #6](https://github.com/MJKhaani/Shellumi/issues/6).
 
-The experimental Desktop stable team vault workflow only sets up its first
-owner device. Invited device wraps, shared inventory editing, old-epoch
-recovery, key rotation and live multi-device acceptance remain unverified
-or unimplemented as described in the synchronization architecture.
+The experimental Desktop stable team vault workflow has a typed shared RDP
+editor. Native multi-device acceptance, shared SSH/VNC launches, rotation and
+old-epoch recovery remain unverified or unimplemented as described in the
+synchronization architecture.

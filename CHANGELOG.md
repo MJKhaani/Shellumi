@@ -2,7 +2,7 @@
 
 ## Unreleased — next-release
 
-- Experimental new shared team vault setup on the enrolled owner device, with restart-safe encrypted key submission and verified readback. Shared inventory remains read-only.
+- Experimental new shared team vault setup on the enrolled owner device, with restart-safe encrypted key submission and verified readback. A guarded shared editor writes nested groups, Password identities and RDP hosts using the current enrolled device.
 
 - Add compact, equal-width CPU, memory and network line graphs for supported SSH hosts. Direct ICMP checks now frame the OS logo in Grid and List with an expanding double heartbeat while the last ping is a reply. The independent device settings and wizard examples remain opt-in. Real-device acceptance pending.
 - Keep names visible in the Hosts grid after moving reachability to the host logo.

@@ -43,5 +43,11 @@ vault database journals the exact Server installation, remote UUID, account
 and connection before enrolling. Once that device is verified, the worker
 journals the device-signed self-wrap before POST. A lost reply only reconciles
 the same request against a device-scoped readback; it cannot regenerate a wrap.
-The successful journal becomes a read-only inventory marker for the legacy
-editors. This does not create a typed writer or member-device enrollment flow.
+The successful journal prevents the legacy editors from writing to the cache.
+The fenced editor reads an authenticated snapshot under the current vault role
+and applies a typed edit to an isolated in-memory candidate graph. It validates
+references and endpoint-scoped credential rules before persisting an encrypted
+signed batch with exact head, epoch, device and revision. The writer verifies
+the acknowledgement and matching change-feed record before retiring the durable
+batch; an authenticated competing change requires refresh and reapplication.
+The GUI sees metadata only and masked, newly typed password input.

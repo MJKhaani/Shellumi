@@ -154,7 +154,7 @@ fn active_row<'a>(
         .ok_or_else(|| reject("The selected shared object is missing or deleted"))
 }
 
-fn group_path(
+pub(super) fn group_path(
     cache: &Cache,
     access: &FencedVaultAccess,
     mut id: Option<Uuid>,
@@ -189,7 +189,7 @@ fn group_path(
     Ok((names, identity))
 }
 
-fn select(
+pub(super) fn select(
     store: &HostStore,
     cache: &Cache,
     access: &FencedVaultAccess,

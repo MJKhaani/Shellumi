@@ -27,6 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 #[doc(hidden)]
 pub mod fenced_inventory;
+pub mod member_key_delivery;
 pub mod owner_key_setup;
 pub mod shared_credentials;
 #[doc(hidden)]

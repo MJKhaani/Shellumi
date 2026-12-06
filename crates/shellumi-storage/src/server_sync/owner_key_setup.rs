@@ -89,9 +89,17 @@ pub(crate) async fn require_legacy_inventory_writable(
         .get_encrypted_vault_directory(JOURNAL)
         .await?
         .is_some()
+        || store
+            .get_encrypted_vault_directory("fenced_inventory_member_cache_v1")
+            .await?
+            .is_some()
+        || store
+            .get_vault_sync_state(store.vault_id().as_str())
+            .await?
+            .is_some_and(|state| state.status == "fenced_inventory_v1")
     {
         return Err(denied(
-            "This shared vault is read-only in this client; choose a local vault to edit inventory",
+            "Use the shared inventory editor under Synchronization for this vault",
         ));
     }
     Ok(())

@@ -37,3 +37,18 @@ shellumi-cli ~/vault.db team session start <session-id> alice --vault-id <vault-
 ## Related Documentation
 
 - [Shellumi Server Sync](../synchronization/shellumi-server.md) · [Device Trust](../security/device-trust.md) · [Known Issues](../project/known-issues.md)
+
+### Join and approve a shared team device
+
+On a compatible HTTPS Shellumi Server, create a vault invitation and share it
+privately with its intended recipient. The recipient opens **Create or Connect
+Vault → Remote Server**, signs in with their account, supplies a local vault
+name and passphrase, and pastes the invitation under **Join a shared team
+vault**. If this account has already accepted the invitation, use its exact
+Server vault UUID instead. This does not connect to a vault by name.
+
+The recipient gives the owner their enrolled device ID and agreement
+fingerprint. The owner opens **Settings → Synchronization → Manage Team &
+Keys → Find eligible member devices**, checks the ID and fingerprint, then
+grants the key to that device. The recipient can now sync the vault. An
+unapproved device has no vault key, even after accepting an invitation.

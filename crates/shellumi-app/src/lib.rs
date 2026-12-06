@@ -567,9 +567,16 @@ pub(crate) enum CreateVaultModalTab {
     Local,
 }
 
+pub(crate) type MemberKeyChoices = (
+    String,
+    u64,
+    Vec<shellumi_storage::server_sync::member_key_delivery::MemberKeyRecipient>,
+);
+
 pub(crate) struct CreateVaultModalState {
     pub(crate) active_tab: CreateVaultModalTab,
     pub(crate) new_shared_team_vault: bool,
+    pub(crate) shared_team_invite_input: Entity<TextInput>,
     pub(crate) server_url_input: Entity<TextInput>,
     pub(crate) username_input: Entity<TextInput>,
     pub(crate) password_input: Entity<TextInput>,
@@ -914,6 +921,7 @@ struct Shellumi {
     pub(crate) team_invite_token_input: Option<Entity<TextInput>>,
     pub(crate) team_enrollment_busy: bool,
     pub(crate) team_enrollment_error: Option<String>,
+    pub(crate) member_key_choices: Option<MemberKeyChoices>,
     pub(crate) pending_device_revoke: Option<(String, String, String)>,
     pub(crate) pending_device_replace: Option<(String, String, String)>,
     pub(crate) invite_scope: Option<InviteScope>,
@@ -947,6 +955,7 @@ struct Shellumi {
     active_vault: String,
     active_vault_id: String,
     pub(crate) active_vault_keys: std::collections::HashMap<String, shellumi_core::VaultKey>,
+    pub(crate) shared_editor: actions::shared_editor::SharedEditorState,
     pub(crate) is_server_sync_in_progress: bool,
     pub(crate) shared_desktop_projection: Option<(
         String,
@@ -2468,6 +2477,7 @@ impl Shellumi {
             team_invite_token_input: None,
             team_enrollment_busy: false,
             team_enrollment_error: None,
+            member_key_choices: None,
             pending_device_revoke: None,
             pending_device_replace: None,
             invite_scope: None,
@@ -2501,6 +2511,7 @@ impl Shellumi {
             active_vault: vault_name.clone(),
             active_vault_id: vault_id.clone(),
             active_vault_keys: std::collections::HashMap::new(),
+            shared_editor: actions::shared_editor::SharedEditorState::default(),
             is_server_sync_in_progress: false,
             shared_desktop_projection: None,
             server_ws_status: None,

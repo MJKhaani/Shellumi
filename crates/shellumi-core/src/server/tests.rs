@@ -982,3 +982,96 @@ fn shared_owner_setup_requires_secure_transport_capabilities_and_a_bound_ack() {
     mock.queue_json_response(200, &serde_json::json!({"vault_id":vault,"epoch":1}));
     assert!(client.initialize_team_vault_key(vault, &item).is_ok());
 }
+
+#[test]
+fn stable_team_member_delivery_binds_device_epoch_and_ack() {
+    let mock = MockHttpTransport::new();
+    let mut client = ShellumiServerClient::with_transport("https://fixture.invalid", mock.clone());
+    let vault = Uuid::new_v4();
+    let sender = Uuid::new_v4();
+    let recipient = Uuid::new_v4();
+    let (signing, signing_public_key) = generate_device_ed25519_keypair().unwrap();
+    let (recipient_secret, recipient_public_key) = generate_device_x25519_keypair().unwrap();
+    let (wrapped_dek, ephemeral_public_key) =
+        wrap_dek_for_recipient(&[24; 32], &recipient_public_key, vault, 3).unwrap();
+    let preimage = team_member_key_preimage(
+        vault,
+        3,
+        sender,
+        recipient,
+        &wrapped_dek,
+        &ephemeral_public_key,
+    )
+    .unwrap();
+    let signature = sign_message(&signing, &preimage);
+    verify_device_signature(&signing_public_key, &preimage, &signature).unwrap();
+    let changed = team_member_key_preimage(
+        vault,
+        2,
+        sender,
+        recipient,
+        &wrapped_dek,
+        &ephemeral_public_key,
+    )
+    .unwrap();
+    assert!(verify_device_signature(&signing_public_key, &changed, &signature).is_err());
+    let changed = team_member_key_preimage(
+        vault,
+        3,
+        sender,
+        Uuid::new_v4(),
+        &wrapped_dek,
+        &ephemeral_public_key,
+    )
+    .unwrap();
+    assert!(verify_device_signature(&signing_public_key, &changed, &signature).is_err());
+    let forged = team_member_key_preimage(
+        vault,
+        3,
+        recipient,
+        recipient,
+        &wrapped_dek,
+        &ephemeral_public_key,
+    );
+    assert!(forged.is_err());
+    let secret = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        recipient_secret.as_ref(),
+    );
+    assert_eq!(
+        *open_device_key_envelope(&wrapped_dek, &ephemeral_public_key, &secret, vault, 3).unwrap(),
+        [24; 32]
+    );
+    let request = TeamMemberEnvelopeRequest {
+        epoch: 3,
+        recipient_device_id: recipient,
+        wrapped_dek,
+        ephemeral_public_key,
+        device_signature: signature,
+    };
+    assert!(client
+        .publish_team_member_envelope(vault, &request)
+        .is_err());
+    assert!(mock.last_req().is_none());
+    client.set_token("fixture");
+    client.set_device_id(sender);
+    mock.queue_json_response(
+        201,
+        &serde_json::json!({"vault_id":vault,"epoch":3,"recipient_device_id":sender}),
+    );
+    assert!(client
+        .publish_team_member_envelope(vault, &request)
+        .is_err());
+    let last = mock.last_req().unwrap();
+    assert!(last
+        .url
+        .ends_with(&format!("/vaults/{vault}/keys/member-envelope")));
+    assert!(last.headers.iter().any(
+        |(name, value)| name == "X-Shellumi-Record-Format" && value == "stable_group_graph_v1"
+    ));
+    mock.queue_json_response(
+        200,
+        &serde_json::json!({"vault_id":vault,"epoch":3,"recipient_device_id":recipient}),
+    );
+    assert!(client.publish_team_member_envelope(vault, &request).is_ok());
+}

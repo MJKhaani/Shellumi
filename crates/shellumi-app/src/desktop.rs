@@ -516,6 +516,9 @@ impl Shellumi {
             return;
         }
 
+        if page != "Settings" {
+            self.clear_shared_inventory_editor(cx);
+        }
         self.vault_dropdown_open = false;
         self.tab_overflow_menu_open = false;
         self.sftp_context_menu = None;

@@ -18,6 +18,7 @@ use shellumi_core::{
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
+pub mod authoring;
 mod projection;
 pub use projection::{
     prepare_shared_remote_desktop, project_shared_remote_desktops, SharedDesktopGrant,

@@ -212,6 +212,7 @@ impl Shellumi {
             return;
         }
 
+        self.clear_shared_inventory_editor(cx);
         self.form = None;
         self.group_inspector = None;
         self.snippet_form = None;

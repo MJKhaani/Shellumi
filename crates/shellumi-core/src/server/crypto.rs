@@ -398,6 +398,46 @@ pub fn initial_team_vault_key_preimage(
     Ok(preimage)
 }
 
+/// Canonical signed member key delivery preimage in the Server v1 wire contract.
+pub fn team_member_key_preimage(
+    vault: Uuid,
+    epoch: u32,
+    sender: Uuid,
+    recipient: Uuid,
+    wrap: &str,
+    ephemeral: &str,
+) -> Result<Vec<u8>, CryptoError> {
+    if vault.is_nil()
+        || epoch == 0
+        || sender.is_nil()
+        || recipient.is_nil()
+        || sender == recipient
+        || wrap.len() != 80
+        || ephemeral.len() != 44
+    {
+        return Err(CryptoError::KeyGen(
+            "Invalid member key envelope scope".into(),
+        ));
+    }
+    let wrapped = BASE64_STANDARD
+        .decode(wrap)
+        .map_err(|_| CryptoError::KeyGen("Invalid member key envelope encoding".into()))?;
+    let ephemeral = validate_x25519_agreement_public_key(ephemeral)?;
+    if wrapped.len() != 60 {
+        return Err(CryptoError::KeyGen(
+            "Invalid member key envelope length".into(),
+        ));
+    }
+    let mut bytes = b"shellumi-stable-team-member-key-v1\0".to_vec();
+    bytes.extend_from_slice(vault.as_bytes());
+    bytes.extend_from_slice(&epoch.to_be_bytes());
+    bytes.extend_from_slice(sender.as_bytes());
+    bytes.extend_from_slice(recipient.as_bytes());
+    bytes.extend_from_slice(&wrapped);
+    bytes.extend_from_slice(&ephemeral);
+    Ok(bytes)
+}
+
 /// Derives an AES-256-GCM wrapping key using HKDF-SHA256 from an X25519 shared secret.
 fn derive_wrap_key(
     shared_secret: &[u8; 32],

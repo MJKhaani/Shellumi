@@ -46,6 +46,9 @@ impl Shellumi {
                 .child(crate::ui::icon::render_icon(icon, selected, 20.0))
                 .child(div().text_sm().child(section))
                 .on_click(cx.listener(move |app, _, _, cx| {
+                    if section != "Synchronization" {
+                        app.clear_shared_inventory_editor(cx);
+                    }
                     app.desktop.settings_section = section;
                     app.desktop.settings_font_menu = false;
                     app.desktop.settings_theme_menu = false;
@@ -569,7 +572,7 @@ impl Shellumi {
                 if let Some((vault, hosts)) = self.shared_desktop_projection.as_ref() {
                     if is_remote && vault == &self.active_vault_id {
                         content = content.child(heading("Verified shared remote desktops"))
-                            .child(muted("RDP uses the verified shared account and requires a trusted server certificate. Editing and VNC connections are not enabled."));
+                            .child(muted("RDP uses the verified shared account and requires a trusted server certificate. VNC connections are not enabled."));
                         if hosts.is_empty() {
                             content = content.child(muted(
                                 "No supported RDP or VNC password profiles in this vault.",
@@ -604,6 +607,9 @@ impl Shellumi {
                             ));
                         }
                     }
+                }
+                if is_remote {
+                    content = content.child(self.render_shared_inventory_editor(cx));
                 }
                 if !is_remote {
                     let (kind, label) = match drive_enabled {

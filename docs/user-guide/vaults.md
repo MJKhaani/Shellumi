@@ -38,6 +38,12 @@ checked writes, and first-device key setup. This creates a new team vault;
 it never picks an existing vault by name or copies personal credentials.
 Open **Settings → Synchronization** to check setup. An interrupted key
 submission can resume on the same enrolled device by syncing the vault again.
-The owner can verify the protected vault from Desktop, but its shared inventory
-is read-only in this draft. Invited devices, key rotation and editing shared
-hosts, groups and identities are not part of this flow yet.
+In **Settings → Synchronization**, select **Refresh shared inventory**.
+Authorized members can use **New RDP host**, **New Group**, and **New Password
+identity**. Select an existing entry to edit or remove it. A Windows identity
+on a parent group can supply the login for an RDP host in a child group; a
+dedicated host password applies only to that host. Inherited username may be
+left blank. A stale edit asks you to refresh and reapply instead of
+overwriting another device’s work. Shared RDP requires NLA and an operating
+system-trusted certificate for the server hostname. Shared SSH/VNC launches
+and rotation are not enabled by this editor.
