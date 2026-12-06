@@ -38,6 +38,7 @@ mod desktop_update;
 #[cfg(target_os = "windows")]
 pub use desktop_update::maybe_run_update_helper;
 mod embedded_icons;
+mod host_reachability;
 mod hosts_view;
 mod migration_worker;
 #[allow(unexpected_cfgs)]
@@ -100,6 +101,7 @@ use theme::rgb;
 
 mod app_appearance;
 mod terminal_fonts;
+mod terminal_resources;
 mod terminal_theme;
 
 #[cfg(target_os = "macos")]
@@ -862,6 +864,8 @@ struct Shellumi {
     connection_ops: ConnectionOpRegistry,
     rd_credential_edit_gen: std::collections::HashMap<u64, u64>,
     desktop: desktop::DesktopUi,
+    pub(crate) terminal_resources: terminal_resources::TerminalResources,
+    pub(crate) host_reachability: host_reachability::HostReachability,
     database: Option<String>,
     hosts: HostState,
     selected_host_id: Option<i64>,
@@ -2406,6 +2410,8 @@ impl Shellumi {
             },
             rd_credential_edit_gen: std::collections::HashMap::new(),
             desktop,
+            terminal_resources: terminal_resources::TerminalResources::default(),
+            host_reachability: host_reachability::HostReachability::default(),
             database,
             hosts: HostState::NoDatabase,
             selected_host_id: None,

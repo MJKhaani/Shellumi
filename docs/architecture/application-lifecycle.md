@@ -29,3 +29,7 @@ flowchart TD
 ## Wizard appearance preferences
 
 The native Personalize page holds only an in-memory draft. Application and terminal previews do not write settings or switch other windows. Finalization merges explicit changes into the existing device settings after vault verification and before committing the setup completion checkpoint. No vault schema, recovery artifact, or sync format changes.
+
+### Optional monitor lifecycles
+
+Wizard previews are deterministic UI samples and never invoke a collector. The terminal bar renders live data only from a matching, authorized saved SSH host in the active unlocked vault. Collection happens independently of the terminal byte stream. The Hosts inventory shows opt-in, bounded ICMP results for saved direct-network hosts while that inventory is visible. Both monitors discard stale results after vault, host or UI context changes. No samples are persisted in the vault or included in sync.

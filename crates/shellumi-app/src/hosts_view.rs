@@ -46,6 +46,7 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        self.reconcile_host_reachability(cx);
         let hosts = match &self.hosts {
             HostState::Loaded(hosts) => hosts.as_slice(),
             _ => &[],
@@ -811,11 +812,19 @@ impl Shellumi {
                         .gap_0p5()
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                .truncate()
-                                .child(host.name.clone()),
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .children(self.inventory_reachability_indicator(host))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                        .truncate()
+                                        .child(host.name.clone()),
+                                ),
                         )
                         .child(
                             div()
@@ -963,6 +972,7 @@ impl Shellumi {
                                         Icon::new(protocol_icon).size(20.0).into_any_element()
                                     },
                                 )
+                                .children(self.inventory_reachability_indicator(host))
                                 .child(
                                     div()
                                         .text_sm()

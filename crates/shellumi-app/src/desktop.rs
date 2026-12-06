@@ -823,6 +823,26 @@ impl Shellumi {
         };
         self.desktop_command(action, cx);
     }
+    pub(crate) fn terminal_resources_enabled(&self) -> bool {
+        self.desktop.preferences.terminal_resources_enabled
+    }
+
+    pub(crate) fn terminal_resources_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(
+            self.desktop.preferences.terminal_resources_seconds,
+        ))
+    }
+
+    pub(crate) fn host_reachability_enabled(&self) -> bool {
+        self.desktop.preferences.host_reachability_enabled
+    }
+
+    pub(crate) fn host_reachability_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(
+            self.desktop.preferences.host_reachability_seconds,
+        ))
+    }
+
     pub(crate) fn change_preference(
         &mut self,
         key: &'static str,
@@ -857,6 +877,26 @@ impl Shellumi {
                 preferences.allow_legacy_ssh_algorithms = !preferences.allow_legacy_ssh_algorithms;
             }
             "ssh_v1" => preferences.allow_ssh_v1 = !preferences.allow_ssh_v1,
+            "monitor_terminal" => {
+                preferences.terminal_resources_enabled = !preferences.terminal_resources_enabled;
+            }
+            "monitor_hosts" => {
+                preferences.host_reachability_enabled = !preferences.host_reachability_enabled;
+            }
+            "monitor_terminal_seconds" => {
+                let range = shellumi_storage::desktop::TERMINAL_RESOURCES_INTERVAL;
+                preferences.terminal_resources_seconds =
+                    (i32::from(preferences.terminal_resources_seconds) + delta)
+                        .clamp(i32::from(*range.start()), i32::from(*range.end()))
+                        as u16;
+            }
+            "monitor_host_seconds" => {
+                let range = shellumi_storage::desktop::HOST_REACHABILITY_INTERVAL;
+                preferences.host_reachability_seconds =
+                    (i32::from(preferences.host_reachability_seconds) + delta)
+                        .clamp(i32::from(*range.start()), i32::from(*range.end()))
+                        as u16;
+            }
             "startup" => preferences.startup_overview = !preferences.startup_overview,
             "update_channel" => {
                 if self.desktop.update_checking
@@ -923,7 +963,9 @@ impl Shellumi {
         if vault_policy {
             self.desktop_command(Command::SavePreferences(preferences), cx);
         } else {
-            self.save_device_preferences(preferences, cx);
+            let monitoring_only = key.starts_with("monitor_")
+                || (key == "reset" && self.desktop.settings_section == "Monitoring");
+            self.save_device_preferences_and_apply(preferences, !monitoring_only, cx);
         }
     }
 
@@ -937,6 +979,15 @@ impl Shellumi {
     }
 
     fn save_device_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
+        self.save_device_preferences_and_apply(preferences, true, cx);
+    }
+
+    fn save_device_preferences_and_apply(
+        &mut self,
+        preferences: Preferences,
+        apply_terminal_prefs: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.desktop.busy {
             return;
         }
@@ -962,7 +1013,9 @@ impl Shellumi {
                             &app.desktop.preferences,
                         );
                         app.desktop.preferences = updated;
-                        app.apply_loaded_preferences(true);
+                        if apply_terminal_prefs {
+                            app.apply_loaded_preferences(true);
+                        }
                         app.desktop.message = Some("Application preferences saved.".into());
                     }
                     Err(_) => {

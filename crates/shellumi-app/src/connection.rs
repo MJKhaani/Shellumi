@@ -388,6 +388,12 @@ impl Shellumi {
                                 })
                             };
                             if let Some(request) = split {
+                                let tab_id = request.tab_id;
+                                let previous_pane_count = app
+                                    .tabs
+                                    .iter()
+                                    .find(|tab| tab.id == tab_id)
+                                    .map(|tab| tab.panes.len());
                                 app.complete_terminal_split(
                                     request,
                                     Some(host.id),
@@ -398,6 +404,19 @@ impl Shellumi {
                                     window,
                                     cx,
                                 );
+                                if let Some(pane_id) = app
+                                    .tabs
+                                    .iter()
+                                    .find(|tab| tab.id == tab_id)
+                                    .filter(|tab| {
+                                        previous_pane_count
+                                            .is_some_and(|count| tab.panes.len() > count)
+                                    })
+                                    .and_then(|tab| tab.panes.last())
+                                    .map(|pane| pane.id)
+                                {
+                                    app.register_terminal_resource_plan(pane_id, &plan);
+                                }
                                 return;
                             }
                             let previous_tab_count = app.tabs.len();
@@ -414,6 +433,16 @@ impl Shellumi {
                                 window,
                                 cx,
                             );
+                            if !sftp && app.tabs.len() > previous_tab_count {
+                                if let Some(pane_id) = app
+                                    .tabs
+                                    .last()
+                                    .and_then(|tab| tab.panes.first())
+                                    .map(|pane| pane.id)
+                                {
+                                    app.register_terminal_resource_plan(pane_id, &plan);
+                                }
+                            }
                             if sftp && app.tabs.len() > previous_tab_count {
                                 if let Some(browser) =
                                     app.tabs.last_mut().and_then(|tab| tab.sftp_state.as_mut())

@@ -71,3 +71,9 @@ For an RDP desktop that renders but does not respond to input, run with `SHELLUM
 ### Device and vault preference boundaries
 
 Application appearance, sidebar collapse, startup screen, terminal presentation and file display preferences belong to the device data root, not to an individual vault. Existing ordinary preferences are read from the default vault only as a migration fallback. Clipboard security, recording input consent and Google Drive consent remain vault-scoped. The new device preference file contains no credential or vault content. Native cross-platform and multi-window verification remains pending.
+
+## Monitoring
+
+- **Terminal resources** adds small CPU, RAM and network graphs above supported Linux SSH terminals. Hover for plain text. This draft uses directly connected, already trusted saved SSH hosts with non-interactive key authentication. No RDP/VNC monitoring, password prompt, or one-time command is added to the terminal.
+- **Host reachability (ICMP)** shows whether a saved host replied to a direct ping from your device. A missing reply is not proof that the host is offline or that SSH/RDP is unavailable. Hosts behind a jump-only route aren’t checked.
+- Both switches are off by default. Set the resource interval (5–300 seconds, default 5) and the reachability interval (15–600 seconds, default 30) separately. **Reset category** turns both off and restores the intervals.

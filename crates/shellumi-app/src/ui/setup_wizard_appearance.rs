@@ -18,6 +18,8 @@ pub(super) struct Choices {
     scheme: AppScheme,
     terminal: TerminalTheme,
     legacy_ssh: bool,
+    terminal_resources: bool,
+    host_reachability: bool,
 }
 
 impl Choices {
@@ -26,6 +28,10 @@ impl Choices {
             scheme: (self.scheme != initial.scheme).then_some(self.scheme),
             terminal: (self.terminal != initial.terminal).then_some(self.terminal),
             legacy_ssh: (self.legacy_ssh != initial.legacy_ssh).then_some(self.legacy_ssh),
+            terminal_resources: (self.terminal_resources != initial.terminal_resources)
+                .then_some(self.terminal_resources),
+            host_reachability: (self.host_reachability != initial.host_reachability)
+                .then_some(self.host_reachability),
         }
     }
 }
@@ -75,6 +81,8 @@ impl SetupWizardView {
                             scheme,
                             terminal: prefs.terminal_theme,
                             legacy_ssh: prefs.allow_legacy_ssh_algorithms,
+                            terminal_resources: prefs.terminal_resources_enabled,
+                            host_reachability: prefs.host_reachability_enabled,
                         };
                         AppearanceState::Ready { initial: choices, draft: choices }
                     }
@@ -111,10 +119,16 @@ impl SetupWizardView {
     pub(super) fn appearance_summary(&self) -> String {
         match self.appearance {
             AppearanceState::Ready { draft, .. } => format!(
-                "{} · {} · Legacy SSH {}",
+                "{} · {} · Legacy SSH {} · Resource graphs {} · ICMP {}",
                 draft.scheme.label(),
                 draft.terminal.label(),
-                if draft.legacy_ssh { "on" } else { "off" }
+                if draft.legacy_ssh { "on" } else { "off" },
+                if draft.terminal_resources {
+                    "on"
+                } else {
+                    "off"
+                },
+                if draft.host_reachability { "on" } else { "off" }
             ),
             _ => "Keep current appearance and connection defaults".into(),
         }
@@ -228,6 +242,42 @@ impl SetupWizardView {
                     "Only for trusted older equipment. This allows supported legacy SSHv2 algorithms; it does not enable SSHv1 or bypass host-key checks.",
                 ))
         )
+        .child(
+            div().w_full().min_w_0().flex().flex_col().gap_3()
+                .child(section_label("Optional monitoring"))
+                .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
+                    .child("Examples only. Setup never contacts a host. Change these choices and intervals later in Settings → Monitoring."))
+                .child(
+                    div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
+                        .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
+                        .child(checkbox_control("wizard-terminal-resources", draft.terminal_resources,
+                            "Show terminal resource graphs")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
+                                    draft.terminal_resources = !draft.terminal_resources;
+                                    cx.notify();
+                                }
+                            })))
+                        .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
+                            .child("CPU, memory, and network activity above a supported Linux SSH terminal."))
+                        .child(crate::terminal_resources::terminal_resources_preview()),
+                )
+                .child(
+                    div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
+                        .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
+                        .child(checkbox_control("wizard-host-reachability", draft.host_reachability,
+                            "Check host reachability (ICMP)")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
+                                    draft.host_reachability = !draft.host_reachability;
+                                    cx.notify();
+                                }
+                            })))
+                        .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
+                            .child("Show the most recent ping result next to each host. No reply does not mean it is offline."))
+                        .child(crate::host_reachability::host_reachability_preview()),
+                )
+        )
     }
 }
 
@@ -326,6 +376,8 @@ mod tests {
             scheme: AppScheme::System,
             terminal: TerminalTheme::Shellumi,
             legacy_ssh: false,
+            terminal_resources: false,
+            host_reachability: false,
         };
         assert_eq!(
             initial.changes_from(initial),
@@ -341,6 +393,14 @@ mod tests {
         );
         assert_eq!(draft.changes_from(initial).scheme, None);
         assert_eq!(draft.changes_from(initial).legacy_ssh, None);
+        let enabled = Choices {
+            terminal_resources: true,
+            host_reachability: true,
+            ..draft
+        };
+        assert_eq!(enabled.changes_from(initial).terminal_resources, Some(true));
+        assert_eq!(enabled.changes_from(initial).host_reachability, Some(true));
+        assert_eq!(draft.changes_from(initial).host_reachability, None);
         assert_eq!(
             Choices {
                 legacy_ssh: true,

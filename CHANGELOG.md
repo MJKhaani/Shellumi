@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Add optional Linux SSH resource graphs and direct ICMP indicators for saved hosts, with independent device settings and labeled wizard previews. Cross-platform native and live-host acceptance pending.
+
 - Add a Personalize step with app theme previews, a terminal palette preview, and optional legacy SSHv2 compatibility. Choices are saved on this device at setup completion.
 
 - Add an opt-in experimental Windows portable installer helper. It waits for normal application exit, re-verifies a private package copy, extracts to a new versioned directory, and launches the updated executable without overwriting the previous installation or vault files. Native validation and startup-health rollback remain pending.

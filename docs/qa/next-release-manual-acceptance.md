@@ -56,3 +56,9 @@ Full workspace tests and native/live-server tests remain required before release
 - Verify synchronization never enables the exception on another device and does not erase the existing local choice.
 
 Formatting must pass for the exact release commit before packaging; screenshots and hardware acceptance remain separate from compilation checks.
+
+## Optional resource and reachability monitors
+
+- **NOT TESTED:** Open Personalize on a fresh device, check that both toggles are off, and confirm the charts/host indicators are labeled examples. Use Back and Keep current settings, then finish and confirm only explicit choices persisted.
+- **NOT TESTED:** From Settings → Monitoring enable each feature independently, adjust intervals and reset the category. On a disposable Linux host with a known SSH key and approved key-based login, confirm the live CPU, RAM and network charts, text-only hovers and unavailable/stale states. Confirm unsupported transports do not show invented data. Check that vault lock or tab change stops collection.
+- **NOT TESTED:** Open Hosts with saved lab hosts and a host that intentionally does not answer ICMP. Compare Grid and List and check that the UI says no reply, not offline. Check invalid destinations, a jump-only host, vault switch, moving away from Hosts and turning the feature back off. Cover Windows, macOS and Linux ping behavior separately.
