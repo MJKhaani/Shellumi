@@ -4847,11 +4847,19 @@ impl HostStore {
     }
 
     pub async fn get_host(&self, id: i64) -> Result<Option<SavedHost>, StorageError> {
+        self.get_host_with_sync_id(id, None).await
+    }
+
+    async fn get_host_with_sync_id(
+        &self,
+        id: i64,
+        sync_id: Option<&str>,
+    ) -> Result<Option<SavedHost>, StorageError> {
         let mut rows = self
             .connection
             .query(
-                "SELECT id, name, hostname, username, port, group_name, tags, jump_host, startup_snippet_id, protocol, protocol_config, identity_id, auth_dependency_unresolved, unresolved_identity_name FROM hosts WHERE id = ?1 AND vault_id = ?2",
-                (id, self.host_vault_id.as_str()),
+                "SELECT id, name, hostname, username, port, group_name, tags, jump_host, startup_snippet_id, protocol, protocol_config, identity_id, auth_dependency_unresolved, unresolved_identity_name FROM hosts WHERE id = ?1 AND vault_id = ?2 AND (?3 IS NULL OR sync_id = ?3)",
+                (id, self.host_vault_id.as_str(), sync_id),
             )
             .await?;
         if let Some(row) = rows.next().await? {

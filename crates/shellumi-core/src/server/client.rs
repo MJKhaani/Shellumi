@@ -83,6 +83,22 @@ impl<T: HttpTransport> ShellumiServerClient<T> {
         path: &str,
         body: Option<&B>,
     ) -> Result<R, ServerError> {
+        self.send_request_with_record_format(method, path, body, VaultRecordFormat::LegacyV1)
+    }
+
+    fn send_request_with_record_format<B: Serialize, R: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&B>,
+        format: VaultRecordFormat,
+    ) -> Result<R, ServerError> {
+        if !format.is_legacy()
+            && (self.token.as_deref().is_none_or(str::is_empty)
+                || self.device_id.is_none_or(|device| device.is_nil()))
+        {
+            return Err(ServerError::Unauthorized);
+        }
         let url = self.url(path);
         let body_bytes = match body {
             Some(b) => {
@@ -115,6 +131,10 @@ impl<T: HttpTransport> ShellumiServerClient<T> {
 
         if let Some(dev_id) = &self.device_id {
             req = req.with_header("X-Device-Id", dev_id.to_string());
+        }
+
+        if let Some(value) = format.header_value() {
+            req = req.with_header("X-Shellumi-Record-Format", value);
         }
 
         let resp = self.transport.send(req)?;
@@ -294,7 +314,71 @@ impl<T: HttpTransport> ShellumiServerClient<T> {
 
     /// Creates a new vault (`POST /api/v1/vaults`).
     pub fn create_vault(&self, req: &CreateVaultRequest) -> Result<VaultResponse, ServerError> {
-        self.send_request("POST", "api/v1/vaults", Some(req))
+        let response = self.send_request("POST", "api/v1/vaults", Some(req))?;
+        Self::verify_created_vault_format(response, VaultRecordFormat::LegacyV1)
+    }
+
+    /// Explicitly create a new vault using a non-legacy record contract.
+    /// Never retry by silently creating a legacy vault.
+    pub fn create_vault_with_record_format(
+        &self,
+        request: &CreateVaultRequest,
+        record_format: VaultRecordFormat,
+    ) -> Result<VaultResponse, ServerError> {
+        if record_format.is_legacy() {
+            return self.create_vault(request);
+        }
+        let capabilities = self.capabilities()?;
+        if capabilities.min_protocol_version > 1
+            || capabilities.protocol_version < 1
+            || !capabilities
+                .supported_features
+                .iter()
+                .any(|feature| feature == VAULT_RECORD_FORMAT_FENCE_CAPABILITY)
+        {
+            return Err(Self::record_format_mismatch(
+                "This Shellumi Server does not advertise support for the requested vault format.",
+            ));
+        }
+
+        #[derive(Serialize)]
+        struct CreateWithFormat<'a> {
+            #[serde(flatten)]
+            request: &'a CreateVaultRequest,
+            record_format: VaultRecordFormat,
+        }
+        let response = self.send_request(
+            "POST",
+            "api/v1/vaults",
+            Some(&CreateWithFormat {
+                request,
+                record_format,
+            }),
+        )?;
+        Self::verify_created_vault_format(response, record_format)
+    }
+
+    fn verify_created_vault_format(
+        response: VaultResponse,
+        expected: VaultRecordFormat,
+    ) -> Result<VaultResponse, ServerError> {
+        if response.record_format != expected {
+            return Err(Self::record_format_mismatch(
+                "The server response did not confirm the selected record format. No records were sent.",
+            ));
+        }
+        Ok(response)
+    }
+
+    fn record_format_mismatch(message: &str) -> ServerError {
+        ServerError::Api(
+            409,
+            ErrorResponse {
+                error_code: "VAULT_RECORD_FORMAT_MISMATCH".into(),
+                message: message.into(),
+                request_id: None,
+            },
+        )
     }
 
     /// Retrieves metadata and sync state for a vault (`GET /api/v1/vaults/{vault_id}`).
@@ -333,6 +417,25 @@ impl<T: HttpTransport> ShellumiServerClient<T> {
         )
     }
 
+    /// Commit using the exact record contract reported for this vault.
+    pub fn commit_for_vault(
+        &self,
+        vault: &VaultResponse,
+        batch: &CommitBatchRequest,
+    ) -> Result<CommitBatchResponse, ServerError> {
+        if batch.vault_id != vault.vault_id {
+            return Err(Self::record_format_mismatch(
+                "The commit does not belong to the selected vault.",
+            ));
+        }
+        self.send_request_with_record_format(
+            "POST",
+            &format!("api/v1/vaults/{}/commits", vault.vault_id),
+            Some(batch),
+            vault.record_format,
+        )
+    }
+
     /// Fetches delta changes since a sequence number or cursor (`GET /api/v1/vaults/{vault_id}/changes`).
     pub fn fetch_changes(
         &self,
@@ -340,6 +443,28 @@ impl<T: HttpTransport> ShellumiServerClient<T> {
         since: Option<u64>,
         cursor: Option<&str>,
         limit: Option<usize>,
+    ) -> Result<ChangeFeedResponse, ServerError> {
+        self.fetch_changes_with_format(vault_id, since, cursor, limit, VaultRecordFormat::LegacyV1)
+    }
+
+    /// Read changes using the exact record contract reported for this vault.
+    pub fn fetch_changes_for_vault(
+        &self,
+        vault: &VaultResponse,
+        since: Option<u64>,
+        cursor: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<ChangeFeedResponse, ServerError> {
+        self.fetch_changes_with_format(vault.vault_id, since, cursor, limit, vault.record_format)
+    }
+
+    fn fetch_changes_with_format(
+        &self,
+        vault_id: Uuid,
+        since: Option<u64>,
+        cursor: Option<&str>,
+        limit: Option<usize>,
+        format: VaultRecordFormat,
     ) -> Result<ChangeFeedResponse, ServerError> {
         let mut params = Vec::new();
         if let Some(s) = since {
@@ -359,7 +484,7 @@ impl<T: HttpTransport> ShellumiServerClient<T> {
         };
 
         let path = format!("api/v1/vaults/{vault_id}/changes{query_string}");
-        self.send_request::<(), _>("GET", &path, None)
+        self.send_request_with_record_format::<(), _>("GET", &path, None, format)
     }
 
     /// Fetches a full recovery snapshot for a vault revision (`GET /api/v1/vaults/{vault_id}/snapshots/{revision}`).
@@ -378,6 +503,21 @@ impl<T: HttpTransport> ShellumiServerClient<T> {
     /// Fetches the latest full recovery snapshot for a vault (`GET /api/v1/vaults/{vault_id}/snapshots`).
     pub fn fetch_latest_snapshot(&self, vault_id: Uuid) -> Result<SnapshotResponse, ServerError> {
         self.send_request::<(), _>("GET", &format!("api/v1/vaults/{vault_id}/snapshots"), None)
+    }
+
+    /// Read a recovery snapshot using the exact record contract reported
+    /// for this vault. With no revision, fetch the current snapshot.
+    pub fn fetch_snapshot_for_vault(
+        &self,
+        vault: &VaultResponse,
+        revision: Option<u64>,
+    ) -> Result<SnapshotResponse, ServerError> {
+        let mut path = format!("api/v1/vaults/{}/snapshots", vault.vault_id);
+        if let Some(revision) = revision {
+            path.push('/');
+            path.push_str(&revision.to_string());
+        }
+        self.send_request_with_record_format::<(), _>("GET", &path, None, vault.record_format)
     }
 
     // -----------------------------------------------------------------------
