@@ -11,6 +11,12 @@ Shellumi's synchronization layer spans `shellumi-core::{sync, server}` and `shel
 - **Shellumi Server Engine:** Uses `ServerSyncClient` with Ed25519-signed Compare-And-Swap (CAS) mutation commits, cursor-paginated delta feeds, HTTP 410 snapshot recovery, and per-vault WebSocket notifications (`/api/v1/events/ws`).
 - **Portable Auth Boundary:** `SyncHostPayload` carries allowlisted `PortableProtocolSettings` and strips device-local credential references/paths (`host_secret_ref`, `host_passphrase_ref`, `host_key_path`) on incremental sync. See [Object Identifiers](../synchronization/object-identifiers.md).
 
+## Server vault record contracts
+
+The v1 HTTP transport can advertise a separate per-vault record-format fence. Legacy vault metadata omits the format, and legacy callers send no format header. The client only requests a stable-group vault after an explicit choice and a matching server capability, and rejects a response that does not confirm the selection. Format-aware commit, change-feed and snapshot calls bind the header to the selected vault and require an authenticated registered device. A format mismatch is not a retryable revision conflict. The existing legacy synchronization engine refuses fenced vaults without dropping pending edits; this transport scaffolding alone does not turn on extended group synchronization.
+
+Vault-owned credentials deliberately shared through Shellumi Server are intended for authorized members of that vault, whereas credentials retained in a personal backup use its own recovery key. Neither capability negotiation nor a new group record format copies an OS Keychain entry or changes the vault membership.
+
 ## Transaction & Reconciliation Boundaries
 
 1. **Atomic Local Host + Identity Creation:** `HostStore::save_host_with_identity_and_journal_tx_inner()` serializes `SyncIdentityPayload` and `SyncHostPayload` *inside* the SQLite transaction after local IDs are resolved, alongside the `vault_mutations` outbox record.
