@@ -1,7 +1,8 @@
 //! Offline synthetic certificates for RDP's actual TLS upgrade. Neither
 //! certificate/key is used by the app outside these tests.
 use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_rustls::TlsAcceptor;
 
 const ROOT: &[u8] = include_bytes!("fixtures/shared_tls/root.pem");
@@ -34,9 +35,14 @@ async fn shared_rdp_tls_validates_real_certificate_and_rejects_reuse() {
     let server = peer();
     let (client_io, server_io) = tokio::io::duplex(65_536);
     let work = ironrdp_tls::with_verified_peer_once("desktop.test".into(), roots(), async {
-        assert!(ironrdp_tls::upgrade(client_io, "desktop.test")
+        let (mut verified, _) = ironrdp_tls::upgrade(client_io, "desktop.test")
             .await
-            .is_ok());
+            .expect("Client must verify the certificate for the selected hostname");
+        // Keep the socket open until the server has consumed the client's
+        // Finished and can deliver application data over the verified tunnel.
+        let mut message = [0u8];
+        verified.read_exact(&mut message).await.unwrap();
+        assert_eq!(message, [b'R']);
         let (second, _unused) = tokio::io::duplex(128);
         let second = ironrdp_tls::upgrade(second, "desktop.test").await;
         assert!(second
@@ -45,8 +51,14 @@ async fn shared_rdp_tls_validates_real_certificate_and_rejects_reuse() {
             .to_string()
             .contains("second connection"));
     });
-    let (_, accept) = tokio::join!(work, server.accept(server_io));
-    assert!(accept.is_ok());
+    let send = async {
+        let mut accepted = server.accept(server_io).await.expect("Server must finish the TLS handshake");
+        accepted.write_all(b"R").await.unwrap();
+        accepted.flush().await.unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(work, send) })
+        .await
+        .expect("Loopback TLS exchange did not finish");
 }
 
 #[tokio::test]
