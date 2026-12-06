@@ -622,6 +622,16 @@ impl SyncVault {
         }
     }
 
+    /// Refuse an unknown record schema before publishing or importing a snapshot.
+    pub fn validate_snapshot_version(&self) -> Result<(), SyncError> {
+        if !(1..=2).contains(&self.schema_version) {
+            return Err(revisions::protocol_error(
+                "Unsupported vault snapshot schema. Update Shellumi before synchronizing this vault.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Serializes the vault to pretty-printed JSON.
     pub fn to_json(&self) -> Result<String, SyncError> {
         serde_json::to_string_pretty(self).map_err(|e| SyncError::Serialization(e.to_string()))
@@ -2983,6 +2993,7 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
         vault: &SyncVault,
         boundary: &str,
     ) -> Result<DriveFileMetadata, SyncError> {
+        vault.validate_snapshot_version()?;
         let json = vault.to_json()?;
         let req = build_multipart_upload_request(access_token, filename, json.as_bytes(), boundary);
         let resp = self.transport.send(req)?;
@@ -2995,6 +3006,7 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
         file_id: &str,
         vault: &SyncVault,
     ) -> Result<(), SyncError> {
+        vault.validate_snapshot_version()?;
         let json = vault.to_json()?;
         let req = build_update_file_request(access_token, file_id, json.as_bytes());
         let resp = self.transport.send(req)?;

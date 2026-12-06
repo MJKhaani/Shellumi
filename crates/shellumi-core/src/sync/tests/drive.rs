@@ -470,3 +470,96 @@ fn verifies_password_change_updates_and_syncs_wrapped_dek_envelope() {
     .unwrap();
     assert_eq!(recovered.expose_bytes(), dek.expose_bytes());
 }
+
+#[test]
+fn refuses_unknown_snapshot_formats_before_drive_upload_or_restore() {
+    use crate::VaultKey;
+    let client = GoogleDriveSyncClient::new(immutable_drive::Drive::default(), "test_client");
+    let key = VaultKey::from_bytes([7; 32]);
+    let pass = hex::encode(key.expose_bytes());
+    let id = "unsupported-group-shape";
+    let local = SyncVault::new(id, 100);
+    let mut future = local.clone();
+    future.schema_version = 3;
+    future.prepare_cloud_revision(&key).unwrap();
+    future.sign_publication(&key, vec![]).unwrap();
+
+    assert!(
+        execute_cloud_vault_sync(&client, "token", &future, &pass, None)
+            .unwrap_err()
+            .to_string()
+            .contains("Unsupported vault snapshot schema")
+    );
+    assert!(client.transport.0.lock().unwrap().requests.is_empty());
+    client
+        .transport
+        .0
+        .lock()
+        .unwrap()
+        .files
+        .insert("future".into(), (drive_vault_filename(id), future.clone()));
+    assert!(
+        execute_cloud_vault_sync(&client, "token", &local, &pass, None)
+            .unwrap_err()
+            .to_string()
+            .contains("Unsupported vault snapshot schema")
+    );
+    assert!(client
+        .download_current_vault("token", id, &pass)
+        .unwrap_err()
+        .to_string()
+        .contains("Unsupported vault snapshot schema"));
+    let state = client.transport.0.lock().unwrap();
+    assert!(state.requests.iter().all(|r| r.method == "GET"));
+    assert_eq!(state.files["future"].1, future);
+}
+
+#[test]
+fn refuses_authenticated_extended_groups_disguised_as_flat_drive_snapshots() {
+    use crate::VaultKey;
+    let client = GoogleDriveSyncClient::new(immutable_drive::Drive::default(), "test_client");
+    let key = VaultKey::from_bytes([11; 32]);
+    let pass = hex::encode(key.expose_bytes());
+    let id = "extended-group-no-upload";
+    let local = SyncVault::new(id, 100);
+    let mut extended = local.clone();
+    extended.schema_version = 2;
+    let envelope = encrypt_entity_with_iterations(
+        &pass,
+        "group",
+        "Branch",
+        &serde_json::json!({
+            "name":"Branch",
+            "parent_id":"ef99d410-114f-41d2-a7cd-cb84cad2239f",
+            "windows_identity_sync_id":"9f288c72-b58b-4b80-966d-5c99e30b3839"
+        }),
+        2_000,
+    )
+    .unwrap();
+    extended.records.push(SyncRecord::new(
+        "Branch",
+        SyncEntityType::Group,
+        1,
+        "device-a",
+        100,
+        envelope,
+    ));
+    extended.prepare_cloud_revision(&key).unwrap();
+    revisions::normalize_records(&mut extended, &key, &pass).unwrap();
+    extended.sign_publication(&key, vec![]).unwrap();
+    client.transport.0.lock().unwrap().files.insert(
+        "extended".into(),
+        (drive_vault_filename(id), extended.clone()),
+    );
+    let error = execute_cloud_vault_sync(&client, "token", &local, &pass, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("contains nested groups or Windows group identities"),
+        "{error}"
+    );
+    assert!(client.download_current_vault("token", id, &pass).is_err());
+    let state = client.transport.0.lock().unwrap();
+    assert!(state.requests.iter().all(|r| r.method == "GET"));
+    assert_eq!(state.files["extended"].1, extended);
+}
