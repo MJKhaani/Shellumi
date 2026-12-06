@@ -4,6 +4,8 @@ use ring::hmac;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const REVISION_VERSION: u32 = 1;
+// The state format fences snapshot readers independently of signed DAG nodes.
+const DRIVE_STATE_FORMAT_VERSION: u32 = 1;
 const MAX_NODES: usize = 100_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,13 +273,28 @@ pub fn revision_key(vault: &SyncVault, passphrase: &str) -> Result<crate::VaultK
 }
 
 impl SyncVault {
+    /// This client can only read and publish the deployed Drive snapshot
+    /// formats. A future state format must not be emitted into the same vault
+    /// until its reader, dependency checks, and mixed-client plan are available.
+    pub(super) fn validate_drive_format(&self) -> Result<(), SyncError> {
+        self.validate_snapshot_version()?;
+        if self
+            .cloud_state
+            .as_ref()
+            .is_some_and(|state| state.version != DRIVE_STATE_FORMAT_VERSION)
+        {
+            return Err(protocol_error("Unsupported cloud revision version"));
+        }
+        Ok(())
+    }
+
     /// Sign changed components independently. A detached local working snapshot
     /// carries the last accepted publication as a rollback anchor.
     pub fn prepare_cloud_revision(&mut self, key: &crate::VaultKey) -> Result<(), SyncError> {
         let key_hash = key_content(&self.key_envelope)?;
         let metadata_hash = metadata_content(self)?;
         if let Some(mut state) = self.cloud_state.take() {
-            if state.version != REVISION_VERSION {
+            if state.version != DRIVE_STATE_FORMAT_VERSION {
                 return Err(protocol_error("Unsupported cloud revision version"));
             }
             state.key.verify(&self.vault_id, "key", key)?;
@@ -303,7 +320,7 @@ impl SyncVault {
             self.cloud_state = Some(state);
         } else {
             self.cloud_state = Some(CloudState {
-                version: REVISION_VERSION,
+                version: DRIVE_STATE_FORMAT_VERSION,
                 key: RevisionHistory::root(&self.vault_id, "key", key_hash, key)?,
                 metadata: RevisionHistory::root(&self.vault_id, "metadata", metadata_hash, key)?,
                 base_publications: Vec::new(),
@@ -318,11 +335,20 @@ impl SyncVault {
         key: &crate::VaultKey,
         require_publication: bool,
     ) -> Result<(), SyncError> {
+        self.validate_cloud_revision_at_format(key, require_publication, DRIVE_STATE_FORMAT_VERSION)
+    }
+
+    pub(super) fn validate_cloud_revision_at_format(
+        &self,
+        key: &crate::VaultKey,
+        require_publication: bool,
+        format: u32,
+    ) -> Result<(), SyncError> {
         let state = self
             .cloud_state
             .as_ref()
             .ok_or_else(|| protocol_error("Missing cloud revision state"))?;
-        if state.version != REVISION_VERSION {
+        if state.version != format {
             return Err(protocol_error("Unsupported cloud revision version"));
         }
         state.key.verify(&self.vault_id, "key", key)?;

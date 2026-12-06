@@ -8931,11 +8931,7 @@ impl HostStore {
         vault: &shellumi_core::SyncVault,
     ) -> Result<ImportVaultSummary, StorageError> {
         self.ensure_portable_groups_supported().await?;
-        if !(1..=2).contains(&vault.schema_version) {
-            return Err(StorageError::Serialization(
-                "Unsupported snapshot schema.".into(),
-            ));
-        }
+        vault.validate_snapshot_version()?;
         let revision_key = self.validate_drive_import(vault, passphrase).await?;
         let encoded_key = revision_key
             .as_ref()
