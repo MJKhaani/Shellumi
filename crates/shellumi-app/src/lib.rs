@@ -625,6 +625,7 @@ pub(crate) struct SetupWizardModalState {
     pub(crate) cloud_snapshots: Vec<shellumi_core::SyncVault>,
     pub(crate) cloud_vaults: Vec<shellumi_core::CloudVaultSummary>,
     pub(crate) cloud_vault_password_input: Entity<TextInput>,
+    pub(crate) cloud_credential_backup_code: Entity<TextInput>,
     pub(crate) is_fetching_snapshots: bool,
     pub(crate) sync_default_opt_in: bool,
     // Step 4: Additional Vaults inputs
@@ -1775,12 +1776,15 @@ pub(crate) enum HostAuthSourceKind {
 pub(crate) enum HostPersistenceChoice {
     SessionOnly,
     SaveForThisHost,
+    SaveInLocalVault,
     SaveAsIdentity,
 }
 
 /// Non-secret authentication metadata stored in `protocol_config` (never contains plaintext secrets).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct HostAuthMetadata {
+    #[serde(default)]
+    pub vault_host_password: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_secret_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1818,8 +1822,10 @@ impl PersistedHostAuth {
         let host_key_path = auth_meta.host_key_path;
         let host_passphrase_ref = auth_meta.host_passphrase_ref;
         let has_host_passphrase = host_passphrase_ref.is_some();
-        let has_host_credentials =
-            host_secret_ref.is_some() || host_key_path.is_some() || has_host_passphrase;
+        let has_host_credentials = auth_meta.vault_host_password
+            || host_secret_ref.is_some()
+            || host_key_path.is_some()
+            || has_host_passphrase;
 
         let auth_source_kind = if !caps.allows_saved_identity && !caps.allows_ask_on_connect {
             if caps.allows_no_auth {
@@ -1852,7 +1858,9 @@ impl PersistedHostAuth {
                 .unwrap_or(shellumi_core::CredentialKind::None)
         };
 
-        let persistence_choice = if has_host_credentials {
+        let persistence_choice = if auth_meta.vault_host_password {
+            HostPersistenceChoice::SaveInLocalVault
+        } else if has_host_credentials {
             HostPersistenceChoice::SaveForThisHost
         } else {
             HostPersistenceChoice::SessionOnly

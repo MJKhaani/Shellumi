@@ -46,6 +46,25 @@ impl Shellumi {
                 .child(self.desktop.drive_client_id.clone())
                 .child(self.desktop.drive_client_secret.clone());
         }
+        if self.active_vault_id == shellumi_storage::LEGACY_LOCAL_VAULT_ID {
+            content = content
+                .child(heading("Encrypted credential backup"))
+                .child(muted("Create a separate backup of the unlocked local default vault. Save the backup code and password to restore on another device. This does not turn on Drive sync."))
+                .child(self.desktop.drive_backup_password.clone())
+                .child(primary(
+                    "drive-create-credential-backup",
+                    if self.desktop.drive_backup_busy { "Backing up…" } else { "Create credential backup" },
+                ).on_click(cx.listener(|app, _, _, cx| app.back_up_drive_credentials(cx))));
+            if let Some(code) = self.desktop.drive_backup_code.clone() {
+                content = content.child(muted(format!("Backup code: {code}"))).child(
+                    button("drive-copy-backup-code", "Copy backup code").on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));
+                        },
+                    )),
+                );
+            }
+        }
         if let Some((success, message)) = &self.desktop.drive_notice {
             content = content.child(notice_card(
                 if *success {
@@ -58,6 +77,108 @@ impl Shellumi {
             ));
         }
         content
+    }
+
+    fn back_up_drive_credentials(&mut self, cx: &mut Context<Self>) {
+        if self.desktop.drive_backup_busy
+            || self.active_vault_id != shellumi_storage::LEGACY_LOCAL_VAULT_ID
+        {
+            return;
+        }
+        let Some(path) = self.active_vault_db_path() else {
+            return;
+        };
+        let password = shellumi_core::SecretString::new(
+            self.desktop
+                .drive_backup_password
+                .read(cx)
+                .value()
+                .to_owned(),
+        );
+        if let Err(error) = shellumi_core::sync::validate_vault_password(password.expose_secret()) {
+            self.desktop.drive_notice = Some((false, error.to_string()));
+            cx.notify();
+            return;
+        }
+        self.desktop
+            .drive_backup_password
+            .update(cx, |input, cx| input.set_value("", cx));
+        let key = self
+            .active_vault_keys
+            .get(shellumi_storage::LEGACY_LOCAL_VAULT_ID)
+            .cloned();
+        self.desktop.drive_backup_busy = true;
+        self.desktop.drive_notice = None;
+        self.desktop.drive_backup_code = None;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let credentials = shellumi_core::default_credential_store();
+            let id = shellumi_core::VaultId::new(shellumi_storage::LEGACY_LOCAL_VAULT_ID)
+                .map_err(|e| e.to_string())?;
+            let key = match key {
+                Some(key) => key,
+                None => shellumi_core::VaultKeyManager::retrieve_key(credentials.as_ref(), &id)
+                    .map_err(|_| "Unlock the default vault before making a backup.".to_owned())?
+                    .ok_or_else(|| "Unlock the default vault before making a backup.".to_owned())?,
+            };
+            let config = resolve_google_oauth_config(credentials.as_ref(), None)
+                .map_err(|_| "Could not read Google Drive configuration.".to_owned())?
+                .ok_or_else(|| "Connect Google Drive in Settings first.".to_owned())?;
+            let client =
+                GoogleDriveSyncClient::new(SystemHttpTransport::default(), config.client_id)
+                    .with_client_secret(config.client_secret);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let token = shellumi_core::sync::OAuthTokenBundle::resolve_valid_token(
+                credentials.as_ref(),
+                &client,
+                now,
+            )
+            .map_err(|_| {
+                "Connect or reauthenticate Google Drive before making a backup.".to_owned()
+            })?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "Could not start the backup worker.".to_owned())?;
+            runtime.block_on(async {
+                let mut store = HostStore::open_with_key(&path, Some(&key))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                store.set_vault_id(id);
+                store
+                    .create_drive_credential_backup(
+                        &client,
+                        &token,
+                        &key,
+                        password.expose_secret(),
+                        credentials.as_ref(),
+                    )
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                app.desktop.drive_backup_busy = false;
+                app.desktop.drive_notice = Some(match result {
+                    Ok(code) => {
+                        app.desktop.drive_backup_code = Some(code);
+                        (
+                            true,
+                            "Backup verified in Drive. Keep its code and password for recovery."
+                                .into(),
+                        )
+                    }
+                    Err(error) => (false, error),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn connect_drive_from_settings(&mut self, cx: &mut Context<Self>) {

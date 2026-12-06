@@ -81,6 +81,7 @@ pub struct SetupWizardView {
     pub cloud_vaults: Vec<CloudVaultSummary>,
     pub(crate) selected_cloud_vault_id: Option<String>,
     pub(crate) cloud_vault_password_input: Entity<TextInput>,
+    pub(crate) cloud_credential_backup_code: Entity<TextInput>,
     pub(crate) sync_default_opt_in: bool,
 
     // Additional vaults & server enrollment
@@ -204,6 +205,8 @@ impl SetupWizardView {
             cloud_vaults: Vec::new(),
             selected_cloud_vault_id: None,
             cloud_vault_password_input,
+            cloud_credential_backup_code: cx
+                .new(|cx| TextInput::new(cx, "", "Credential backup code")),
             sync_default_opt_in: false,
             additional_tab_server: false,
             sec_vault_name_input,
@@ -1678,17 +1681,35 @@ impl SetupWizardView {
             .when(self.cloud_vaults.is_empty(), |d| {
                 d.child(inline_notice(
                     None,
-                    "No encrypted vault backups were found in Google Drive AppData.",
+                    "No standard sync snapshots were found. You can still restore a credential backup by code.",
                     false,
                 ))
             })
             .child(list)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child("Restore a credential backup")
+                    .child(self.cloud_credential_backup_code.clone())
+                    .child(PasswordField::new(
+                        "Vault or backup password",
+                        self.cloud_vault_password_input.clone(),
+                    ))
+                    .child(
+                        AppButton::new(
+                            "cloud-restore-credentials-btn",
+                            "Restore credential backup",
+                            ButtonVariant::Secondary,
+                        )
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.restore_cloud_credential_backup(cx)),
+                        ),
+                    ),
+            )
             .when_some(selected_id, |d, vid| {
-                d.child(PasswordField::new(
-                    "Vault password for restoration",
-                    self.cloud_vault_password_input.clone(),
-                ))
-                .child(
+                d.child(
                     AppButton::new(
                         "cloud-restore-selected-btn",
                         "Restore Selected Vault",

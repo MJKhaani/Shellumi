@@ -979,7 +979,7 @@ impl Shellumi {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                    .child("Enter Default Vault Password:"),
+                                    .child("Vault or backup password:"),
                             )
                             .child(wizard.cloud_vault_password_input.clone()),
                     );
@@ -1023,7 +1023,7 @@ impl Shellumi {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .child("Remember DEK in OS Keychain (disabled by default)"),
+                                    .child("Remember DEK for standard restore (credential backup stays off)"),
                             ),
                     );
 
@@ -1044,6 +1044,20 @@ impl Shellumi {
                             }))
                             .child("Restore Default Vault from Google Drive"),
                     );
+
+                    cloud_card =
+                        cloud_card
+                            .child(wizard.cloud_credential_backup_code.clone())
+                            .child(
+                                shellumi_ui::components::button::AppButton::new(
+                                    "wizard-credential-backup-restore",
+                                    "Restore credential backup",
+                                    shellumi_ui::components::button::ButtonVariant::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |app, _, _, cx| app.wizard_restore_credential_backup(cx),
+                                )),
+                            );
 
                     view = view.child(cloud_card);
                 }
