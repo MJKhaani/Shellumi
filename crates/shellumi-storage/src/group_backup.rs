@@ -20,8 +20,8 @@ pub(crate) struct GroupBackupFile {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Inventory {
-    vault_id: String,
+pub(crate) struct Inventory {
+    pub(crate) vault_id: String,
     graph: PortableGroupGraph,
     identities: Vec<SyncIdentityPayload>,
     hosts: Vec<BackupHost>,
@@ -70,7 +70,10 @@ impl HostStore {
         Ok(())
     }
 
-    async fn backup_ids(&self, table: &str) -> Result<BTreeMap<i64, String>, StorageError> {
+    pub(crate) async fn backup_ids(
+        &self,
+        table: &str,
+    ) -> Result<BTreeMap<i64, String>, StorageError> {
         let sql = match table {
             "hosts" => "SELECT id, sync_id FROM hosts WHERE vault_id = ?1",
             "identities" => "SELECT id, sync_id FROM identities WHERE vault_id = ?1",
@@ -88,7 +91,7 @@ impl HostStore {
         Ok(ids)
     }
 
-    async fn build_inventory(&self) -> Result<Inventory, StorageError> {
+    pub(crate) async fn build_inventory(&self) -> Result<Inventory, StorageError> {
         self.backup_scope_supported().await?;
         let graph = self.export_group_graph().await?;
         let identity_ids = self.backup_ids("identities").await?;
@@ -207,7 +210,11 @@ impl HostStore {
             ));
         }
         self.connection.execute("BEGIN", ()).await?;
-        let result = self.build_inventory().await;
+        let result = async {
+            self.ensure_vault_host_password_export_allowed().await?;
+            self.build_inventory().await
+        }
+        .await;
         let inventory = match result {
             Ok(inventory) => {
                 self.connection.execute("COMMIT", ()).await?;
@@ -267,7 +274,10 @@ impl HostStore {
         }
     }
 
-    async fn restore_inventory(&mut self, inventory: Inventory) -> Result<(), StorageError> {
+    pub(crate) async fn restore_inventory(
+        &mut self,
+        inventory: Inventory,
+    ) -> Result<(), StorageError> {
         self.backup_scope_supported().await?;
         // Never replace an unrelated existing inventory or a cloud revision.
         let empty = shellumi_core::SyncVault::new(self.vault_id().as_str(), 0);

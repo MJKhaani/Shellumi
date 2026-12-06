@@ -10,6 +10,20 @@
 - **Memory Zeroization:** Sensitive secret buffers and invitation tokens implement `Zeroize` / `ZeroizeOnDrop` where supported by the Rust toolchain.
 - **Crash-Safe Replacement & Cleanup:** Secret updates and deletions are journaled in `credential_operations` (Schema 31) and reconciled on vault load.
 
+## Experimental local RDP and VNC passwords
+
+The Host Inspector offers **Save in Vault (Local Only)** for RDP/VNC in the encrypted, unsynced default personal vault. Schema 36 stores only an AES-256-GCM envelope bound to the vault, stable host ID, protocol, destination, username and RDP domain. The saved password is resolved by the Remote Desktop connection worker after vault unlock; it is not included in logs, portable metadata, or sync records. A changed target requires replacing or removing its password. Authentication failures do not fall back to an unrelated identity.
+
+Existing Keychain-backed passwords still work. To switch storage, explicitly select the vault option and re-enter the password. The old Keychain entry is not automatically deleted. Google Drive consent, server binding, and legacy snapshot import/export are blocked while these records are present to prevent silent password loss or sharing. The local-only choice is never made automatically. SSH/SFTP, reusable identities, team vaults, and cross-device password sync retain their existing behavior.
+
+## Experimental credential recovery format (backend only)
+
+A separate authenticated inventory can preserve direct RDP/VNC passwords and saved Password identities for an encrypted personal vault. The inventory and each password are encrypted under its original vault data encryption key (DEK); restoring requires that recovered key and an empty matching vault. Host passwords restore to the encrypted vault. A Password identity receives a fresh vault-scoped credential reference on the receiving device, never the source reference. The source credential store is neither modified nor scanned. External private-key and certificate paths, unsupported credential types, and unresolved or foreign references are rejected rather than read or silently omitted.
+
+This format is not published by Google Drive, is not available in the desktop backup picker, and is not sent to Shellumi Server. Before Drive rollout, bind the typed credential payload to the authenticated revision, gate publication and restore on protocol capability, and demonstrate that older clients cannot replace the newer revision. Restore should provision a matching DEK before importing the inventory. Server sharing needs a separate scoped membership, epoch and device authorization path; this local format does not authorize access to other vaults.
+
+An ordinary restore failure rolls back database changes and cleans up staged destination credential references. An interruption between staging a Password identity and committing its restored inventory can leave an unreferenced entry in the destination credential store; no secret is usable through a restored host until the database transaction commits.
+
 ## Windows credential backend transition
 
 The Windows backend now calls `CredWriteW`, `CredReadW`, `CredDeleteW`, and `CredFree` directly. It does not launch PowerShell or require elevation. Service/account identifiers map to separate SHA-256 components of a stable target; credential references and vault scope validation do not change. Native health checks perform an isolated write/read/update/delete round trip. The Windows generic credential blob limit is 2,560 bytes; larger values return an explicit error (or use the already explicitly configured encrypted fallback). Old WinRT PasswordVault entries are not automatically imported or removed. If an earlier build successfully saved a credential there, preserve the original database and recovery material and re-enter or recover that secret before relying on the new backend. Never erase a vault to work around an inaccessible credential. Native interactive migration acceptance remains required.
