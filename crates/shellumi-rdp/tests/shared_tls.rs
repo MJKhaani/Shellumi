@@ -52,7 +52,10 @@ async fn shared_rdp_tls_validates_real_certificate_and_rejects_reuse() {
             .contains("second connection"));
     });
     let send = async {
-        let mut accepted = server.accept(server_io).await.expect("Server must finish the TLS handshake");
+        let mut accepted = server
+            .accept(server_io)
+            .await
+            .expect("Server must finish the TLS handshake");
         accepted.write_all(b"R").await.unwrap();
         accepted.flush().await.unwrap();
     };
