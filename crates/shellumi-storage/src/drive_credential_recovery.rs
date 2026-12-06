@@ -11,9 +11,10 @@ use shellumi_core::{
         decrypt_entity, drive_groups, revisions::seal_bound_drive_record, SyncEntityType,
         SyncRecord,
     },
-    CredentialStore, GoogleDriveSyncClient, HttpTransport, SyncVault, VaultId, VaultKey,
+    CredentialStore, EncryptedEnvelope, GoogleDriveSyncClient, HttpTransport, SyncVault, VaultId,
+    VaultKey, VaultManifest,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 use uuid::Uuid;
 
 /// A downloaded, key-unwrapped recovery that passed the dedicated Drive and
@@ -23,6 +24,7 @@ pub struct DriveCredentialRecovery {
     key: VaultKey,
     vault: VaultId,
     backup: CredentialInventoryBackup,
+    key_envelope: EncryptedEnvelope,
 }
 
 fn invalid(reason: &'static str) -> StorageError {
@@ -100,8 +102,45 @@ fn project_links(inventory: &Inventory) -> Result<LinkProjection, StorageError> 
 }
 
 impl HostStore {
+    /// Publish an explicitly requested credential backup outside ordinary Drive sync.
+    pub async fn create_drive_credential_backup<T: HttpTransport>(
+        &self,
+        drive: &GoogleDriveSyncClient<T>,
+        token: &str,
+        key: &VaultKey,
+        backup_password: &str,
+        credentials: &dyn CredentialStore,
+    ) -> Result<String, StorageError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let candidate = self
+            .stage_drive_credential_recovery(
+                key,
+                backup_password,
+                credentials,
+                &Uuid::new_v4().to_string(),
+                now,
+            )
+            .await?;
+        // Verify the full semantic projection before the first provider write.
+        Self::verify_credential_candidate(self.vault_id(), &candidate, key)?;
+        drive
+            .publish_credential_backup(token, self.vault_id(), &candidate, key)
+            .map_err(Into::into)
+    }
+
+    fn verify_credential_candidate(
+        vault: &VaultId,
+        snapshot: &SyncVault,
+        key: &VaultKey,
+    ) -> Result<(), StorageError> {
+        inventory_for_snapshot(vault, snapshot, key).map(|_| ())
+    }
+
     /// Prepare an immutable first-publication candidate, without uploading it.
-    /// Only the encrypted local default personal vault and the allowlisted
+    /// Only an encrypted local default personal vault and the allowlisted
     /// credentials in the portable inventory can be staged.
     pub async fn stage_drive_credential_recovery(
         &self,
@@ -118,7 +157,16 @@ impl HostStore {
         let wrapper = key.wrap_with_password(vault, vault_password)?;
         self.connection.execute("BEGIN", ()).await?;
         let prepared = async {
-            self.ensure_credential_backup_key(key).await?;
+            let fingerprint = ring::digest::digest(&ring::digest::SHA256, key.expose_bytes());
+            if vault.as_str() != LEGACY_LOCAL_VAULT_ID
+                || !self.database_key_fingerprint.as_ref().is_some_and(|value| value.as_ref() == fingerprint.as_ref())
+                || self.connection.query(
+                    "SELECT 1 FROM vault_contexts WHERE id = ?1 AND server_connection_id IS NULL AND server_vault_id IS NULL",
+                    (vault.as_str(),),
+                ).await?.next().await?.is_none()
+            {
+                return Err(invalid("A credential backup requires the original key of a local default personal vault"));
+            }
             let inventory = self.build_inventory().await?;
             let links = project_links(&inventory)?;
             let credentials = self.collect_portable_credentials(key, credentials).await?;
@@ -178,36 +226,130 @@ impl DriveCredentialRecovery {
             password,
             trusted_publication,
         )?;
-        let envelope = snapshot
-            .staged_credential_inventory
-            .ok_or_else(|| invalid("Staged recovery has no credential inventory"))?;
-        let backup = CredentialInventoryBackup::from_staged_envelope(vault, envelope);
-        let payload = backup.open(vault, &key)?;
-        let mut expected = project_links(&payload.inventory)?;
-        let record_key = shellumi_core::SecretString::new(STANDARD.encode(key.expose_bytes()));
-        for record in snapshot.records {
-            let (_, link) = expected
-                .remove(&(record.entity_type.to_string(), record.object_id))
-                .ok_or_else(|| invalid("Unsupported or duplicate staged recovery record"))?;
-            let envelope = record
-                .envelope
-                .filter(|_| !record.deleted)
-                .ok_or_else(|| invalid("Staged recovery cannot apply deleted records"))?;
-            if decrypt_entity::<Value>(record_key.expose_secret(), &envelope)? != link {
-                return Err(invalid(
-                    "Staged inventory disagrees with its authenticated links",
-                ));
-            }
+        Self::from_verified_snapshot(vault, snapshot, key)
+    }
+
+    /// Read a named, independent appData backup using the saved backup code.
+    pub fn download_backup<T: HttpTransport>(
+        drive: &GoogleDriveSyncClient<T>,
+        token: &str,
+        vault: &VaultId,
+        password: &str,
+        backup_code: &str,
+    ) -> Result<Self, StorageError> {
+        if vault.as_str() != LEGACY_LOCAL_VAULT_ID {
+            return Err(invalid(
+                "Credential backup requires a personal default vault",
+            ));
         }
-        if !expected.is_empty() {
-            return Err(invalid("Staged recovery is missing inventory links"));
-        }
-        tracing::debug!("Authenticated staged Drive credential recovery");
+        let (snapshot, key) =
+            drive.download_credential_backup(token, vault, password, backup_code)?;
+        Self::from_verified_snapshot(vault, snapshot, key)
+    }
+
+    fn from_verified_snapshot(
+        vault: &VaultId,
+        snapshot: SyncVault,
+        key: VaultKey,
+    ) -> Result<Self, StorageError> {
+        let backup = inventory_for_snapshot(vault, &snapshot, &key)?;
+        let key_envelope = snapshot
+            .key_envelope
+            .ok_or_else(|| invalid("Missing wrapped backup key"))?;
+        tracing::debug!("Authenticated Drive credential backup");
         Ok(Self {
             key,
             vault: vault.clone(),
             backup,
+            key_envelope,
         })
+    }
+
+    /// Restore to a fresh path via staging. The checkpointed DB and manifest
+    /// are installed create-only; an existing device is never overwritten.
+    pub async fn install_fresh_default(
+        &self,
+        target_db: &Path,
+        manifest_path: &Path,
+        credentials: &dyn CredentialStore,
+    ) -> Result<String, StorageError> {
+        let rejected = || invalid("Credential backup restore requires an empty local destination");
+        if target_db.try_exists().map_err(|_| rejected())?
+            || manifest_path.try_exists().map_err(|_| rejected())?
+        {
+            return Err(rejected());
+        }
+        let db_dir = target_db.parent().ok_or_else(rejected)?;
+        let manifest_dir = manifest_path.parent().ok_or_else(rejected)?;
+        let prepare = || invalid("Could not prepare fresh credential backup destination");
+        std::fs::create_dir_all(db_dir).map_err(|_| prepare())?;
+        std::fs::create_dir_all(manifest_dir).map_err(|_| prepare())?;
+        let stage = tempfile::tempdir_in(db_dir).map_err(|_| prepare())?;
+        let manifest_stage = tempfile::tempdir_in(manifest_dir).map_err(|_| prepare())?;
+        let db = stage.path().join("restore.db");
+        let portable_manifest = manifest_stage.path().join("restore.manifest.json");
+        let db_path = db.to_str().ok_or_else(prepare)?;
+        let recovery_code = VaultKey::generate_recovery_code()?;
+        let mut manifest = VaultManifest::new(
+            self.vault.as_str().to_owned(),
+            "Default Vault".into(),
+            self.key_envelope.clone(),
+            None,
+            false,
+        );
+        manifest.set_recovery_key(&self.key, &recovery_code)?;
+        manifest.save_new_to_path(&portable_manifest)?;
+
+        let mut store = HostStore::open_with_key(db_path, Some(&self.key)).await?;
+        let new_refs = store
+            .restore_credential_inventory_with_refs(&self.key, credentials, &self.backup)
+            .await?;
+        let installed = async {
+            {
+                let mut rows = store
+                    .connection
+                    .query("PRAGMA wal_checkpoint(TRUNCATE)", ())
+                    .await?;
+                while let Some(row) = rows.next().await? {
+                    if row.get::<i64>(0)? != 0 {
+                        return Err(prepare());
+                    }
+                }
+            }
+            drop(store);
+            std::fs::File::open(&db)
+                .and_then(|file| file.sync_all())
+                .map_err(|_| prepare())?;
+            std::fs::hard_link(&portable_manifest, manifest_path).map_err(|_| rejected())?;
+            if std::fs::hard_link(&db, target_db).is_err() {
+                // Remove only a manifest this request installed and still owns.
+                if same_file::is_same_file(&portable_manifest, manifest_path).unwrap_or(false)
+                    && std::fs::remove_file(manifest_path).is_err()
+                {
+                    tracing::warn!("Unable to undo a staged credential backup manifest");
+                }
+                return Err(rejected());
+            }
+            #[cfg(unix)]
+            for dir in [manifest_dir, db_dir] {
+                if std::fs::File::open(dir)
+                    .and_then(|file| file.sync_all())
+                    .is_err()
+                {
+                    tracing::warn!(
+                        "Unable to sync directory after credential restore installation"
+                    );
+                }
+            }
+            Ok(())
+        }
+        .await;
+        if installed.is_err() {
+            cleanup_restored_refs(credentials, &self.vault, new_refs);
+        }
+        installed?;
+        tracing::info!("Installed fresh personal vault from a Drive credential backup");
+        Ok(recovery_code)
     }
 
     /// Used by the restore controller to open a fresh encrypted destination.
@@ -228,5 +370,52 @@ impl DriveCredentialRecovery {
         store
             .restore_credential_inventory(&self.key, credentials, &self.backup)
             .await
+    }
+}
+
+fn inventory_for_snapshot(
+    vault: &VaultId,
+    snapshot: &SyncVault,
+    key: &VaultKey,
+) -> Result<CredentialInventoryBackup, StorageError> {
+    let envelope = snapshot
+        .staged_credential_inventory
+        .clone()
+        .ok_or_else(|| invalid("Staged recovery has no credential inventory"))?;
+    let backup = CredentialInventoryBackup::from_staged_envelope(vault, envelope);
+    let payload = backup.open(vault, key)?;
+    let mut expected = project_links(&payload.inventory)?;
+    let record_key = shellumi_core::SecretString::new(STANDARD.encode(key.expose_bytes()));
+    for record in &snapshot.records {
+        let (_, link) = expected
+            .remove(&(record.entity_type.to_string(), record.object_id.clone()))
+            .ok_or_else(|| invalid("Unsupported or duplicate staged recovery record"))?;
+        let envelope = record
+            .envelope
+            .as_ref()
+            .filter(|_| !record.deleted)
+            .ok_or_else(|| invalid("Staged recovery cannot apply deleted records"))?;
+        if decrypt_entity::<Value>(record_key.expose_secret(), envelope)? != link {
+            return Err(invalid(
+                "Staged inventory disagrees with its authenticated links",
+            ));
+        }
+    }
+    if !expected.is_empty() {
+        return Err(invalid("Staged recovery is missing inventory links"));
+    }
+    Ok(backup)
+}
+
+fn cleanup_restored_refs(
+    credentials: &dyn CredentialStore,
+    vault: &VaultId,
+    refs: impl IntoIterator<Item = String>,
+) {
+    let scoped = shellumi_core::VaultCredentialStore::new(credentials, vault);
+    for reference in refs {
+        if scoped.delete(&reference).is_err() {
+            tracing::warn!("Unable to clean up a staged credential reference");
+        }
     }
 }

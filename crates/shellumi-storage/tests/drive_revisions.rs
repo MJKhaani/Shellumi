@@ -790,3 +790,115 @@ async fn staged_drive_recovers_nested_groups_and_passwords_on_a_fresh_device() {
         .iter()
         .all(|request| { request.method == "GET" && !request.url.contains("generateIds") }));
 }
+
+#[tokio::test]
+async fn named_drive_credential_backup_upload_restores_a_fresh_encrypted_database() {
+    use shellumi_core::{EphemeralCredentialStore, SecretString, SshDestination};
+    use shellumi_storage::{desktop, DriveCredentialRecovery, VaultHostPasswordEdit};
+
+    let disk = tempfile::tempdir().unwrap();
+    let source_path = disk.path().join("source.sqlite");
+    let target_path = disk.path().join("fresh/vaults/default.db");
+    let target_manifest = disk
+        .path()
+        .join("fresh/vault_manifests/legacy-local.manifest.json");
+    let key = VaultKey::generate().unwrap();
+    let mut source = HostStore::open_with_key(source_path.to_str().unwrap(), Some(&key))
+        .await
+        .unwrap();
+    let dest = SshDestination::new("fresh.example", "user", 5900).unwrap();
+    let login = "Synthetic VNC Password";
+    source
+        .save_host_with_vault_password_and_journal_tx(
+            None,
+            "Console",
+            &dest,
+            None,
+            &[],
+            None,
+            None,
+            "vnc",
+            Some(r#"{"vault_host_password":true}"#),
+            None,
+            None,
+            None,
+            false,
+            VaultHostPasswordEdit::Replace(&key, &SecretString::new(login.into())),
+        )
+        .await
+        .unwrap();
+    let vault = source.vault_id().clone();
+    let drive = Drive::default();
+    let client = GoogleDriveSyncClient::new(drive.clone(), "backup-client");
+    let case = EphemeralCredentialStore::new();
+    let backup_code = source
+        .create_drive_credential_backup(&client, "token", &key, OLD, &case)
+        .await
+        .unwrap();
+    assert_eq!(backup_code.len(), 64);
+    let files = client.list_vault_files("token").unwrap();
+    assert_eq!(files.len(), 1);
+    assert!(files[0].name.starts_with("shellumi_recovery_v3_"));
+    assert!(client.discover_cloud_vaults("token").unwrap().is_empty());
+    assert!(client
+        .download_current_vault("token", vault.as_str(), OLD)
+        .is_err());
+    assert!(
+        DriveCredentialRecovery::download_backup(&client, "token", &vault, NEW, &backup_code)
+            .is_err()
+    );
+    assert!(!target_path.exists());
+    assert!(!target_manifest.exists());
+    {
+        let state = drive.0.lock().unwrap();
+        assert_eq!(state.files.len(), 1);
+        let upload = state
+            .requests
+            .iter()
+            .find(|request| request.method == "POST")
+            .unwrap();
+        assert!(!upload.body_str().unwrap().contains(login));
+    }
+    drop(source);
+
+    let device_two = EphemeralCredentialStore::new();
+    let backup =
+        DriveCredentialRecovery::download_backup(&client, "token", &vault, OLD, &backup_code)
+            .unwrap();
+    let code = backup
+        .install_fresh_default(&target_path, &target_manifest, &device_two)
+        .await
+        .unwrap();
+    assert!(!code.is_empty());
+    let reopened = VaultManifest::load_from_path(&target_manifest).unwrap();
+    assert_eq!(
+        reopened.unlock(OLD).unwrap().expose_bytes(),
+        key.expose_bytes()
+    );
+    let before = std::fs::read(&target_manifest).unwrap();
+    assert!(backup
+        .install_fresh_default(&target_path, &target_manifest, &device_two)
+        .await
+        .is_err());
+    assert_eq!(std::fs::read(&target_manifest).unwrap(), before);
+    let db = target_path.to_str().unwrap();
+    let reloaded = HostStore::open_with_key(db, Some(backup.key()))
+        .await
+        .unwrap();
+    let hosts = reloaded.list().await.unwrap();
+    assert_eq!(hosts.len(), 1);
+    assert!(!reloaded
+        .is_vault_sync_enabled(vault.as_str())
+        .await
+        .unwrap());
+    drop(reloaded);
+    let (_, actual, _) = desktop::resolve_remote_desktop_auth_with_key(
+        db,
+        hosts[0].id,
+        Some(LEGACY_LOCAL_VAULT_ID),
+        Some(backup.key()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(actual.as_deref(), Some(login));
+}

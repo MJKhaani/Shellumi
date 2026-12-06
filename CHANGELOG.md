@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Add an explicit Google Drive credential backup in Settings and an isolated restore-by-code path in onboarding for the local default vault. Ordinary sync is unchanged. Native live-provider acceptance is pending.
+
 - Add a staged, read-only personal Drive recovery adapter for a trusted first v3 publication. The integration fixture exercises key recovery, nested groups, and supported password credentials on a fresh receiving database; live Drive remains unchanged.
 
 - Add an authenticated UUID-keyed Drive group inventory codec and detached two-receiver acceptance fixtures. Live nested-group synchronization is not enabled yet.

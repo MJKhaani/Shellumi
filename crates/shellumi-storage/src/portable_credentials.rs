@@ -35,6 +35,10 @@ pub(crate) struct CredentialInventory {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PortableCredentialRecords {
     hosts: BTreeMap<String, EncryptedEnvelope>,
+    // Old readers reject this credential-bearing format extension rather than
+    // restoring the inventory while silently dropping saved SSH credentials.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ssh_hosts: BTreeMap<String, EncryptedEnvelope>,
     identities: BTreeMap<String, EncryptedEnvelope>,
 }
 
@@ -93,6 +97,31 @@ fn scoped_secret(
         .map_err(|_| invalid("Cannot retrieve a vault-owned saved password."))?
         .filter(|secret| !secret.expose_secret().is_empty())
         .ok_or_else(|| invalid("A saved password is missing on this device."))
+}
+
+fn ssh_password(secret: &SecretString) -> Result<(), StorageError> {
+    if !shellumi_core::connection::is_askpass_secret_supported(secret.expose_secret()) {
+        return Err(invalid(
+            "Saved SSH passwords must be a single credential line.",
+        ));
+    }
+    Ok(())
+}
+
+fn stage_password(
+    store: &VaultCredentialStore<'_>,
+    pending: &mut Vec<String>,
+    kind: &'static str,
+    secret: &SecretString,
+) -> Result<String, StorageError> {
+    let reference = store
+        .plan_unique_ref(kind)
+        .map_err(|_| invalid("Could not stage restored credential."))?;
+    pending.push(reference.clone());
+    store
+        .store_planned(&reference, secret.expose_secret())
+        .map_err(|_| invalid("Could not store restored credential."))?;
+    Ok(reference)
 }
 
 fn host_tag(id: &str, host: &SavedHost) -> String {
@@ -167,12 +196,12 @@ impl HostStore {
                 }
                 continue;
             }
-            if (vault_password && reference.is_some())
-                || !matches!(host.protocol.as_str(), "rdp" | "vnc")
-                || host.identity_id.is_some()
-            {
+            let ssh = host.protocol == "ssh" && reference.is_some() && !vault_password;
+            let desktop = matches!(host.protocol.as_str(), "rdp" | "vnc")
+                && !(vault_password && reference.is_some());
+            if !(ssh || desktop) || host.identity_id.is_some() {
                 return Err(invalid(
-                    "Direct portable host passwords support only unambiguous RDP and VNC profiles.",
+                    "Direct portable host passwords require an unambiguous SSH, RDP or VNC profile.",
                 ));
             }
             let secret = if let Some(reference) = reference {
@@ -185,8 +214,13 @@ impl HostStore {
             let id = host_ids
                 .get(&host.id)
                 .ok_or_else(|| invalid("Host is missing a portable ID."))?;
+            let records = if ssh {
+                ssh_password(&secret)?;
+                &mut records.ssh_hosts
+            } else {
+                &mut records.hosts
+            };
             if records
-                .hosts
                 .insert(
                     id.clone(),
                     cipher
@@ -289,6 +323,17 @@ impl HostStore {
         credentials: &dyn CredentialStore,
         backup: &CredentialInventoryBackup,
     ) -> Result<(), StorageError> {
+        self.restore_credential_inventory_with_refs(key, credentials, backup)
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn restore_credential_inventory_with_refs(
+        &mut self,
+        key: &VaultKey,
+        credentials: &dyn CredentialStore,
+        backup: &CredentialInventoryBackup,
+    ) -> Result<Vec<String>, StorageError> {
         let payload = backup.open(self.vault_id(), key)?;
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let vault_id = self.vault_id().clone();
@@ -303,13 +348,13 @@ impl HostStore {
         .await;
         let result = self.finish_credential_inventory(result).await;
         if result.is_err() {
-            for reference in staged_refs {
-                if secrets.delete(&reference).is_err() {
+            for reference in &staged_refs {
+                if secrets.delete(reference).is_err() {
                     tracing::warn!("An unreferenced staged credential could not be removed");
                 }
             }
         }
-        result
+        result.map(|_| staged_refs)
     }
 
     async fn install_portable_credentials(
@@ -325,12 +370,18 @@ impl HostStore {
             let id = host_ids
                 .get(&host.id)
                 .ok_or_else(|| invalid("Missing restored host ID."))?;
-            let Some(envelope) = records.hosts.remove(id) else {
-                continue;
+            let (envelope, ssh) = match (records.hosts.remove(id), records.ssh_hosts.remove(id)) {
+                (Some(envelope), None) => (envelope, false),
+                (None, Some(envelope)) => (envelope, true),
+                (None, None) => continue,
+                (Some(_), Some(_)) => return Err(invalid("Duplicate restored host password.")),
             };
-            if host.identity_id.is_some() || !matches!(host.protocol.as_str(), "rdp" | "vnc") {
+            if host.identity_id.is_some()
+                || (ssh && host.protocol != "ssh")
+                || (!ssh && !matches!(host.protocol.as_str(), "rdp" | "vnc"))
+            {
                 return Err(invalid(
-                    "Restored host does not support a direct vault password.",
+                    "Restored host password does not match its credential role or protocol.",
                 ));
             }
             let secret = decrypt_password(&cipher, &host_tag(id, &host), &envelope)?;
@@ -341,23 +392,31 @@ impl HostStore {
                 .transpose()
                 .map_err(|_| invalid("Invalid restored host settings."))?
                 .unwrap_or_default();
-            config.insert(
-                host_password::VAULT_HOST_PASSWORD_MARKER.into(),
-                true.into(),
-            );
+            if ssh {
+                ssh_password(&secret)?;
+                let reference = stage_password(secrets, staged_refs, "host-password", &secret)?;
+                config.insert("host_secret_ref".into(), reference.into());
+            } else {
+                config.insert(
+                    host_password::VAULT_HOST_PASSWORD_MARKER.into(),
+                    true.into(),
+                );
+            }
             config.remove("local_credentials_required");
             config.remove("required_credential_kind");
             let config = serde_json::to_string(&config)
                 .map_err(|_| invalid("Invalid restored host settings."))?;
-            self.apply_vault_host_password_edit(
-                crate::VaultHostPasswordEdit::Replace(key, &secret),
-                host.id,
-                id,
-                &host.destination,
-                &host.protocol,
-                Some(&config),
-            )
-            .await?;
+            if !ssh {
+                self.apply_vault_host_password_edit(
+                    crate::VaultHostPasswordEdit::Replace(key, &secret),
+                    host.id,
+                    id,
+                    &host.destination,
+                    &host.protocol,
+                    Some(&config),
+                )
+                .await?;
+            }
             self.connection
                 .execute(
                     "UPDATE hosts SET protocol_config = ?1 WHERE id = ?2 AND vault_id = ?3",
@@ -381,19 +440,16 @@ impl HostStore {
                 ));
             }
             let secret = decrypt_password(&cipher, &identity_binding(id, &identity), &envelope)?;
-            let reference = secrets
-                .plan_unique_ref("identity-password")
-                .map_err(|_| invalid("Could not stage restored identity credential."))?;
-            staged_refs.push(reference.clone());
-            secrets
-                .store_planned(&reference, secret.expose_secret())
-                .map_err(|_| invalid("Could not store restored identity credential."))?;
+            let reference = stage_password(secrets, staged_refs, "identity-password", &secret)?;
             self.connection.execute(
                 "UPDATE identities SET password_secret_ref = ?1 WHERE id = ?2 AND vault_id = ?3",
                 (reference.as_str(), identity.id, self.vault_id().as_str()),
             ).await?;
         }
-        if !records.hosts.is_empty() || !records.identities.is_empty() {
+        if !records.hosts.is_empty()
+            || !records.ssh_hosts.is_empty()
+            || !records.identities.is_empty()
+        {
             return Err(invalid(
                 "Credential backup contains unresolved inventory records.",
             ));
@@ -619,6 +675,184 @@ mod tests {
         );
         assert!(target
             .export_vault("test-password", "fixture-device")
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn restores_direct_ssh_and_saved_identity_with_scoped_askpass_references() {
+        use shellumi_core::connection::{askpass_reference, ConnectionPlan};
+
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("ssh-source.db");
+        let target_path = dir.path().join("ssh-target.db");
+        let key = VaultKey::generate().unwrap();
+        let source_credentials = EphemeralCredentialStore::new();
+        let target_credentials = EphemeralCredentialStore::new();
+        let mut source = HostStore::open_with_key(source_path.to_str().unwrap(), Some(&key))
+            .await
+            .unwrap();
+        let vault = source.vault_id().clone();
+        let from = VaultCredentialStore::new(&source_credentials, &vault);
+        let receiver = VaultCredentialStore::new(&target_credentials, &vault);
+        let other_id = shellumi_core::VaultId::new("different-vault").unwrap();
+        let foreign = VaultCredentialStore::new(&target_credentials, &other_id);
+        let direct_password = " ssh direct fixture ";
+        let identity_password = " ssh identity fixture ";
+        let direct_ref = from.store_unique("host-password", direct_password).unwrap();
+        let identity_ref = from
+            .store_unique("identity-password", identity_password)
+            .unwrap();
+        let mut identity = NewIdentity::new("SSH login", "operator", AuthMethod::Password).unwrap();
+        identity.password_secret_ref = Some(identity_ref.clone());
+        let identity = source.create_identity(&identity).await.unwrap();
+        let endpoint = SshDestination::new("lab.example", "operator", 2222).unwrap();
+        for (name, reference, identity) in [
+            ("Direct SSH", Some(direct_ref.as_str()), None),
+            ("Shared identity", None, Some(identity)),
+        ] {
+            let config =
+                reference.map(|value| serde_json::json!({"host_secret_ref": value}).to_string());
+            source
+                .add_full(
+                    name,
+                    &endpoint,
+                    None,
+                    &[],
+                    None,
+                    None,
+                    "ssh",
+                    config.as_deref(),
+                    identity,
+                )
+                .await
+                .unwrap();
+        }
+
+        let backup = source
+            .export_credential_inventory(&key, &source_credentials)
+            .await
+            .unwrap();
+        let serialized = serde_json::to_string(&backup).unwrap();
+        let nested = VaultCipher::new(&key, &vault)
+            .decrypt_record(TAG, &backup.envelope)
+            .unwrap();
+        let nested = std::str::from_utf8(&nested).unwrap();
+        for value in [
+            direct_password,
+            identity_password,
+            &direct_ref,
+            &identity_ref,
+        ] {
+            assert!(!serialized.contains(value));
+            assert!(!nested.contains(value));
+        }
+        let mut target = HostStore::open_with_key(target_path.to_str().unwrap(), Some(&key))
+            .await
+            .unwrap();
+
+        // An authenticated file with the right ciphertext in the wrong role
+        // must still roll back before releasing any host credentials.
+        let mut wrong_role = backup.open(&vault, &key).unwrap();
+        wrong_role.credentials.hosts = std::mem::take(&mut wrong_role.credentials.ssh_hosts);
+        let wrong_role = CredentialInventoryBackup::seal(&vault, &key, wrong_role).unwrap();
+        assert!(target
+            .restore_credential_inventory(&key, &target_credentials, &wrong_role)
+            .await
+            .is_err());
+        assert!(target.list().await.unwrap().is_empty());
+        let backup = serde_json::from_str(&serialized).unwrap();
+        target
+            .restore_credential_inventory(&key, &target_credentials, &backup)
+            .await
+            .unwrap();
+
+        for (name, old, expected) in [
+            ("Direct SSH", &direct_ref, direct_password),
+            ("Shared identity", &identity_ref, identity_password),
+        ] {
+            let host = target
+                .list()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|host| host.name == name)
+                .unwrap();
+            let auth = desktop::resolve_protocol_auth(&target, &host, &target_credentials)
+                .await
+                .unwrap();
+            match name {
+                "Direct SSH" => assert_eq!(auth.source, desktop::ResolvedAuthSource::HostSpecific),
+                _ => assert!(matches!(
+                    auth.source,
+                    desktop::ResolvedAuthSource::SavedIdentity(_)
+                )),
+            }
+            let plan = ConnectionPlan::new(host.destination, auth.identity.as_ref(), None).unwrap();
+            let reference = plan.password_ref.as_deref().unwrap();
+            assert_ne!(reference, old);
+            assert!(!plan
+                .ssh_arguments
+                .iter()
+                .any(|arg| arg == reference || arg.contains(expected)));
+            assert!(!plan
+                .sftp_arguments
+                .iter()
+                .any(|arg| arg == reference || arg.contains(expected)));
+            assert!(plan
+                .ssh_arguments
+                .iter()
+                .any(|arg| arg == "StrictHostKeyChecking=yes"));
+            let password_ref = askpass_reference(
+                "operator@lab.example's password:",
+                None,
+                "operator@lab.example",
+                None,
+                Some(reference),
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                receiver
+                    .resolve(password_ref)
+                    .unwrap()
+                    .unwrap()
+                    .expose_secret(),
+                expected
+            );
+            assert!(receiver.resolve(old).unwrap().is_none());
+            assert!(foreign.resolve(password_ref).is_err());
+            assert!(askpass_reference(
+                "operator@lab.example's password:",
+                None,
+                "operator@other.example",
+                None,
+                Some(reference),
+                None,
+            )
+            .is_none());
+            assert!(askpass_reference(
+                "operator@lab.example's password:",
+                Some("confirm"),
+                "operator@lab.example",
+                None,
+                Some(reference),
+                None,
+            )
+            .is_none());
+        }
+
+        let mut foreign_identity =
+            NewIdentity::new("Foreign", "operator", AuthMethod::Password).unwrap();
+        let foreign_source = VaultCredentialStore::new(&source_credentials, &other_id);
+        foreign_identity.password_secret_ref = Some(
+            foreign_source
+                .store_unique("identity-password", "scope fixture")
+                .unwrap(),
+        );
+        source.create_identity(&foreign_identity).await.unwrap();
+        assert!(source
+            .export_credential_inventory(&key, &source_credentials)
             .await
             .is_err());
     }

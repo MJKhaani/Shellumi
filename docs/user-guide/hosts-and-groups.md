@@ -111,3 +111,9 @@ Click the body of a group card to inspect it. Use its **Open group** icon button
 ## Host logos
 
 In the Host Inspector, use **Host logo (optional)** to choose artwork from the bundled icon pack. A chosen logo (including Generic server) always wins, even when automatic detection is off. Select **Automatic / protocol icon** to clear the override. If enabled in **Settings → Monitoring**, Shellumi detects supported operating systems when you open an eligible saved SSH terminal. The result appears in the Hosts grid and list; unknown hosts use the protocol icon. Windows, mobile OS, and other bundled logos can be selected manually without contacting the host.
+
+### Back up host credentials to Google Drive
+
+In the default personal vault, open **Settings → Synchronization**, connect Google Drive, and choose **Create credential backup**. Enter a backup password and save it with the returned backup code. This is an explicit encrypted backup, separate from ordinary Drive sync. It does not enable sync or replace your normal backup. The backup contains supported host metadata, nested groups, snippets and saved SSH/RDP/VNC passwords and Password identities, but it does not copy external SSH key files or certificates. The app refuses unsupported or inaccessible credentials rather than silently leaving them out.
+
+On a fresh installation, sign into the same Google account, then choose **Restore credential backup** in the Google Drive restore page and enter the saved code and backup password. Shellumi will not overwrite a local vault. The backup password unlocks the restored vault; setup supplies a new emergency recovery code. Backup restore does not enable ordinary sync or remember the vault key in the OS credential store. SSH and Password identities receive fresh device-local credential references after restore.

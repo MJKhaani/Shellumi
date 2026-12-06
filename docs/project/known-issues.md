@@ -12,7 +12,7 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ### `AUTH-VAULT-01` — Host passwords are not portable
 
-The encrypted default personal vault can opt in to local-only RDP/VNC host passwords. Google Drive and Shellumi Server do not carry these passwords. Legacy snapshot export/import stops rather than omitting them. SSH/SFTP need a session-bound AskPass transport for vault secrets before the same local storage option can be enabled there. A staged, first-publication personal Drive adapter tests authenticated recovery using synthetic provider data, but does not enable uploads, wizard restore, existing history migration or shared credentials. Cross-device support still needs conflict handling and mixed-client compatibility. See [Credential storage](../security/credential-storage.md).
+The encrypted default personal vault can opt in to local-only RDP/VNC host passwords. Google Drive and Shellumi Server do not carry these passwords. Legacy snapshot export/import stops rather than omitting them. SSH/SFTP need a session-bound AskPass transport for vault secrets before the same local storage option can be enabled there. An explicit credential backup/restore draft uses a separate Drive namespace for an encrypted default personal vault. It does not migrate existing history, continuously sync credentials, or share them via Shellumi Server. Key-file identities and crash-atomic cross-store restore are still pending. See [Credential storage](../security/credential-storage.md).
 
 
 ### `MON-001` — Terminal resource platform limits (native acceptance pending)

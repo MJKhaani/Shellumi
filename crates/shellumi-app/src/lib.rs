@@ -625,6 +625,7 @@ pub(crate) struct SetupWizardModalState {
     pub(crate) cloud_snapshots: Vec<shellumi_core::SyncVault>,
     pub(crate) cloud_vaults: Vec<shellumi_core::CloudVaultSummary>,
     pub(crate) cloud_vault_password_input: Entity<TextInput>,
+    pub(crate) cloud_credential_backup_code: Entity<TextInput>,
     pub(crate) is_fetching_snapshots: bool,
     pub(crate) sync_default_opt_in: bool,
     // Step 4: Additional Vaults inputs

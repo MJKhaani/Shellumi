@@ -591,11 +591,63 @@ pub(super) fn execute_bound_checked<T: HttpTransport>(
     ))
 }
 
+fn validate_recovery_id(id: &str) -> Result<(), SyncError> {
+    if id.len() != 64
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(protocol_error("Enter the exact credential backup code"));
+    }
+    Ok(())
+}
+
+fn credential_backup_filename(id: &str) -> String {
+    // Do not use shellumi_vault_: older clients enumerate that namespace.
+    format!("shellumi_recovery_v3_{id}.json")
+}
+
+fn verify_recovery_publication(
+    snapshot: &SyncVault,
+    vault: &crate::VaultId,
+    expected: &str,
+) -> Result<(), SyncError> {
+    if snapshot.vault_id != vault.as_str()
+        || snapshot.schema_version != drive_groups::SNAPSHOT_SCHEMA
+        || snapshot.encrypted_directory.is_some()
+        || snapshot.key_envelope.is_none()
+        || snapshot.staged_credential_inventory.is_none()
+        || snapshot.publication_id()? != expected
+        || !snapshot.cloud_state.as_ref().is_some_and(|state| {
+            state.version == drive_groups::STATE_FORMAT
+                && state.base_publications.is_empty()
+                && state
+                    .publication
+                    .as_ref()
+                    .is_some_and(|publication| publication.cloud)
+        })
+    {
+        return Err(protocol_error(
+            "Unsupported or incorrect credential backup publication",
+        ));
+    }
+    Ok(())
+}
+
 impl<T: HttpTransport> GoogleDriveSyncClient<T> {
     /// Create-only publication with a provider-generated ID. Drive documents
     /// retrying a generated ID as 409, so neither retries nor races replace bytes.
     pub fn publish_immutable(&self, token: &str, vault: &SyncVault) -> Result<(), SyncError> {
         vault.validate_drive_format()?;
+        self.publish_immutable_named(token, vault, &drive_vault_filename(&vault.vault_id))
+    }
+
+    fn publish_immutable_named(
+        &self,
+        token: &str,
+        vault: &SyncVault,
+        filename: &str,
+    ) -> Result<(), SyncError> {
         let response = self.transport.send(HttpRequest::get("https://www.googleapis.com/drive/v3/files/generateIds?count=1&space=appDataFolder&type=files")
             .with_header("Authorization",format!("Bearer {token}")))?;
         if response.status_code != 200 {
@@ -622,7 +674,7 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
             .ok_or_else(|| protocol_error("Invalid generated Drive publication ID"))?;
         let json = vault.to_json()?;
         let boundary = "SHELLUMI_IMMUTABLE_REVISION";
-        let metadata = serde_json::json!({"id":id,"name":drive_vault_filename(&vault.vault_id),"parents":["appDataFolder"]});
+        let metadata = serde_json::json!({"id":id,"name":filename,"parents":["appDataFolder"]});
         let body = format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n--{boundary}\r\nContent-Type: application/json\r\n\r\n{json}\r\n--{boundary}--\r\n").into_bytes();
         let request = HttpRequest::post(
             "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
@@ -654,6 +706,60 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
         Ok(())
     }
 
+    /// Publish a credential backup outside the legacy sync namespace.
+    /// The returned ID is a copyable restore code, not a credential.
+    pub fn publish_credential_backup(
+        &self,
+        token: &str,
+        vault: &crate::VaultId,
+        snapshot: &SyncVault,
+        key: &crate::VaultKey,
+    ) -> Result<String, SyncError> {
+        let id = snapshot.publication_id()?;
+        verify_recovery_publication(snapshot, vault, &id)?;
+        drive_groups::DriveGroupInventory::open(snapshot, vault, key)?;
+        let filename = credential_backup_filename(&id);
+        let existing = self
+            .list_vault_files(token)?
+            .into_iter()
+            .filter(|file| file.name == filename)
+            .collect::<Vec<_>>();
+        match existing.as_slice() {
+            [] => self.publish_immutable_named(token, snapshot, &filename)?,
+            [file] if self.download_vault(token, &file.id)? == *snapshot => (),
+            _ => {
+                return Err(protocol_error(
+                    "Ambiguous or different credential backup already exists",
+                ))
+            }
+        }
+        let (readback, _) = self.load_recovery_publication(token, vault, &id, Some(&filename))?;
+        if readback != *snapshot {
+            return Err(protocol_error(
+                "Published credential backup could not be verified",
+            ));
+        }
+        Ok(id)
+    }
+
+    /// Restore an explicitly selected immutable credential backup separately
+    /// from ordinary Drive synchronization.
+    pub fn download_credential_backup(
+        &self,
+        token: &str,
+        vault: &crate::VaultId,
+        password: &str,
+        expected_publication: &str,
+    ) -> Result<(SyncVault, crate::VaultKey), SyncError> {
+        self.recover_credential_publication(
+            token,
+            vault,
+            password,
+            expected_publication,
+            Some(&credential_backup_filename(expected_publication)),
+        )
+    }
+
     /// Inspect a single explicitly anchored v3 recovery publication.
     ///
     /// This is a staged read path, not general Drive sync. An anchor must
@@ -666,58 +772,55 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
         password: &str,
         expected_publication: &str,
     ) -> Result<(SyncVault, crate::VaultKey), SyncError> {
-        if expected_publication.len() != 64
-            || !expected_publication
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
-            return Err(protocol_error(
-                "An explicit trusted recovery publication is required",
-            ));
-        }
-        let matching = || -> Result<String, SyncError> {
-            let files = self.list_vault_files(token)?;
-            let mut relevant = files
-                .iter()
-                .filter(|file| matches_file(file, vault_id.as_str()));
-            let file = relevant
-                .next()
-                .filter(|_| relevant.next().is_none())
-                .ok_or_else(|| {
-                    protocol_error("Staged recovery requires exactly one Drive publication")
-                })?;
-            Ok(file.id.clone())
-        };
-        let file_id = matching()?;
-        let snapshot = self.download_vault(token, &file_id)?;
-        if snapshot.vault_id != vault_id.as_str()
-            || snapshot.schema_version != drive_groups::SNAPSHOT_SCHEMA
-            || snapshot.encrypted_directory.is_some()
-            || snapshot.staged_credential_inventory.is_none()
-            || snapshot.publication_id()? != expected_publication
-            || !snapshot.cloud_state.as_ref().is_some_and(|state| {
-                state.version == drive_groups::STATE_FORMAT
-                    && state.base_publications.is_empty()
-                    && state
-                        .publication
-                        .as_ref()
-                        .is_some_and(|publication| publication.cloud)
-            })
-        {
-            return Err(protocol_error(
-                "Unsupported or stale staged recovery publication",
-            ));
-        }
+        self.recover_credential_publication(token, vault_id, password, expected_publication, None)
+    }
+
+    fn load_recovery_publication(
+        &self,
+        token: &str,
+        vault: &crate::VaultId,
+        expected: &str,
+        filename: Option<&str>,
+    ) -> Result<(SyncVault, String), SyncError> {
+        validate_recovery_id(expected)?;
+        let files = self.list_vault_files(token)?;
+        let mut matches = files.iter().filter(|file| match filename {
+            Some(filename) => file.name == filename,
+            None => matches_file(file, vault.as_str()),
+        });
+        let file = matches
+            .next()
+            .filter(|_| matches.next().is_none())
+            .ok_or_else(|| {
+                protocol_error("The requested credential backup was not uniquely found")
+            })?;
+        let snapshot = self.download_vault(token, &file.id)?;
+        verify_recovery_publication(&snapshot, vault, expected)?;
+        Ok((snapshot, file.id.clone()))
+    }
+
+    fn recover_credential_publication(
+        &self,
+        token: &str,
+        vault: &crate::VaultId,
+        password: &str,
+        expected: &str,
+        filename: Option<&str>,
+    ) -> Result<(SyncVault, crate::VaultKey), SyncError> {
+        let (snapshot, file_id) =
+            self.load_recovery_publication(token, vault, expected, filename)?;
         let envelope = snapshot
             .key_envelope
             .as_ref()
-            .ok_or_else(|| protocol_error("Staged recovery has no wrapped vault key"))?;
-        revisions::validate_key_envelope(vault_id.as_str(), envelope)?;
-        let key = crate::VaultKey::unwrap_with_password(vault_id, password, envelope)?;
-        drive_groups::DriveGroupInventory::open(&snapshot, vault_id, &key)?;
-        if matching()? != file_id {
+            .ok_or_else(|| protocol_error("Credential backup has no wrapped vault key"))?;
+        revisions::validate_key_envelope(vault.as_str(), envelope)?;
+        let key = crate::VaultKey::unwrap_with_password(vault, password, envelope)?;
+        drive_groups::DriveGroupInventory::open(&snapshot, vault, &key)?;
+        let (confirmed, current_id) =
+            self.load_recovery_publication(token, vault, expected, filename)?;
+        if current_id != file_id || confirmed != snapshot {
             return Err(protocol_error(
-                "Drive recovery listing changed during validation",
+                "Drive recovery file changed during validation",
             ));
         }
         Ok((snapshot, key))
