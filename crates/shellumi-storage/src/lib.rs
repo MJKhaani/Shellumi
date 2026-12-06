@@ -1,8 +1,12 @@
 //! Local Turso storage. Credentials are never stored in this database.
 pub mod desktop;
 pub mod discard;
+mod drive_credential_recovery;
 mod drive_revisions;
+pub use drive_credential_recovery::DriveCredentialRecovery;
 mod group_backup;
+mod portable_credentials;
+pub use portable_credentials::CredentialInventoryBackup;
 mod group_portability;
 pub mod migration;
 pub mod server_sync;
@@ -32,7 +36,9 @@ use std::fmt;
 use std::str::FromStr;
 use turso::{transaction::TransactionBehavior, Builder, Connection, Database};
 
-const SCHEMA_VERSION: i64 = 35;
+const SCHEMA_VERSION: i64 = 36;
+mod host_password;
+pub use host_password::{VaultHostPasswordEdit, VAULT_HOST_PASSWORD_MARKER};
 
 /// Registry identity reserved for the existing, unscoped local data.
 pub const LEGACY_LOCAL_VAULT_ID: &str = "legacy-local";
@@ -517,7 +523,7 @@ impl PortableProtocolSettings {
             .get("host_secret_ref")
             .and_then(|v| v.as_str())
             .is_some_and(|s| !s.is_empty());
-        if has_key || has_passphrase || has_secret {
+        if has_key || has_passphrase || has_secret || host_password::has_marker(Some(raw)) {
             settings.local_credentials_required = Some(true);
             settings.required_credential_kind = Some(if has_key && has_passphrase {
                 "key_with_passphrase".to_string()
@@ -682,6 +688,13 @@ pub fn merge_synced_protocol_config(
     };
 
     if !mode_incompatible && !kind_incompatible {
+        if host_password::has_marker(local_raw) && matches!(incoming_kind, None | Some("password"))
+        {
+            out_map.insert(
+                VAULT_HOST_PASSWORD_MARKER.into(),
+                serde_json::Value::Bool(true),
+            );
+        }
         for key in ["host_secret_ref", "host_passphrase_ref", "host_key_path"] {
             if let Some(val) = local_map.get(key) {
                 if val.as_str().is_some_and(|s| !s.is_empty()) {
@@ -846,6 +859,7 @@ pub struct HostStore {
     connection: Connection,
     host_vault_id: shellumi_core::VaultId,
     db_path: Option<String>,
+    database_key_fingerprint: Option<ring::digest::Digest>,
     device_recovery_vault_keys: std::collections::HashMap<String, shellumi_core::VaultKey>,
 }
 
@@ -3659,6 +3673,35 @@ impl HostStore {
                 }
                 tx.execute("PRAGMA user_version = 35", ()).await?;
             }
+            if version < 36 {
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_host_passwords (
+                        host_id INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+                        vault_id TEXT NOT NULL,
+                        binding TEXT NOT NULL,
+                        envelope TEXT NOT NULL
+                    )",
+                    (),
+                )
+                .await?;
+                // Test and recovery tooling can replay an older schema header.
+                // An existing empty table is safe to reuse, but never bless a
+                // nonempty credentials table under an older, incompatible header.
+                {
+                    let mut existing = tx
+                        .query(
+                            "SELECT host_id, vault_id, binding, envelope FROM vault_host_passwords LIMIT 1",
+                            (),
+                        )
+                        .await?;
+                    if existing.next().await?.is_some() {
+                        return Err(StorageError::Serialization(
+                            "Vault password table is not empty under a pre-36 schema. Upgrade stopped without changing the vault.".into(),
+                        ));
+                    }
+                }
+                tx.execute("PRAGMA user_version = 36", ()).await?;
+            }
             tx.commit().await?;
         }
         tracing::debug!(
@@ -3672,6 +3715,8 @@ impl HostStore {
             host_vault_id: shellumi_core::VaultId::new(LEGACY_LOCAL_VAULT_ID)
                 .map_err(StorageError::InvalidVaultIdentity)?,
             db_path: Some(path.to_string()),
+            database_key_fingerprint: key
+                .map(|key| ring::digest::digest(&ring::digest::SHA256, key.expose_bytes())),
             device_recovery_vault_keys: std::collections::HashMap::new(),
         })
     }
@@ -3720,11 +3765,42 @@ impl HostStore {
                 server_vault_id,
             } => (Some(server.as_str()), Some(server_vault_id.as_str())),
         };
-        self.connection.execute(
+        // Keep the credential guard and registry update together. Turso does
+        // not support EXISTS subqueries in this UPSERT predicate.
+        // A snapshot import already owns a transaction on this connection.
+        // In that case leave commit and rollback to the import.
+        let tx = if self.connection.is_autocommit()? {
+            Some(
+                turso::transaction::Transaction::new_unchecked(
+                    &self.connection,
+                    TransactionBehavior::Immediate,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let connection = tx.as_deref().unwrap_or(&self.connection);
+        if server.is_some()
+            && host_password::contains_vault_host_passwords(connection, context.id().as_str())
+                .await?
+        {
+            if let Some(tx) = tx {
+                tx.rollback().await?;
+            }
+            return Err(StorageError::Serialization(
+                "This vault contains local vault-backed host passwords and cannot be linked to a server.".into(),
+            ));
+        }
+        connection.execute(
             "INSERT INTO vault_contexts (id, name, server_connection_id, server_vault_id) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(id) DO UPDATE SET name = excluded.name, server_connection_id = excluded.server_connection_id, server_vault_id = excluded.server_vault_id",
             (context.id().as_str(), name, server, remote),
-        ).await?;
+        )
+        .await?;
+        if let Some(tx) = tx {
+            tx.commit().await?;
+        }
         Ok(())
     }
 
@@ -3923,13 +3999,37 @@ impl HostStore {
         if enabled && vault_id == self.host_vault_id.as_str() {
             self.ensure_portable_groups_supported().await?;
         }
-        let rows = self
-            .connection
+        // A snapshot import already owns a transaction on this connection.
+        // In that case leave commit and rollback to the import.
+        let tx = if self.connection.is_autocommit()? {
+            Some(
+                turso::transaction::Transaction::new_unchecked(
+                    &self.connection,
+                    TransactionBehavior::Immediate,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let connection = tx.as_deref().unwrap_or(&self.connection);
+        if enabled && host_password::contains_vault_host_passwords(connection, vault_id).await? {
+            if let Some(tx) = tx {
+                tx.rollback().await?;
+            }
+            return Err(StorageError::Serialization(
+                "Google Drive cannot carry the host passwords in this vault yet. No sync changes were made.".into(),
+            ));
+        }
+        let rows = connection
             .execute(
                 "UPDATE vault_contexts SET sync_enabled = ?1 WHERE id = ?2",
                 (if enabled { 1 } else { 0 }, vault_id),
             )
             .await?;
+        if let Some(tx) = tx {
+            tx.commit().await?;
+        }
         Ok(rows > 0)
     }
 
@@ -5350,6 +5450,44 @@ impl HostStore {
         journal_op_id: Option<&str>,
         record_sync_mutations: bool,
     ) -> Result<(i64, Option<i64>), StorageError> {
+        self.save_host_with_vault_password_and_journal_tx(
+            host_id,
+            name,
+            destination,
+            group_name,
+            tags,
+            jump_host,
+            startup_snippet_id,
+            protocol,
+            protocol_config,
+            existing_identity_id,
+            new_identity,
+            journal_op_id,
+            record_sync_mutations,
+            VaultHostPasswordEdit::Keep,
+        )
+        .await
+    }
+
+    /// Single-transaction atomic host + optional identity + optional sync mutations + journal commit.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn save_host_with_vault_password_and_journal_tx(
+        &mut self,
+        host_id: Option<i64>,
+        name: &str,
+        destination: &SshDestination,
+        group_name: Option<&str>,
+        tags: &[String],
+        jump_host: Option<&str>,
+        startup_snippet_id: Option<i64>,
+        protocol: &str,
+        protocol_config: Option<&str>,
+        existing_identity_id: Option<i64>,
+        new_identity: Option<&shellumi_core::NewIdentity>,
+        journal_op_id: Option<&str>,
+        record_sync_mutations: bool,
+        password_edit: VaultHostPasswordEdit<'_>,
+    ) -> Result<(i64, Option<i64>), StorageError> {
         server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.save_host_with_identity_and_journal_tx_inner(
             host_id,
@@ -5366,6 +5504,7 @@ impl HostStore {
             journal_op_id,
             record_sync_mutations,
             false,
+            password_edit,
         )
         .await
     }
@@ -5387,7 +5526,22 @@ impl HostStore {
         journal_op_id: Option<&str>,
         record_sync_mutations: bool,
         inject_sync_failure: bool,
+        password_edit: VaultHostPasswordEdit<'_>,
     ) -> Result<(i64, Option<i64>), StorageError> {
+        let has_vault_password = host_password::has_marker(protocol_config);
+        if (record_sync_mutations || existing_identity_id.is_some() || new_identity.is_some())
+            && (has_vault_password || matches!(password_edit, VaultHostPasswordEdit::Replace(_, _)))
+        {
+            return Err(StorageError::Serialization(
+                "Vault-backed host passwords cannot be assigned to shared hosts or identities."
+                    .into(),
+            ));
+        }
+        if matches!(password_edit, VaultHostPasswordEdit::Replace(_, _)) && !has_vault_password {
+            return Err(StorageError::Serialization(
+                "A vault-backed password requires host-specific authentication.".into(),
+            ));
+        }
         let host_name = validated_name(name)?;
         let group = validated_group(group_name)?;
         let tags_serialized = validated_tags(tags)?;
@@ -5530,6 +5684,8 @@ impl HostStore {
                     .await?;
                 (self.connection.last_insert_rowid(), sync_id)
             };
+
+            self.apply_vault_host_password_edit(password_edit, saved_host_id, &host_sync_id, destination, proto, protocol_config).await?;
 
             if record_sync_mutations {
                 if inject_sync_failure {
@@ -8572,6 +8728,7 @@ impl HostStore {
         device_id: &str,
         iterations: u32,
     ) -> Result<shellumi_core::SyncVault, StorageError> {
+        self.ensure_vault_host_password_export_allowed().await?;
         self.ensure_portable_groups_supported().await?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -8920,6 +9077,7 @@ impl HostStore {
             }
         }
 
+        self.ensure_vault_host_password_export_allowed().await?;
         self.prepare_drive_export(&mut vault, passphrase, manifest_opt.as_ref())
             .await?;
         self.archive_snapshot(&vault.vault_id, &vault, 3).await?;
@@ -8934,7 +9092,11 @@ impl HostStore {
     ) -> Result<ImportVaultSummary, StorageError> {
         server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
-        let result = self.import_vault_in_transaction(passphrase, vault).await;
+        let result = async {
+            self.ensure_vault_host_password_export_allowed().await?;
+            self.import_vault_in_transaction(passphrase, vault).await
+        }
+        .await;
         match result {
             Ok(summary) => {
                 if let Err(error) = self.connection.execute("COMMIT", ()).await {
@@ -8956,11 +9118,7 @@ impl HostStore {
         vault: &shellumi_core::SyncVault,
     ) -> Result<ImportVaultSummary, StorageError> {
         self.ensure_portable_groups_supported().await?;
-        if !(1..=2).contains(&vault.schema_version) {
-            return Err(StorageError::Serialization(
-                "Unsupported snapshot schema.".into(),
-            ));
-        }
+        vault.validate_snapshot_version()?;
         let revision_key = self.validate_drive_import(vault, passphrase).await?;
         let encoded_key = revision_key
             .as_ref()
@@ -9581,6 +9739,7 @@ impl HostStore {
         sync_vault: &shellumi_core::SyncVault,
         options: &RestoreVaultOptions<'_>,
     ) -> Result<HostStore, StorageError> {
+        sync_vault.validate_snapshot_version()?;
         let envelope = sync_vault.key_envelope.as_ref().ok_or_else(|| {
             StorageError::Serialization(
                 "Sync payload does not contain wrapped DEK key_envelope required for second-device restoration".into(),
@@ -15484,6 +15643,7 @@ mod tests {
                 Some(op_fail),
                 true,
                 true,
+                VaultHostPasswordEdit::Keep,
             )
             .await;
         assert!(fail_res.is_err());

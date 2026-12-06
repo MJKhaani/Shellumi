@@ -1,5 +1,5 @@
 //! OpenSSH-only credential helper. It never examines terminal output or confirms trust.
-use shellumi_core::connection::{askpass_reference, ConnectionPlan};
+use shellumi_core::connection::{askpass_reference, is_askpass_secret_supported, ConnectionPlan};
 use shellumi_terminal::TerminalCommand;
 
 pub(super) fn environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>, String> {
@@ -85,7 +85,7 @@ pub(super) fn run() -> i32 {
         let secret = shellumi_core::resolve_secret_from_ref(&*store, reference)
             .map_err(|_| "Could not resolve credential.")?
             .ok_or("Credential is unavailable.")?;
-        if secret.expose_secret().contains(['\r', '\n', '\0']) {
+        if !is_askpass_secret_supported(secret.expose_secret()) {
             return Err("Unsupported credential format.".into());
         }
         use std::io::Write;

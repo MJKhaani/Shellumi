@@ -20,29 +20,29 @@ pub(crate) struct GroupBackupFile {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Inventory {
-    vault_id: String,
-    graph: PortableGroupGraph,
-    identities: Vec<SyncIdentityPayload>,
-    hosts: Vec<BackupHost>,
+pub(crate) struct Inventory {
+    pub(crate) vault_id: String,
+    pub(crate) graph: PortableGroupGraph,
+    pub(crate) identities: Vec<SyncIdentityPayload>,
+    pub(crate) hosts: Vec<BackupHost>,
     snippets: Vec<SyncSnippetPayload>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BackupHost {
-    sync_id: String,
+pub(crate) struct BackupHost {
+    pub(crate) sync_id: String,
     name: String,
     hostname: String,
     username: String,
     port: u16,
-    group_name: Option<String>,
+    pub(crate) group_name: Option<String>,
     tags: Vec<String>,
     jump_host: Option<String>,
     startup_snippet: Option<String>,
-    protocol: String,
+    pub(crate) protocol: String,
     settings: Option<PortableProtocolSettings>,
-    identity_sync_id: Option<String>,
+    pub(crate) identity_sync_id: Option<String>,
 }
 
 fn invalid(message: &str) -> StorageError {
@@ -70,7 +70,10 @@ impl HostStore {
         Ok(())
     }
 
-    async fn backup_ids(&self, table: &str) -> Result<BTreeMap<i64, String>, StorageError> {
+    pub(crate) async fn backup_ids(
+        &self,
+        table: &str,
+    ) -> Result<BTreeMap<i64, String>, StorageError> {
         let sql = match table {
             "hosts" => "SELECT id, sync_id FROM hosts WHERE vault_id = ?1",
             "identities" => "SELECT id, sync_id FROM identities WHERE vault_id = ?1",
@@ -88,7 +91,7 @@ impl HostStore {
         Ok(ids)
     }
 
-    async fn build_inventory(&self) -> Result<Inventory, StorageError> {
+    pub(crate) async fn build_inventory(&self) -> Result<Inventory, StorageError> {
         self.backup_scope_supported().await?;
         let graph = self.export_group_graph().await?;
         let identity_ids = self.backup_ids("identities").await?;
@@ -207,7 +210,11 @@ impl HostStore {
             ));
         }
         self.connection.execute("BEGIN", ()).await?;
-        let result = self.build_inventory().await;
+        let result = async {
+            self.ensure_vault_host_password_export_allowed().await?;
+            self.build_inventory().await
+        }
+        .await;
         let inventory = match result {
             Ok(inventory) => {
                 self.connection.execute("COMMIT", ()).await?;
@@ -267,7 +274,10 @@ impl HostStore {
         }
     }
 
-    async fn restore_inventory(&mut self, inventory: Inventory) -> Result<(), StorageError> {
+    pub(crate) async fn restore_inventory(
+        &mut self,
+        inventory: Inventory,
+    ) -> Result<(), StorageError> {
         self.backup_scope_supported().await?;
         // Never replace an unrelated existing inventory or a cloud revision.
         let empty = shellumi_core::SyncVault::new(self.vault_id().as_str(), 0);
