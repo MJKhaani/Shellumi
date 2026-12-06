@@ -6,7 +6,10 @@ fn main() {
         ledger.start_case("wizard_monitoring_keyboard_and_persistence");
         shellumi_app::verify_monitoring_wizard(cx);
         ledger.pass_case("wizard_monitoring_keyboard_and_persistence");
-        ledger.mark_assertions_completed(1);
+        ledger.start_case("host_logo_heartbeat_paint");
+        shellumi_app::verify_host_logo_heartbeat(cx);
+        ledger.pass_case("host_logo_heartbeat_paint");
+        ledger.mark_assertions_completed(2);
         ledger.mark_cleanup_completed();
         ledger.mark_quit_requested();
     });

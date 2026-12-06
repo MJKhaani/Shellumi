@@ -440,7 +440,7 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Host reachability (ICMP)",
-                        "Show the latest direct ping around each host icon, with a brief pulse on a reply. No reply does not mean offline.".into(),
+                        "Frame the host logo with the latest direct ping result. A green double heartbeat repeats while the latest ping is a reply. No reply does not mean offline.".into(),
                         button("monitor-host-pref", if prefs.host_reachability_enabled { "On" } else { "Off" })
                             .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_hosts", 0, cx)))
                             .into_any_element(),

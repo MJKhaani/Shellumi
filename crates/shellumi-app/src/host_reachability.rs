@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, Animation, AnimationExt, AnyElement, Context, Div, SharedString};
+use gpui::{
+    canvas, div, prelude::*, px, quad, transparent_black, AnyElement, BorderStyle, Context, Div,
+    Hsla, SharedString,
+};
 use shellumi_ui::components::button::AppTooltip;
 use shellumi_ui::theme::{success, text_secondary, text_tertiary, warning};
 
@@ -18,7 +21,13 @@ const SCHEDULER_TICK: Duration = Duration::from_millis(250);
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(3);
 const MIN_INTERVAL: Duration = Duration::from_secs(15);
 const MAX_INTERVAL: Duration = Duration::from_secs(600);
-const HEARTBEAT_DURATION: Duration = Duration::from_millis(760);
+#[cfg(feature = "monitoring-acceptance")]
+pub(crate) mod acceptance;
+
+const HEARTBEAT_PERIOD: Duration = Duration::from_millis(3_600);
+const FIRST_BEAT_MS: u128 = 570;
+const SECOND_BEAT_START_MS: u128 = 670;
+const SECOND_BEAT_MS: u128 = 530;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Scope {
@@ -56,26 +65,16 @@ struct Sample {
     checked: Instant,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Heartbeat {
-    state: Reachability,
-    pulse: bool,
-}
-
-impl Heartbeat {
-    fn from_sample(sample: Option<&Sample>, now: Instant, interval: Duration) -> Self {
-        let fresh = sample.map(|sample| (sample, now.saturating_duration_since(sample.checked)));
-        match fresh {
-            Some((sample, age)) if age <= interval.saturating_mul(2) => Self {
-                state: sample.state,
-                pulse: sample.state == Reachability::Reply && age < HEARTBEAT_DURATION,
-            },
-            _ => Self {
-                state: Reachability::Unchecked,
-                pulse: false,
-            },
-        }
-    }
+fn displayed_reachability(
+    sample: Option<&Sample>,
+    now: Instant,
+    interval: Duration,
+) -> Reachability {
+    sample
+        .filter(|sample| {
+            now.saturating_duration_since(sample.checked) <= interval.saturating_mul(2)
+        })
+        .map_or(Reachability::Unchecked, |sample| sample.state)
 }
 
 #[derive(Default)]
@@ -86,6 +85,7 @@ pub(crate) struct HostReachability {
     samples: HashMap<String, Sample>,
     pending: HashSet<String>,
     cursor: usize,
+    heartbeat_started: Option<Instant>,
 }
 
 impl Drop for HostReachability {
@@ -108,6 +108,7 @@ impl HostReachability {
         self.samples.clear();
         self.pending.clear();
         self.cursor = 0;
+        self.heartbeat_started = None;
     }
 
     fn replace_targets(&mut self, targets: Vec<String>) {
@@ -122,6 +123,24 @@ impl HostReachability {
             .retain(|target, _| targets.binary_search(target).is_ok());
         self.targets = targets;
         self.cursor = 0;
+    }
+
+    // The existing inventory tick starts a shared, short burst. No continuous
+    // animation or ICMP timing changes are needed in between heartbeat bursts.
+    fn advance_heartbeat(&mut self, now: Instant, interval: Duration) -> bool {
+        if self
+            .heartbeat_started
+            .is_some_and(|started| now.saturating_duration_since(started) < HEARTBEAT_PERIOD)
+        {
+            return false;
+        }
+        if !self.samples.values().any(|sample| {
+            displayed_reachability(Some(sample), now, interval) == Reachability::Reply
+        }) {
+            return self.heartbeat_started.take().is_some();
+        }
+        self.heartbeat_started = Some(now);
+        true
     }
 
     fn due(&mut self, now: Instant, interval: Duration) -> Vec<String> {
@@ -273,7 +292,11 @@ impl Shellumi {
                     app.host_reachability.reset();
                     return false;
                 }
-                for target in app.host_reachability.due(Instant::now(), scope.interval) {
+                let now = Instant::now();
+                if app.host_reachability.advance_heartbeat(now, scope.interval) {
+                    cx.notify();
+                }
+                for target in app.host_reachability.due(now, scope.interval) {
                     app.check_saved_host(target, scope.clone(), cancelled.clone(), cx);
                 }
                 true
@@ -313,13 +336,17 @@ impl Shellumi {
                 monitor.pending.remove(&target);
                 if monitor.targets.binary_search(&target).is_ok() {
                     if let Some(state) = state {
+                        let now = Instant::now();
                         monitor.samples.insert(
                             target,
                             Sample {
                                 state,
-                                checked: Instant::now(),
+                                checked: now,
                             },
                         );
+                        if state == Reachability::Reply && monitor.heartbeat_started.is_none() {
+                            monitor.heartbeat_started = Some(now);
+                        }
                         cx.notify();
                     }
                 }
@@ -328,11 +355,12 @@ impl Shellumi {
         .detach();
     }
 
-    /// Decorate the existing host icon without moving its label or owning row input.
+    /// Frame the rendered OS/logo image itself, not the containing row or tile.
     pub(crate) fn inventory_reachability_icon(
         &self,
         host: &SavedHost,
         icon: AnyElement,
+        image_size: f32,
     ) -> AnyElement {
         if !self.host_reachability_enabled()
             || self.reachability_scope().is_none()
@@ -340,102 +368,178 @@ impl Shellumi {
         {
             return icon;
         }
-        let heartbeat = match checked_target(host.destination.host()) {
-            Some(target) => Heartbeat::from_sample(
+        let state = match checked_target(host.destination.host()) {
+            Some(target) => displayed_reachability(
                 self.host_reachability.samples.get(&target),
                 Instant::now(),
                 self.host_reachability_interval(),
             ),
-            None => Heartbeat {
-                state: Reachability::Unavailable,
-                pulse: false,
-            },
+            None => Reachability::Unavailable,
         };
-        heartbeat_icon(host.id, heartbeat, icon).into_any_element()
+        let pulse = self
+            .host_reachability
+            .heartbeat_started
+            .map_or(Pulse::Still, Pulse::Inventory);
+        heartbeat_icon(host.id, state, pulse, image_size, icon).into_any_element()
     }
 }
 
-/// One soft double beat at the arrival of a real echo; there is no idle animation.
-fn heartbeat_opacity(progress: f32) -> f32 {
-    let beat = |center: f32, width: f32| {
-        let distance = ((progress - center) / width).abs().min(1.0);
-        (1.0 - distance * distance).powi(2)
-    };
-    0.46 + 0.44 * beat(0.20, 0.20) + 0.23 * beat(0.49, 0.16)
+#[derive(Clone, Copy)]
+enum Pulse {
+    Still,
+    Inventory(Instant),
+    Preview,
+    #[cfg(feature = "monitoring-acceptance")]
+    Fixture(u128),
 }
 
-fn heartbeat_icon(id: i64, heartbeat: Heartbeat, icon: AnyElement) -> gpui::Stateful<Div> {
-    let tooltip: SharedString = heartbeat.state.text().into();
-    let color = match heartbeat.state {
-        Reachability::Unchecked => gpui::Hsla::from(text_tertiary()).opacity(0.40),
-        Reachability::Reply => gpui::Hsla::from(success()).opacity(0.46),
-        Reachability::NoReply => gpui::Hsla::from(warning()).opacity(0.60),
-        Reachability::Unavailable => gpui::Hsla::from(text_secondary()).opacity(0.32),
-    };
-    let outline = div()
-        .absolute()
-        .inset_0()
-        .rounded_md()
-        .border_1()
-        .border_color(color);
-    let mut wrapper = div()
-        .id(("icmp-host-icon", id as u64))
-        .relative()
-        .flex_shrink_0()
-        .tooltip(move |_, cx| cx.new(|_| AppTooltip(tooltip.clone())).into())
-        .child(icon);
-    if heartbeat.pulse {
-        let color = gpui::Hsla::from(success());
-        wrapper = wrapper.child(outline.with_animation(
-            "icmp-echo-heartbeat",
-            Animation::new(HEARTBEAT_DURATION),
-            move |outline, progress| {
-                outline.border_color(color.opacity(heartbeat_opacity(progress)))
-            },
-        ));
+impl Pulse {
+    fn age_ms(self) -> Option<u128> {
+        match self {
+            Self::Still => None,
+            #[cfg(feature = "monitoring-acceptance")]
+            Self::Fixture(age) => Some(age),
+            Self::Inventory(started) => Some(started.elapsed().as_millis()),
+            Self::Preview => {
+                static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+                Some(
+                    START.get_or_init(Instant::now).elapsed().as_millis()
+                        % HEARTBEAT_PERIOD.as_millis(),
+                )
+            }
+        }
+    }
+}
+
+/// Two expanding strokes. The first is brighter/larger, like a heartbeat.
+fn heartbeat_wave(age: u128) -> Option<(f32, f32)> {
+    let (elapsed, length, breadth, alpha) = if age < FIRST_BEAT_MS {
+        (age, FIRST_BEAT_MS, 5.0, 0.94)
+    } else if (SECOND_BEAT_START_MS..SECOND_BEAT_START_MS + SECOND_BEAT_MS).contains(&age) {
+        (age - SECOND_BEAT_START_MS, SECOND_BEAT_MS, 3.7, 0.75)
     } else {
-        wrapper = wrapper.child(outline);
-    }
-    wrapper
+        return None;
+    };
+    let progress = elapsed as f32 / length as f32;
+    Some((1.0 + breadth * progress, alpha * (1.0 - progress).powi(2)))
 }
 
-/// Labeled illustration only; neither the icons nor their preview pulse start a check.
-pub(crate) fn host_reachability_preview() -> Div {
-    use crate::ui::icon::{Icon, IconName};
+fn frame_edge(image_size: f32) -> f32 {
+    image_size + 3.0
+}
 
-    let preview = |id, state, label| {
-        let icon = div()
-            .w(px(26.0))
-            .h(px(26.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(Icon::new(IconName::Hosts).size(18.0))
-            .into_any_element();
+fn heartbeat_icon(
+    id: i64,
+    state: Reachability,
+    pulse: Pulse,
+    image_size: f32,
+    icon: AnyElement,
+) -> gpui::Stateful<Div> {
+    let tooltip: SharedString = state.text().into();
+    let color = match state {
+        Reachability::Unchecked => Hsla::from(text_tertiary()).opacity(0.38),
+        Reachability::Reply => Hsla::from(success()).opacity(0.94),
+        Reachability::NoReply => Hsla::from(warning()).opacity(0.86),
+        Reachability::Unavailable => Hsla::from(text_secondary()).opacity(0.34),
+    };
+    let frame = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            window.paint_quad(quad(
+                bounds,
+                px(6.0),
+                transparent_black(),
+                px(1.5),
+                color,
+                BorderStyle::Solid,
+            ));
+            let active = window.is_window_active();
+            #[cfg(feature = "monitoring-acceptance")]
+            let active = active || matches!(pulse, Pulse::Fixture(_));
+            let age = (state == Reachability::Reply
+                && active
+                && bounds.intersects(&window.content_mask().bounds))
+            .then(|| pulse.age_ms())
+            .flatten();
+            let halo = age.and_then(heartbeat_wave).map(|(outset, alpha)| {
+                let halo_bounds = bounds.inset(-px(outset));
+                window.paint_quad(quad(
+                    halo_bounds,
+                    px(6.0 + outset),
+                    transparent_black(),
+                    px(2.0),
+                    Hsla::from(success()).opacity(alpha),
+                    BorderStyle::Solid,
+                ));
+                halo_bounds
+            });
+            #[cfg(feature = "monitoring-acceptance")]
+            if matches!(pulse, Pulse::Fixture(_)) {
+                acceptance::record_stroke(acceptance::Stroke { base: bounds, halo });
+            }
+            // The result is also returned to the opt-in native paint probe.
+            let _ = halo;
+            let animate = matches!(pulse, Pulse::Inventory(_) | Pulse::Preview);
+            if animate
+                && age.is_some_and(|age| {
+                    age < SECOND_BEAT_START_MS + SECOND_BEAT_MS || matches!(pulse, Pulse::Preview)
+                })
+            {
+                window.request_animation_frame();
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
+    div()
+        .id(("icmp-host-logo", id as u64))
+        .size(px(frame_edge(image_size)))
+        .relative()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .tooltip(move |_, cx| cx.new(|_| AppTooltip(tooltip.clone())).into())
+        .child(icon)
+        .child(frame)
+}
+
+/// Labeled illustration with the same border and heartbeat as Hosts. Never polls.
+pub(crate) fn host_reachability_preview() -> Div {
+    let preview = |id, state, logo, label| {
+        let image_size = 24.0;
         div()
             .flex()
             .items_center()
-            .gap_1p5()
+            .gap_2()
             .child(heartbeat_icon(
                 id,
-                Heartbeat {
-                    state,
-                    pulse: state == Reachability::Reply,
-                },
-                icon,
+                state,
+                Pulse::Preview,
+                image_size,
+                crate::ui::icon::render_icon(logo, false, image_size),
             ))
             .child(label)
     };
-
     div()
         .flex()
         .flex_wrap()
-        .gap_3()
+        .gap_4()
         .text_xs()
         .text_color(text_secondary())
-        .child(preview(-1, Reachability::Reply, "Echo reply"))
-        .child(preview(-2, Reachability::NoReply, "No echo reply"))
-        .child(preview(-3, Reachability::Unchecked, "Not checked"))
+        .child(preview(-1, Reachability::Reply, "os_macos", "Echo reply"))
+        .child(preview(
+            -2,
+            Reachability::NoReply,
+            "os_linux",
+            "No echo reply",
+        ))
+        .child(preview(
+            -3,
+            Reachability::Unchecked,
+            "os_windows",
+            "Not checked",
+        ))
 }
 
 fn ping_arguments(platform: &str) -> &'static [&'static str] {
@@ -627,7 +731,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn heartbeat_only_pulses_for_a_recent_reply_and_stale_samples_go_neutral() {
+    fn heartbeat_repeats_for_a_fresh_reply_without_rechecking_the_host() {
         let checked = Instant::now();
         let interval = MIN_INTERVAL;
         let reply = Sample {
@@ -638,37 +742,34 @@ mod tests {
             state: Reachability::NoReply,
             checked,
         };
+        let mut monitor = HostReachability::default();
+        monitor.samples.insert("fixture".into(), no_reply);
+        assert!(!monitor.advance_heartbeat(checked, interval));
+        monitor.samples.insert("fixture".into(), reply);
+        assert!(monitor.advance_heartbeat(checked, interval));
+        assert!(!monitor.advance_heartbeat(checked + HEARTBEAT_PERIOD / 2, interval));
+        assert!(monitor.advance_heartbeat(checked + HEARTBEAT_PERIOD, interval));
+        assert!(monitor.advance_heartbeat(checked + interval * 3, interval));
+        assert_eq!(monitor.heartbeat_started, None);
         assert_eq!(
-            Heartbeat::from_sample(Some(&reply), checked, interval),
-            Heartbeat {
-                state: Reachability::Reply,
-                pulse: true
-            },
+            displayed_reachability(Some(&reply), checked + interval * 3, interval),
+            Reachability::Unchecked,
         );
-        assert_eq!(
-            Heartbeat::from_sample(Some(&reply), checked + HEARTBEAT_DURATION, interval),
-            Heartbeat {
-                state: Reachability::Reply,
-                pulse: false
-            },
-        );
-        assert_eq!(
-            Heartbeat::from_sample(Some(&no_reply), checked, interval),
-            Heartbeat {
-                state: Reachability::NoReply,
-                pulse: false
-            },
-        );
-        assert_eq!(
-            Heartbeat::from_sample(Some(&reply), checked + interval * 3, interval),
-            Heartbeat {
-                state: Reachability::Unchecked,
-                pulse: false
-            },
-        );
-        assert!((heartbeat_opacity(0.0) - heartbeat_opacity(1.0)).abs() < f32::EPSILON);
-        assert!(heartbeat_opacity(0.20) > heartbeat_opacity(0.49));
-        assert!(heartbeat_opacity(0.49) > heartbeat_opacity(0.80));
+    }
+
+    #[test]
+    fn logo_border_fits_both_image_sizes_and_pulse_expands_twice() {
+        for image_size in [22.0, 30.0] {
+            assert_eq!(frame_edge(image_size) - image_size, 3.0);
+        }
+        let (initial_size, initial_alpha) = heartbeat_wave(0).unwrap();
+        let (expanded_size, fading_alpha) = heartbeat_wave(220).unwrap();
+        assert!(expanded_size > initial_size + 1.5);
+        assert!(initial_alpha > 0.9 && fading_alpha < initial_alpha);
+        assert!(heartbeat_wave(FIRST_BEAT_MS).is_none());
+        let (second_size, second_alpha) = heartbeat_wave(SECOND_BEAT_START_MS).unwrap();
+        assert!(second_size < expanded_size && second_alpha > 0.7);
+        assert!(heartbeat_wave(SECOND_BEAT_START_MS + SECOND_BEAT_MS).is_none());
     }
 
     #[test]
@@ -792,6 +893,7 @@ mod tests {
             samples: HashMap::new(),
             pending: HashSet::new(),
             cursor: 0,
+            heartbeat_started: None,
         };
         monitor.replace_targets(vec!["removed-host".into()]);
         assert_eq!(monitor.due(now, MIN_INTERVAL), ["removed-host"]);

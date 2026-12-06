@@ -777,28 +777,30 @@ impl Shellumi {
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.inspector_select_host(select_host_id, cx);
                 }))
-                .child(
-                    self.inventory_reachability_icon(
-                        host,
-                        div()
-                            .flex_shrink_0()
-                            .w(px(38.0))
-                            .h(px(38.0))
-                            .rounded_md()
-                            .bg(badge_bg)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(badge_fg)
-                            .text_base()
-                            .child(if let Some(logo) = self.saved_host_logo(host) {
-                                crate::ui::icon::render_icon(logo, false, 38.0)
-                            } else {
-                                Icon::new(protocol_icon).size(24.0).into_any_element()
-                            })
-                            .into_any_element(),
-                    ),
-                )
+                .child({
+                    let logo = self.saved_host_logo(host);
+                    let size = if logo.is_some() { 30.0 } else { 24.0 };
+                    let icon = if let Some(logo) = logo {
+                        crate::ui::icon::render_icon(logo, false, size)
+                    } else {
+                        Icon::new(protocol_icon).size(size).into_any_element()
+                    };
+                    let slot = div()
+                        .size(px(38.0))
+                        .flex_shrink_0()
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(badge_fg)
+                        .text_base()
+                        .child(self.inventory_reachability_icon(host, icon, size));
+                    if logo.is_some() {
+                        slot
+                    } else {
+                        slot.bg(badge_bg)
+                    }
+                })
                 .child(
                     div()
                         .flex_1()
@@ -948,26 +950,22 @@ impl Shellumi {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    self.inventory_reachability_icon(
-                                        host,
-                                        div()
-                                            .w(px(22.0))
-                                            .h(px(22.0))
-                                            .flex_shrink_0()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(if let Some(logo) = self.saved_host_logo(host) {
-                                                crate::ui::icon::render_icon(logo, false, 22.0)
-                                            } else {
-                                                Icon::new(protocol_icon)
-                                                    .size(20.0)
-                                                    .into_any_element()
-                                            })
-                                            .into_any_element(),
-                                    ),
-                                )
+                                .child({
+                                    let logo = self.saved_host_logo(host);
+                                    let size = if logo.is_some() { 22.0 } else { 20.0 };
+                                    let icon = if let Some(logo) = logo {
+                                        crate::ui::icon::render_icon(logo, false, size)
+                                    } else {
+                                        Icon::new(protocol_icon).size(size).into_any_element()
+                                    };
+                                    div()
+                                        .size(px(28.0))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(self.inventory_reachability_icon(host, icon, size))
+                                })
                                 .child(
                                     div()
                                         .text_sm()

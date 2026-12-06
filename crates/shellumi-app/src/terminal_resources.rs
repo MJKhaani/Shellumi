@@ -772,7 +772,7 @@ fn collect_profile(
     Ok((Instant::now(), counters, CollectorProfile::Ios))
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 fn collect(args: &[String], cancel: &AtomicBool) -> Result<(Instant, Counters), CollectError> {
     collect_profile(args, cancel, None).map(|(now, counters, _)| (now, counters))
 }

@@ -2,6 +2,8 @@
 
 mod actions;
 pub use actions::setup_wizard_controller::inspect_onboarding;
+#[cfg(feature = "monitoring-acceptance")]
+pub use host_reachability::acceptance::verify_host_logo_heartbeat;
 pub use shellumi_core::{
     OnboardingRoute, OperationPhase, OperationState, SetupState, SetupStep, SetupWizardMode,
     WizardPage,
