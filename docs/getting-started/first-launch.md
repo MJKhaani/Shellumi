@@ -24,7 +24,7 @@ You can optionally store vault unlock material or server credentials in your ope
 
 ## 4. Personalize Shellumi
 
-On the **Personalize** step, choose an app theme (Follow system, Graphite Dark, Light, or Midnight Blue) and preview a terminal palette independently. The same page shows labeled examples of terminal resource graphs and Hosts reachability indicators. Both are independent opt-ins. Setup never contacts hosts for the previews. You can use **Keep current settings** to skip the step, or use **Back** from the review screen to adjust your choices.
+On the **Personalize** step, choose an app theme (Follow system, Graphite Dark, Light, or Midnight Blue) and preview a terminal palette independently. The same page shows labeled examples of terminal resource graphs and Hosts reachability indicators. Both are independent opt-ins. An additional **Detect host logos automatically** toggle shows sample logos and stays off unless you enable it. Setup never contacts hosts for the previews. You can use **Keep current settings** to skip the step, or use **Back** from the review screen to adjust your choices.
 
 **Legacy SSH compatibility** is off by default on a new installation. Turn it on only for trusted older devices that require legacy SSHv2 algorithms. The wizard does not enable SSHv1 or relax host-key checks. Changes are saved locally during setup finalization; reopening the wizard starts with the device’s current settings. App theme, terminal style, and SSH compatibility can also be changed in Settings.
 

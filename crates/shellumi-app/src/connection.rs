@@ -415,7 +415,7 @@ impl Shellumi {
                                     .and_then(|tab| tab.panes.last())
                                     .map(|pane| pane.id)
                                 {
-                                    app.register_terminal_resource_plan(pane_id, &plan);
+                                    app.register_terminal_resource_plan(pane_id, &plan, &host);
                                 }
                                 return;
                             }
@@ -440,7 +440,7 @@ impl Shellumi {
                                     .and_then(|tab| tab.panes.first())
                                     .map(|pane| pane.id)
                                 {
-                                    app.register_terminal_resource_plan(pane_id, &plan);
+                                    app.register_terminal_resource_plan(pane_id, &plan, &host);
                                 }
                             }
                             if sftp && app.tabs.len() > previous_tab_count {

@@ -217,6 +217,7 @@ pub(crate) struct SetupAppearanceChanges {
     pub legacy_ssh: Option<bool>,
     pub terminal_resources: Option<bool>,
     pub host_reachability: Option<bool>,
+    pub host_logo_detection: Option<bool>,
 }
 
 pub(crate) fn save_setup_appearance(
@@ -233,6 +234,7 @@ pub(crate) fn save_setup_appearance(
         || changes.legacy_ssh.is_some()
         || changes.terminal_resources.is_some()
         || changes.host_reachability.is_some()
+        || changes.host_logo_detection.is_some()
     {
         let mut prefs = load_device_preferences(database)?;
         if let Some(terminal) = changes.terminal {
@@ -247,6 +249,9 @@ pub(crate) fn save_setup_appearance(
         if let Some(enabled) = changes.host_reachability {
             prefs.host_reachability_enabled = enabled;
         }
+        if let Some(enabled) = changes.host_logo_detection {
+            prefs.host_logo_detection_enabled = enabled;
+        }
         // The SSHv1/Plink setting and all other device preferences are untouched.
         save_device_preferences(database, &prefs)?;
     }
@@ -259,6 +264,7 @@ pub(crate) fn save_setup_appearance(
         legacy_ssh_changed = changes.legacy_ssh.is_some(),
         terminal_resources_changed = changes.terminal_resources.is_some(),
         host_reachability_changed = changes.host_reachability.is_some(),
+        host_logo_detection_changed = changes.host_logo_detection.is_some(),
         "Saved onboarding device preferences"
     );
     Ok(())
@@ -340,6 +346,7 @@ mod tests {
                 legacy_ssh: Some(true),
                 terminal_resources: Some(true),
                 host_reachability: Some(true),
+                host_logo_detection: Some(true),
             },
         )
         .unwrap();
@@ -349,6 +356,7 @@ mod tests {
         assert!(saved.allow_ssh_v1);
         assert!(saved.terminal_resources_enabled);
         assert!(saved.host_reachability_enabled);
+        assert!(saved.host_logo_detection_enabled);
         assert_eq!(saved.host_reachability_seconds, 75);
         assert_eq!(saved.terminal_font_size, 19);
         assert_eq!(std::fs::read_to_string(path(base)).unwrap(), "midnight");

@@ -132,6 +132,8 @@ impl Shellumi {
             inspector_expanded: [false; 5],
             protocol_picker_open: false,
             identity_picker_open: false,
+            host_logo: crate::host_logo::manual_logo(protocol_config.as_deref()),
+            host_logo_picker_open: false,
             identity_id,
             id,
             name: cx.new(|cx| TextInput::new(cx, &name, "Display name")),
@@ -913,6 +915,7 @@ impl Shellumi {
             _ => form.protocol_config.clone(),
         };
 
+        let host_logo = form.host_logo;
         let id = form.id;
         self.saving = true;
         self.form_error = None;
@@ -1077,6 +1080,7 @@ impl Shellumi {
                         "host_key_path",
                         "host_passphrase_ref",
                         "auth_mode",
+                        "host_logo",
                     ] {
                         map.remove(stale_key);
                     }
@@ -1097,6 +1101,9 @@ impl Shellumi {
                             "host_passphrase_ref".to_string(),
                             serde_json::Value::String(pr.clone()),
                         );
+                    }
+                    if let Some(logo) = host_logo {
+                        map.insert("host_logo".into(), serde_json::Value::String(logo.into()));
                     }
                     if let Some(ref m) = auth_mode_str {
                         map.insert(

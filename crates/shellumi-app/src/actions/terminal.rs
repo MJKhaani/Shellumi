@@ -654,7 +654,7 @@ impl Shellumi {
                     .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
                     .cursor_pointer()
                     .child(crate::ui::icon::render_icon(
-                        resolve_host_os_icon(host),
+                        self.saved_host_logo(host).unwrap_or("server"),
                         false,
                         26.0,
                     ))

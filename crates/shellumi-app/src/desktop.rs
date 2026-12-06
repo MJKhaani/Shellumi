@@ -833,6 +833,10 @@ impl Shellumi {
         ))
     }
 
+    pub(crate) fn host_logo_detection_enabled(&self) -> bool {
+        self.desktop.preferences.host_logo_detection_enabled
+    }
+
     pub(crate) fn host_reachability_enabled(&self) -> bool {
         self.desktop.preferences.host_reachability_enabled
     }
@@ -879,6 +883,9 @@ impl Shellumi {
             "ssh_v1" => preferences.allow_ssh_v1 = !preferences.allow_ssh_v1,
             "monitor_terminal" => {
                 preferences.terminal_resources_enabled = !preferences.terminal_resources_enabled;
+            }
+            "monitor_host_logos" => {
+                preferences.host_logo_detection_enabled = !preferences.host_logo_detection_enabled;
             }
             "monitor_hosts" => {
                 preferences.host_reachability_enabled = !preferences.host_reachability_enabled;

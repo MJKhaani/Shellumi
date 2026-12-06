@@ -14,6 +14,7 @@ pub mod diagnostics;
 pub mod ffi;
 pub mod group;
 pub mod group_sync;
+pub mod host_logo;
 pub mod identity;
 pub mod infrastructure;
 pub mod known_hosts;

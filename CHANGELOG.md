@@ -3,6 +3,7 @@
 ## Unreleased — next-release
 
 - Add optional Linux SSH resource graphs and direct ICMP indicators for saved hosts, with independent device settings and labeled wizard previews. Cross-platform native and live-host acceptance pending.
+- Add opt-in host logo detection for supported SSH systems and a bundled logo override in the Host Inspector.
 
 - Add a Personalize step with app theme previews, a terminal palette preview, and optional legacy SSHv2 compatibility. Choices are saved on this device at setup completion.
 

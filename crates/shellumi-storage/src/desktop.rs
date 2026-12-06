@@ -92,6 +92,7 @@ pub struct Preferences {
     pub terminal_resources_enabled: bool,
     pub terminal_resources_seconds: u16,
     pub host_reachability_enabled: bool,
+    pub host_logo_detection_enabled: bool,
     pub host_reachability_seconds: u16,
 }
 impl Default for Preferences {
@@ -121,6 +122,7 @@ impl Default for Preferences {
             terminal_resources_enabled: false,
             terminal_resources_seconds: 5,
             host_reachability_enabled: false,
+            host_logo_detection_enabled: false,
             host_reachability_seconds: 30,
         }
     }
@@ -206,6 +208,7 @@ impl Preferences {
                 self.terminal_resources_enabled = defaults.terminal_resources_enabled;
                 self.terminal_resources_seconds = defaults.terminal_resources_seconds;
                 self.host_reachability_enabled = defaults.host_reachability_enabled;
+                self.host_logo_detection_enabled = defaults.host_logo_detection_enabled;
                 self.host_reachability_seconds = defaults.host_reachability_seconds;
             }
             _ => return false,
@@ -753,6 +756,7 @@ mod tests {
         let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
         assert!(!prefs.terminal_resources_enabled);
         assert!(!prefs.host_reachability_enabled);
+        assert!(!prefs.host_logo_detection_enabled);
         assert_eq!(prefs.terminal_resources_seconds, 5);
         assert_eq!(prefs.host_reachability_seconds, 30);
         prefs.terminal_resources_seconds = 1;

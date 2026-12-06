@@ -419,6 +419,13 @@ impl Shellumi {
             "Monitoring" => {
                 content = content
                     .child(row(
+                        "Automatic host logos",
+                        "Identify supported systems only after opening a saved SSH terminal. A manual logo in the Host inspector always wins.".into(),
+                        button("monitor-host-logos-pref", if prefs.host_logo_detection_enabled { "On" } else { "Off" })
+                            .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_host_logos", 0, cx)))
+                            .into_any_element(),
+                    ))
+                    .child(row(
                         "Terminal resources",
                         "Show CPU, memory, and network graphs above supported Linux SSH terminals. Off by default.".into(),
                         button("monitor-terminal-pref", if prefs.terminal_resources_enabled { "On" } else { "Off" })
@@ -1108,7 +1115,7 @@ fn settings_keywords(section: &str) -> &'static str {
         "Files" => "files sftp hidden files browser",
         "Security" => "security privacy host key verification osc 52 clipboard",
         "Session Recording" => "session recording record keyboard input logs",
-        "Monitoring" => "cpu ram memory network graphs resource monitoring ping icmp host reachability interval",
+        "Monitoring" => "cpu ram memory network graphs resource monitoring ping icmp host reachability interval logo operating system detection",
         "Synchronization" => "synchronization google drive oauth shellumi server websocket vault sharing",
         "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
         "Updates" => "updates software release stable preview download install startup check",

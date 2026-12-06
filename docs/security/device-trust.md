@@ -12,3 +12,5 @@
 ## Background monitor boundaries
 
 Terminal collection requires explicit device opt-in and an authorized saved SSH connection in the current unlocked vault. The initial collector uses fixed read-only Linux queries outside the interactive terminal. It cannot ask for a password, accept a new host key automatically, or relax verification. Reachability is a local ICMP check of saved direct-network destinations, not an authenticated check of the remote service. Enabling either setting does not discover addresses or scan a network.
+
+Auto logo detection uses the same noninteracting SSH constraints and fixed operating system checks; it is independent of resource graphs. The OS response is treated as untrusted display metadata, restricted to bundled artwork. Only manual bundled-icon identifiers are portable.

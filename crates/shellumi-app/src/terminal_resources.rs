@@ -1,7 +1,7 @@
-//! Opt-in host metrics over a separate, noninteractive SSH command.
-use crate::{HostState, SessionKind, Shellumi};
+//! Opt-in host metrics and OS detection over separate, noninteractive SSH commands.
+use crate::{HostState, SavedHost, SessionKind, Shellumi};
 use gpui::{div, px, Context, Div, ParentElement, SharedString, Styled};
-use shellumi_core::connection::ConnectionPlan;
+use shellumi_core::{connection::ConnectionPlan, SshDestination};
 use shellumi_ui::{components::button::AppTooltip, theme};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -19,6 +19,50 @@ const MAX_OUTPUT: usize = 128 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 const LINUX_PROBE: &str = "if [ \"$(uname -s)\" != Linux ]; then printf 'unsupported\\n'; exit 0; fi; printf 'shellumi-linux-v1\\n'; cat /proc/stat && printf '\\n--memory--\\n' && cat /proc/meminfo && printf '\\n--network--\\n' && cat /proc/net/dev";
 
+const MAX_LOGO_OUTPUT: usize = 4 * 1024;
+const MAX_LOGO_CACHE: usize = 128;
+const OS_PROBE: &str = concat!(
+    r#"kernel=$(uname -s 2>/dev/null) || exit 1; printf 'shellumi-os-v1\n%s\n' "$kernel"; "#,
+    r#"if [ "$kernel" = Linux ] && [ -r /etc/os-release ]; then cat /etc/os-release; fi"#
+);
+
+#[derive(Clone)]
+struct TerminalPlan {
+    args: Result<Arc<[String]>, CollectError>,
+    saved_destination: SshDestination,
+    host_revision: u64,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct LogoKey {
+    vault: String,
+    host: i64,
+    saved_destination: SshDestination,
+    host_revision: u64,
+    args: Arc<[String]>,
+}
+
+#[derive(Default)]
+struct LogoDetection {
+    vault: Option<String>,
+    cached: VecDeque<(LogoKey, Option<&'static str>)>,
+    in_flight: Option<(LogoKey, u64, Arc<AtomicBool>)>,
+}
+
+impl LogoDetection {
+    fn cancel_in_flight(&mut self) {
+        if let Some((_, _, cancel)) = self.in_flight.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for LogoDetection {
+    fn drop(&mut self) {
+        self.cancel_in_flight();
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Scope {
     vault: String,
@@ -31,7 +75,8 @@ struct Scope {
 
 #[derive(Default)]
 pub(crate) struct TerminalResources {
-    plans: BTreeMap<u64, Result<Arc<[String]>, CollectError>>,
+    plans: BTreeMap<u64, TerminalPlan>,
+    logos: LogoDetection,
     scope: Option<Scope>,
     cancel: Option<Arc<AtomicBool>>,
     previous: Option<(Instant, Counters)>,
@@ -44,8 +89,10 @@ pub(crate) struct TerminalResources {
 impl TerminalResources {
     fn reset(&mut self) {
         let plans = std::mem::take(&mut self.plans);
+        let logos = std::mem::take(&mut self.logos);
         *self = Self::default();
         self.plans = plans;
+        self.logos = logos;
     }
 }
 
@@ -277,14 +324,18 @@ fn probe_arguments(plan: &ConnectionPlan) -> Result<Vec<String>, CollectError> {
     Ok(args)
 }
 
-fn collect(args: &[String], cancel: &AtomicBool) -> Result<(Instant, Counters), CollectError> {
+fn probe_output(
+    args: &[String],
+    command: &'static str,
+    limit: usize,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, CollectError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(CollectError::Cancelled);
     }
-    let collector = LinuxProc;
     let mut child = shellumi_core::process::background_command("ssh")
         .args(args)
-        .arg(collector.command())
+        .arg(command)
         .env("SSH_ASKPASS_REQUIRE", "never")
         .env_remove("SSH_ASKPASS")
         .stdin(Stdio::null())
@@ -299,9 +350,7 @@ fn collect(args: &[String], cancel: &AtomicBool) -> Result<(Instant, Counters), 
     };
     let read = std::thread::spawn(move || {
         let mut output = Vec::new();
-        stdout
-            .take((MAX_OUTPUT + 1) as u64)
-            .read_to_end(&mut output)?;
+        stdout.take((limit + 1) as u64).read_to_end(&mut output)?;
         Ok::<_, std::io::Error>(output)
     });
     let started = Instant::now();
@@ -323,10 +372,53 @@ fn collect(args: &[String], cancel: &AtomicBool) -> Result<(Instant, Counters), 
     let output = read.join().map_err(|_| CollectError::Connection)?;
     result?;
     let output = output.map_err(|_| CollectError::Connection)?;
-    if output.len() > MAX_OUTPUT {
+    if output.len() > limit {
         return Err(CollectError::InvalidMetrics);
     }
-    Ok((Instant::now(), collector.parse(&output)?))
+    Ok(output)
+}
+
+fn collect(args: &[String], cancel: &AtomicBool) -> Result<(Instant, Counters), CollectError> {
+    let collector = LinuxProc;
+    let payload = probe_output(args, collector.command(), MAX_OUTPUT, cancel)?;
+    Ok((Instant::now(), collector.parse(&payload)?))
+}
+
+fn parse_host_logo(output: &[u8]) -> Option<&'static str> {
+    let output = std::str::from_utf8(output).ok()?;
+    let mut lines = output.lines();
+    if lines.next()? != "shellumi-os-v1" {
+        return None;
+    }
+    match lines.next()? {
+        "Darwin" => Some("os_macos"),
+        "FreeBSD" => Some("os_freebsd"),
+        "OpenBSD" => Some("os_openbsd"),
+        "NetBSD" => Some("os_netbsd"),
+        "Linux" => {
+            let logo = lines
+                .find_map(|line| line.strip_prefix("ID="))
+                .map(|id| id.trim().trim_matches(['"', '\'']))
+                .map(|id| match id {
+                    "debian" => "os_debian",
+                    "ubuntu" => "os_ubuntu",
+                    "fedora" => "os_fedora",
+                    "rhel" => "os_rhel",
+                    "alpine" => "os_alpine",
+                    "arch" => "os_arch",
+                    "kali" => "os_kali",
+                    "opensuse" | "opensuse-leap" | "opensuse-tumbleweed" => "os_opensuse",
+                    "rocky" => "os_rocky",
+                    "almalinux" => "os_almalinux",
+                    "centos" => "os_centos",
+                    "android" => "os_android",
+                    _ => "os_linux",
+                })
+                .unwrap_or("os_linux");
+            Some(logo)
+        }
+        _ => None,
+    }
 }
 
 impl Shellumi {
@@ -369,16 +461,170 @@ impl Shellumi {
             interval: self
                 .terminal_resources_interval()
                 .clamp(Duration::from_secs(5), Duration::from_secs(300)),
-            args: self.terminal_resources.plans.get(&pane.id)?.clone(),
+            args: self.terminal_resources.plans.get(&pane.id)?.args.clone(),
         })
     }
 
     /// Pin the collector to the validated SSH plan used to start this pane.
     /// Never resolve a later host edit into an already-open SSH session.
-    pub(crate) fn register_terminal_resource_plan(&mut self, pane_id: u64, plan: &ConnectionPlan) {
+    pub(crate) fn register_terminal_resource_plan(
+        &mut self,
+        pane_id: u64,
+        plan: &ConnectionPlan,
+        host: &SavedHost,
+    ) {
+        self.terminal_resources.plans.insert(
+            pane_id,
+            TerminalPlan {
+                args: probe_arguments(plan).map(Arc::from),
+                saved_destination: host.destination.clone(),
+                host_revision: self
+                    .connection_ops
+                    .host_revisions
+                    .get(&host.id)
+                    .copied()
+                    .unwrap_or(0),
+            },
+        );
+    }
+
+    fn host_logo_scope(&self) -> Option<LogoKey> {
+        if !self.host_logo_detection_enabled()
+            || self.page.is_some()
+            || self.unlock_vault_modal.is_some()
+            || self.setup_wizard_modal.is_some()
+            || !self.active_vault_keys.contains_key(&self.active_vault_id)
+        {
+            return None;
+        }
+        let tab = self.active_tab_idx.and_then(|idx| self.tabs.get(idx))?;
+        let pane = tab.panes.get(tab.active_pane_idx)?;
+        if pane.kind != SessionKind::Ssh
+            || pane.vault_id != self.active_vault_id
+            || pane.session.is_none()
+        {
+            return None;
+        }
+        let HostState::Loaded(hosts) = &self.hosts else {
+            return None;
+        };
+        let host = hosts.iter().find(|host| Some(host.id) == pane.host_id)?;
+        if host.protocol() != shellumi_core::ConnectionProtocol::Ssh
+            || crate::host_logo::manual_logo(host.protocol_config.as_deref()).is_some()
+        {
+            return None;
+        }
+        let plan = self.terminal_resources.plans.get(&pane.id)?;
+        let revision = self
+            .connection_ops
+            .host_revisions
+            .get(&host.id)
+            .copied()
+            .unwrap_or(0);
+        if plan.saved_destination != host.destination || plan.host_revision != revision {
+            return None;
+        }
+        Some(LogoKey {
+            vault: self.active_vault_id.clone(),
+            host: host.id,
+            saved_destination: host.destination.clone(),
+            host_revision: revision,
+            args: plan.args.as_ref().ok()?.clone(),
+        })
+    }
+
+    pub(crate) fn detected_host_logo(&self, host: &SavedHost) -> Option<&'static str> {
+        if !self.host_logo_detection_enabled()
+            || !self.active_vault_keys.contains_key(&self.active_vault_id)
+            || host.protocol() != shellumi_core::ConnectionProtocol::Ssh
+            || crate::host_logo::manual_logo(host.protocol_config.as_deref()).is_some()
+        {
+            return None;
+        }
+        let revision = self
+            .connection_ops
+            .host_revisions
+            .get(&host.id)
+            .copied()
+            .unwrap_or(0);
         self.terminal_resources
-            .plans
-            .insert(pane_id, probe_arguments(plan).map(Arc::from));
+            .logos
+            .cached
+            .iter()
+            .rev()
+            .find(|(key, _)| {
+                key.vault == self.active_vault_id
+                    && key.host == host.id
+                    && key.saved_destination == host.destination
+                    && key.host_revision == revision
+            })
+            .and_then(|(_, logo)| *logo)
+    }
+
+    fn sync_host_logo_detection(&mut self, cx: &mut Context<Self>) {
+        let enabled_vault = (self.host_logo_detection_enabled()
+            && self.active_vault_keys.contains_key(&self.active_vault_id))
+        .then(|| self.active_vault_id.clone());
+        let key = self.host_logo_scope();
+        let generation = self.vault_load_generation;
+        let state = &mut self.terminal_resources.logos;
+        if state.vault != enabled_vault {
+            *state = LogoDetection::default();
+            state.vault = enabled_vault;
+        }
+        if let Some((active, at_generation, _)) = &state.in_flight {
+            if *at_generation == generation && Some(active) == key.as_ref() {
+                return;
+            }
+            state.cancel_in_flight();
+        }
+        let Some(key) = key else { return };
+        if state.cached.iter().any(|(cached, _)| *cached == key) {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.in_flight = Some((key.clone(), generation, cancel.clone()));
+        cx.spawn(async move |weak, cx| {
+            let args = key.args.clone();
+            let task_cancel = cancel.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    probe_output(&args, OS_PROBE, MAX_LOGO_OUTPUT, &task_cancel)
+                        .map(|data| parse_host_logo(&data))
+                })
+                .await;
+            let _ = weak.update(cx, |app, cx| {
+                if app.vault_load_generation != generation
+                    || app.host_logo_scope().as_ref() != Some(&key)
+                {
+                    return;
+                }
+                let state = &mut app.terminal_resources.logos;
+                if !state
+                    .in_flight
+                    .as_ref()
+                    .is_some_and(|(_, _, active)| Arc::ptr_eq(active, &cancel))
+                {
+                    return;
+                }
+                state.in_flight = None;
+                let logo = match result {
+                    Ok(logo) => logo,
+                    Err(CollectError::Cancelled) => return,
+                    Err(reason) => {
+                        tracing::debug!(?reason, "SSH host logo detection unavailable");
+                        None
+                    }
+                };
+                if state.cached.len() == MAX_LOGO_CACHE {
+                    state.cached.pop_front();
+                }
+                state.cached.push_back((key, logo));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn sync_terminal_resources(&mut self, cx: &mut Context<Self>) {
@@ -390,6 +636,7 @@ impl Shellumi {
         self.terminal_resources
             .plans
             .retain(|pane, _| current_panes.contains(pane));
+        self.sync_host_logo_detection(cx);
         let desired = self.terminal_resources_scope();
         if self.terminal_resources.scope == desired {
             return;
@@ -578,6 +825,40 @@ mod tests {
     use super::*;
 
     const FIXTURE: &str = "shellumi-linux-v1\ncpu 100 0 20 800 5 1 2 3 10 5\ncpu0 100 0 20 800\n\n--memory--\nMemTotal: 4096 kB\nMemAvailable: 2048 kB\n\n--network--\n lo: 500 0 0 0 0 0 0 0 800\n eth0: 100 0 0 0 0 0 0 0 200\n";
+
+    #[test]
+    fn os_probe_maps_only_whitelisted_kernel_and_distribution_ids() {
+        assert_eq!(
+            parse_host_logo(b"shellumi-os-v1\nLinux\nID=\"ubuntu\"\nID_LIKE=debian\n"),
+            Some("os_ubuntu")
+        );
+        assert_eq!(
+            parse_host_logo(b"shellumi-os-v1\nLinux\nID=opensuse-tumbleweed\n"),
+            Some("os_opensuse")
+        );
+        assert_eq!(
+            parse_host_logo(b"shellumi-os-v1\nLinux\nID=some-custom-vendor\n"),
+            Some("os_linux")
+        );
+        assert_eq!(
+            parse_host_logo(b"shellumi-os-v1\nLinux\n"),
+            Some("os_linux")
+        );
+        assert_eq!(
+            parse_host_logo(b"shellumi-os-v1\nDarwin\n"),
+            Some("os_macos")
+        );
+        assert_eq!(
+            parse_host_logo(b"shellumi-os-v1\r\nFreeBSD\r\n"),
+            Some("os_freebsd")
+        );
+        assert_eq!(parse_host_logo(b"shellumi-os-v1\nSunOS\n"), None);
+        assert_eq!(
+            parse_host_logo(b"unsolicited banner\nshellumi-os-v1\nLinux\n"),
+            None
+        );
+        assert_eq!(parse_host_logo(b"shellumi-os-v1\nLinux\nID=\xff"), None);
+    }
 
     #[test]
     fn linux_collector_validates_payload_and_ignores_guest_and_loopback() {

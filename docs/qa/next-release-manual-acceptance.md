@@ -62,3 +62,8 @@ Formatting must pass for the exact release commit before packaging; screenshots 
 - **NOT TESTED:** Open Personalize on a fresh device, check that both toggles are off, and confirm the charts/host indicators are labeled examples. Use Back and Keep current settings, then finish and confirm only explicit choices persisted.
 - **NOT TESTED:** From Settings → Monitoring enable each feature independently, adjust intervals and reset the category. On a disposable Linux host with a known SSH key and approved key-based login, confirm the live CPU, RAM and network charts, text-only hovers and unavailable/stale states. Confirm unsupported transports do not show invented data. Check that vault lock or tab change stops collection.
 - **NOT TESTED:** Open Hosts with saved lab hosts and a host that intentionally does not answer ICMP. Compare Grid and List and check that the UI says no reply, not offline. Check invalid destinations, a jump-only host, vault switch, moving away from Hosts and turning the feature back off. Cover Windows, macOS and Linux ping behavior separately.
+
+## Host logo selection
+
+- **NOT TESTED:** With detection off, add/edit a host and select an icon. Verify it appears in Grid and List, survives restart, and remains selected when detection is turned on. Change to **Automatic / protocol icon** and verify the fallback before a connection.
+- **NOT TESTED:** With resource graphs disabled but automatic logos enabled, open an already-trusted lab Linux SSH host with noninteractive key authentication. Verify its distro icon appears when you return to Hosts. Verify an unrecognized OS, a jump-only host and an RDP-only host are not guessed from the host name; changing vault or disabling detection clears inferred results.

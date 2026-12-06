@@ -119,6 +119,18 @@ impl Shellumi {
 
         // Body content
         let mut body = div().flex().flex_col().gap_4();
+        if let Some(logo) = self.saved_host_logo(host) {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(crate::ui::icon::render_icon(logo, false, 22.0))
+                    .child(caption(
+                        shellumi_core::host_logo::label(logo).unwrap_or("Host logo"),
+                    )),
+            );
+        }
 
         // Action buttons row
         let mut actions_row = div().flex().flex_wrap().gap_2();
@@ -447,7 +459,8 @@ impl Shellumi {
             .flex_col()
             .gap_3()
             .child(self.render_protocol_selector(form, cx))
-            .child(required_field("Host Name", form.name.clone()));
+            .child(required_field("Host Name", form.name.clone()))
+            .child(self.render_host_logo_picker(form, cx));
 
         if let Some(warning_msg) = caps.cleartext_warning {
             form_body = form_body.child(inline_notice(None, warning_msg, true));
@@ -639,6 +652,79 @@ impl Shellumi {
             form_body,
             Some(footer),
             self.active_inspector_width(),
+        )
+    }
+
+    fn render_host_logo_picker(&self, form: &crate::HostForm, cx: &mut Context<Self>) -> Div {
+        let generation = form.draft_generation;
+        let open = form.host_logo_picker_open;
+        let chosen = form.host_logo;
+        let name = chosen
+            .and_then(shellumi_core::host_logo::label)
+            .unwrap_or("Automatic / protocol icon");
+        let trigger = combo_box_trigger("host-logo-picker", name, open).on_click(cx.listener(
+            move |app, _, _, cx| {
+                if app.saving {
+                    return;
+                }
+                if let Some(form) = app
+                    .form
+                    .as_mut()
+                    .filter(|form| form.draft_generation == generation)
+                {
+                    form.host_logo_picker_open = !form.host_logo_picker_open;
+                    form.protocol_picker_open = false;
+                    form.identity_picker_open = false;
+                    cx.notify();
+                }
+            },
+        ));
+        let menu = open.then(|| {
+            let mut menu = div().id("host-logo-options").flex().flex_col();
+            let automatic = std::iter::once((None, "Automatic / protocol icon"));
+            let logos = shellumi_core::host_logo::HOST_LOGOS
+                .iter()
+                .map(|&(icon, label)| (Some(icon), label));
+            for (index, (icon, label)) in automatic.chain(logos).enumerate() {
+                let option = combo_box_option(("host-logo-option", index), label, chosen == icon);
+                let option = if let Some(icon) = icon {
+                    option.child(crate::ui::icon::render_icon(icon, false, 18.0))
+                } else {
+                    option
+                };
+                menu = menu.child(option.on_click(cx.listener(move |app, _, _, cx| {
+                    if app.saving {
+                        return;
+                    }
+                    if let Some(form) = app
+                        .form
+                        .as_mut()
+                        .filter(|form| form.draft_generation == generation)
+                    {
+                        let changed = form.host_logo != icon;
+                        form.host_logo = icon;
+                        form.host_logo_picker_open = false;
+                        if changed {
+                            app.inspector_mark_dirty(cx);
+                        }
+                        cx.notify();
+                    }
+                })));
+            }
+            menu
+        });
+        simple_field(
+            "Host logo (optional)",
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(crate::ui::icon::render_icon(
+                    chosen.unwrap_or("server"),
+                    false,
+                    20.0,
+                ))
+                .child(combo_box(trigger, menu, self.host_combo_width())),
         )
     }
 

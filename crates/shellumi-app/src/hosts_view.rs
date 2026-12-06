@@ -789,19 +789,11 @@ impl Shellumi {
                         .justify_center()
                         .text_color(badge_fg)
                         .text_base()
-                        .child(
-                            if let Some(p) =
-                                resolve_icon_path(resolve_host_os_icon(host), false, 48)
-                            {
-                                div()
-                                    .w(px(38.0))
-                                    .h(px(38.0))
-                                    .child(gpui::img(p).size_full())
-                                    .into_any_element()
-                            } else {
-                                Icon::new(protocol_icon).size(24.0).into_any_element()
-                            },
-                        ),
+                        .child(if let Some(logo) = self.saved_host_logo(host) {
+                            crate::ui::icon::render_icon(logo, false, 38.0)
+                        } else {
+                            Icon::new(protocol_icon).size(24.0).into_any_element()
+                        }),
                 )
                 .child(
                     div()
@@ -959,19 +951,11 @@ impl Shellumi {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    if let Some(p) =
-                                        resolve_icon_path(resolve_host_os_icon(host), false, 48)
-                                    {
-                                        div()
-                                            .w(px(22.0))
-                                            .h(px(22.0))
-                                            .child(gpui::img(p).size_full())
-                                            .into_any_element()
-                                    } else {
-                                        Icon::new(protocol_icon).size(20.0).into_any_element()
-                                    },
-                                )
+                                .child(if let Some(logo) = self.saved_host_logo(host) {
+                                    crate::ui::icon::render_icon(logo, false, 22.0)
+                                } else {
+                                    Icon::new(protocol_icon).size(20.0).into_any_element()
+                                })
                                 .children(self.inventory_reachability_indicator(host))
                                 .child(
                                     div()
