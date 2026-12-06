@@ -29,3 +29,15 @@ shellumi-cli ~/vault.db vault rollback <snapshot-id> --passphrase "<pass>"
 ```
 
 See [`SYNC-004`](../project/known-issues.md#sync-004--full-vault-exportimport-does-not-consistently-preserve-stable-object-associations) regarding full-vault export/import associations and [`SEC-001`](../project/known-issues.md#platform-security--operational-gaps) regarding CLI `--passphrase` visibility.
+
+### New shared team vault (experimental)
+
+In **Create or Connect Vault → Remote Server**, select **Create a new shared
+team vault**. Use a trusted HTTPS Server that supports stable-group vaults,
+checked writes, and first-device key setup. This creates a new team vault;
+it never picks an existing vault by name or copies personal credentials.
+Open **Settings → Synchronization** to check setup. An interrupted key
+submission can resume on the same enrolled device by syncing the vault again.
+The owner can verify the protected vault from Desktop, but its shared inventory
+is read-only in this draft. Invited devices, key rotation and editing shared
+hosts, groups and identities are not part of this flow yet.

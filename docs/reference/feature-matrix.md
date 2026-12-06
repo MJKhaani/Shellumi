@@ -32,3 +32,7 @@ Implementation completeness and verification evidence are tracked **independentl
 | **Shellumi Server Sync & Collab** | Partial | macOS, Linux, Windows | Server | `shellumi-storage::server_sync`, `actions/server_sync.rs` | Integration tested (controlled server/sync fixtures) | Live deployed server E2E & team epoch rotation gated | [Shellumi Server](../synchronization/shellumi-server.md) |
 | **Infrastructure & Ansible** | Partial | macOS, Linux, Windows | All | `shellumi-core::infrastructure` | Unit tested; CI verified | Live cloud API polling (AWS/Azure/DO) `Planned` | [Infrastructure](../user-guide/infrastructure.md) |
 | **Mobile Apps** | Unsupported | iOS, Android | — | `shellumi-core` FFI models only | Unit tested (FFI header/layout models) | Prototype/feasibility only; no released mobile app | [Mobile Feasibility](../project/mobile-feasibility.md) |
+
+Stable team vault creation in Desktop is **Experimental / Partial**: explicit
+new owner-device setup with encrypted journal and authenticated readback;
+read-only shared inventory, no added member-device keys or authoring.

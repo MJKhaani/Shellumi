@@ -4602,6 +4602,7 @@ impl HostStore {
         protocol_config: Option<&str>,
         identity_id: Option<i64>,
     ) -> Result<i64, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         if let Some(id) = identity_id {
             if self.get_identity(id).await?.is_none() {
                 return Err(StorageError::InvalidIdentityReference);
@@ -4703,6 +4704,7 @@ impl HostStore {
         protocol_config: Option<&str>,
         identity_id: Option<i64>,
     ) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         if let Some(identity_id) = identity_id {
             if self.get_identity(identity_id).await?.is_none() {
                 return Err(StorageError::InvalidIdentityReference);
@@ -4847,11 +4849,19 @@ impl HostStore {
     }
 
     pub async fn get_host(&self, id: i64) -> Result<Option<SavedHost>, StorageError> {
+        self.get_host_with_sync_id(id, None).await
+    }
+
+    async fn get_host_with_sync_id(
+        &self,
+        id: i64,
+        sync_id: Option<&str>,
+    ) -> Result<Option<SavedHost>, StorageError> {
         let mut rows = self
             .connection
             .query(
-                "SELECT id, name, hostname, username, port, group_name, tags, jump_host, startup_snippet_id, protocol, protocol_config, identity_id, auth_dependency_unresolved, unresolved_identity_name FROM hosts WHERE id = ?1 AND vault_id = ?2",
-                (id, self.host_vault_id.as_str()),
+                "SELECT id, name, hostname, username, port, group_name, tags, jump_host, startup_snippet_id, protocol, protocol_config, identity_id, auth_dependency_unresolved, unresolved_identity_name FROM hosts WHERE id = ?1 AND vault_id = ?2 AND (?3 IS NULL OR sync_id = ?3)",
+                (id, self.host_vault_id.as_str(), sync_id),
             )
             .await?;
         if let Some(row) = rows.next().await? {
@@ -4956,11 +4966,13 @@ impl HostStore {
     }
 
     pub async fn add_group(&mut self, group: &HostGroup) -> Result<(), StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.save_group_with_links(None, group).await?;
         Ok(())
     }
 
     pub async fn update_group(&mut self, group: &HostGroup) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         // Legacy metadata-only callers must not clear a group's extended links.
         let mut group = group.clone();
         if group.parent_group.is_none() && group.windows_identity_id.is_none() {
@@ -5050,6 +5062,7 @@ impl HostStore {
         original: Option<&str>,
         group: &HostGroup,
     ) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         let name = validated_name(&group.name)?;
         let tags = validated_tags(&group.tags)?;
         let port = group.default_port.map(|p| i64::from(p.get()));
@@ -5170,6 +5183,7 @@ impl HostStore {
         old_name: &str,
         new_group: &HostGroup,
     ) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.save_group_with_links(Some(old_name), new_group).await
     }
 
@@ -5234,6 +5248,7 @@ impl HostStore {
     }
 
     pub async fn delete_group(&mut self, name: &str) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         let trimmed = name.trim();
         let tx = self
             .connection
@@ -5335,6 +5350,7 @@ impl HostStore {
         journal_op_id: Option<&str>,
         record_sync_mutations: bool,
     ) -> Result<(i64, Option<i64>), StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.save_host_with_identity_and_journal_tx_inner(
             host_id,
             name,
@@ -5659,6 +5675,7 @@ impl HostStore {
         journal_op_id: Option<&str>,
         record_sync_mutation: bool,
     ) -> Result<i64, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         let name = validated_name(&identity.name)?;
         let username = identity.username.trim();
         if username
@@ -5821,6 +5838,7 @@ impl HostStore {
         journal_op_id: Option<&str>,
         sync_mutation: Option<&PendingSyncMutation<'_>>,
     ) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result: Result<bool, StorageError> = async {
             let deleted = self
@@ -5909,6 +5927,7 @@ impl HostStore {
         journal_op_id: Option<&str>,
         record_sync_mutation: bool,
     ) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result: Result<bool, StorageError> = async {
             self.ensure_group_identity_unreferenced(identity_id).await?;
@@ -6084,6 +6103,7 @@ impl HostStore {
         id: i64,
         identity: &shellumi_core::NewIdentity,
     ) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         let name = validated_name(&identity.name)?;
         let username = identity.username.trim();
         if username
@@ -6124,6 +6144,7 @@ impl HostStore {
     }
 
     pub async fn delete_identity(&mut self, id: i64) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.delete_identity_with_journal_tx(id, None, false).await
     }
 
@@ -6191,6 +6212,7 @@ impl HostStore {
         id: i64,
         store: &dyn shellumi_core::CredentialStore,
     ) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.ensure_group_identity_unreferenced(id).await?;
         if let Some(identity) = self.get_identity(id).await? {
             for reference in [identity.password_secret_ref, identity.passphrase_secret_ref]
@@ -6309,6 +6331,7 @@ impl HostStore {
     }
 
     pub async fn delete(&mut self, id: i64) -> Result<bool, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         Ok(self
             .connection
             .execute(
@@ -8385,6 +8408,7 @@ impl HostStore {
         provider_id: &str,
         hosts: &[DiscoveredHostRecord],
     ) -> Result<usize, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -8908,6 +8932,7 @@ impl HostStore {
         passphrase: &str,
         vault: &shellumi_core::SyncVault,
     ) -> Result<ImportVaultSummary, StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result = self.import_vault_in_transaction(passphrase, vault).await;
         match result {

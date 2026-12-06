@@ -4204,8 +4204,6 @@ dependencies = [
 [[package]]
 name = "ironrdp-tls"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea5f0bb732e33159834f06a687f5415dae1a82c71c123c1c3a3689d41ed47645"
 dependencies = [
  "tokio",
  "tokio-rustls",
@@ -7395,6 +7393,7 @@ dependencies = [
  "tracing",
  "tracing-os-layer",
  "tracing-subscriber",
+ "url",
  "uuid",
  "windows-sys 0.59.0",
  "x25519-dalek",
@@ -7466,6 +7465,7 @@ dependencies = [
  "tracing",
  "turso",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

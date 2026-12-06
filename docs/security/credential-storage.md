@@ -13,3 +13,35 @@
 ## Windows credential backend transition
 
 The Windows backend now calls `CredWriteW`, `CredReadW`, `CredDeleteW`, and `CredFree` directly. It does not launch PowerShell or require elevation. Service/account identifiers map to separate SHA-256 components of a stable target; credential references and vault scope validation do not change. Native health checks perform an isolated write/read/update/delete round trip. The Windows generic credential blob limit is 2,560 bytes; larger values return an explicit error (or use the already explicitly configured encrypted fallback). Old WinRT PasswordVault entries are not automatically imported or removed. If an earlier build successfully saved a credential there, preserve the original database and recovery material and re-enter or recover that secret before relying on the new backend. Never erase a vault to work around an inaccessible credential. Native interactive migration acceptance remains required.
+
+## Fenced Shellumi Server credential groundwork
+
+The Desktop fenced-vault access adapter verifies the registered server instance and database
+binding, live account membership, the active device's account ownership and agreement key,
+and exactly one valid key envelope for the current vault epoch. It unwraps this key in
+memory for that operation; neither the local vault password nor a previous device or epoch
+is substituted.
+
+The experimental host-password codec binds an explicitly supplied password to the stable host
+ID, protocol, endpoint, username, Windows domain when applicable, vault, and epoch. It keeps
+endpoint and account fields out of public associated data. Only an editor or higher can seal
+a replacement; an authorized viewer with that vault's current key can open it. SSH private
+keys, key paths, passphrases, and OS credential references are not inputs to the codec.
+This is an internal adapter, not an available sync or connection setting. It requires stable
+host records, transactional import and tombstones, and a reviewed Desktop credential flow.
+Revocation blocks future key access; it cannot retract a password a member has already used
+or copied. Rotate the actual remote login when access to a shared password must be withdrawn.
+
+Fenced Server inventory draft: the staging cache stores authenticated ciphertext with a vault- and epoch-scoped cursor. The host and Password identity formats have no local credential references or key paths; passwords and connection metadata are not exposed in the relay's outer envelope. The cache is not an automatic source for a live connection. Unknown formats, a different epoch, and dangling credential deletions stop the staging transaction.
+
+The shared remote-desktop resolver rechecks vault membership and device authority before returning a one-use grant for the verified endpoint and account. A stale inventory cannot issue a new grant. The projection only opens authenticated metadata and does not return a password; local credentials are not used as a fallback. The resolver drives the shared RDP draft only; ordinary saved-host credentials are unchanged.
+
+Shared RDP uses a separate one-attempt TLS path. It verifies the certificate chain, hostname, and handshake signatures on the same connection that carries NLA, using the operating system's trusted roots. It does not reuse the legacy IronRDP verifier, which cannot authenticate a peer for this feature. Reconnect requests must reauthorize through the shared inventory worker, and a vault switch or lock cancels shared sessions. Workers receive the password after authorization; GPUI does not accept or retain it. VNC and SSH do not consume shared-vault passwords in this draft.
+
+First-device setup generates a Server DEK independently of the local cache
+key. Only the device-wrapped DEK and its signature are kept in the protected
+local journal or sent to the Server. Setup requires matching current owner
+authority and signing/agreement keys, and the exact remote envelope must be
+read back and opened on the same device. HTTPS account and device credentials
+remain subject to the existing OS credential-store policy. Do not interpret
+a staged vault as provisioned before successful readback.

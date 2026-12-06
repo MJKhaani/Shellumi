@@ -351,15 +351,14 @@ pub fn verify_x25519_keypair_correspondence(
     secret_b64: &str,
     expected_public_b64: &str,
 ) -> Result<(), CryptoError> {
-    let secret_bytes = BASE64_STANDARD
-        .decode(secret_b64.trim())
+    let mut secret_bytes = Zeroizing::new([0u8; 32]);
+    let length = BASE64_STANDARD
+        .decode_slice(secret_b64.trim(), secret_bytes.as_mut())
         .map_err(|e| CryptoError::InvalidBase64(e.to_string()))?;
-    if secret_bytes.len() != 32 {
-        return Err(CryptoError::InvalidPublicKeyLength(secret_bytes.len()));
+    if length != 32 {
+        return Err(CryptoError::InvalidPublicKeyLength(length));
     }
-    let mut arr = [0u8; 32];
-    arr.copy_from_slice(&secret_bytes);
-    let secret = X25519StaticSecret::from(arr);
+    let secret = X25519StaticSecret::from(*secret_bytes);
     let derived_pub = X25519PublicKey::from(&secret);
     let expected_arr = validate_x25519_agreement_public_key(expected_public_b64)?;
     if derived_pub.as_bytes() != &expected_arr {
@@ -368,6 +367,35 @@ pub fn verify_x25519_keypair_correspondence(
         ));
     }
     Ok(())
+}
+
+/// Canonical Server v1 initial team-key signature bytes; no plaintext key is signed.
+pub fn initial_team_vault_key_preimage(
+    vault_id: Uuid,
+    device_id: Uuid,
+    wrapped_dek: &str,
+    ephemeral: &str,
+) -> Result<Vec<u8>, CryptoError> {
+    if vault_id.is_nil() || device_id.is_nil() || wrapped_dek.len() != 80 || ephemeral.len() != 44 {
+        return Err(CryptoError::KeyGen(
+            "Invalid initial team key envelope scope or length".into(),
+        ));
+    }
+    let wrapped = BASE64_STANDARD
+        .decode(wrapped_dek)
+        .map_err(|_| CryptoError::KeyGen("Invalid initial team key wrap encoding".into()))?;
+    let ephemeral = validate_x25519_agreement_public_key(ephemeral)?;
+    if wrapped.len() != 60 {
+        return Err(CryptoError::KeyGen(
+            "Invalid initial team key payload length".into(),
+        ));
+    }
+    let mut preimage = b"shellumi-stable-team-key-bootstrap-v1\0".to_vec();
+    preimage.extend_from_slice(vault_id.as_bytes());
+    preimage.extend_from_slice(device_id.as_bytes());
+    preimage.extend_from_slice(&wrapped);
+    preimage.extend_from_slice(&ephemeral);
+    Ok(preimage)
 }
 
 /// Derives an AES-256-GCM wrapping key using HKDF-SHA256 from an X25519 shared secret.
@@ -469,6 +497,17 @@ pub fn verify_device_key_envelope(
     vault_id: Uuid,
     epoch: u32,
 ) -> Result<(), CryptoError> {
+    open_device_key_envelope(wrapped_dek, ephemeral_key, agreement_key, vault_id, epoch).map(|_| ())
+}
+
+/// Opens a vault DEK envelope from the registered device's protected agreement key.
+pub fn open_device_key_envelope(
+    wrapped_dek: &str,
+    ephemeral_key: &str,
+    agreement_key: &str,
+    vault_id: Uuid,
+    epoch: u32,
+) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
     let mut secret = Zeroizing::new([0u8; 32]);
     if BASE64_STANDARD
         .decode_slice(agreement_key, secret.as_mut())
@@ -477,7 +516,7 @@ pub fn verify_device_key_envelope(
     {
         return Err(CryptoError::InvalidPublicKeyLength(0));
     }
-    unwrap_dek_for_device(wrapped_dek, ephemeral_key, &secret, vault_id, epoch).map(|_| ())
+    unwrap_dek_for_device(wrapped_dek, ephemeral_key, &secret, vault_id, epoch)
 }
 
 /// Unwraps a wrapped vault DEK using device static X25519 secret and ephemeral sender public key.

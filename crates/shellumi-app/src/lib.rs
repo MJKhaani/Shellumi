@@ -569,6 +569,7 @@ pub(crate) enum CreateVaultModalTab {
 
 pub(crate) struct CreateVaultModalState {
     pub(crate) active_tab: CreateVaultModalTab,
+    pub(crate) new_shared_team_vault: bool,
     pub(crate) server_url_input: Entity<TextInput>,
     pub(crate) username_input: Entity<TextInput>,
     pub(crate) password_input: Entity<TextInput>,
@@ -875,6 +876,11 @@ struct Shellumi {
     sftp_jobs: std::collections::HashMap<(u64, u64), sftp_transfer::TransferJob>,
     connection_ops: ConnectionOpRegistry,
     rd_credential_edit_gen: std::collections::HashMap<u64, u64>,
+    shared_rdp_selections: std::collections::HashMap<
+        u64,
+        shellumi_storage::server_sync::fenced_inventory::SharedDesktopSelection,
+    >,
+    shared_rdp_cancel: std::collections::HashMap<u64, tokio::sync::watch::Sender<bool>>,
     desktop: desktop::DesktopUi,
     pub(crate) terminal_resources: terminal_resources::TerminalResources,
     pub(crate) host_reachability: host_reachability::HostReachability,
@@ -942,6 +948,10 @@ struct Shellumi {
     active_vault_id: String,
     pub(crate) active_vault_keys: std::collections::HashMap<String, shellumi_core::VaultKey>,
     pub(crate) is_server_sync_in_progress: bool,
+    pub(crate) shared_desktop_projection: Option<(
+        String,
+        Vec<shellumi_storage::server_sync::fenced_inventory::SharedDesktopSelection>,
+    )>,
     server_ws_status: Option<shellumi_core::server::WsConnectionStatus>,
     active_ws_client: Option<shellumi_core::server::ShellumiWsClient>,
     available_vaults: Vec<actions::VaultContextSummary>,
@@ -2423,6 +2433,8 @@ impl Shellumi {
                 host_revisions: std::collections::HashMap::new(),
             },
             rd_credential_edit_gen: std::collections::HashMap::new(),
+            shared_rdp_selections: std::collections::HashMap::new(),
+            shared_rdp_cancel: std::collections::HashMap::new(),
             desktop,
             terminal_resources: terminal_resources::TerminalResources::default(),
             host_reachability: host_reachability::HostReachability::default(),
@@ -2490,6 +2502,7 @@ impl Shellumi {
             active_vault_id: vault_id.clone(),
             active_vault_keys: std::collections::HashMap::new(),
             is_server_sync_in_progress: false,
+            shared_desktop_projection: None,
             server_ws_status: None,
             active_ws_client: None,
             available_vaults: vec![actions::VaultContextSummary {
