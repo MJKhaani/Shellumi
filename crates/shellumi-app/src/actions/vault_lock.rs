@@ -305,6 +305,7 @@ impl Shellumi {
             self.invalidate_invitation_scope();
             self.selected_group = None;
             self.drive_consent = None;
+            self.shared_desktop_projection = None;
             self.conflict_modal = None;
             self.sync_status = AppSyncStatus::LocalOnly;
             self.incomplete_enrollments.clear();

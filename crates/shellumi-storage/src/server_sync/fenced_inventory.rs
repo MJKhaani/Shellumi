@@ -18,6 +18,11 @@ use shellumi_core::{
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
+mod projection;
+pub use projection::{
+    prepare_shared_remote_desktop, project_shared_remote_desktops, SharedDesktopGrant,
+    SharedDesktopSelection, SharedDesktopTarget,
+};
 
 const HOST: &str = "host_inventory_v1";
 const IDENTITY: &str = "password_identity_v1";
@@ -268,6 +273,14 @@ fn open_live(
     access: &FencedVaultAccess,
     change: &SyncChangeItem,
 ) -> Result<Option<Live>, StorageError> {
+    decode_live(access, change, true)
+}
+
+fn decode_live(
+    access: &FencedVaultAccess,
+    change: &SyncChangeItem,
+    verify_secrets: bool,
+) -> Result<Option<Live>, StorageError> {
     let id = id_of(change)?;
     if change.author_device_id.is_nil()
         || change.revision == 0
@@ -296,8 +309,10 @@ fn open_live(
             return Err(reject("Fenced host object ID mismatch"));
         }
         let saved = host.as_saved_host()?;
-        if let Some(password) = &host.password {
-            access.open_shared_host_password(id, &saved, password)?;
+        if verify_secrets {
+            if let Some(password) = &host.password {
+                access.open_shared_host_password(id, &saved, password)?;
+            }
         }
         Ok(Some(Live::Host(host)))
     } else {
@@ -307,17 +322,19 @@ fn open_live(
             return Err(reject("Invalid fenced Password identity"));
         }
         validate_envelope(access, &identity.password, 5500)?;
-        let key = VaultKey::from_bytes(*access.key());
-        let decrypted = VaultCipher::new(&key, &scope)
-            .with_key_epoch(access.epoch())
-            .decrypt_record(
-                &identity_password_tag(id, &identity.username),
-                &identity.password,
-            )?;
-        let value = std::str::from_utf8(&decrypted)
-            .map_err(|_| reject("Fenced Password identity has invalid encoding"))?;
-        if value.is_empty() || value.len() > 4096 || value.contains(['\0', '\r', '\n']) {
-            return Err(reject("Invalid fenced identity password contents"));
+        if verify_secrets {
+            let key = VaultKey::from_bytes(*access.key());
+            let decrypted = VaultCipher::new(&key, &scope)
+                .with_key_epoch(access.epoch())
+                .decrypt_record(
+                    &identity_password_tag(id, &identity.username),
+                    &identity.password,
+                )?;
+            let value = std::str::from_utf8(&decrypted)
+                .map_err(|_| reject("Fenced Password identity has invalid encoding"))?;
+            if value.is_empty() || value.len() > 4096 || value.contains(['\0', '\r', '\n']) {
+                return Err(reject("Invalid fenced identity password contents"));
+            }
         }
         Ok(Some(Live::Identity(identity)))
     }
@@ -589,6 +606,11 @@ mod tests {
             ssh_identity_sync_id: None,
             windows_identity_sync_id: Some(identity.to_string()),
         };
+        let mut child = group.clone();
+        child.id = Uuid::new_v4();
+        child.parent_id = Some(group.id);
+        child.name = "Child".into();
+        child.windows_identity_sync_id = None;
         let host = SharedHost {
             id: Uuid::new_v4(),
             name: "Desk".into(),
@@ -597,8 +619,8 @@ mod tests {
             port: 3389,
             protocol: "rdp".into(),
             windows_domain: None,
-            group: Some(group.id),
-            identity: Some(identity),
+            group: Some(child.id),
+            identity: None,
             password: None,
         };
         let secret = SecretString::new("not-a-real-password".to_owned());
@@ -637,7 +659,13 @@ mod tests {
             group_record::GROUP_ENTITY_TYPE,
             group_record::seal(remote_id, 2, writer.key(), &group).unwrap(),
         );
-        let host_record = live(3, host.id, HOST, seal_host(&writer, &host, 1).unwrap());
+        let child_record = live(
+            3,
+            child.id,
+            group_record::GROUP_ENTITY_TYPE,
+            group_record::seal(remote_id, 2, writer.key(), &child).unwrap(),
+        );
+        let host_record = live(4, host.id, HOST, seal_host(&writer, &host, 1).unwrap());
         assert!(seal_host(&reader, &host, 1).is_err());
         assert!(open_live(
             &reader,
@@ -663,23 +691,31 @@ mod tests {
             record_format: VaultRecordFormat::StableGroupGraphV1,
             encrypted_name: None,
             active_key_epoch: 2,
-            server_sequence: 3,
+            server_sequence: 4,
             role: "viewer".into(),
             created_at: 0,
             updated_at: 0,
         };
         let initial = client([
-            (0, page(1, 3, vec![identity_record.clone()])),
+            (0, page(1, 4, vec![identity_record.clone()])),
             (
                 1,
-                page(3, 3, vec![group_record.clone(), host_record.clone()]),
+                page(
+                    4,
+                    4,
+                    vec![
+                        group_record.clone(),
+                        child_record.clone(),
+                        host_record.clone(),
+                    ],
+                ),
             ),
         ]);
         assert_eq!(
             pull(&mut receiver, &initial, &remote, &reader)
                 .await
                 .unwrap(),
-            3
+            4
         );
         let vault = receiver.vault_id().clone();
         let cache_id = cache_key(&reader, &vault);
@@ -691,9 +727,34 @@ mod tests {
         assert!(!initial_payload.contains("seat.example"));
         assert!(receiver.list().await.unwrap().is_empty());
 
-        remote.server_sequence = 4;
-        let deleting_identity = tomb(4, &identity_record);
-        let dangling = client([(3, page(4, 4, vec![deleting_identity.clone()]))]);
+        let cache = projection::read_cache(&receiver, &remote, &reader)
+            .await
+            .unwrap();
+        let options = projection::list(&receiver, &cache, &reader).unwrap();
+        assert_eq!(options.len(), 1);
+        let selected = &options[0];
+        assert_eq!(selected.host_id(), host.id);
+        assert_eq!(selected.group_path(), &["Root", "Child"]);
+        let target = selected.target();
+        let grant = projection::resolve(&receiver, &cache, &reader, selected, target).unwrap();
+        assert_eq!(
+            grant.into_password_for(target).unwrap().expose_secret(),
+            secret.expose_secret()
+        );
+        let changed = SharedDesktopTarget {
+            destination: SshDestination::new("different.example", "operator", 3389).unwrap(),
+            ..target.clone()
+        };
+        assert!(projection::resolve(&receiver, &cache, &reader, selected, &changed).is_err());
+        assert!(projection::resolve(&receiver, &cache, &foreign, selected, target).is_err());
+        let stale = projection::resolve(&receiver, &cache, &reader, selected, target).unwrap();
+        assert!(stale.into_password_for(&changed).is_err());
+        remote.server_sequence = 5;
+        assert!(projection::read_cache(&receiver, &remote, &reader)
+            .await
+            .is_err());
+        let deleting_identity = tomb(5, &identity_record);
+        let dangling = client([(4, page(5, 5, vec![deleting_identity.clone()]))]);
         assert!(pull(&mut receiver, &dangling, &remote, &reader)
             .await
             .is_err());
@@ -712,25 +773,26 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .server_sequence,
-            3
+            4
         );
 
-        remote.server_sequence = 6;
+        remote.server_sequence = 8;
         let all = client([(
-            3,
+            4,
             page(
-                6,
-                6,
+                8,
+                8,
                 vec![
                     deleting_identity,
-                    tomb(5, &group_record),
-                    tomb(6, &host_record),
+                    tomb(6, &child_record),
+                    tomb(7, &group_record),
+                    tomb(8, &host_record),
                 ],
             ),
         )]);
         assert_eq!(
             pull(&mut receiver, &all, &remote, &reader).await.unwrap(),
-            6
+            8
         );
         let raw = receiver
             .get_encrypted_vault_directory(&cache_id)
@@ -749,7 +811,11 @@ mod tests {
             .winners
             .values()
             .all(|row| row.deleted && row.encrypted_envelope.is_none()));
-        assert_eq!(stored.sequence, 6);
+        assert_eq!(stored.sequence, 8);
+        assert!(projection::list(&receiver, &stored, &reader)
+            .unwrap()
+            .is_empty());
+        assert!(projection::resolve(&receiver, &stored, &reader, selected, target).is_err());
         let mut new_remote = remote;
         new_remote.active_key_epoch = 3;
         assert!(pull(&mut receiver, &client([]), &new_remote, &later_epoch)
@@ -762,7 +828,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .server_sequence,
-            6
+            8
         );
     }
 }

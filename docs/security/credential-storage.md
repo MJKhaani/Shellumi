@@ -33,3 +33,5 @@ Revocation blocks future key access; it cannot retract a password a member has a
 or copied. Rotate the actual remote login when access to a shared password must be withdrawn.
 
 Fenced Server inventory draft: the staging cache stores authenticated ciphertext with a vault- and epoch-scoped cursor. The host and Password identity formats have no local credential references or key paths; passwords and connection metadata are not exposed in the relay's outer envelope. The cache is not an automatic source for a live connection. Unknown formats, a different epoch, and dangling credential deletions stop the staging transaction.
+
+The shared remote-desktop resolver rechecks vault membership and device authority before returning a one-use grant for the verified endpoint and account. A stale inventory cannot issue a new grant. The projection only opens authenticated metadata and does not return a password; local credentials are not used as a fallback. No live connector has been enabled through this resolver.
