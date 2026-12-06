@@ -245,6 +245,49 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn legacy_schema_header_cannot_reinterpret_existing_host_passwords() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("older-header.db");
+        let path = db.to_str().unwrap();
+        let key = VaultKey::generate().unwrap();
+        let mut store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        let destination = SshDestination::new("desktop.invalid", "lab", 3389).unwrap();
+        let synthetic = SecretString::new("demo only".into());
+        store
+            .save_host_with_vault_password_and_journal_tx(
+                None,
+                "desktop",
+                &destination,
+                None,
+                &[],
+                None,
+                None,
+                "rdp",
+                Some(r#"{"vault_host_password":true}"#),
+                None,
+                None,
+                None,
+                false,
+                VaultHostPasswordEdit::Replace(&key, &synthetic),
+            )
+            .await
+            .unwrap();
+        store
+            .connection
+            .execute("PRAGMA user_version = 35", ())
+            .await
+            .unwrap();
+        drop(store);
+        let error = HostStore::open_with_key(path, Some(&key))
+            .await
+            .err()
+            .expect("refuse older header");
+        assert!(error
+            .to_string()
+            .contains("Vault password table is not empty"));
+    }
+
+    #[tokio::test]
     async fn local_vault_password_is_bound_and_never_enters_flat_sync() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("password-test.db");
@@ -255,6 +298,15 @@ mod tests {
         let config = r#"{"vault_host_password":true,"domain":"LAB"}"#;
         let destination = SshDestination::new("target.invalid", "lab", 3389).unwrap();
         let other_destination = SshDestination::new("different.invalid", "lab", 3389).unwrap();
+        let store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        // Older-schema fixtures upgrade in place even if the new table was
+        // created empty by newer recovery tooling.
+        store
+            .connection
+            .execute("PRAGMA user_version = 35", ())
+            .await
+            .unwrap();
+        drop(store);
         let mut store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
         assert!(store
             .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)

@@ -3671,7 +3671,7 @@ impl HostStore {
             }
             if version < 36 {
                 tx.execute(
-                    "CREATE TABLE vault_host_passwords (
+                    "CREATE TABLE IF NOT EXISTS vault_host_passwords (
                         host_id INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
                         vault_id TEXT NOT NULL,
                         binding TEXT NOT NULL,
@@ -3680,6 +3680,22 @@ impl HostStore {
                     (),
                 )
                 .await?;
+                // Test and recovery tooling can replay an older schema header.
+                // An existing empty table is safe to reuse, but never bless a
+                // nonempty credentials table under an older, incompatible header.
+                {
+                    let mut existing = tx
+                        .query(
+                            "SELECT host_id, vault_id, binding, envelope FROM vault_host_passwords LIMIT 1",
+                            (),
+                        )
+                        .await?;
+                    if existing.next().await?.is_some() {
+                        return Err(StorageError::Serialization(
+                            "Vault password table is not empty under a pre-36 schema. Upgrade stopped without changing the vault.".into(),
+                        ));
+                    }
+                }
                 tx.execute("PRAGMA user_version = 36", ()).await?;
             }
             tx.commit().await?;
