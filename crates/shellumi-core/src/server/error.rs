@@ -77,6 +77,11 @@ impl ServerError {
             match status {
                 401 => Self::Unauthorized,
                 404 => Self::NotFound(api_err.message),
+                // A format barrier is not a revision conflict and must not
+                // be retried with a downgraded record contract.
+                409 if api_err.error_code == "VAULT_RECORD_FORMAT_MISMATCH" => {
+                    Self::Api(status, api_err)
+                }
                 409 => Self::Conflict(api_err.message),
                 _ => Self::Api(status, api_err),
             }

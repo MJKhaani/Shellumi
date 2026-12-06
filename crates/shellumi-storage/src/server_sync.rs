@@ -4217,6 +4217,12 @@ impl ServerSyncEngine {
         let remote = client
             .get_vault(remote_vault_id)
             .map_err(|e| StorageError::InvalidSync(shellumi_core::SyncError::Api(e.to_string())))?;
+        if !remote.record_format.is_legacy() {
+            tracing::warn!(vault_id = %remote_vault_id, "Legacy client did not open a fenced vault");
+            return Err(StorageError::InvalidSync(shellumi_core::SyncError::Api(
+                "This vault uses an extended record format not supported by this sync engine. Pending changes have been retained.".into(),
+            )));
+        }
         if remote.vault_id != remote_vault_id
             || remote.vault_type != "personal"
             || remote.active_key_epoch != 1
@@ -5585,6 +5591,7 @@ mod tests {
                         vault_id: self.0.vault_id,
                         tenant_id: Uuid::nil(),
                         owner_id: self.0.user_id,
+                        record_format: shellumi_core::server::VaultRecordFormat::LegacyV1,
                         vault_type: "personal".into(),
                         encrypted_name: None,
                         active_key_epoch: if self.0.require_epoch_key.load(SeqCst) {
