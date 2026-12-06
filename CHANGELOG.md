@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Add an authenticated UUID-keyed Drive group inventory codec and detached two-receiver acceptance fixtures. Live nested-group synchronization is not enabled yet.
+
 - Reject unsupported Drive snapshot formats before publishing and identify the backend that blocks extended group settings in the group inspector. Extended group cloud sync remains gated.
 
 - Add compact, equal-width CPU, memory and network line graphs for supported SSH hosts. Direct ICMP checks now frame the OS logo in Grid and List with an expanding double heartbeat while the last ping is a reply. The independent device settings and wizard examples remain opt-in. Real-device acceptance pending.

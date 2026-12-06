@@ -335,11 +335,20 @@ impl SyncVault {
         key: &crate::VaultKey,
         require_publication: bool,
     ) -> Result<(), SyncError> {
+        self.validate_cloud_revision_at_format(key, require_publication, DRIVE_STATE_FORMAT_VERSION)
+    }
+
+    pub(super) fn validate_cloud_revision_at_format(
+        &self,
+        key: &crate::VaultKey,
+        require_publication: bool,
+        format: u32,
+    ) -> Result<(), SyncError> {
         let state = self
             .cloud_state
             .as_ref()
             .ok_or_else(|| protocol_error("Missing cloud revision state"))?;
-        if state.version != DRIVE_STATE_FORMAT_VERSION {
+        if state.version != format {
             return Err(protocol_error("Unsupported cloud revision version"));
         }
         state.key.verify(&self.vault_id, "key", key)?;

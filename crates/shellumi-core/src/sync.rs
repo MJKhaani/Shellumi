@@ -6,6 +6,7 @@
 //! PKCE challenge helpers for Google Drive synchronization.
 
 mod cloud;
+pub mod drive_groups;
 mod http_transport;
 pub mod revisions;
 pub use cloud::{execute_snapshot_sync, CloudConflictResolution};
