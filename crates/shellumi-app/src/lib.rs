@@ -567,8 +567,16 @@ pub(crate) enum CreateVaultModalTab {
     Local,
 }
 
+pub(crate) type MemberKeyChoices = (
+    String,
+    u64,
+    Vec<shellumi_storage::server_sync::member_key_delivery::MemberKeyRecipient>,
+);
+
 pub(crate) struct CreateVaultModalState {
     pub(crate) active_tab: CreateVaultModalTab,
+    pub(crate) new_shared_team_vault: bool,
+    pub(crate) shared_team_invite_input: Entity<TextInput>,
     pub(crate) server_url_input: Entity<TextInput>,
     pub(crate) username_input: Entity<TextInput>,
     pub(crate) password_input: Entity<TextInput>,
@@ -625,6 +633,7 @@ pub(crate) struct SetupWizardModalState {
     pub(crate) cloud_snapshots: Vec<shellumi_core::SyncVault>,
     pub(crate) cloud_vaults: Vec<shellumi_core::CloudVaultSummary>,
     pub(crate) cloud_vault_password_input: Entity<TextInput>,
+    pub(crate) cloud_credential_backup_code: Entity<TextInput>,
     pub(crate) is_fetching_snapshots: bool,
     pub(crate) sync_default_opt_in: bool,
     // Step 4: Additional Vaults inputs
@@ -875,6 +884,11 @@ struct Shellumi {
     sftp_jobs: std::collections::HashMap<(u64, u64), sftp_transfer::TransferJob>,
     connection_ops: ConnectionOpRegistry,
     rd_credential_edit_gen: std::collections::HashMap<u64, u64>,
+    shared_rdp_selections: std::collections::HashMap<
+        u64,
+        shellumi_storage::server_sync::fenced_inventory::SharedDesktopSelection,
+    >,
+    shared_rdp_cancel: std::collections::HashMap<u64, tokio::sync::watch::Sender<bool>>,
     desktop: desktop::DesktopUi,
     pub(crate) terminal_resources: terminal_resources::TerminalResources,
     pub(crate) host_reachability: host_reachability::HostReachability,
@@ -908,6 +922,7 @@ struct Shellumi {
     pub(crate) team_invite_token_input: Option<Entity<TextInput>>,
     pub(crate) team_enrollment_busy: bool,
     pub(crate) team_enrollment_error: Option<String>,
+    pub(crate) member_key_choices: Option<MemberKeyChoices>,
     pub(crate) pending_device_revoke: Option<(String, String, String)>,
     pub(crate) pending_device_replace: Option<(String, String, String)>,
     pub(crate) invite_scope: Option<InviteScope>,
@@ -941,7 +956,12 @@ struct Shellumi {
     active_vault: String,
     active_vault_id: String,
     pub(crate) active_vault_keys: std::collections::HashMap<String, shellumi_core::VaultKey>,
+    pub(crate) shared_editor: actions::shared_editor::SharedEditorState,
     pub(crate) is_server_sync_in_progress: bool,
+    pub(crate) shared_desktop_projection: Option<(
+        String,
+        Vec<shellumi_storage::server_sync::fenced_inventory::SharedDesktopSelection>,
+    )>,
     server_ws_status: Option<shellumi_core::server::WsConnectionStatus>,
     active_ws_client: Option<shellumi_core::server::ShellumiWsClient>,
     available_vaults: Vec<actions::VaultContextSummary>,
@@ -1775,12 +1795,15 @@ pub(crate) enum HostAuthSourceKind {
 pub(crate) enum HostPersistenceChoice {
     SessionOnly,
     SaveForThisHost,
+    SaveInLocalVault,
     SaveAsIdentity,
 }
 
 /// Non-secret authentication metadata stored in `protocol_config` (never contains plaintext secrets).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct HostAuthMetadata {
+    #[serde(default)]
+    pub vault_host_password: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_secret_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1818,8 +1841,10 @@ impl PersistedHostAuth {
         let host_key_path = auth_meta.host_key_path;
         let host_passphrase_ref = auth_meta.host_passphrase_ref;
         let has_host_passphrase = host_passphrase_ref.is_some();
-        let has_host_credentials =
-            host_secret_ref.is_some() || host_key_path.is_some() || has_host_passphrase;
+        let has_host_credentials = auth_meta.vault_host_password
+            || host_secret_ref.is_some()
+            || host_key_path.is_some()
+            || has_host_passphrase;
 
         let auth_source_kind = if !caps.allows_saved_identity && !caps.allows_ask_on_connect {
             if caps.allows_no_auth {
@@ -1852,7 +1877,9 @@ impl PersistedHostAuth {
                 .unwrap_or(shellumi_core::CredentialKind::None)
         };
 
-        let persistence_choice = if has_host_credentials {
+        let persistence_choice = if auth_meta.vault_host_password {
+            HostPersistenceChoice::SaveInLocalVault
+        } else if has_host_credentials {
             HostPersistenceChoice::SaveForThisHost
         } else {
             HostPersistenceChoice::SessionOnly
@@ -2423,6 +2450,8 @@ impl Shellumi {
                 host_revisions: std::collections::HashMap::new(),
             },
             rd_credential_edit_gen: std::collections::HashMap::new(),
+            shared_rdp_selections: std::collections::HashMap::new(),
+            shared_rdp_cancel: std::collections::HashMap::new(),
             desktop,
             terminal_resources: terminal_resources::TerminalResources::default(),
             host_reachability: host_reachability::HostReachability::default(),
@@ -2456,6 +2485,7 @@ impl Shellumi {
             team_invite_token_input: None,
             team_enrollment_busy: false,
             team_enrollment_error: None,
+            member_key_choices: None,
             pending_device_revoke: None,
             pending_device_replace: None,
             invite_scope: None,
@@ -2489,7 +2519,9 @@ impl Shellumi {
             active_vault: vault_name.clone(),
             active_vault_id: vault_id.clone(),
             active_vault_keys: std::collections::HashMap::new(),
+            shared_editor: actions::shared_editor::SharedEditorState::default(),
             is_server_sync_in_progress: false,
+            shared_desktop_projection: None,
             server_ws_status: None,
             active_ws_client: None,
             available_vaults: vec![actions::VaultContextSummary {

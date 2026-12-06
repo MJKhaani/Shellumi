@@ -47,6 +47,9 @@ pub(super) struct DesktopUi {
     pub drive_client_id: Entity<TextInput>,
     pub drive_client_secret: Entity<TextInput>,
     pub drive_advanced: bool,
+    pub drive_backup_password: Entity<TextInput>,
+    pub drive_backup_busy: bool,
+    pub drive_backup_code: Option<String>,
     pub drive_connecting: bool,
     pub drive_notice: Option<(bool, String)>,
     pub update_checking: bool,
@@ -133,6 +136,10 @@ impl DesktopUi {
             drive_client_id: cx.new(|cx| TextInput::new(cx, "", "Google Desktop OAuth client ID")),
             drive_client_secret: cx.new(|cx| TextInput::new(cx, "", "Client secret").masked()),
             drive_advanced: false,
+            drive_backup_password: cx
+                .new(|cx| TextInput::new(cx, "", "New backup password").masked()),
+            drive_backup_busy: false,
+            drive_backup_code: None,
             drive_connecting: false,
             drive_notice: None,
             update_checking: false,
@@ -516,6 +523,9 @@ impl Shellumi {
             return;
         }
 
+        if page != "Settings" {
+            self.clear_shared_inventory_editor(cx);
+        }
         self.vault_dropdown_open = false;
         self.tab_overflow_menu_open = false;
         self.sftp_context_menu = None;

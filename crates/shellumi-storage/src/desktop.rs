@@ -1133,6 +1133,9 @@ pub async fn resolve_protocol_auth(
                 .unwrap_or("pending")
         ));
     }
+    if crate::host_password::has_marker(host.protocol_config.as_deref()) {
+        return Err("This host requires the vault-aware Remote Desktop password resolver.".into());
+    }
     let caps = shellumi_core::ProtocolCapabilities::for_protocol(proto);
     let group = if let Some(name) = &host.group_name {
         store
@@ -1361,6 +1364,21 @@ pub async fn resolve_remote_desktop_auth_with_key(
         && proto != shellumi_core::ConnectionProtocol::Vnc
     {
         return Err("The selected host is not a remote desktop host.".into());
+    }
+    if !host.auth_dependency_unresolved {
+        if let Some(password) = store
+            .resolve_vault_host_password(&host, resolved_key.as_ref())
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            let username = host.destination.username();
+            let username = (!username.is_empty() && username != "-").then(|| username.to_owned());
+            return Ok((
+                username,
+                Some(password.expose_secret().to_owned()),
+                ResolvedAuthSource::HostSpecific,
+            ));
+        }
     }
     let cred_store = shellumi_core::default_credential_store();
     let resolved = resolve_protocol_auth(&store, &host, cred_store.as_ref()).await?;

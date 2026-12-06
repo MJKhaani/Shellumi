@@ -10,6 +10,11 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ## Confirmed Defects
 
+### `AUTH-VAULT-01` — Host passwords are not portable
+
+The encrypted default personal vault can opt in to local-only RDP/VNC host passwords. Google Drive and Shellumi Server do not carry these passwords. Legacy snapshot export/import stops rather than omitting them. SSH/SFTP need a session-bound AskPass transport for vault secrets before the same local storage option can be enabled there. An explicit credential backup/restore draft uses a separate Drive namespace for an encrypted default personal vault. It does not migrate existing history, continuously sync credentials, or share them via Shellumi Server. Key-file identities and crash-atomic cross-store restore are still pending. See [Credential storage](../security/credential-storage.md).
+
+
 ### `MON-001` — Terminal resource platform limits (native acceptance pending)
 
 The original sampler required noninteractive key authentication and only collected Linux counters. The draft extends collection to macOS and uses the authenticated direct terminal on Unix clients when available, including password-based terminals. Compatibility depends on the remote server allowing separate SSH command sessions. Cisco IOS / IOS XE resource collection is paused. No Cisco metrics commands run; an unrecognized SSH host may still receive the generic Linux/macOS capability check. If a connected switch refuses an extra SSH channel, Shellumi stops probing for that terminal; repeated SSH logins and read-only SNMPv3 collection are not automatic fallbacks. Verify with disposable real hosts using [the acceptance checklist](../qa/next-release-manual-acceptance.md#optional-resource-and-reachability-monitors).
@@ -20,7 +25,7 @@ At baseline `fa95cdf`, the new-group action was not reachable from the Hosts too
 
 ### `GROUP-002` — Extended group portability (open)
 
-Nested groups and Windows identities are supported locally; the schema-33 migration fixture covers preservation of both links across separate encrypted vaults. Local identity deletion and Drive consent now reject incompatible group operations before mutating data. The next-release graph model validates complete hierarchies, orders parents before children and resolves both identity slots through vault-local stable-ID mappings. Schema 34 adds persistent group UUIDs; the storage graph export and transactional merge preserve UUIDs across rename and reject collisions and unresolved identities. Authenticated local inventory backup/restore is now wired through Settings for extended groups, with transactional identity and startup snippet remapping into an empty matching vault. Unsupported linked entities are rejected; secrets remain device-local. Production Google Drive and Shellumi Server still require negotiated wire version, authenticated integration, outbox, tombstone handling and multi-device acceptance before the fail-closed restriction can be lifted. CI and native verification pending.
+Nested groups and Windows identities are supported locally; the schema-33 migration fixture covers preservation of both links across separate encrypted vaults. Local identity deletion and Drive consent now reject incompatible group operations before mutating data. The next-release graph model validates complete hierarchies, orders parents before children and resolves both identity slots through vault-local stable-ID mappings. Schema 34 adds persistent group UUIDs; the storage graph export and transactional merge preserve UUIDs across rename and reject collisions and unresolved identities. Authenticated local inventory backup/restore is now wired through Settings for extended groups, with transactional identity and startup snippet remapping into an empty matching vault. Unsupported linked entities are rejected; secrets remain device-local. Drive now rejects unsupported snapshots before publishing, and the inspector explains the specific backend restriction. A standalone v3 reader now validates the authenticated wrapper, stable link IDs, dual roles and tombstones, with detached receiver fixtures. Google Drive still needs migration across accepted v2 heads, runtime cutover, and transactional full-inventory apply before the restriction can be lifted. Shellumi Server needs its own negotiated capability and compatible authenticated outbox and receive path. The restriction stays on both until multi-device acceptance. CI and native verification pending.
 
 ### `UPDATE-001` — Verified updates and installation (open)
 
@@ -166,3 +171,8 @@ The following topics are **not** confirmed implementation defects; they represen
 ### GROUP-002 — Extended group portable backup and cloud synchronization
 
 - **Open / release blocker:** Schema 33 stores local parent links and separate Windows/RDP identities. The group editor rejects extended settings for server-backed and opted-in Google Drive vaults. Portable export/import refuses vaults with extended groups because the existing format lacks a safe remapping strategy. Stable cross-device group IDs, portable identity reference remapping, server change application, and legacy-client negotiation must be implemented before enabling extended groups in synchronized vaults. Do not remove the guard to bypass the limitation. See [GitHub issue #6](https://github.com/MJKhaani/Shellumi/issues/6).
+
+The experimental Desktop stable team vault workflow has a typed shared RDP
+editor. Native multi-device acceptance, shared SSH/VNC launches, rotation and
+old-epoch recovery remain unverified or unimplemented as described in the
+synchronization architecture.

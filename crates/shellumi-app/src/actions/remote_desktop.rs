@@ -54,11 +54,176 @@ fn saved_credentials_can_connect(
     }
 }
 
+use shellumi_storage::server_sync::fenced_inventory::{
+    prepare_shared_remote_desktop, SharedDesktopSelection, SharedDesktopTarget,
+};
+
+struct SharedRdpRequest {
+    registry_path: String,
+    vault_path: String,
+    registry_key: shellumi_core::VaultKey,
+    vault_key: shellumi_core::VaultKey,
+    vault_id: String,
+    selection: SharedDesktopSelection,
+    cancel: tokio::sync::watch::Receiver<bool>,
+}
+
+fn actual_shared_target(
+    config: &shellumi_remote_desktop::SessionConfig,
+) -> Result<SharedDesktopTarget, &'static str> {
+    if config.protocol != shellumi_remote_desktop::RemoteProtocol::Rdp
+        || !config.tls_strict
+        || config.password.is_some()
+        || config.reconnect_policy.enabled
+        || config.enable_audio
+        || config.enable_microphone
+        || config.shared_folder.is_some()
+    {
+        return Err("Shared RDP requires an unmodified verified session configuration.");
+    }
+    let username = config
+        .username
+        .as_deref()
+        .filter(|user| !matches!(*user, "" | "-"))
+        .ok_or("Shared RDP requires a verified account.")?;
+    let destination = shellumi_core::SshDestination::new(&config.host, username, config.port)
+        .map_err(|_| "Shared RDP has an invalid endpoint.")?;
+    Ok(SharedDesktopTarget {
+        protocol: shellumi_core::ConnectionProtocol::Rdp,
+        destination,
+        windows_domain: config.domain.clone(),
+    })
+}
+
+impl SharedRdpRequest {
+    async fn authorize(
+        &self,
+        config: &shellumi_remote_desktop::SessionConfig,
+    ) -> Result<shellumi_core::SecretString, &'static str> {
+        let actual = actual_shared_target(config)?;
+        if *self.cancel.borrow() || &actual != self.selection.target() {
+            return Err("The authorized shared host changed. Refresh and select it again.");
+        }
+        let failure =
+            |_| "Could not verify the shared desktop. Unlock and refresh its Server vault.";
+        let credentials = shellumi_core::default_credential_store();
+        let registry = HostStore::open_with_key(&self.registry_path, Some(&self.registry_key))
+            .await
+            .map_err(failure)?;
+        if registry
+            .is_vault_locked(&self.vault_id)
+            .await
+            .map_err(failure)?
+        {
+            return Err("The selected shared vault is locked.");
+        }
+        let binding = registry
+            .resolve_verified_remote_vault_binding(&self.vault_id, None)
+            .await
+            .map_err(failure)?;
+        let record = registry
+            .get_vault_server_connection(binding.server_connection_id())
+            .await
+            .map_err(failure)?
+            .ok_or("The shared Server connection no longer exists.")?;
+        let token = record
+            .resolve_auth_token(credentials.as_ref())
+            .ok_or("Authenticate the shared Server first.")?;
+        let device = record
+            .device_id
+            .as_deref()
+            .and_then(|value| uuid::Uuid::parse_str(value).ok())
+            .ok_or("Enroll this device before connecting to the shared vault.")?;
+        let mut client = shellumi_core::server::ShellumiServerClient::new(&record.base_url);
+        client.set_token(token.expose_secret().to_owned());
+        client.set_device_id(device);
+        let mut cache = HostStore::open_with_key(&self.vault_path, Some(&self.vault_key))
+            .await
+            .map_err(failure)?;
+        cache.set_vault_id(
+            shellumi_core::VaultId::new(&self.vault_id)
+                .map_err(|_| "Invalid shared vault identity.")?,
+        );
+        let grant = prepare_shared_remote_desktop(
+            &registry,
+            &cache,
+            &binding,
+            &client,
+            credentials.as_ref(),
+            &self.selection,
+            &actual,
+        )
+        .await
+        .map_err(failure)?;
+        if *self.cancel.borrow()
+            || registry
+                .is_vault_locked(&self.vault_id)
+                .await
+                .map_err(failure)?
+        {
+            return Err("Shared RDP authorization was cancelled.");
+        }
+        grant.into_password_for(&actual).map_err(failure)
+    }
+}
+
 impl Shellumi {
     pub(crate) fn launch_remote_desktop(
         &mut self,
         host: &SavedHost,
         protocol: RemoteDesktopProtocol,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.launch_remote_desktop_with_source(host, protocol, None, window, cx);
+    }
+
+    pub(crate) fn launch_shared_rdp(
+        &mut self,
+        selected: SharedDesktopSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let still_visible = self
+            .shared_desktop_projection
+            .as_ref()
+            .is_some_and(|(vault, rows)| {
+                vault == &self.active_vault_id && rows.contains(&selected)
+            });
+        if !still_visible
+            || self.unlock_vault_modal.is_some()
+            || selected.target().protocol != shellumi_core::ConnectionProtocol::Rdp
+        {
+            return;
+        }
+        let host = SavedHost {
+            id: 0,
+            name: selected.name().to_owned(),
+            destination: selected.target().destination.clone(),
+            group_name: None,
+            tags: vec![],
+            jump_host: None,
+            startup_snippet_id: None,
+            protocol: "rdp".into(),
+            identity_id: None,
+            auth_dependency_unresolved: false,
+            unresolved_identity_name: None,
+            protocol_config: None,
+        };
+        self.launch_remote_desktop_with_source(
+            &host,
+            RemoteDesktopProtocol::Rdp,
+            Some(selected),
+            window,
+            cx,
+        );
+    }
+
+    fn launch_remote_desktop_with_source(
+        &mut self,
+        host: &SavedHost,
+        protocol: RemoteDesktopProtocol,
+        shared: Option<SharedDesktopSelection>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -96,7 +261,7 @@ impl Shellumi {
             session_uuid: uuid::Uuid::new_v4().to_string(),
             session_generation: 1,
             vault_id: self.active_vault_id.clone(),
-            host_id: Some(host.id),
+            host_id: shared.is_none().then_some(host.id),
             recording_id: None,
             recording_started_at: None,
             recording_durable_seq: 0,
@@ -118,10 +283,10 @@ impl Shellumi {
             color_depth,
             view_only,
             username,
-            domain,
-            tls_strict,
-            enable_audio,
-            enable_microphone,
+            mut domain,
+            mut tls_strict,
+            mut enable_audio,
+            mut enable_microphone,
         ) = match protocol {
             RemoteDesktopProtocol::Vnc => {
                 let vnc_cfg = host.vnc_config().unwrap_or_else(|| {
@@ -183,6 +348,13 @@ impl Shellumi {
             }
         };
 
+        if let Some(selection) = &shared {
+            domain = selection.target().windows_domain.clone();
+            tls_strict = true;
+            enable_audio = false;
+            enable_microphone = false;
+        }
+
         let username_input = cx.new(|cx| {
             TextInput::new(
                 cx,
@@ -243,9 +415,9 @@ impl Shellumi {
             domain,
             tls_strict,
             show_diagnostics: false,
-            username_input: Some(username_input),
-            domain_input: Some(domain_input),
-            password_input: Some(password_input),
+            username_input: shared.is_none().then_some(username_input),
+            domain_input: shared.is_none().then_some(domain_input),
+            password_input: shared.is_none().then_some(password_input),
             enable_audio,
             audio_muted: false,
             audio_volume: 100,
@@ -303,7 +475,87 @@ impl Shellumi {
         window.focus(&self.focus);
         cx.notify();
 
-        self.resolve_saved_remote_desktop_credentials(tab_id, host.id, window, cx);
+        if let Some(selection) = shared {
+            self.shared_rdp_selections.insert(tab_id, selection);
+            self.start_shared_rdp_attempt(self.tabs.len() - 1, cx);
+        } else {
+            self.resolve_saved_remote_desktop_credentials(tab_id, host.id, window, cx);
+        }
+    }
+
+    pub(crate) fn cancel_shared_rdp(&mut self, tab_id: u64) {
+        if let Some(cancel) = self.shared_rdp_cancel.remove(&tab_id) {
+            let _ = cancel.send(true);
+        }
+    }
+
+    pub(crate) fn cancel_shared_rdp_in_vault(&mut self, vault: &str, cx: &mut Context<Self>) {
+        let indices: Vec<_> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, tab)| {
+                (self.shared_rdp_selections.contains_key(&tab.id)
+                    && tab.panes.iter().any(|pane| pane.vault_id == vault))
+                .then_some(idx)
+            })
+            .collect();
+        for idx in indices {
+            self.remote_desktop_disconnect(idx, cx);
+        }
+    }
+
+    fn start_shared_rdp_attempt(&mut self, tab_idx: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(tab_idx) else {
+            return;
+        };
+        let id = tab.id;
+        let Some(selection) = self.shared_rdp_selections.get(&id).cloned() else {
+            return;
+        };
+        let ready = tab
+            .panes
+            .iter()
+            .any(|pane| pane.vault_id == self.active_vault_id)
+            && self.unlock_vault_modal.is_none()
+            && self
+                .shared_desktop_projection
+                .as_ref()
+                .is_some_and(|(vault, rows)| {
+                    vault == &self.active_vault_id && rows.contains(&selection)
+                });
+        let options = (
+            self.registry_db_path(),
+            self.active_vault_db_path(),
+            self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID),
+            self.active_vault_key(),
+        );
+        if let (
+            true,
+            (Some(registry_path), Some(vault_path), Some(registry_key), Some(vault_key)),
+        ) = (ready, options)
+        {
+            self.cancel_shared_rdp(id);
+            let (sender, cancel) = tokio::sync::watch::channel(false);
+            self.shared_rdp_cancel.insert(id, sender);
+            let request = SharedRdpRequest {
+                registry_path,
+                vault_path,
+                registry_key,
+                vault_key,
+                vault_id: self.active_vault_id.clone(),
+                selection,
+                cancel,
+            };
+            self.start_remote_desktop_worker(tab_idx, None, Some(request), cx);
+        } else if let Some(rd) = self.tabs[tab_idx].remote_desktop_state.as_mut() {
+            rd.status = RemoteDesktopStatus::Error;
+            rd.error = Some(
+                "Unlock and refresh the original shared vault, then select this host again.".into(),
+            );
+            rd.status_message = rd.error.clone();
+            cx.notify();
+        }
     }
 
     fn resolve_saved_remote_desktop_credentials(
@@ -793,6 +1045,9 @@ impl Shellumi {
     }
 
     pub(crate) fn remote_desktop_disconnect(&mut self, tab_idx: usize, cx: &mut Context<Self>) {
+        if let Some(id) = self.tabs.get(tab_idx).map(|tab| tab.id) {
+            self.cancel_shared_rdp(id);
+        }
         if let Some(tab) = self.tabs.get_mut(tab_idx) {
             let tab_id = tab.id;
             if let Some(rd) = &mut tab.remote_desktop_state {
@@ -841,6 +1096,13 @@ impl Shellumi {
         tab_idx: usize,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .tabs
+            .get(tab_idx)
+            .is_some_and(|tab| self.shared_rdp_selections.contains_key(&tab.id))
+        {
+            return;
+        }
         if let Some(tab) = self.tabs.get_mut(tab_idx) {
             if let Some(rd) = &mut tab.remote_desktop_state {
                 rd.status = RemoteDesktopStatus::NotConnected;
@@ -878,6 +1140,10 @@ impl Shellumi {
                 | RemoteDesktopStatus::Reconnecting { .. }
         ) {
             tracing::debug!(tab_idx, "Ignored duplicate remote desktop connect request");
+            return;
+        }
+        if self.shared_rdp_selections.contains_key(&tab.id) {
+            self.start_shared_rdp_attempt(tab_idx, cx);
             return;
         }
         let password = rd
@@ -945,6 +1211,27 @@ impl Shellumi {
         password: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.start_remote_desktop_worker(tab_idx, password, None, cx);
+    }
+
+    fn start_remote_desktop_worker(
+        &mut self,
+        tab_idx: usize,
+        password: Option<String>,
+        shared: Option<SharedRdpRequest>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .tabs
+            .get(tab_idx)
+            .is_some_and(|tab| self.shared_rdp_selections.contains_key(&tab.id))
+            != shared.is_some()
+        {
+            if let Some(mut password) = password {
+                zeroize::Zeroize::zeroize(&mut password);
+            }
+            return;
+        }
         if let Some(tab) = self.tabs.get_mut(tab_idx) {
             let tab_id = tab.id;
             if let Some(rd) = &mut tab.remote_desktop_state {
@@ -1049,7 +1336,7 @@ impl Shellumi {
                     RemoteDesktopProtocol::Rdp => shellumi_remote_desktop::RemoteProtocol::Rdp,
                 };
 
-                let session_cfg = shellumi_remote_desktop::SessionConfig {
+                let mut session_cfg = shellumi_remote_desktop::SessionConfig {
                     host,
                     port,
                     protocol: proto,
@@ -1065,7 +1352,11 @@ impl Shellumi {
                     enable_audio: rd.enable_audio,
                     enable_microphone: rd.enable_microphone,
                     shared_folder: rd.shared_folder.clone(),
-                    reconnect_policy: shellumi_remote_desktop::ReconnectPolicy::default(),
+                    reconnect_policy: if shared.is_some() {
+                        shellumi_remote_desktop::ReconnectPolicy::disabled()
+                    } else {
+                        shellumi_remote_desktop::ReconnectPolicy::default()
+                    },
                 };
 
                 let fb = match shellumi_remote_desktop::Framebuffer::new(rd.width, rd.height) {
@@ -1108,6 +1399,30 @@ impl Shellumi {
                         };
 
                         runtime.block_on(async move {
+                            if let Some(request) = shared {
+                                let mut cancelled = request.cancel.clone();
+                                let auth = request.authorize(&session_cfg).await;
+                                drop(request);
+                                if *cancelled.borrow() { return; }
+                                match auth {
+                                    Ok(password) => {
+                                        session_cfg.password = Some(password.expose_secret().to_owned());
+                                        drop(password);
+                                        tokio::select! {
+                                            biased;
+                                            _ = cancelled.changed() => {}
+                                            _ = shellumi_rdp::run_shared_rdp_session(session_cfg, worker_handle, fb) => {}
+                                        }
+                                    }
+                                    Err(message) => {
+                                        tracing::warn!("Shared RDP worker authorization failed");
+                                        let _ = worker_handle.send_event(shellumi_remote_desktop::SessionEvent::StateChanged(
+                                            shellumi_remote_desktop::SessionState::Error(message.into()),
+                                        )).await;
+                                    }
+                                }
+                                return;
+                            }
                             match protocol {
                                 RemoteDesktopProtocol::Vnc => {
                                     let _ = shellumi_vnc::run_vnc_session(
@@ -1627,6 +1942,13 @@ impl Shellumi {
                                     }
                                 }
                                 shellumi_remote_desktop::SessionEvent::AuthenticationRequired => {
+                                    if app.shared_rdp_selections.contains_key(&session_key.tab_id) {
+                                        rd.status = RemoteDesktopStatus::Error;
+                                        rd.error = Some("The verified shared RDP login was rejected.".into());
+                                        rd.status_message = rd.error.clone();
+                                        cx.notify();
+                                        return;
+                                    }
                                     tracing::info!(tab_id = session_key.tab_id, generation = session_key.connection_generation, "Remote desktop authentication requires user input");
                                     if let Some(ctrl) = app.rd_input_controllers.get_mut(&session_key.tab_id) {
                                         ctrl.connected = false;
@@ -3468,6 +3790,29 @@ mod tests {
             deadline.check(seconds(130), true, true),
             Some(FirstFrameFailure::NotDrawn)
         );
+    }
+
+    #[test]
+    fn shared_rdp_worker_rejects_local_override_and_retry_policy() {
+        use shellumi_remote_desktop::{ReconnectPolicy, RemoteProtocol, SessionConfig};
+        let mut cfg = SessionConfig::new("desktop.test", 3389, RemoteProtocol::Rdp);
+        cfg.username = Some("operator".into());
+        cfg.enable_audio = false;
+        cfg.reconnect_policy = ReconnectPolicy::disabled();
+        let target = actual_shared_target(&cfg).unwrap();
+        assert_eq!(target.destination.host(), "desktop.test");
+        assert_eq!(target.destination.username(), "operator");
+        cfg.password = Some("synthetic-local-override".into());
+        assert!(actual_shared_target(&cfg).is_err());
+        cfg.password = None;
+        cfg.tls_strict = false;
+        assert!(actual_shared_target(&cfg).is_err());
+        cfg.tls_strict = true;
+        cfg.reconnect_policy = ReconnectPolicy::default();
+        assert!(actual_shared_target(&cfg).is_err());
+        cfg.reconnect_policy = ReconnectPolicy::disabled();
+        cfg.protocol = RemoteProtocol::Vnc;
+        assert!(actual_shared_target(&cfg).is_err());
     }
 
     #[test]

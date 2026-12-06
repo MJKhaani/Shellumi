@@ -10,7 +10,7 @@ pub mod microphone;
 pub mod security;
 pub mod sound;
 
-pub use client::{run_rdp_session, RdpError};
+pub use client::{run_rdp_session, run_shared_rdp_session, RdpError};
 pub use clipboard::{RemoteFile, ShellumiCliprdrBackend, StagedFile, DEFAULT_FILE_CHUNK_SIZE};
 pub use config::RdpClientConfig;
 pub use display::{adjust_display_size, create_display_control_client, DisplayControlState};
