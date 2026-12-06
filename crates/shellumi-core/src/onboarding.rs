@@ -1069,6 +1069,7 @@ pub enum WizardPage {
     GoogleDrive,
     CloudRestore,
     AdditionalVaults,
+    Appearance,
     ReviewAndFinish,
 }
 
@@ -1089,6 +1090,7 @@ impl WizardPage {
             Self::GoogleDrive => "Google Drive",
             Self::CloudRestore => "Restore Backup",
             Self::AdditionalVaults => "More Vaults",
+            Self::Appearance => "Personalize",
             Self::ReviewAndFinish => "Finish",
         }
     }
@@ -1109,6 +1111,7 @@ impl WizardPage {
             | Self::LocalUnlock => SetupStep::DefaultVault,
             Self::GoogleDrive | Self::CloudRestore => SetupStep::GoogleDrive,
             Self::AdditionalVaults => SetupStep::AdditionalVaults,
+            Self::Appearance => SetupStep::ReviewAndFinish,
             Self::ReviewAndFinish => SetupStep::ReviewAndFinish,
         }
     }
@@ -1392,7 +1395,8 @@ impl OnboardingController {
                     WizardPage::GoogleDrive
                 }
             }
-            WizardPage::ReviewAndFinish => WizardPage::AdditionalVaults,
+            WizardPage::Appearance => WizardPage::AdditionalVaults,
+            WizardPage::ReviewAndFinish => WizardPage::Appearance,
             _ => return false,
         };
         self.navigate_to(prev)
@@ -1403,6 +1407,23 @@ impl OnboardingController {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn appearance_is_optional_and_back_preserves_vault_navigation() {
+        let temp = tempdir().unwrap();
+        let inventory = InstallationInventory::inspect_basic(temp.path());
+        let resolution = resolve_onboarding_route(&inventory, false);
+        let mut controller = OnboardingController::from_resolution(&resolution);
+        assert!(controller.navigate_to(WizardPage::ReviewAndFinish));
+        assert!(controller.go_back());
+        assert_eq!(controller.current_page, WizardPage::Appearance);
+        assert_eq!(
+            WizardPage::Appearance.to_setup_step(),
+            SetupStep::ReviewAndFinish
+        );
+        assert!(controller.go_back());
+        assert_eq!(controller.current_page, WizardPage::AdditionalVaults);
+    }
 
     #[test]
     fn route_precedence_matrix_covers_critical_states() {

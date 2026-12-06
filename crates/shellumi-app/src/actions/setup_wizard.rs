@@ -204,6 +204,7 @@ impl Shellumi {
         let wizard_handle_cb = wizard_handle_cell.clone();
         let handle = crate::ui::setup_wizard_window::SetupWizardView::open_window(
             base_dir,
+            self.database.clone(),
             true,
             Some(std::sync::Arc::new(move |keys, attempt_id, cx| {
                 let app_handle = app_handle.clone();

@@ -1897,6 +1897,8 @@ impl SetupWizardView {
         );
 
         let base_dir = self.base_dir.clone();
+        let appearance_changes = self.setup_appearance_changes();
+        let device_preferences_db = self.device_preferences_db.clone();
         let in_mem_key = self.active_vault_keys.get(LEGACY_LOCAL_VAULT_ID).cloned();
         let sync_enabled = self.sync_default_opt_in && self.checkpoint_google_connected();
 
@@ -1944,6 +1946,11 @@ impl SetupWizardView {
                 })
                 .map_err(|e| (Some(report.clone()), e))?;
 
+            crate::app_appearance::save_setup_appearance(&device_preferences_db, appearance_changes)
+                .map_err(|error| (
+                    Some(report.clone()),
+                    format!("Could not save device preferences: {error}. Retry, or go back and keep your current settings."),
+                ))?;
             Ok((report, sync_enabled))
         });
 
@@ -2000,6 +2007,10 @@ impl SetupWizardView {
                             return;
                         }
                         tracing::info!(attempt_id, "ONBOARDING_CHECKPOINT_COMMITTED");
+                        if let Some(scheme) = appearance_changes.scheme {
+                            scheme.set();
+                            cx.refresh_windows();
+                        }
                         let keys = this.active_vault_keys.clone();
                         if let Some(ref cb) = this.on_complete {
                             cb(keys, attempt_id, cx);
@@ -2018,13 +2029,13 @@ impl SetupWizardView {
                         tracing::error!(
                             attempt_id,
                             error = %err_msg,
-                            "MAIN_LAUNCH_FAILED: database verification failed"
+                            "MAIN_LAUNCH_FAILED: could not finalize setup"
                         );
                         this.controller.finish_operation_err(
                             gen,
                             op_id,
                             UserFacingError::new(
-                                "Final verification failed",
+                                "Could not finish setup",
                                 err_msg,
                                 "E_LAUNCH_VERIFICATION",
                             ),
