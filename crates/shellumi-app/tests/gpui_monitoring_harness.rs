@@ -12,7 +12,10 @@ fn main() {
         ledger.start_case("host_grid_labels_keep_text");
         shellumi_app::verify_host_grid_labels(cx);
         ledger.pass_case("host_grid_labels_keep_text");
-        ledger.mark_assertions_completed(3);
+        ledger.start_case("terminal_resource_line_graphs");
+        shellumi_app::verify_terminal_resource_line_graphs(cx);
+        ledger.pass_case("terminal_resource_line_graphs");
+        ledger.mark_assertions_completed(4);
         ledger.mark_cleanup_completed();
         ledger.mark_quit_requested();
     });

@@ -12,7 +12,7 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ### `MON-001` — Terminal resource platform limits (native acceptance pending)
 
-The original sampler required noninteractive key authentication and only collected Linux counters. The draft extends collection to macOS and uses the authenticated direct terminal on Unix clients when available, including password-based terminals. Compatibility depends on the remote server allowing separate SSH command sessions. Cisco IOS / IOS XE collection requires supported read-only command output and does not report network traffic; menu-only or exec-disabled appliances remain unsupported. Verify with disposable real hosts using [the acceptance checklist](../qa/next-release-manual-acceptance.md#optional-resource-and-reachability-monitors).
+The original sampler required noninteractive key authentication and only collected Linux counters. The draft extends collection to macOS and uses the authenticated direct terminal on Unix clients when available, including password-based terminals. Compatibility depends on the remote server allowing separate SSH command sessions. Cisco IOS / IOS XE collection requires supported read-only command output and does not report network traffic; menu-only or exec-disabled appliances remain unsupported. If a connected switch refuses an extra SSH channel, Shellumi stops probing for that terminal; repeated SSH logins and read-only SNMPv3 collection are not automatic fallbacks. Verify with disposable real hosts using [the acceptance checklist](../qa/next-release-manual-acceptance.md#optional-resource-and-reachability-monitors).
 
 ### `GROUP-001` — Group creation and inspector navigation (native acceptance pending)
 

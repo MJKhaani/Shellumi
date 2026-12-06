@@ -68,7 +68,7 @@ fn monitor_acceptance_loopback() {
     fs::write(
         &config,
         format!(
-            "Port {port}\nListenAddress 127.0.0.1\nHostKey \"{}\"\nPidFile \"{}\"\nAuthorizedKeysFile \"{}\"\nAllowUsers {username}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nAuthenticationMethods publickey\nUsePAM no\nStrictModes no\nDisableForwarding yes\nPermitTTY no\nUseDNS no\n",
+            "Port {port}\nListenAddress 127.0.0.1\nHostKey \"{}\"\nPidFile \"{}\"\nAuthorizedKeysFile \"{}\"\nAllowUsers {username}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nAuthenticationMethods publickey\nUsePAM no\nStrictModes no\nDisableForwarding yes\nPermitTTY no\nUseDNS no\nMaxSessions 1\n",
             host_key.display(),
             root.path().join("sshd.pid").display(),
             authorized.display()
@@ -221,6 +221,49 @@ fn monitor_acceptance_loopback() {
     let (_, sampled) =
         collect(&passenger, &running).expect("collect through the authenticated master");
     assert!(sampled.total_memory > 0);
+
+    // Occupy the only channel after proving collection works on the
+    // authenticated master. A Catalyst behaving like MaxSessions=1 cannot
+    // support a second exec channel while the user's terminal is attached.
+    let mut occupied = Server(
+        Command::new("ssh")
+            .args(passenger.iter())
+            .arg("printf 'occupied\n'; read fixture")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = occupied.0.stdout.take().unwrap();
+    let (ready, wait) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        use std::io::BufRead;
+        let mut line = String::new();
+        let _ = std::io::BufReader::new(stdout).read_line(&mut line);
+        let _ = ready.send(line);
+    });
+    assert_eq!(
+        wait.recv_timeout(Duration::from_secs(5)).unwrap().trim(),
+        "occupied"
+    );
+    reader.join().unwrap();
+
+    let adjunct = AdjunctGate::default();
+    assert!(
+        matches!(
+            adjunct.run(&running, || collect_profile(&passenger, &running, None)),
+            Err(CollectError::AdjunctRefused)
+        ),
+        "MaxSessions=1 should be classified as an SSH channel refusal, not an IOS parsing error"
+    );
+    assert_eq!(
+        adjunct.run(&running, || panic!(
+            "logo request must not reach the refused SSH channel"
+        )),
+        Err::<(), _>(CollectError::AdjunctRefused)
+    );
+    drop(occupied);
     drop(master);
     // A socket path can survive a disconnect. Verify the passenger does
     // not even open TCP in that case, not just that a second login fails.

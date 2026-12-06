@@ -12,6 +12,9 @@ pub use shellumi_core::{
     WizardPage,
 };
 pub use shellumi_storage::LegacyDiscardEngine;
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub use terminal_resources::graph_acceptance::verify_terminal_resource_line_graphs;
 pub use ui::icon::ShellumiAssetSource;
 #[cfg(feature = "monitoring-acceptance")]
 #[doc(hidden)]

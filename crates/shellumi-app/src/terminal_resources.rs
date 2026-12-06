@@ -8,7 +8,7 @@ use std::{
     io::Read,
     process::Stdio,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -119,8 +119,71 @@ impl MonitorSocket {
     }
 }
 
+// A single authenticated SSH pane may share only one auxiliary operation at
+// a time. Once the server refuses an additional channel, neither consumer
+// (graphs or automatic logo) retries on this particular SSH session.
+#[derive(Clone, Debug, Default)]
+struct AdjunctGate(Arc<AtomicU8>);
+
+impl PartialEq for AdjunctGate {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for AdjunctGate {}
+
+const ADJUNCT_IDLE: u8 = 0;
+const ADJUNCT_RUNNING: u8 = 1;
+const ADJUNCT_REFUSED: u8 = 2;
+
+struct AdjunctPermit<'a>(&'a AdjunctGate);
+
+impl Drop for AdjunctPermit<'_> {
+    fn drop(&mut self) {
+        let _ = self.0 .0.compare_exchange(
+            ADJUNCT_RUNNING,
+            ADJUNCT_IDLE,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+}
+
+impl AdjunctGate {
+    fn refusal_latched(&self) -> bool {
+        self.0.load(Ordering::Acquire) == ADJUNCT_REFUSED
+    }
+
+    fn run<T>(
+        &self,
+        cancel: &AtomicBool,
+        operation: impl FnOnce() -> Result<T, CollectError>,
+    ) -> Result<T, CollectError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CollectError::Cancelled);
+        }
+        let _permit = match self.0.compare_exchange(
+            ADJUNCT_IDLE,
+            ADJUNCT_RUNNING,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => AdjunctPermit(self),
+            Err(ADJUNCT_REFUSED) => return Err(CollectError::AdjunctRefused),
+            Err(_) => return Err(CollectError::AdjunctBusy),
+        };
+        let result = operation();
+        if matches!(&result, Err(CollectError::AdjunctRefused)) {
+            self.0.store(ADJUNCT_REFUSED, Ordering::Release);
+        }
+        result
+    }
+}
+
 #[derive(Clone)]
 struct TerminalPlan {
+    adjunct: AdjunctGate,
     args: Result<Arc<[String]>, CollectError>,
     saved_destination: SshDestination,
     host_revision: u64,
@@ -130,6 +193,7 @@ struct TerminalPlan {
 
 #[derive(Clone, Eq, PartialEq)]
 struct LogoKey {
+    adjunct: AdjunctGate,
     vault: String,
     host: i64,
     saved_destination: SshDestination,
@@ -160,6 +224,7 @@ impl Drop for LogoDetection {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Scope {
+    adjunct: AdjunctGate,
     vault: String,
     vault_generation: u64,
     host: i64,
@@ -264,6 +329,8 @@ enum CollectError {
     Connection,
     InvalidMetrics,
     RemoteCommand,
+    AdjunctRefused,
+    AdjunctBusy,
     AwaitingSsh,
     IosCountersUnavailable,
     Timeout,
@@ -281,6 +348,8 @@ impl CollectError {
             }
             Self::InvalidMetrics => "The host did not return recognized resource counters.",
             Self::RemoteCommand => "The host did not accept a noninteractive SSH command channel.",
+            Self::AdjunctRefused => "This SSH session refused an extra channel. Monitoring stopped for this terminal.",
+            Self::AdjunctBusy => "Waiting for the other SSH probe.",
             Self::AwaitingSsh => "Waiting for the terminal to finish SSH authentication.",
             Self::IosCountersUnavailable => "Cisco IOS detected, but its SSH account or software did not provide the required CPU and memory counters.",
             Self::Timeout => "Metrics request timed out.",
@@ -703,20 +772,96 @@ fn probe_output_with_deadline(
         // command channel. Recognize only explicit channel rejection phrases.
         let diagnostic = diagnostic.map_err(|_| CollectError::Connection)?;
         let detail = String::from_utf8_lossy(&diagnostic);
-        return if status.code().is_some_and(|code| code != 255)
-            || detail.contains("exec request failed on channel")
-            || detail.contains("session request failed: Session open refused")
-        {
-            Err(CollectError::RemoteCommand)
-        } else {
-            Err(CollectError::Connection)
-        };
+        return Err(probe_failure(status.code(), &detail));
     }
     let output = output.map_err(|_| CollectError::Connection)?;
     if output.len() > limit {
         return Err(CollectError::InvalidMetrics);
     }
     Ok(output)
+}
+
+fn probe_failure(exit_code: Option<i32>, detail: &str) -> CollectError {
+    // On a multiplexed connection the human-readable resource-shortage
+    // reason can stay on the foreground master. The passenger receives
+    // "Session open refused by peer", which is equally non-retryable here.
+    if detail.lines().any(|line| {
+        let line = line.trim_start();
+        let channel_open = line
+            .strip_prefix("channel ")
+            .and_then(|rest| rest.split_once(": open failed: "))
+            .is_some_and(|(number, reason)| {
+                !number.is_empty()
+                    && number.bytes().all(|byte| byte.is_ascii_digit())
+                    && (reason.starts_with("resource shortage")
+                        || reason.starts_with("administratively prohibited"))
+            });
+        channel_open
+            || line.starts_with(
+                "mux_client_request_session: session request failed: Session open refused",
+            )
+    }) {
+        CollectError::AdjunctRefused
+    } else if exit_code.is_some_and(|code| code != 255)
+        || detail.lines().any(|line| {
+            line.trim_start()
+                .starts_with("exec request failed on channel")
+        })
+    {
+        CollectError::RemoteCommand
+    } else {
+        CollectError::Connection
+    }
+}
+
+#[cfg(test)]
+mod adjunct_tests {
+    use super::*;
+
+    #[test]
+    fn channel_refusal_is_not_an_auth_failure_or_command_failure() {
+        assert_eq!(
+            probe_failure(Some(255), "channel 3: open failed: resource shortage:"),
+            CollectError::AdjunctRefused
+        );
+        assert_eq!(
+            probe_failure(
+                Some(255),
+                "mux_client_request_session: session request failed: Session open refused by peer"
+            ),
+            CollectError::AdjunctRefused
+        );
+        assert_eq!(
+            probe_failure(Some(255), "exec request failed on channel 0"),
+            CollectError::RemoteCommand
+        );
+        assert_eq!(
+            probe_failure(Some(255), "Host key verification failed."),
+            CollectError::Connection
+        );
+    }
+
+    #[test]
+    fn refusal_blocks_both_consumers_until_new_pane_and_never_overlaps() {
+        let pane = AdjunctGate::default();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(
+            pane.run(&cancel, || {
+                assert_eq!(
+                    pane.run(&cancel, || panic!("second probe must not be launched")),
+                    Err::<(), _>(CollectError::AdjunctBusy)
+                );
+                Err::<(), _>(CollectError::AdjunctRefused)
+            }),
+            Err(CollectError::AdjunctRefused)
+        );
+        let logo = pane.clone();
+        assert_eq!(
+            logo.run(&cancel, || panic!("refused pane must not be probed again")),
+            Err::<(), _>(CollectError::AdjunctRefused)
+        );
+        assert_eq!(AdjunctGate::default().run(&cancel, || Ok(42)), Ok(42));
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -864,6 +1009,7 @@ impl Shellumi {
             return None;
         }
         Some(Scope {
+            adjunct: plan.adjunct.clone(),
             vault: self.active_vault_id.clone(),
             vault_generation: self.vault_load_generation,
             host,
@@ -891,6 +1037,7 @@ impl Shellumi {
         self.terminal_resources.plans.insert(
             pane_id,
             TerminalPlan {
+                adjunct: AdjunctGate::default(),
                 args,
                 saved_destination: host.destination.clone(),
                 host_revision: self
@@ -962,6 +1109,7 @@ impl Shellumi {
             return None;
         }
         Some(LogoKey {
+            adjunct: plan.adjunct.clone(),
             vault: self.active_vault_id.clone(),
             host: host.id,
             saved_destination: host.destination.clone(),
@@ -1016,19 +1164,22 @@ impl Shellumi {
             state.cancel_in_flight();
         }
         let Some(key) = key else { return };
-        if state.cached.iter().any(|(cached, _)| *cached == key) {
+        if key.adjunct.refusal_latched() || state.cached.iter().any(|(cached, _)| *cached == key) {
             return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
         state.in_flight = Some((key.clone(), generation, cancel.clone()));
         cx.spawn(async move |weak, cx| {
             let args = key.args.clone();
+            let adjunct = key.adjunct.clone();
             let task_cancel = cancel.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    probe_output(&args, OS_PROBE, MAX_LOGO_OUTPUT, &task_cancel)
-                        .map(|data| parse_host_logo(&data))
+                    adjunct.run(&task_cancel, || {
+                        probe_output(&args, OS_PROBE, MAX_LOGO_OUTPUT, &task_cancel)
+                            .map(|data| parse_host_logo(&data))
+                    })
                 })
                 .await;
             let _ = weak.update(cx, |app, cx| {
@@ -1050,7 +1201,12 @@ impl Shellumi {
                 state.in_flight = None;
                 let logo = match result {
                     Ok(logo) => logo,
-                    Err(CollectError::Cancelled) => return,
+                    Err(CollectError::Cancelled | CollectError::AdjunctBusy) => return,
+                    Err(CollectError::AdjunctRefused) => {
+                        tracing::debug!("SSH host declined the auxiliary probe channel");
+                        cx.notify();
+                        return;
+                    }
                     Err(reason) => {
                         tracing::debug!(?reason, "SSH host logo detection unavailable");
                         None
@@ -1083,6 +1239,10 @@ impl Shellumi {
         self.terminal_resources.reset();
         let Some(scope) = desired else { return };
         self.terminal_resources.scope = Some(scope.clone());
+        if scope.adjunct.refusal_latched() {
+            self.terminal_resources.status = Some(CollectError::AdjunctRefused.message());
+            return;
+        }
         let Ok(args) = scope.args.clone() else {
             self.terminal_resources.status = Some(CollectError::Unsupported.message());
             return;
@@ -1096,10 +1256,15 @@ impl Shellumi {
                     return;
                 }
                 let args = args.clone();
+                let adjunct = scope.adjunct.clone();
                 let request_cancel = cancel.clone();
                 let result = cx
                     .background_executor()
-                    .spawn(async move { collect_profile(&args, &request_cancel, profile) })
+                    .spawn(async move {
+                        adjunct.run(&request_cancel, || {
+                            collect_profile(&args, &request_cancel, profile)
+                        })
+                    })
                     .await;
                 let delay = weak.update(cx, |app, cx| {
                     if !request_current(
@@ -1126,6 +1291,7 @@ impl Shellumi {
                             monitor.history.push_back(reading);
                         }
                         Err(CollectError::Cancelled) => return None,
+                        Err(CollectError::AdjunctBusy) => return Some(Duration::from_millis(200)),
                         Err(CollectError::AwaitingSsh) => {
                             monitor.status = Some(CollectError::AwaitingSsh.message());
                             monitor.previous = None;
@@ -1141,6 +1307,7 @@ impl Shellumi {
                                 err,
                                 CollectError::Unsupported
                                     | CollectError::RemoteCommand
+                                    | CollectError::AdjunctRefused
                                     | CollectError::IosCountersUnavailable
                             ) {
                                 cx.notify();
@@ -1198,25 +1365,119 @@ fn empty_bar(status: String) -> Div {
             .flex()
             .items_center()
             .px_1()
-            .child(div().min_w_0().truncate().child(status))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(status),
+            )
             .tooltip(move |_, cx| cx.new(|_| AppTooltip(details.clone())).into()),
     )
 }
 
-const GRAPH_HEIGHT: f32 = 12.0;
+#[cfg(feature = "monitoring-acceptance")]
+pub(crate) mod graph_acceptance;
 
-fn graph_heights(
+const GRAPH_HEIGHT: f32 = 14.0;
+
+fn sparkline_samples(
     values: impl ExactSizeIterator<Item = Option<f64>>,
     maximum: f64,
-) -> impl Iterator<Item = Option<f32>> {
-    let empty = MAX_HISTORY.saturating_sub(values.len());
-    std::iter::repeat_n(None, empty).chain(values.map(move |v| {
-        v.filter(|value| value.is_finite() && *value >= 0.0)
-            .map(|value| {
-                (value / maximum.max(1.0) * f64::from(GRAPH_HEIGHT))
-                    .clamp(1.0, f64::from(GRAPH_HEIGHT)) as f32
-            })
-    }))
+) -> [Option<f32>; MAX_HISTORY] {
+    let mut samples = [None; MAX_HISTORY];
+    let skip = values.len().saturating_sub(MAX_HISTORY);
+    let padding = MAX_HISTORY.saturating_sub(values.len());
+    for (slot, value) in samples[padding..].iter_mut().zip(values.skip(skip)) {
+        *slot = value
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .map(|value| (value / maximum.max(1.0)).clamp(0.0, 1.0) as f32);
+    }
+    samples
+}
+
+/// Adjacent valid observations form a continuous stroke. Gaps split that stroke;
+/// a single observation is a point, not a column or an invented trend.
+fn sparkline_runs(
+    samples: &[Option<f32>; MAX_HISTORY],
+) -> impl Iterator<Item = (usize, &[Option<f32>])> {
+    let mut offset = 0;
+    samples.split(Option::is_none).filter_map(move |run| {
+        let start = offset;
+        offset += run.len() + 1;
+        (!run.is_empty()).then_some((start, run))
+    })
+}
+
+fn sparkline(
+    values: impl ExactSizeIterator<Item = Option<f64>>,
+    maximum: f64,
+    stale: bool,
+) -> impl gpui::IntoElement {
+    use gpui::prelude::*;
+    use gpui::{canvas, point, quad, size, transparent_black, BorderStyle, Bounds, PathBuilder};
+
+    let samples = sparkline_samples(values, maximum);
+    let color = if stale {
+        theme::warning()
+    } else {
+        theme::accent_blue()
+    };
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let inset = px(1.5);
+            if bounds.size.width <= inset * 2.0 || bounds.size.height <= inset * 2.0 {
+                return;
+            }
+            if !bounds.intersects(&window.content_mask().bounds) {
+                return;
+            }
+            let plot = bounds.inset(inset);
+            let position = |index: usize, normalized: f32| {
+                point(
+                    plot.left() + plot.size.width * (index as f32 / (MAX_HISTORY - 1) as f32),
+                    plot.bottom() - plot.size.height * normalized,
+                )
+            };
+            for (start, run) in sparkline_runs(&samples) {
+                let mut points = run.iter().enumerate().filter_map(|(offset, sample)| {
+                    sample.map(|sample| position(start + offset, sample))
+                });
+                let Some(first) = points.next() else { continue };
+                if run.len() == 1 {
+                    let dot =
+                        Bounds::new(first - point(inset, inset), size(inset * 2.0, inset * 2.0));
+                    window.paint_quad(quad(
+                        dot,
+                        inset,
+                        color,
+                        px(0.0),
+                        transparent_black(),
+                        BorderStyle::Solid,
+                    ));
+                    continue;
+                }
+                let mut trend = PathBuilder::stroke(px(1.5));
+                trend.move_to(first);
+                for current in points {
+                    trend.line_to(current);
+                }
+                match trend.build() {
+                    Ok(path) => {
+                        window.paint_path(path, color);
+                        #[cfg(feature = "monitoring-acceptance")]
+                        graph_acceptance::record_stroke(plot.size.width);
+                    }
+                    Err(_) => tracing::debug!("Could not draw resource trend line"),
+                }
+            }
+        },
+    )
+    .flex_1()
+    .min_w_0()
+    .h(px(GRAPH_HEIGHT))
 }
 
 fn metric(
@@ -1229,26 +1490,6 @@ fn metric(
 ) -> impl gpui::IntoElement {
     use gpui::prelude::*;
     let details: SharedString = details.into();
-    let graph = div()
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .items_end()
-        .gap(px(1.0))
-        .overflow_hidden()
-        .h(px(GRAPH_HEIGHT))
-        .children(graph_heights(values, maximum).map(|height| {
-            let slot = div().min_w_0().flex_1().h(px(height.unwrap_or(1.0)));
-            if height.is_some() {
-                slot.rounded_sm().bg(if stale {
-                    theme::warning()
-                } else {
-                    theme::accent_blue()
-                })
-            } else {
-                slot
-            }
-        }));
     div()
         .id(id)
         .min_w_0()
@@ -1259,8 +1500,15 @@ fn metric(
         .overflow_hidden()
         .gap_1()
         .px_1()
-        .child(div().w(px(58.0)).flex_none().truncate().child(label))
-        .child(graph)
+        .child(
+            div()
+                .w(px(58.0))
+                .flex_none()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(label),
+        )
+        .child(sparkline(values, maximum, stale))
         .tooltip(move |_, cx| cx.new(|_| AppTooltip(details.clone())).into())
 }
 
@@ -1351,14 +1599,26 @@ fn resources_bar(history: &VecDeque<Reading>, now: &Reading, status: Option<Stri
 }
 
 pub(crate) fn terminal_resources_preview() -> Div {
-    let history: VecDeque<_> = [17.0, 22.0, 32.0, 20.0, 27.0, 38.0, 30.0, 23.0]
+    let cpu = [
+        16, 19, 22, 20, 27, 43, 37, 30, 21, 14, 19, 30, 33, 25, 27, 48, 47, 39, 34, 28,
+    ];
+    let memory = [
+        35, 36, 35, 38, 38, 42, 43, 45, 48, 46, 46, 44, 47, 53, 52, 55, 54, 52, 54, 56,
+    ];
+    let traffic = [
+        8, 13, 8, 19, 9, 29, 42, 18, 7, 11, 16, 40, 26, 11, 19, 15, 22, 12, 29, 20,
+    ];
+    let total_memory = 8 * 1024 * 1024 * 1024;
+    let history: VecDeque<_> = cpu
         .into_iter()
-        .map(|cpu| Reading {
-            cpu: Some(cpu),
+        .zip(memory)
+        .zip(traffic)
+        .map(|((cpu, memory), traffic)| Reading {
+            cpu: Some(f64::from(cpu)),
             cores: 8,
-            memory_used: 3_435_973_837 + (cpu as u64 * 13_000_000),
-            memory_total: 8 * 1024 * 1024 * 1024,
-            network: Some((cpu * 65_000.0, cpu * 9_800.0)),
+            memory_used: total_memory * memory / 100,
+            memory_total: total_memory,
+            network: Some((f64::from(traffic) * 65_000.0, f64::from(traffic) * 9_800.0)),
             interfaces: 2,
         })
         .collect();
@@ -1370,23 +1630,21 @@ mod resource_bar_tests {
     use super::*;
 
     #[test]
-    fn sparkline_right_aligns_samples_and_preserves_missing_data() {
-        let heights: Vec<_> = graph_heights(
-            [None, Some(0.0), Some(50.0), Some(200.0), Some(f64::NAN)].into_iter(),
+    fn sparkline_right_aligns_samples_and_never_connects_across_a_gap() {
+        let samples = sparkline_samples(
+            [Some(0.0), Some(50.0), None, Some(200.0), Some(f64::NAN)].into_iter(),
             100.0,
-        )
-        .collect();
-        assert_eq!(heights.len(), MAX_HISTORY);
-        assert!(heights[..MAX_HISTORY - 4].iter().all(Option::is_none));
+        );
+        assert!(samples[..MAX_HISTORY - 5].iter().all(Option::is_none));
+        let runs = sparkline_runs(&samples).collect::<Vec<_>>();
         assert_eq!(
-            heights[MAX_HISTORY - 4..],
+            runs,
             [
-                Some(1.0),
-                Some(GRAPH_HEIGHT / 2.0),
-                Some(GRAPH_HEIGHT),
-                None
+                (MAX_HISTORY - 5, &[Some(0.0), Some(0.5)][..]),
+                (MAX_HISTORY - 2, &[Some(1.0)][..]),
             ]
         );
+        assert_eq!(sparkline_runs(&[None; MAX_HISTORY]).count(), 0);
     }
 
     #[test]

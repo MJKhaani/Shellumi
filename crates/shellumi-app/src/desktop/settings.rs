@@ -427,7 +427,7 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Terminal resources",
-                        "Show compact graphs above supported SSH terminals. Available metrics depend on the host. Off by default.".into(),
+                        "Show compact line graphs above supported SSH terminals. Available metrics depend on the host. Off by default.".into(),
                         button("monitor-terminal-pref", if prefs.terminal_resources_enabled { "On" } else { "Off" })
                             .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_terminal", 0, cx)))
                             .into_any_element(),
