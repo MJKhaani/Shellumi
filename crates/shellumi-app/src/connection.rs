@@ -315,6 +315,8 @@ impl Shellumi {
         let active_vault_id = op_ctx.vault_id.clone();
         let active_key = self.active_vault_key();
         let handle = window.window_handle();
+        let monitor =
+            !sftp && (self.terminal_resources_enabled() || self.host_logo_detection_enabled());
         let legacy = !sftp && self.desktop.preferences.allow_legacy_ssh_algorithms;
         self.desktop.message = Some("Resolving connection identity…".into());
         cx.notify();
@@ -336,7 +338,10 @@ impl Shellumi {
                     &options,
                 );
             }
-            Ok::<_, String>(plan)
+            let socket = monitor
+                .then(|| crate::terminal_resources::MonitorSocket::prepare(&plan))
+                .flatten();
+            Ok::<_, String>((plan, socket))
         });
         cx.spawn(async move |app, cx| {
             let result = task.await;
@@ -354,14 +359,17 @@ impl Shellumi {
                         );
                         return;
                     }
-                    let result = result.and_then(|plan| {
+                    let result = result.and_then(|(plan, socket)| {
                         let program = if sftp { "sftp" } else { "ssh" };
-                        let arguments = if sftp {
+                        let mut arguments = if sftp {
                             plan.sftp_arguments.clone()
                         } else {
                             plan.ssh_arguments.clone()
                         };
-                        Ok((askpass::command(program, arguments, &plan)?, plan))
+                        if let Some(socket) = &socket {
+                            socket.foreground_args(&mut arguments);
+                        }
+                        Ok((askpass::command(program, arguments, &plan)?, plan, socket))
                     });
                     match result {
                         Err(error) => {
@@ -369,7 +377,7 @@ impl Shellumi {
                                 Some(format!("Connection could not start: {error}"));
                             cx.notify();
                         }
-                        Ok((command, plan)) => {
+                        Ok((command, plan, socket)) => {
                             app.desktop.message = None;
                             let helper_environment = command
                                 .env
@@ -415,7 +423,9 @@ impl Shellumi {
                                     .and_then(|tab| tab.panes.last())
                                     .map(|pane| pane.id)
                                 {
-                                    app.register_terminal_resource_plan(pane_id, &plan, &host);
+                                    app.register_terminal_resource_plan(
+                                        pane_id, &plan, &host, socket,
+                                    );
                                 }
                                 return;
                             }
@@ -440,7 +450,9 @@ impl Shellumi {
                                     .and_then(|tab| tab.panes.first())
                                     .map(|pane| pane.id)
                                 {
-                                    app.register_terminal_resource_plan(pane_id, &plan, &host);
+                                    app.register_terminal_resource_plan(
+                                        pane_id, &plan, &host, socket,
+                                    );
                                 }
                             }
                             if sftp && app.tabs.len() > previous_tab_count {

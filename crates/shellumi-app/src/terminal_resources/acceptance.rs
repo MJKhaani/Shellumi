@@ -187,6 +187,65 @@ fn monitor_acceptance_loopback() {
         ),
         Err(CollectError::Timeout)
     );
+    // Reuse the already authenticated transport without lending the
+    // collector either the fixture's private key or a known_hosts override.
+    let plan = plan(&key);
+    let socket = MonitorSocket::prepare(&plan).unwrap();
+    let mut foreground = scoped_fixture_args(&plan, &known_hosts);
+    socket.foreground_args(&mut foreground);
+    let master_log = root.path().join("master.log");
+    let mut master = Server(
+        Command::new("ssh")
+            .arg("-N")
+            .args(foreground)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(File::create(&master_log).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let passenger = socket.probe_args(&plan.destination);
+    let started = Instant::now();
+    while !multiplex_socket_ready(&passenger) {
+        assert!(
+            master.0.try_wait().unwrap().is_none(),
+            "SSH master exited: {}",
+            fs::read_to_string(&master_log).unwrap_or_default()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "SSH master was not ready"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (_, sampled) =
+        collect(&passenger, &running).expect("collect through the authenticated master");
+    assert!(sampled.total_memory > 0);
+    drop(master);
+    // A socket path can survive a disconnect. Verify the passenger does
+    // not even open TCP in that case, not just that a second login fails.
+    let _ = fs::remove_file(&socket.path);
+    drop(std::os::unix::net::UnixListener::bind(&socket.path).unwrap());
+    let trap = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    trap.set_nonblocking(true).unwrap();
+    let disconnected =
+        SshDestination::new("127.0.0.1", username, trap.local_addr().unwrap().port()).unwrap();
+    let disconnected_passenger = socket.probe_args(&disconnected);
+    assert!(multiplex_socket_ready(&disconnected_passenger));
+    assert_eq!(
+        probe_output(
+            &disconnected_passenger,
+            "printf fallback",
+            MAX_LOGO_OUTPUT,
+            &running
+        ),
+        Err(CollectError::Connection)
+    );
+    assert_eq!(
+        trap.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+
     let cancelled = Arc::new(AtomicBool::new(false));
     let stop = Arc::clone(&cancelled);
     let stop = std::thread::spawn(move || {

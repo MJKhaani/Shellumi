@@ -59,9 +59,11 @@ Formatting must pass for the exact release commit before packaging; screenshots 
 
 ## Optional resource and reachability monitors
 
-- **NOT TESTED:** Open Personalize on a fresh device, check that both toggles are off, and confirm the charts/host indicators are labeled examples. Use Back and Keep current settings, then finish and confirm only explicit choices persisted.
-- **NOT TESTED:** From Settings → Monitoring enable each feature independently, adjust intervals and reset the category. On a disposable Linux host with a known SSH key and approved key-based login, confirm the live CPU, RAM and network charts, text-only hovers and unavailable/stale states. Confirm unsupported transports do not show invented data. Check that vault lock or tab change stops collection.
-- **NOT TESTED:** Open Hosts with saved lab hosts and a host that intentionally does not answer ICMP. Compare Grid and List and check that the UI says no reply, not offline. Check invalid destinations, a jump-only host, vault switch, moving away from Hosts and turning the feature back off. Cover Windows, macOS and Linux ping behavior separately.
+- **NOT TESTED:** Open Personalize on a fresh device, check that all three toggles are off, and confirm the charts/host indicators are labeled examples. Use Back and Keep current settings, then finish and confirm only explicit choices persisted.
+- **NOT TESTED:** From Settings → Monitoring enable each feature independently, adjust intervals and reset the category. On a disposable Linux host with a known SSH key and approved key-based login, confirm the live CPU, RAM and network charts, text-only hovers and unavailable/stale states. Resize with and without the inspector open; the strip should stay one line tall with equal graph widths and no terminal overlap. Confirm unsupported transports do not show invented data. Check that vault lock or tab change stops collection.
+- **NOT TESTED:** Connect to a disposable macOS host with a saved password and then a key. Verify CPU, memory and network, and no new background password/Keychain prompt. Try an already-open terminal after turning monitoring on, reconnect, and verify monitoring stops on disconnect or vault lock.
+- **NOT TESTED:** Check supported IOS and IOS XE versions with read-only CLI access. Confirm reported CPU and processor-pool memory match the device, and the network series stays blank. On devices that deny noninteractive command execution, confirm Shellumi reports unavailable instead of a false credential failure.
+- **NOT TESTED:** Open Hosts with saved lab hosts and a host that intentionally does not answer ICMP. Compare the icon outlines in Grid and List. A fresh reply should pulse once and settle; no reply should stay amber, with the icon tooltip saying no reply rather than offline. Check both protocol and custom host icons. Check invalid destinations, a jump-only host, vault switch, moving away from Hosts and turning the feature back off. Cover Windows, macOS and Linux ping behavior separately.
 
 ## Host logo selection
 
@@ -70,7 +72,7 @@ Formatting must pass for the exact release commit before packaging; screenshots 
 
 ### Automated monitoring acceptance
 
-Linux CI exercises the production SSH probe against disposable loopback OpenSSH with generated, strictly pinned identities, including bounded failures, and the production ICMP subprocess against loopback. The graphical GPUI harness opens Personalize and activates all three actual monitor switches by keyboard, verifies they only update a wizard draft, and checks preference persistence and skip behavior. These fixtures do not certify a particular real-device route, macOS or Windows ping behavior, or manual visual fit and hover behavior across window sizes.
+Linux CI exercises the production SSH probe against disposable loopback OpenSSH with generated, strictly pinned identities, including bounded failures, and the production ICMP subprocess against loopback. The graphical GPUI harness opens Personalize and activates all three actual monitor switches by keyboard, verifies they only update a wizard draft, and checks preference persistence and skip behavior. macOS CI also runs the production Darwin collector command locally and validates its real CPU, memory, and network output. These fixtures do not certify a particular real-device route, macOS or Windows ping behavior, or manual visual fit and hover behavior across window sizes.
 
 To run these fixtures explicitly in a disposable Linux desktop environment:
 

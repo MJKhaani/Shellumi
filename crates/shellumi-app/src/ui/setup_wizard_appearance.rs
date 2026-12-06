@@ -295,7 +295,7 @@ impl SetupWizardView {
                         .child(self.monitoring_toggle(0, "wizard-terminal-resources", draft.terminal_resources,
                             "Show terminal resource graphs", |draft| &mut draft.terminal_resources, cx))
                         .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
-                            .child("CPU, memory, and network activity above a supported Linux SSH terminal."))
+                            .child("Compact CPU, memory, and network graphs above supported SSH terminals. Available metrics depend on the host."))
                         .child(crate::terminal_resources::terminal_resources_preview()),
                 )
                 .child(
@@ -304,7 +304,7 @@ impl SetupWizardView {
                         .child(self.monitoring_toggle(1, "wizard-host-reachability", draft.host_reachability,
                             "Check host reachability (ICMP)", |draft| &mut draft.host_reachability, cx))
                         .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
-                            .child("Show the most recent ping result next to each host. No reply does not mean it is offline."))
+                            .child("Show the latest ping result around each host icon. A reply gives a short pulse; no reply does not mean offline."))
                         .child(crate::host_reachability::host_reachability_preview()),
                 )
                 .child(

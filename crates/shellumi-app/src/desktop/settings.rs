@@ -427,7 +427,7 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Terminal resources",
-                        "Show CPU, memory, and network graphs above supported Linux SSH terminals. Off by default.".into(),
+                        "Show compact graphs above supported SSH terminals. Available metrics depend on the host. Off by default.".into(),
                         button("monitor-terminal-pref", if prefs.terminal_resources_enabled { "On" } else { "Off" })
                             .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_terminal", 0, cx)))
                             .into_any_element(),
@@ -440,7 +440,7 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Host reachability (ICMP)",
-                        "Ping saved hosts directly from this computer while Hosts is open. A missing reply does not mean a host is down.".into(),
+                        "Show the latest direct ping around each host icon, with a brief pulse on a reply. No reply does not mean offline.".into(),
                         button("monitor-host-pref", if prefs.host_reachability_enabled { "On" } else { "Off" })
                             .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_hosts", 0, cx)))
                             .into_any_element(),

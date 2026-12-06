@@ -17,7 +17,15 @@ use std::{
 const MAX_HISTORY: usize = 20;
 const MAX_OUTPUT: usize = 128 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
-const LINUX_PROBE: &str = "if [ \"$(uname -s)\" != Linux ]; then printf 'unsupported\\n'; exit 0; fi; printf 'shellumi-linux-v1\\n'; cat /proc/stat && printf '\\n--memory--\\n' && cat /proc/meminfo && printf '\\n--network--\\n' && cat /proc/net/dev";
+const HOST_PROBE: &str = concat!(
+    r#"LC_ALL=C; export LC_ALL; case "$(uname -s)" in "#,
+    r#"Linux) printf 'shellumi-linux-v1\n'; cat /proc/stat && printf '\n--memory--\n' && cat /proc/meminfo && printf '\n--network--\n' && cat /proc/net/dev;; "#,
+    r#"Darwin) printf 'shellumi-darwin-v1\n'; /usr/sbin/sysctl -n hw.memsize hw.logicalcpu && printf '\n--top--\n' && /usr/bin/top -l 2 -s 1 -n 0 && printf '\n--network--\n' && /usr/sbin/netstat -ibn;; "#,
+    r#"*) printf 'unsupported\n';; esac"#,
+);
+const IOS_VERSION: &str = "show version | include ^Cisco IOS";
+const IOS_CPU: &str = "show processes cpu | include CPU utilization";
+const IOS_MEMORY: &str = "show memory statistics | include ^Processor";
 
 const MAX_LOGO_OUTPUT: usize = 4 * 1024;
 const MAX_LOGO_CACHE: usize = 128;
@@ -26,11 +34,98 @@ const OS_PROBE: &str = concat!(
     r#"if [ "$kernel" = Linux ] && [ -r /etc/os-release ]; then cat /etc/os-release; fi"#
 );
 
+/// A private, randomly named socket belongs to one visible SSH terminal.
+/// Metrics may attach to this authenticated session, never authenticate again.
+#[derive(Clone)]
+pub(crate) struct MonitorSocket {
+    _directory: Arc<tempfile::TempDir>,
+    path: String,
+}
+
+impl MonitorSocket {
+    #[cfg(unix)]
+    pub(crate) fn prepare(plan: &ConnectionPlan) -> Option<Self> {
+        if plan.jump_host.is_some() {
+            return None;
+        }
+        // Keep AF_UNIX paths short (macOS allows roughly 104 bytes).
+        use std::os::unix::fs::PermissionsExt;
+        let directory = match tempfile::Builder::new()
+            .prefix("sm-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+        {
+            Ok(directory) => directory,
+            Err(error) => {
+                tracing::warn!(kind = ?error.kind(), "Cannot prepare private SSH monitoring socket");
+                return None;
+            }
+        };
+        let path = directory.path().join("ssh");
+        Some(Self {
+            path: path.to_str()?.to_owned(),
+            _directory: Arc::new(directory),
+        })
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn prepare(_: &ConnectionPlan) -> Option<Self> {
+        None
+    }
+
+    pub(crate) fn foreground_args(&self, arguments: &mut Vec<String>) {
+        arguments.splice(
+            0..0,
+            [
+                "-S".into(),
+                self.path.clone(),
+                "-o".into(),
+                "ControlMaster=yes".into(),
+                "-o".into(),
+                "ControlPersist=no".into(),
+            ],
+        );
+    }
+
+    fn probe_args(&self, destination: &SshDestination) -> Arc<[String]> {
+        // OpenSSH otherwise falls back to a fresh network connection when the
+        // control socket disappears. This local command terminates that path
+        // before any network I/O (including DNS) or credential interaction.
+        let mut arguments: Vec<String> = [
+            "-F",
+            "none",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ClearAllForwardings=yes",
+            "-o",
+            "ProxyCommand=/usr/bin/false",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        arguments.extend(["-S".into(), self.path.clone()]);
+        arguments.extend(destination.openssh_arguments().into_iter().map(|arg| {
+            if arg == "StrictHostKeyChecking=ask" {
+                "StrictHostKeyChecking=yes".into()
+            } else {
+                arg
+            }
+        }));
+        arguments.into()
+    }
+}
+
 #[derive(Clone)]
 struct TerminalPlan {
     args: Result<Arc<[String]>, CollectError>,
     saved_destination: SshDestination,
     host_revision: u64,
+    socket: Option<MonitorSocket>,
+    vault: String,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -108,6 +203,7 @@ impl Drop for TerminalResources {
 struct Counters {
     total_cpu: u64,
     idle_cpu: u64,
+    cpu_percent: Option<f64>,
     cores: usize,
     total_memory: u64,
     available_memory: u64,
@@ -126,10 +222,12 @@ struct Reading {
 
 impl Reading {
     fn between(old: Option<&(Instant, Counters)>, now: Instant, new: &Counters) -> Self {
-        let cpu = old.and_then(|(_, old)| {
-            let total = new.total_cpu.checked_sub(old.total_cpu)?;
-            let idle = new.idle_cpu.checked_sub(old.idle_cpu)?;
-            (total > 0 && idle <= total).then(|| 100.0 * (total - idle) as f64 / total as f64)
+        let cpu = new.cpu_percent.or_else(|| {
+            old.and_then(|(_, old)| {
+                let total = new.total_cpu.checked_sub(old.total_cpu)?;
+                let idle = new.idle_cpu.checked_sub(old.idle_cpu)?;
+                (total > 0 && idle <= total).then(|| 100.0 * (total - idle) as f64 / total as f64)
+            })
         });
         let network = old.and_then(|(at, old)| {
             let elapsed = now.duration_since(*at).as_secs_f64();
@@ -165,6 +263,9 @@ enum CollectError {
     Unsupported,
     Connection,
     InvalidMetrics,
+    RemoteCommand,
+    AwaitingSsh,
+    IosCountersUnavailable,
     Timeout,
     Cancelled,
 }
@@ -173,12 +274,15 @@ impl CollectError {
     fn message(self) -> &'static str {
         match self {
             Self::Unsupported => {
-                "Needs a Linux host and direct SSH with noninteractive key authentication."
+                "Metrics require a supported direct SSH host. Password sessions need SSH connection sharing."
             }
             Self::Connection => {
-                "SSH metrics connection failed. Check the saved key and known-host entry."
+                "Metrics could not open an SSH channel. Check that the terminal is connected and host trust is established."
             }
-            Self::InvalidMetrics => "Host did not return supported Linux counters.",
+            Self::InvalidMetrics => "The host did not return recognized resource counters.",
+            Self::RemoteCommand => "The host did not accept a noninteractive SSH command channel.",
+            Self::AwaitingSsh => "Waiting for the terminal to finish SSH authentication.",
+            Self::IosCountersUnavailable => "Cisco IOS detected, but its SSH account or software did not provide the required CPU and memory counters.",
             Self::Timeout => "Metrics request timed out.",
             Self::Cancelled => "Metrics request stopped.",
         }
@@ -190,16 +294,19 @@ trait Collector {
     fn parse(&self, output: &[u8]) -> Result<Counters, CollectError>;
 }
 
-struct LinuxProc;
+struct PosixMetrics;
 
-impl Collector for LinuxProc {
+impl Collector for PosixMetrics {
     fn command(&self) -> &'static str {
-        LINUX_PROBE
+        HOST_PROBE
     }
 
     fn parse(&self, output: &[u8]) -> Result<Counters, CollectError> {
         let invalid = CollectError::InvalidMetrics;
         let output = std::str::from_utf8(output).map_err(|_| invalid)?;
+        if output.starts_with("shellumi-darwin-v1\n") {
+            return darwin_counters(output).ok_or(invalid);
+        }
         if output.trim() == "unsupported" {
             return Err(CollectError::Unsupported);
         }
@@ -269,6 +376,7 @@ impl Collector for LinuxProc {
         Ok(Counters {
             total_cpu,
             idle_cpu,
+            cpu_percent: None,
             cores,
             total_memory,
             available_memory,
@@ -277,8 +385,189 @@ impl Collector for LinuxProc {
     }
 }
 
+fn percent(value: &str) -> Option<f64> {
+    let value: f64 = value.trim().parse().ok()?;
+    (0.0..=100.0).contains(&value).then_some(value)
+}
+
+fn darwin_bytes(value: &str) -> Option<u64> {
+    let number_end = value.find(|ch: char| !ch.is_ascii_digit() && ch != '.')?;
+    let (number, unit) = value.split_at(number_end);
+    let magnitude: f64 = number.parse().ok()?;
+    let multiplier = match unit {
+        "B" => 1.0,
+        "K" => 1024.0,
+        "M" => 1024.0 * 1024.0,
+        "G" => 1024.0 * 1024.0 * 1024.0,
+        "T" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    let bytes = magnitude * multiplier;
+    (0.0..u64::MAX as f64)
+        .contains(&bytes)
+        .then_some(bytes as u64)
+}
+
+fn darwin_interfaces(network: &str) -> BTreeMap<String, (u64, u64)> {
+    let mut interfaces = BTreeMap::new();
+    let mut lines = network.lines();
+    let Some(header) = lines.next() else {
+        return interfaces;
+    };
+    let Some(rx) = header
+        .split_whitespace()
+        .position(|column| column == "Ibytes")
+    else {
+        return interfaces;
+    };
+    let Some(tx) = header
+        .split_whitespace()
+        .position(|column| column == "Obytes")
+    else {
+        return interfaces;
+    };
+    for line in lines {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let name = fields
+            .first()
+            .copied()
+            .unwrap_or_default()
+            .trim_end_matches('*');
+        if name.is_empty()
+            || name == "lo0"
+            || !fields
+                .get(2)
+                .is_some_and(|network| network.starts_with("<Link#"))
+        {
+            continue;
+        }
+        if let (Some(rx), Some(tx)) = (
+            fields.get(rx).and_then(|value| value.parse().ok()),
+            fields.get(tx).and_then(|value| value.parse().ok()),
+        ) {
+            interfaces.insert(name.into(), (rx, tx));
+        }
+    }
+    interfaces
+}
+
+fn darwin_counters(data: &str) -> Option<Counters> {
+    let (sysctl, rest) = data
+        .strip_prefix("shellumi-darwin-v1\n")?
+        .split_once("\n--top--\n")?;
+    let (top, network) = rest.split_once("\n--network--\n")?;
+    let mut sysctl = sysctl.lines();
+    let total_memory = sysctl.next()?.trim().parse::<u64>().ok()?;
+    let cores = sysctl.next()?.trim().parse::<usize>().ok()?;
+    if total_memory == 0 || cores == 0 {
+        return None;
+    }
+    let idle = top
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("CPU usage:"))?
+        .split(',')
+        .find_map(|part| part.trim().strip_suffix("% idle").and_then(percent))?;
+    let used = top
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("PhysMem:"))?
+        .split_whitespace()
+        .next()
+        .and_then(darwin_bytes)?;
+    // top rounds quantities displayed in G; don't report more than installed.
+    if used > total_memory.saturating_add(total_memory / 10) {
+        return None;
+    }
+    Some(Counters {
+        total_cpu: 0,
+        idle_cpu: 0,
+        cpu_percent: Some(100.0 - idle),
+        cores,
+        total_memory,
+        available_memory: total_memory.saturating_sub(used),
+        interfaces: darwin_interfaces(network),
+    })
+}
+
+fn ios_capable(data: &[u8]) -> bool {
+    std::str::from_utf8(data).is_ok_and(|data| {
+        data.lines().any(|line| {
+            line.trim_start().starts_with("Cisco IOS Software,")
+                || line.trim_start().starts_with("Cisco IOS XE Software,")
+        })
+    })
+}
+
+fn ios_counters(cpu: &[u8], memory: &[u8]) -> Option<Counters> {
+    let cpu = std::str::from_utf8(cpu).ok()?;
+    let cpu = cpu.lines().find_map(|line| {
+        let rest = line
+            .trim_start()
+            .strip_prefix("CPU utilization for five seconds:")?;
+        percent(rest.split_once('%')?.0)
+    })?;
+    let memory = std::str::from_utf8(memory).ok()?;
+    let (total_memory, available_memory) = memory.lines().find_map(|line| {
+        let line = line.trim_start();
+        if let Some(fields) = line.strip_prefix("Processor Pool Total:") {
+            let total: u64 = fields.split_whitespace().next()?.parse().ok()?;
+            let used: u64 = fields
+                .split_once("Used:")?
+                .1
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()?;
+            let free: u64 = fields
+                .split_once("Free:")?
+                .1
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()?;
+            return (total > 0 && used.checked_add(free) == Some(total)).then_some((total, free));
+        }
+        let mut fields = line.split_whitespace();
+        if fields.next()? != "Processor" {
+            return None;
+        }
+        let head = fields.next()?;
+        if !head.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let total: u64 = fields.next()?.parse().ok()?;
+        let used: u64 = fields.next()?.parse().ok()?;
+        let free: u64 = fields.next()?.parse().ok()?;
+        (total > 0 && used.checked_add(free) == Some(total)).then_some((total, free))
+    })?;
+    Some(Counters {
+        total_cpu: 0,
+        idle_cpu: 0,
+        cpu_percent: Some(cpu),
+        cores: 0,
+        total_memory,
+        available_memory,
+        interfaces: BTreeMap::new(),
+    })
+}
+
 fn probe_arguments(plan: &ConnectionPlan) -> Result<Vec<String>, CollectError> {
-    if plan.uses_askpass() || plan.jump_host.is_some() {
+    if plan.uses_askpass()
+        || plan.jump_host.is_some()
+        || plan.ssh_arguments.iter().any(|arg| {
+            [
+                "HostKeyAlgorithms=",
+                "PubkeyAcceptedAlgorithms=",
+                "PubkeyAcceptedKeyTypes=",
+                "KexAlgorithms=",
+                "Ciphers=",
+                "MACs=",
+            ]
+            .iter()
+            .any(|prefix| arg.starts_with(prefix))
+        })
+    {
         return Err(CollectError::Unsupported);
     }
     if plan
@@ -324,6 +613,24 @@ fn probe_arguments(plan: &ConnectionPlan) -> Result<Vec<String>, CollectError> {
     Ok(args)
 }
 
+fn multiplex_socket_ready(args: &[String]) -> bool {
+    let socket = args
+        .windows(2)
+        .find(|pair| pair[0] == "-S")
+        .map(|pair| &pair[1]);
+    let Some(socket) = socket else { return true };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::symlink_metadata(socket).is_ok_and(|meta| meta.file_type().is_socket())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = socket;
+        false
+    }
+}
+
 fn probe_output(
     args: &[String],
     command: &'static str,
@@ -343,25 +650,34 @@ fn probe_output_with_deadline(
     if cancel.load(Ordering::Relaxed) {
         return Err(CollectError::Cancelled);
     }
+    if !multiplex_socket_ready(args) {
+        return Err(CollectError::AwaitingSsh);
+    }
     let mut child = shellumi_core::process::background_command("ssh")
         .args(args)
         .arg(command)
         .env("SSH_ASKPASS_REQUIRE", "never")
         .env_remove("SSH_ASKPASS")
+        .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| CollectError::Connection)?;
-    let Some(stdout) = child.stdout.take() else {
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
         return Err(CollectError::Connection);
     };
-    let read = std::thread::spawn(move || {
+    let output = std::thread::spawn(move || {
         let mut output = Vec::new();
         stdout.take((limit + 1) as u64).read_to_end(&mut output)?;
         Ok::<_, std::io::Error>(output)
+    });
+    let diagnostic = std::thread::spawn(move || {
+        let mut diagnostic = Vec::new();
+        stderr.take(4096).read_to_end(&mut diagnostic)?;
+        Ok::<_, std::io::Error>(diagnostic)
     });
     let started = Instant::now();
     let result = loop {
@@ -369,8 +685,8 @@ fn probe_output_with_deadline(
             break Err(CollectError::Cancelled);
         }
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => break Ok(()),
-            Ok(Some(_)) | Err(_) => break Err(CollectError::Connection),
+            Ok(Some(status)) => break Ok(status),
+            Err(_) => break Err(CollectError::Connection),
             Ok(None) if started.elapsed() >= timeout => break Err(CollectError::Timeout),
             Ok(None) => std::thread::sleep(Duration::from_millis(40)),
         }
@@ -379,8 +695,23 @@ fn probe_output_with_deadline(
         let _ = child.kill();
         let _ = child.wait();
     }
-    let output = read.join().map_err(|_| CollectError::Connection)?;
-    result?;
+    let output = output.join().map_err(|_| CollectError::Connection)?;
+    let diagnostic = diagnostic.join().map_err(|_| CollectError::Connection)?;
+    let status = result?;
+    if !status.success() {
+        // The client exit status 255 can mean trust/auth failure or a denied
+        // command channel. Recognize only explicit channel rejection phrases.
+        let diagnostic = diagnostic.map_err(|_| CollectError::Connection)?;
+        let detail = String::from_utf8_lossy(&diagnostic);
+        return if status.code().is_some_and(|code| code != 255)
+            || detail.contains("exec request failed on channel")
+            || detail.contains("session request failed: Session open refused")
+        {
+            Err(CollectError::RemoteCommand)
+        } else {
+            Err(CollectError::Connection)
+        };
+    }
     let output = output.map_err(|_| CollectError::Connection)?;
     if output.len() > limit {
         return Err(CollectError::InvalidMetrics);
@@ -388,10 +719,62 @@ fn probe_output_with_deadline(
     Ok(output)
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CollectorProfile {
+    Posix,
+    Ios,
+}
+
+fn ios_readings(args: &[String], cancel: &AtomicBool) -> Result<Counters, CollectError> {
+    let cpu = probe_output(args, IOS_CPU, MAX_LOGO_OUTPUT, cancel);
+    let cpu = match cpu {
+        Err(CollectError::RemoteCommand) => return Err(CollectError::IosCountersUnavailable),
+        result => result?,
+    };
+    let memory = match probe_output(args, IOS_MEMORY, MAX_LOGO_OUTPUT, cancel) {
+        Err(CollectError::RemoteCommand) => return Err(CollectError::IosCountersUnavailable),
+        result => result?,
+    };
+    ios_counters(&cpu, &memory).ok_or(CollectError::IosCountersUnavailable)
+}
+
+fn collect_profile(
+    args: &[String],
+    cancel: &AtomicBool,
+    selected: Option<CollectorProfile>,
+) -> Result<(Instant, Counters, CollectorProfile), CollectError> {
+    if selected == Some(CollectorProfile::Ios) {
+        return Ok((
+            Instant::now(),
+            ios_readings(args, cancel)?,
+            CollectorProfile::Ios,
+        ));
+    }
+    let collector = PosixMetrics;
+    match probe_output(args, collector.command(), MAX_OUTPUT, cancel) {
+        Ok(payload) => match collector.parse(&payload) {
+            Ok(counters) => return Ok((Instant::now(), counters, CollectorProfile::Posix)),
+            Err(err) if selected.is_some() || payload.starts_with(b"shellumi-") => return Err(err),
+            Err(CollectError::Unsupported | CollectError::InvalidMetrics) => {}
+            Err(err) => return Err(err),
+        },
+        Err(CollectError::RemoteCommand) if selected.is_none() => {}
+        Err(error) => return Err(error),
+    }
+
+    // A second, benign probe identifies IOS explicitly. Never send more IOS
+    // commands just because a Unix command or authentication failed.
+    let version = probe_output(args, IOS_VERSION, MAX_LOGO_OUTPUT, cancel)?;
+    if !ios_capable(&version) {
+        return Err(CollectError::Unsupported);
+    }
+    let counters = ios_readings(args, cancel)?;
+    Ok((Instant::now(), counters, CollectorProfile::Ios))
+}
+
+#[cfg(test)]
 fn collect(args: &[String], cancel: &AtomicBool) -> Result<(Instant, Counters), CollectError> {
-    let collector = LinuxProc;
-    let payload = probe_output(args, collector.command(), MAX_OUTPUT, cancel)?;
-    Ok((Instant::now(), collector.parse(&payload)?))
+    collect_profile(args, cancel, None).map(|(now, counters, _)| (now, counters))
 }
 
 fn parse_host_logo(output: &[u8]) -> Option<&'static str> {
@@ -464,25 +847,31 @@ impl Shellumi {
         let HostState::Loaded(hosts) = &self.hosts else {
             return None;
         };
-        if !hosts.iter().any(|saved| {
+        let saved = hosts.iter().find(|saved| {
             saved.id == host && saved.protocol() == shellumi_core::ConnectionProtocol::Ssh
-        }) {
+        })?;
+        let plan = self.terminal_resources.plans.get(&pane.id)?;
+        let host_revision = self
+            .connection_ops
+            .host_revisions
+            .get(&host)
+            .copied()
+            .unwrap_or(0);
+        if plan.vault != self.active_vault_id
+            || plan.saved_destination != saved.destination
+            || plan.host_revision != host_revision
+        {
             return None;
         }
         Some(Scope {
             vault: self.active_vault_id.clone(),
             vault_generation: self.vault_load_generation,
             host,
-            host_revision: self
-                .connection_ops
-                .host_revisions
-                .get(&host)
-                .copied()
-                .unwrap_or(0),
+            host_revision,
             interval: self
                 .terminal_resources_interval()
                 .clamp(Duration::from_secs(5), Duration::from_secs(300)),
-            args: self.terminal_resources.plans.get(&pane.id)?.args.clone(),
+            args: plan.args.clone(),
         })
     }
 
@@ -493,11 +882,16 @@ impl Shellumi {
         pane_id: u64,
         plan: &ConnectionPlan,
         host: &SavedHost,
+        socket: Option<MonitorSocket>,
     ) {
+        let args = match &socket {
+            Some(socket) => Ok(socket.probe_args(&plan.destination)),
+            None => probe_arguments(plan).map(Arc::from),
+        };
         self.terminal_resources.plans.insert(
             pane_id,
             TerminalPlan {
-                args: probe_arguments(plan).map(Arc::from),
+                args,
                 saved_destination: host.destination.clone(),
                 host_revision: self
                     .connection_ops
@@ -505,8 +899,27 @@ impl Shellumi {
                     .get(&host.id)
                     .copied()
                     .unwrap_or(0),
+                socket,
+                vault: self.active_vault_id.clone(),
             },
         );
+    }
+
+    pub(crate) fn revoke_terminal_monitor_vault(&mut self, vault: &str) {
+        self.terminal_resources
+            .plans
+            .retain(|_, plan| plan.vault != vault);
+        if self
+            .terminal_resources
+            .scope
+            .as_ref()
+            .is_some_and(|scope| scope.vault == vault)
+        {
+            self.terminal_resources.reset();
+        }
+        if self.terminal_resources.logos.vault.as_deref() == Some(vault) {
+            self.terminal_resources.logos = LogoDetection::default();
+        }
     }
 
     fn host_logo_scope(&self) -> Option<LogoKey> {
@@ -536,6 +949,9 @@ impl Shellumi {
             return None;
         }
         let plan = self.terminal_resources.plans.get(&pane.id)?;
+        if plan.socket.is_some() && !multiplex_socket_ready(plan.args.as_ref().ok()?) {
+            return None;
+        }
         let revision = self
             .connection_ops
             .host_revisions
@@ -673,55 +1089,71 @@ impl Shellumi {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         self.terminal_resources.cancel = Some(cancel.clone());
-        cx.spawn(async move |weak, cx| loop {
-            if cancel.load(Ordering::Relaxed) {
-                return;
+        cx.spawn(async move |weak, cx| {
+            let mut profile = None;
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let args = args.clone();
+                let request_cancel = cancel.clone();
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { collect_profile(&args, &request_cancel, profile) })
+                    .await;
+                let delay = weak.update(cx, |app, cx| {
+                    if !request_current(
+                        &scope,
+                        app.terminal_resources_scope().as_ref(),
+                        &cancel,
+                        app.terminal_resources.cancel.as_ref(),
+                    ) {
+                        return None;
+                    }
+                    let monitor = &mut app.terminal_resources;
+                    match result {
+                        Ok((now, counters, detected)) => {
+                            profile = Some(detected);
+                            let reading =
+                                Reading::between(monitor.previous.as_ref(), now, &counters);
+                            monitor.previous = Some((now, counters));
+                            monitor.last_sample = Some(now);
+                            monitor.status = None;
+                            monitor.failures = 0;
+                            if monitor.history.len() == MAX_HISTORY {
+                                monitor.history.pop_front();
+                            }
+                            monitor.history.push_back(reading);
+                        }
+                        Err(CollectError::Cancelled) => return None,
+                        Err(CollectError::AwaitingSsh) => {
+                            monitor.status = Some(CollectError::AwaitingSsh.message());
+                            monitor.previous = None;
+                            monitor.failures = 0;
+                        }
+
+                        Err(err) => {
+                            tracing::debug!(reason = ?err, "Terminal resource probe unavailable");
+                            monitor.status = Some(err.message());
+                            monitor.previous = None;
+                            monitor.failures = monitor.failures.saturating_add(1);
+                            if matches!(
+                                err,
+                                CollectError::Unsupported
+                                    | CollectError::RemoteCommand
+                                    | CollectError::IosCountersUnavailable
+                            ) {
+                                cx.notify();
+                                return None;
+                            }
+                        }
+                    }
+                    cx.notify();
+                    Some(scope.interval.saturating_mul(1 << monitor.failures.min(4)))
+                });
+                let Ok(Some(delay)) = delay else { return };
+                cx.background_executor().timer(delay).await;
             }
-            let args = args.clone();
-            let request_cancel = cancel.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move { collect(&args, &request_cancel) })
-                .await;
-            let delay = weak.update(cx, |app, cx| {
-                if !request_current(
-                    &scope,
-                    app.terminal_resources_scope().as_ref(),
-                    &cancel,
-                    app.terminal_resources.cancel.as_ref(),
-                ) {
-                    return None;
-                }
-                let monitor = &mut app.terminal_resources;
-                match result {
-                    Ok((now, counters)) => {
-                        let reading = Reading::between(monitor.previous.as_ref(), now, &counters);
-                        monitor.previous = Some((now, counters));
-                        monitor.last_sample = Some(now);
-                        monitor.status = None;
-                        monitor.failures = 0;
-                        if monitor.history.len() == MAX_HISTORY {
-                            monitor.history.pop_front();
-                        }
-                        monitor.history.push_back(reading);
-                    }
-                    Err(CollectError::Cancelled) => return None,
-                    Err(err) => {
-                        tracing::debug!(reason = ?err, "Terminal resource probe unavailable");
-                        monitor.status = Some(err.message());
-                        monitor.previous = None;
-                        monitor.failures = monitor.failures.saturating_add(1);
-                        if err == CollectError::Unsupported {
-                            cx.notify();
-                            return None;
-                        }
-                    }
-                }
-                cx.notify();
-                Some(scope.interval.saturating_mul(1 << monitor.failures.min(4)))
-            });
-            let Ok(Some(delay)) = delay else { return };
-            cx.background_executor().timer(delay).await;
         })
         .detach();
     }
@@ -735,60 +1167,105 @@ impl Shellumi {
         });
         Some(match monitor.history.back() {
             Some(reading) => resources_bar(&monitor.history, reading, status),
-            None => bar().child(status.unwrap_or_else(|| "Waiting for host resources…".into())),
+            None => empty_bar(status.unwrap_or_else(|| "Waiting for host resources…".into())),
         })
     }
 }
 
 fn bar() -> Div {
     div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
+        .w_full()
+        .min_w_0()
+        .h(px(24.0))
+        .flex_none()
+        .overflow_hidden()
         .rounded_md()
-        .px_2()
-        .py_1()
+        .px_1()
         .bg(theme::rgb(theme::ShellumiTheme::SURFACE))
         .text_xs()
         .text_color(theme::text_secondary())
+}
+
+fn empty_bar(status: String) -> Div {
+    use gpui::prelude::*;
+    let status: SharedString = status.into();
+    let details = status.clone();
+    bar().child(
+        div()
+            .id("resources-status")
+            .w_full()
+            .h_full()
+            .flex()
+            .items_center()
+            .px_1()
+            .child(div().min_w_0().truncate().child(status))
+            .tooltip(move |_, cx| cx.new(|_| AppTooltip(details.clone())).into()),
+    )
+}
+
+const GRAPH_HEIGHT: f32 = 12.0;
+
+fn graph_heights(
+    values: impl ExactSizeIterator<Item = Option<f64>>,
+    maximum: f64,
+) -> impl Iterator<Item = Option<f32>> {
+    let empty = MAX_HISTORY.saturating_sub(values.len());
+    std::iter::repeat_n(None, empty).chain(values.map(move |v| {
+        v.filter(|value| value.is_finite() && *value >= 0.0)
+            .map(|value| {
+                (value / maximum.max(1.0) * f64::from(GRAPH_HEIGHT))
+                    .clamp(1.0, f64::from(GRAPH_HEIGHT)) as f32
+            })
+    }))
 }
 
 fn metric(
     id: &'static str,
     label: String,
     details: String,
-    values: impl Iterator<Item = Option<f64>>,
+    values: impl ExactSizeIterator<Item = Option<f64>>,
     maximum: f64,
+    stale: bool,
 ) -> impl gpui::IntoElement {
     use gpui::prelude::*;
     let details: SharedString = details.into();
     let graph = div()
         .flex()
+        .flex_1()
+        .min_w_0()
         .items_end()
         .gap(px(1.0))
-        .h(px(13.0))
-        .children(values.map(|value| {
-            let height = value.map_or(1.0, |v| (v / maximum * 13.0).clamp(1.0, 13.0) as f32);
-            div()
-                .w(px(2.0))
-                .h(px(height))
-                .rounded_sm()
-                .bg(if value.is_some() {
-                    theme::accent_blue()
+        .overflow_hidden()
+        .h(px(GRAPH_HEIGHT))
+        .children(graph_heights(values, maximum).map(|height| {
+            let slot = div().min_w_0().flex_1().h(px(height.unwrap_or(1.0)));
+            if height.is_some() {
+                slot.rounded_sm().bg(if stale {
+                    theme::warning()
                 } else {
-                    theme::text_secondary()
+                    theme::accent_blue()
                 })
+            } else {
+                slot
+            }
         }));
     div()
         .id(id)
+        .min_w_0()
+        .w_full()
+        .h_full()
         .flex()
         .items_center()
+        .overflow_hidden()
         .gap_1()
         .px_1()
-        .child(label)
+        .child(div().w(px(58.0)).flex_none().truncate().child(label))
         .child(graph)
         .tooltip(move |_, cx| cx.new(|_| AppTooltip(details.clone())).into())
+}
+
+fn memory_percentage(used: u64, total: u64) -> Option<f64> {
+    (total > 0).then(|| 100.0 * used.min(total) as f64 / total as f64)
 }
 
 fn bytes(value: f64, per_second: bool) -> String {
@@ -806,25 +1283,71 @@ fn bytes(value: f64, per_second: bool) -> String {
 }
 
 fn resources_bar(history: &VecDeque<Reading>, now: &Reading, status: Option<String>) -> Div {
-    let cpu = now.cpu.map_or("—".into(), |value| format!("{value:.0}%"));
+    let percentage = |value: Option<f64>| value.map_or("—".to_owned(), |v| format!("{v:.0}%"));
+    let cpu = percentage(now.cpu);
+    let memory = percentage(memory_percentage(now.memory_used, now.memory_total));
     let ram = bytes(now.memory_used as f64, false);
     let total = bytes(now.memory_total as f64, false);
-    let network = now.network.map_or("—".into(), |(rx, tx)| {
-        format!("↓ {} ↑ {}", bytes(rx, true), bytes(tx, true))
-    });
+    let net_details = match now.network {
+        Some((rx, tx)) => format!(
+            "Interface traffic: ↓ {} ↑ {} · {} non-loopback interfaces · chart shows total RX + TX",
+            bytes(rx, true),
+            bytes(tx, true),
+            now.interfaces,
+        ),
+        None => "No network rate available for this sample.".into(),
+    };
+    let cpu_details = if now.cores > 0 {
+        format!("CPU utilization: {cpu} · {} logical cores", now.cores)
+    } else {
+        format!("CPU utilization: {cpu}")
+    };
     let net_scale = history
         .iter()
         .filter_map(|r| r.network)
         .map(|(rx, tx)| rx + tx)
         .fold(1.0, f64::max);
-    let mut row = bar()
-        .child(metric("resources-cpu", format!("CPU {cpu}"), format!("CPU utilization: {cpu} · {} logical cores", now.cores), history.iter().map(|r| r.cpu), 100.0))
-        .child(metric("resources-memory", format!("RAM {ram}/{total}"), format!("Physical memory: {ram} used / {total} total"), history.iter().map(|r| Some(100.0 * r.memory_used as f64 / r.memory_total as f64)), 100.0))
-        .child(metric("resources-network", format!("NET {network}"), format!("Interface traffic: {network} · {} non-loopback interfaces · chart shows total RX + TX", now.interfaces), history.iter().map(|r| r.network.map(|(rx, tx)| rx + tx)), net_scale));
-    if let Some(status) = status {
-        row = row.child(status);
-    }
-    row
+    let stale = status.is_some();
+    let with_status = |details: String| match status.as_ref() {
+        Some(status) => format!("{status} · {details}"),
+        None => details,
+    };
+    bar()
+        .grid()
+        .grid_cols(3)
+        .gap_1()
+        .child(metric(
+            "resources-cpu",
+            format!("CPU {cpu}"),
+            with_status(cpu_details),
+            history.iter().map(|r| r.cpu),
+            100.0,
+            stale,
+        ))
+        .child(metric(
+            "resources-memory",
+            format!("RAM {memory}"),
+            with_status(format!("Reported memory: {ram} used / {total} total")),
+            history
+                .iter()
+                .map(|r| memory_percentage(r.memory_used, r.memory_total)),
+            100.0,
+            stale,
+        ))
+        .child(metric(
+            "resources-network",
+            if stale {
+                "NET stale".into()
+            } else if now.network.is_none() {
+                "NET —".into()
+            } else {
+                "NET".into()
+            },
+            with_status(net_details),
+            history.iter().map(|r| r.network.map(|(rx, tx)| rx + tx)),
+            net_scale,
+            stale,
+        ))
 }
 
 pub(crate) fn terminal_resources_preview() -> Div {
@@ -842,14 +1365,136 @@ pub(crate) fn terminal_resources_preview() -> Div {
     resources_bar(&history, &history[history.len() - 1], None)
 }
 
+#[cfg(test)]
+mod resource_bar_tests {
+    use super::*;
+
+    #[test]
+    fn sparkline_right_aligns_samples_and_preserves_missing_data() {
+        let heights: Vec<_> = graph_heights(
+            [None, Some(0.0), Some(50.0), Some(200.0), Some(f64::NAN)].into_iter(),
+            100.0,
+        )
+        .collect();
+        assert_eq!(heights.len(), MAX_HISTORY);
+        assert!(heights[..MAX_HISTORY - 4].iter().all(Option::is_none));
+        assert_eq!(
+            heights[MAX_HISTORY - 4..],
+            [
+                Some(1.0),
+                Some(GRAPH_HEIGHT / 2.0),
+                Some(GRAPH_HEIGHT),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn unavailable_memory_has_no_percentage_and_valid_usage_is_bounded() {
+        assert_eq!(memory_percentage(0, 0), None);
+        assert_eq!(memory_percentage(5, 20), Some(25.0));
+        assert_eq!(memory_percentage(21, 20), Some(100.0));
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod acceptance;
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_acceptance;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const FIXTURE: &str = "shellumi-linux-v1\ncpu 100 0 20 800 5 1 2 3 10 5\ncpu0 100 0 20 800\n\n--memory--\nMemTotal: 4096 kB\nMemAvailable: 2048 kB\n\n--network--\n lo: 500 0 0 0 0 0 0 0 800\n eth0: 100 0 0 0 0 0 0 0 200\n";
+
+    #[test]
+    fn darwin_uses_second_cpu_sample_and_link_layer_interface_totals() {
+        let data = concat!(
+            "shellumi-darwin-v1\n17179869184\n8\n\n--top--\n",
+            "CPU usage: 30.0% user, 10.0% sys, 60.0% idle\n",
+            "PhysMem: 6G used (1457M wired), 10G unused.\n",
+            "CPU usage: 18.0% user, 4.0% sys, 78.0% idle\n",
+            "PhysMem: 5.5G used (1457M wired), 10.5G unused.\n",
+            "\n--network--\n",
+            "Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\n",
+            "en0 1500 <Link#4> aa:bb:cc:dd:ee:ff 21 0 1294 39 0 5540 0\n",
+            "en0 1500 192.0.2 192.0.2.14 21 - 1294 39 - 5540 -\n",
+            "lo0 16384 <Link#1> 00:00:00:00:00:00 21 0 551 39 0 786 0\n",
+        );
+        let readings = PosixMetrics.parse(data.as_bytes()).unwrap();
+        assert_eq!(readings.cores, 8);
+        assert_eq!(readings.cpu_percent, Some(22.0));
+        assert_eq!(
+            readings.total_memory - readings.available_memory,
+            5_905_580_032
+        );
+        assert_eq!(
+            readings.interfaces,
+            BTreeMap::from([("en0".into(), (1294, 5540))])
+        );
+        assert!(PosixMetrics
+            .parse(data.replace("78.0% idle", "208.0% idle").as_bytes())
+            .is_err());
+    }
+
+    #[test]
+    fn ios_requires_explicit_identity_and_supported_cpu_and_processor_pool() {
+        assert!(ios_capable(b"Cisco IOS XE Software, Version 17.09.04\r\n"));
+        assert!(ios_capable(
+            b"Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M)\r\n"
+        ));
+        assert!(!ios_capable(b"FreeBSD\nCisco IOS-like banner\n"));
+        let counters = ios_counters(
+            b"CPU utilization for five seconds: 21%/3%; one minute: 12%; five minutes: 7%\r\n",
+            b"Processor 017B1658 409600 102400 307200 300000 290000\r\n",
+        )
+        .unwrap();
+        let reading = Reading::between(None, Instant::now(), &counters);
+        assert_eq!(reading.cpu, Some(21.0));
+        assert_eq!(reading.memory_used, 102_400);
+        assert_eq!(reading.network, None);
+        assert!(ios_counters(
+            b"Total CPU utilization for five seconds: 7%; one minute: 5%",
+            b"Processor Pool Total: 409600 Used: 102400 Free: 307200",
+        )
+        .is_none()); // no substitution for a different CPU format
+        assert!(ios_counters(
+            b"CPU utilization for five seconds: 7%/0%; one minute: 5%",
+            b"Processor Pool Total: 409600 Used: 102400 Free: 307200",
+        )
+        .is_some());
+        assert!(ios_counters(
+            b"CPU utilization for five seconds: 220%/0%",
+            b"Processor Pool Total: 409600 Used: 102400 Free: 1",
+        )
+        .is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn multiplex_passenger_has_no_secrets_and_socket_directory_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let destination = SshDestination::new("127.0.0.1", "fixture", 22).unwrap();
+        let mut plan = ConnectionPlan::new(destination, None, None).unwrap();
+        plan.password_ref = Some("env://SHELLUMI_TEST_NOT_A_REAL_SECRET".into());
+        let socket = MonitorSocket::prepare(&plan).unwrap();
+        assert_eq!(
+            socket
+                ._directory
+                .path()
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        let args = socket.probe_args(&plan.destination);
+        assert!(args.iter().all(|arg| !arg.contains("SHELLUMI_TEST")));
+        assert!(args.iter().any(|arg| arg == "ProxyCommand=/usr/bin/false"));
+    }
 
     #[test]
     fn stale_probe_results_cannot_replace_a_new_session_with_the_same_scope() {
@@ -900,7 +1545,7 @@ mod tests {
 
     #[test]
     fn linux_collector_validates_payload_and_ignores_guest_and_loopback() {
-        let raw = LinuxProc.parse(FIXTURE.as_bytes()).unwrap();
+        let raw = PosixMetrics.parse(FIXTURE.as_bytes()).unwrap();
         assert_eq!((raw.total_cpu, raw.idle_cpu, raw.cores), (931, 805, 1));
         assert_eq!(raw.total_memory, 4096 * 1024);
         assert_eq!(
@@ -908,10 +1553,10 @@ mod tests {
             BTreeMap::from([("eth0".into(), (100, 200))])
         );
         assert!(matches!(
-            LinuxProc.parse(b"unsupported\n"),
+            PosixMetrics.parse(b"unsupported\n"),
             Err(CollectError::Unsupported)
         ));
-        assert!(LinuxProc
+        assert!(PosixMetrics
             .parse(FIXTURE.replace("2048 kB", "8192 kB").as_bytes())
             .is_err());
     }
@@ -919,8 +1564,8 @@ mod tests {
     #[test]
     fn rates_require_two_samples_and_ignore_reset_counters() {
         let now = Instant::now();
-        let old = LinuxProc.parse(FIXTURE.as_bytes()).unwrap();
-        let mut current = LinuxProc.parse(FIXTURE.as_bytes()).unwrap();
+        let old = PosixMetrics.parse(FIXTURE.as_bytes()).unwrap();
+        let mut current = PosixMetrics.parse(FIXTURE.as_bytes()).unwrap();
         let first = Reading::between(None, now, &current);
         assert_eq!(first.cpu, None);
         assert_eq!(first.network, None);

@@ -83,6 +83,9 @@ jobs:
       - name: Run native macOS SSH/SFTP acceptance tests
         run: cargo test --locked -p shellumi-app --test ssh_sftp_acceptance -- --ignored --nocapture
 
+      - name: Verify native macOS resource counters
+        run: cargo test --locked -p shellumi-app --lib darwin_monitor_acceptance_native -- --ignored --nocapture
+
       - name: Build release binaries
         run: |
           cargo build --locked --release -p shellumi-app
