@@ -2,6 +2,13 @@
 
 ## Unreleased — next-release
 
+- Add a staged, read-only personal Drive recovery adapter for a trusted first v3 publication. The integration fixture exercises key recovery, nested groups, and supported password credentials on a fresh receiving database; live Drive remains unchanged.
+
+- Add an authenticated UUID-keyed Drive group inventory codec and detached two-receiver acceptance fixtures. Live nested-group synchronization is not enabled yet.
+
+- Reject unsupported Drive snapshot formats before publishing and identify the backend that blocks extended group settings in the group inspector. Extended group cloud sync remains gated.
+- Add an explicit local-only vault password option for RDP/VNC in the encrypted personal default vault, preserving existing Keychain credentials. Legacy backup/export and cloud sync cannot carry these passwords.
+
 - Add compact, equal-width CPU, memory and network line graphs for supported SSH hosts. Direct ICMP checks now frame the OS logo in Grid and List with an expanding double heartbeat while the last ping is a reply. The independent device settings and wizard examples remain opt-in. Real-device acceptance pending.
 - Keep names visible in the Hosts grid after moving reachability to the host logo.
 

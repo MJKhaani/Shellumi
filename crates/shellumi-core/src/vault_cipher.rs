@@ -66,12 +66,12 @@ impl<'a> VaultCipher<'a> {
         let sealing_key = LessSafeKey::new(unbound);
 
         let aad_str = self.derive_aad(entity_tag);
-        let mut in_out = plaintext.to_vec();
+        let mut in_out = Zeroizing::new(plaintext.to_vec());
         sealing_key
             .seal_in_place_append_tag(
                 Nonce::assume_unique_for_key(nonce_bytes),
                 Aad::from(aad_str.as_bytes()),
-                &mut in_out,
+                &mut *in_out,
             )
             .map_err(|_| SyncError::EncryptionFailed)?;
 
@@ -81,7 +81,7 @@ impl<'a> VaultCipher<'a> {
             key_epoch: self.key_epoch,
             salt: String::new(), // Master vault key is used directly; no salt derivation needed
             nonce: STANDARD.encode(nonce_bytes),
-            ciphertext: STANDARD.encode(&in_out),
+            ciphertext: STANDARD.encode(in_out.as_slice()),
             associated_data: aad_str,
             kdf_iterations: 0,
             argon2_m_cost: None,
