@@ -67,3 +67,17 @@ Formatting must pass for the exact release commit before packaging; screenshots 
 
 - **NOT TESTED:** With detection off, add/edit a host and select an icon. Verify it appears in Grid and List, survives restart, and remains selected when detection is turned on. Change to **Automatic / protocol icon** and verify the fallback before a connection.
 - **NOT TESTED:** With resource graphs disabled but automatic logos enabled, open an already-trusted lab Linux SSH host with noninteractive key authentication. Verify its distro icon appears when you return to Hosts. Verify an unrecognized OS, a jump-only host and an RDP-only host are not guessed from the host name; changing vault or disabling detection clears inferred results.
+
+### Automated monitoring acceptance
+
+Linux CI exercises the production SSH probe against disposable loopback OpenSSH with generated, strictly pinned identities, including bounded failures, and the production ICMP subprocess against loopback. The graphical GPUI harness opens Personalize and activates all three actual monitor switches by keyboard, verifies they only update a wizard draft, and checks preference persistence and skip behavior. These fixtures do not certify a particular real-device route, macOS or Windows ping behavior, or manual visual fit and hover behavior across window sizes.
+
+To run these fixtures explicitly in a disposable Linux desktop environment:
+
+```bash
+cargo test --locked -p shellumi-app --lib monitor_acceptance_loopback -- --ignored
+cargo test --locked -p shellumi-app --lib native_ping_loopback -- --ignored
+python3 scripts/gpui-supervisor.py --test gpui_monitoring_harness --features monitoring-acceptance --mode graphical
+```
+
+The SSH fixture requires system OpenSSH tools and a usable `/run/sshd`. ICMP requires a native Linux ping helper with loopback permissions. The graphical fixture requires a supported desktop display; Linux CI uses Xvfb.

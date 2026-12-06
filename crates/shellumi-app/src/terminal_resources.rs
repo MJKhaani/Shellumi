@@ -330,6 +330,16 @@ fn probe_output(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, CollectError> {
+    probe_output_with_deadline(args, command, limit, PROBE_TIMEOUT, cancel)
+}
+
+fn probe_output_with_deadline(
+    args: &[String],
+    command: &'static str,
+    limit: usize,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, CollectError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(CollectError::Cancelled);
     }
@@ -361,7 +371,7 @@ fn probe_output(
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break Ok(()),
             Ok(Some(_)) | Err(_) => break Err(CollectError::Connection),
-            Ok(None) if started.elapsed() >= PROBE_TIMEOUT => break Err(CollectError::Timeout),
+            Ok(None) if started.elapsed() >= timeout => break Err(CollectError::Timeout),
             Ok(None) => std::thread::sleep(Duration::from_millis(40)),
         }
     };
@@ -419,6 +429,17 @@ fn parse_host_logo(output: &[u8]) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+fn request_current<T: PartialEq>(
+    expected: &T,
+    current: Option<&T>,
+    owner: &Arc<AtomicBool>,
+    active: Option<&Arc<AtomicBool>>,
+) -> bool {
+    !owner.load(Ordering::Relaxed)
+        && current == Some(expected)
+        && active.is_some_and(|active| Arc::ptr_eq(active, owner))
 }
 
 impl Shellumi {
@@ -596,18 +617,20 @@ impl Shellumi {
                 .await;
             let _ = weak.update(cx, |app, cx| {
                 if app.vault_load_generation != generation
-                    || app.host_logo_scope().as_ref() != Some(&key)
+                    || !request_current(
+                        &key,
+                        app.host_logo_scope().as_ref(),
+                        &cancel,
+                        app.terminal_resources
+                            .logos
+                            .in_flight
+                            .as_ref()
+                            .map(|(_, _, active)| active),
+                    )
                 {
                     return;
                 }
                 let state = &mut app.terminal_resources.logos;
-                if !state
-                    .in_flight
-                    .as_ref()
-                    .is_some_and(|(_, _, active)| Arc::ptr_eq(active, &cancel))
-                {
-                    return;
-                }
                 state.in_flight = None;
                 let logo = match result {
                     Ok(logo) => logo,
@@ -661,13 +684,12 @@ impl Shellumi {
                 .spawn(async move { collect(&args, &request_cancel) })
                 .await;
             let delay = weak.update(cx, |app, cx| {
-                if app.terminal_resources_scope().as_ref() != Some(&scope)
-                    || app
-                        .terminal_resources
-                        .cancel
-                        .as_ref()
-                        .is_none_or(|current| !Arc::ptr_eq(current, &cancel))
-                {
+                if !request_current(
+                    &scope,
+                    app.terminal_resources_scope().as_ref(),
+                    &cancel,
+                    app.terminal_resources.cancel.as_ref(),
+                ) {
                     return None;
                 }
                 let monitor = &mut app.terminal_resources;
@@ -820,11 +842,27 @@ pub(crate) fn terminal_resources_preview() -> Div {
     resources_bar(&history, &history[history.len() - 1], None)
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod acceptance;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const FIXTURE: &str = "shellumi-linux-v1\ncpu 100 0 20 800 5 1 2 3 10 5\ncpu0 100 0 20 800\n\n--memory--\nMemTotal: 4096 kB\nMemAvailable: 2048 kB\n\n--network--\n lo: 500 0 0 0 0 0 0 0 800\n eth0: 100 0 0 0 0 0 0 0 200\n";
+
+    #[test]
+    fn stale_probe_results_cannot_replace_a_new_session_with_the_same_scope() {
+        let first = Arc::new(AtomicBool::new(false));
+        let second = Arc::new(AtomicBool::new(false));
+        assert!(request_current(&42, Some(&42), &first, Some(&first)));
+        assert!(!request_current(&42, Some(&43), &first, Some(&first)));
+        assert!(!request_current(&42, None, &first, Some(&first)));
+        assert!(!request_current(&42, Some(&42), &first, Some(&second)));
+        assert!(!request_current(&42, Some(&42), &first, None));
+        first.store(true, Ordering::Relaxed);
+        assert!(!request_current(&42, Some(&42), &first, Some(&first)));
+    }
 
     #[test]
     fn os_probe_maps_only_whitelisted_kernel_and_distribution_ids() {

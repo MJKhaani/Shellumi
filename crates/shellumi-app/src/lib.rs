@@ -8,6 +8,9 @@ pub use shellumi_core::{
 };
 pub use shellumi_storage::LegacyDiscardEngine;
 pub use ui::icon::ShellumiAssetSource;
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub use ui::setup_wizard_window::appearance::acceptance::verify_monitoring_wizard;
 pub use ui::setup_wizard_window::SetupWizardView;
 
 pub(crate) struct CreatedInvite {

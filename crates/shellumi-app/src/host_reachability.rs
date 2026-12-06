@@ -97,6 +97,10 @@ impl HostReachability {
     }
 
     fn replace_targets(&mut self, targets: Vec<String>) {
+        if targets.is_empty() {
+            self.reset();
+            return;
+        }
         if targets == self.targets {
             return;
         }
@@ -229,7 +233,6 @@ impl Shellumi {
             );
         }
         if self.host_reachability.targets.is_empty() {
-            self.host_reachability.reset();
             return;
         }
         if self.host_reachability.scope.is_some() {
@@ -476,9 +479,22 @@ async fn ping(
         return Some(Reachability::Unavailable);
     };
     let os = std::env::consts::OS;
-    let mut child = match shellumi_core::process::background_command(program)
-        .args(ping_arguments(os))
-        .arg(target)
+    let mut command = shellumi_core::process::background_command(program);
+    command.args(ping_arguments(os)).arg(target);
+    run_ping_command(command, os, cancelled, executor, PROCESS_TIMEOUT).await
+}
+
+async fn run_ping_command(
+    mut command: std::process::Command,
+    os: &str,
+    cancelled: &AtomicBool,
+    executor: &gpui::BackgroundExecutor,
+    timeout: Duration,
+) -> Option<Reachability> {
+    if cancelled.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut child = match command
         .stdin(Stdio::null())
         .stdout(if os == "windows" {
             Stdio::piped()
@@ -498,7 +514,7 @@ async fn ping(
         }
     };
 
-    let deadline = Instant::now() + PROCESS_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     loop {
         if cancelled.load(Ordering::Acquire) {
             return None;
@@ -638,6 +654,163 @@ mod tests {
         assert_eq!(
             monitor.due(now, MIN_INTERVAL),
             ["host5", "host6", "host7", "host8"]
+        );
+    }
+
+    #[test]
+    fn direct_inventory_targets_exclude_local_serial_and_jump_hosts() {
+        let mut host = SavedHost {
+            id: 1,
+            name: "Loopback fixture".into(),
+            destination: shellumi_core::SshDestination::new("127.0.0.1", "tester", 22).unwrap(),
+            group_name: None,
+            tags: vec![],
+            jump_host: None,
+            startup_snippet_id: None,
+            protocol: "ssh".into(),
+            protocol_config: None,
+            identity_id: None,
+            auth_dependency_unresolved: false,
+            unresolved_identity_name: None,
+        };
+        assert_eq!(target_for_host(&host).as_deref(), Some("127.0.0.1"));
+        host.jump_host = Some("fixture.invalid".into());
+        assert_eq!(target_for_host(&host), None);
+        host.jump_host = None;
+        for protocol in ["local", "serial"] {
+            host.protocol = protocol.into();
+            assert_eq!(target_for_host(&host), None);
+        }
+    }
+
+    #[test]
+    fn empty_inventory_cancels_pending_work_and_allows_fresh_checks() {
+        let now = Instant::now();
+        let scope = Scope {
+            vault: "first-vault".into(),
+            load_generation: 1,
+            interval: MIN_INTERVAL,
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut monitor = HostReachability {
+            scope: Some(scope),
+            cancelled: Some(cancelled.clone()),
+            targets: Vec::new(),
+            samples: HashMap::new(),
+            pending: HashSet::new(),
+            cursor: 0,
+        };
+        monitor.replace_targets(vec!["removed-host".into()]);
+        assert_eq!(monitor.due(now, MIN_INTERVAL), ["removed-host"]);
+
+        monitor.replace_targets(vec![]);
+        assert!(cancelled.load(Ordering::Acquire));
+        assert!(monitor.scope.is_none());
+        assert!(monitor.pending.is_empty());
+        assert!(monitor.samples.is_empty());
+        assert!(monitor.due(now, MIN_INTERVAL).is_empty());
+
+        monitor.replace_targets(vec!["new-host".into()]);
+        assert_eq!(monitor.due(now, MIN_INTERVAL), ["new-host"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn process_runner_reports_results_and_times_out_without_blocking_indefinitely() {
+        let app = gpui::Application::headless();
+        let executor = app.background_executor();
+        let cancellation = AtomicBool::new(false);
+        for (program, expected) in [
+            ("/bin/true", Reachability::Reply),
+            ("/bin/false", Reachability::NoReply),
+            ("/__shellumi_missing_test_ping__", Reachability::Unavailable),
+        ] {
+            let command = shellumi_core::process::background_command(program);
+            assert_eq!(
+                executor.block(run_ping_command(
+                    command,
+                    "linux",
+                    &cancellation,
+                    &executor,
+                    PROCESS_TIMEOUT,
+                )),
+                Some(expected),
+            );
+        }
+
+        let mut sleeping = shellumi_core::process::background_command("/bin/sleep");
+        sleeping.arg("10");
+        let began = Instant::now();
+        assert_eq!(
+            executor.block(run_ping_command(
+                sleeping,
+                "linux",
+                &cancellation,
+                &executor,
+                Duration::from_millis(100),
+            )),
+            Some(Reachability::Unavailable),
+        );
+        assert!(began.elapsed() < Duration::from_secs(5));
+
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                cancellation.store(true, Ordering::Release);
+            });
+            let mut sleeping = shellumi_core::process::background_command("/bin/sleep");
+            sleeping.arg("10");
+            let began = Instant::now();
+            assert_eq!(
+                executor.block(run_ping_command(
+                    sleeping,
+                    "linux",
+                    &cancellation,
+                    &executor,
+                    PROCESS_TIMEOUT,
+                )),
+                None,
+            );
+            assert!(began.elapsed() < Duration::from_secs(2));
+        });
+
+        // If cancellation is already set it must not try to launch the helper.
+        assert_eq!(
+            executor.block(run_ping_command(
+                shellumi_core::process::background_command("/bin/true"),
+                "linux",
+                &cancellation,
+                &executor,
+                PROCESS_TIMEOUT,
+            )),
+            None,
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a system ping helper and kernel permission for ICMP echo"]
+    fn native_ping_loopback() {
+        let app = gpui::Application::headless();
+        let executor = app.background_executor();
+        let target = "127.0.0.1";
+        let program = std::env::var_os("SHELLUMI_TEST_PING_PATH")
+            .map(std::path::PathBuf::from)
+            .or_else(|| ping_program(target))
+            .expect("install iputils-ping or set SHELLUMI_TEST_PING_PATH to its absolute path");
+        assert!(program.is_absolute());
+        let mut command = shellumi_core::process::background_command(program);
+        command.args(ping_arguments("linux")).arg(target);
+        assert_eq!(
+            executor.block(run_ping_command(
+                command,
+                "linux",
+                &AtomicBool::new(false),
+                &executor,
+                PROCESS_TIMEOUT,
+            )),
+            Some(Reachability::Reply),
+            "a live ICMP echo to loopback requires kernel permission",
         );
     }
 }

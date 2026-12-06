@@ -6,16 +6,26 @@ pub(crate) fn manual_logo(protocol_config: Option<&str>) -> Option<&'static str>
     shellumi_core::host_logo::icon_name(value.get("host_logo")?.as_str()?)
 }
 
+fn choose_host_logo(
+    config: Option<&str>,
+    auto_enabled: bool,
+    detected: impl FnOnce() -> Option<&'static str>,
+) -> Option<&'static str> {
+    manual_logo(config).or_else(|| {
+        auto_enabled
+            .then(detected)
+            .flatten()
+            .and_then(shellumi_core::host_logo::icon_name)
+    })
+}
+
 impl Shellumi {
     pub(crate) fn saved_host_logo(&self, host: &SavedHost) -> Option<&'static str> {
-        manual_logo(host.protocol_config.as_deref()).or_else(|| {
-            if self.host_logo_detection_enabled() {
-                self.detected_host_logo(host)
-                    .and_then(shellumi_core::host_logo::icon_name)
-            } else {
-                None
-            }
-        })
+        choose_host_logo(
+            host.protocol_config.as_deref(),
+            self.host_logo_detection_enabled(),
+            || self.detected_host_logo(host),
+        )
     }
 }
 
@@ -34,5 +44,24 @@ mod tests {
         assert_eq!(manual_logo(Some(r#"{"host_logo":"../../icon"}"#)), None);
         assert_eq!(manual_logo(Some(r#"{"host_logo":5}"#)), None);
         assert_eq!(manual_logo(None), None);
+    }
+    #[test]
+    fn a_manual_logo_always_wins_and_opt_out_never_reads_auto_detection() {
+        let manual = Some(r#"{"host_logo":"os_windows"}"#);
+        for enabled in [false, true] {
+            assert_eq!(
+                choose_host_logo(manual, enabled, || panic!("manual overrides detection")),
+                Some("os_windows")
+            );
+        }
+        assert_eq!(
+            choose_host_logo(None, false, || panic!("detection is off")),
+            None
+        );
+        assert_eq!(
+            choose_host_logo(None, true, || Some("os_ubuntu")),
+            Some("os_ubuntu")
+        );
+        assert_eq!(choose_host_logo(None, true, || Some("/etc/icon")), None);
     }
 }

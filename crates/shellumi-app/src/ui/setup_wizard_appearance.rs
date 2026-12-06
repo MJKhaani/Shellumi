@@ -143,6 +143,39 @@ impl SetupWizardView {
         }
     }
 
+    fn monitoring_toggle(
+        &self,
+        control: usize,
+        id: &'static str,
+        checked: bool,
+        label: &'static str,
+        field: fn(&mut Choices) -> &mut bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        checkbox_control(id, checked, label)
+            .track_focus(&self.monitoring_focus[control])
+            .focus(|style| style.bg(rgb(Theme::SURFACE_ACTIVE)))
+            .on_click(cx.listener(move |view, _, _, cx| view.change_monitoring_choice(field, cx)))
+            .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "space" | "enter") && !event.is_held {
+                    cx.stop_propagation();
+                    view.change_monitoring_choice(field, cx);
+                }
+            }))
+    }
+
+    fn change_monitoring_choice(
+        &mut self,
+        field: fn(&mut Choices) -> &mut bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let AppearanceState::Ready { draft, .. } = &mut self.appearance {
+            let value = field(draft);
+            *value = !*value;
+            cx.notify();
+        }
+    }
+
     pub(super) fn render_appearance_step(&self, cx: &mut Context<Self>) -> Div {
         let mut page = div().w_full().min_w_0().flex().flex_col().gap_4()
             .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD)
@@ -259,14 +292,8 @@ impl SetupWizardView {
                 .child(
                     div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
                         .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
-                        .child(checkbox_control("wizard-terminal-resources", draft.terminal_resources,
-                            "Show terminal resource graphs")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
-                                    draft.terminal_resources = !draft.terminal_resources;
-                                    cx.notify();
-                                }
-                            })))
+                        .child(self.monitoring_toggle(0, "wizard-terminal-resources", draft.terminal_resources,
+                            "Show terminal resource graphs", |draft| &mut draft.terminal_resources, cx))
                         .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
                             .child("CPU, memory, and network activity above a supported Linux SSH terminal."))
                         .child(crate::terminal_resources::terminal_resources_preview()),
@@ -274,14 +301,8 @@ impl SetupWizardView {
                 .child(
                     div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
                         .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
-                        .child(checkbox_control("wizard-host-reachability", draft.host_reachability,
-                            "Check host reachability (ICMP)")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
-                                    draft.host_reachability = !draft.host_reachability;
-                                    cx.notify();
-                                }
-                            })))
+                        .child(self.monitoring_toggle(1, "wizard-host-reachability", draft.host_reachability,
+                            "Check host reachability (ICMP)", |draft| &mut draft.host_reachability, cx))
                         .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
                             .child("Show the most recent ping result next to each host. No reply does not mean it is offline."))
                         .child(crate::host_reachability::host_reachability_preview()),
@@ -289,14 +310,8 @@ impl SetupWizardView {
                 .child(
                     div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
                         .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
-                        .child(checkbox_control("wizard-auto-host-logo", draft.host_logo_detection,
-                            "Detect host logos automatically")
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
-                                    draft.host_logo_detection = !draft.host_logo_detection;
-                                    cx.notify();
-                                }
-                            })))
+                        .child(self.monitoring_toggle(2, "wizard-auto-host-logo", draft.host_logo_detection,
+                            "Detect host logos automatically", |draft| &mut draft.host_logo_detection, cx))
                         .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
                             .child("Identify supported systems after you open a saved SSH terminal. A logo selected in the Host inspector overrides detection."))
                         .child(example_host_logos()),
@@ -470,3 +485,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(feature = "monitoring-acceptance")]
+#[path = "setup_wizard_monitoring_acceptance.rs"]
+pub mod acceptance;

@@ -574,6 +574,62 @@ fn portable_logo_accepts_only_bundled_icon_identifiers() {
     assert!(foreign.to_sanitized_json().is_none());
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn saved_host_logo_survives_database_reopen_and_can_be_cleared() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("logo-vault.db");
+    let path = path.to_str().unwrap();
+    let destination = SshDestination::new("example.invalid", "test", 22).unwrap();
+    let mut store = HostStore::open(path).await.unwrap();
+    let (host, _) = store
+        .save_host_with_identity_tx(
+            None,
+            "Logo fixture",
+            &destination,
+            None,
+            &[],
+            None,
+            None,
+            "ssh",
+            Some(r#"{"host_logo":"os_freebsd"}"#),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    drop(store);
+    let mut store = HostStore::open(path).await.unwrap();
+    let saved = store.get_host(host).await.unwrap().unwrap();
+    assert_eq!(
+        PortableProtocolSettings::from_local_json(saved.protocol_config.as_deref())
+            .unwrap()
+            .host_logo
+            .as_deref(),
+        Some("os_freebsd")
+    );
+    store
+        .save_host_with_identity_tx(
+            Some(host),
+            "Logo fixture",
+            &destination,
+            None,
+            &[],
+            None,
+            None,
+            "ssh",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    drop(store);
+    let store = HostStore::open(path).await.unwrap();
+    let saved = store.get_host(host).await.unwrap().unwrap();
+    assert!(saved.protocol_config.is_none());
+}
+
 /// Merge an incoming portable host configuration with the receiving device's
 /// local credential references, preserving valid local credentials and
 /// invalidating incompatible ones.

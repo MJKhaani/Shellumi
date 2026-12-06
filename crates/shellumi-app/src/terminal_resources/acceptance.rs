@@ -1,0 +1,199 @@
+//! Explicit real OpenSSH acceptance. Uses only a disposable loopback server.
+use super::*;
+use shellumi_core::{AuthMethod, Identity};
+use std::{
+    fs::{self, File},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    path::Path,
+    process::{Child, Command},
+};
+
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn generate_key(path: &Path) {
+    let result = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(path)
+        .status()
+        .expect("run ssh-keygen");
+    assert!(result.success(), "generate a disposable SSH key");
+}
+
+fn scoped_fixture_args(plan: &ConnectionPlan, known_hosts: &Path) -> Vec<String> {
+    let mut args = probe_arguments(plan).expect("test connection plan should allow a probe");
+    let delimiter = args.iter().position(|arg| arg == "--").unwrap();
+    args.splice(
+        delimiter..delimiter,
+        [
+            "-o".into(),
+            format!("UserKnownHostsFile={}", known_hosts.display()),
+            "-o".into(),
+            "GlobalKnownHostsFile=none".into(),
+            "-o".into(),
+            "IdentityAgent=none".into(),
+        ],
+    );
+    args
+}
+
+#[test]
+#[ignore = "requires Linux OpenSSH tools, /run/sshd and permission to bind IPv4 loopback"]
+fn monitor_acceptance_loopback() {
+    let root = tempfile::tempdir().expect("create private test directory");
+    let key = root.path().join("monitor_client");
+    let other_key = root.path().join("other_client");
+    let host_key = root.path().join("host_key");
+    let other_host_key = root.path().join("other_host_key");
+    for path in [&key, &other_key, &host_key, &other_host_key] {
+        generate_key(path);
+    }
+    let authorized = root.path().join("authorized_keys");
+    fs::copy(key.with_extension("pub"), &authorized).unwrap();
+    let whoami = Command::new("id").arg("-un").output().expect("run id -un");
+    assert!(whoami.status.success());
+    let username = std::str::from_utf8(&whoami.stdout).unwrap().trim();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("reserve localhost port");
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+
+    let config = root.path().join("sshd_config");
+    let log = root.path().join("sshd.log");
+    fs::write(
+        &config,
+        format!(
+            "Port {port}\nListenAddress 127.0.0.1\nHostKey \"{}\"\nPidFile \"{}\"\nAuthorizedKeysFile \"{}\"\nAllowUsers {username}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nAuthenticationMethods publickey\nUsePAM no\nStrictModes no\nDisableForwarding yes\nPermitTTY no\nUseDNS no\n",
+            host_key.display(),
+            root.path().join("sshd.pid").display(),
+            authorized.display()
+        ),
+    )
+    .unwrap();
+    let sshd = std::env::var_os("SHELLUMI_TEST_SSHD").unwrap_or_else(|| "/usr/sbin/sshd".into());
+    let mut server = Server(
+        Command::new(sshd)
+            .args(["-D", "-e", "-f"])
+            .arg(config)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(File::create(&log).unwrap())
+            .spawn()
+            .expect("start private loopback sshd"),
+    );
+    let started = Instant::now();
+    loop {
+        assert!(
+            server.0.try_wait().unwrap().is_none(),
+            "test sshd exited: {}",
+            fs::read_to_string(&log).unwrap_or_default()
+        );
+        if TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok() {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "test sshd did not start"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let known_hosts = root.path().join("known_hosts");
+    let pinned = |key: &Path| {
+        let public = fs::read_to_string(key.with_extension("pub")).unwrap();
+        format!("[127.0.0.1]:{port} {public}")
+    };
+    let good_trust = pinned(&host_key);
+    fs::write(&known_hosts, &good_trust).unwrap();
+    let destination = SshDestination::new("127.0.0.1", username, port).unwrap();
+    let plan = |key: &Path| {
+        let identity = Identity {
+            id: 1,
+            name: "monitor fixture".into(),
+            username: username.into(),
+            auth_method: AuthMethod::PublicKey {
+                key_name: "fixture".into(),
+            },
+            key_path: Some(key.to_str().unwrap().into()),
+            password_secret_ref: None,
+            passphrase_secret_ref: None,
+            certificate_path: None,
+            tags: Vec::new(),
+            comment: None,
+            created_at: None,
+            updated_at: None,
+        };
+        ConnectionPlan::new(destination.clone(), Some(&identity), None).unwrap()
+    };
+    let args = scoped_fixture_args(&plan(&key), &known_hosts);
+    let running = AtomicBool::new(false);
+
+    let first = collect(&args, &running).expect("authenticate with fixture key and collect /proc");
+    let (now, second) = collect(&args, &running).expect("collect a second sample");
+    let reading = Reading::between(Some(&first), now, &second);
+    assert!(reading.memory_total > 0 && reading.memory_used <= reading.memory_total);
+    assert!(reading.cores > 0);
+    assert!(reading.cpu.is_some_and(|cpu| (0.0..=100.0).contains(&cpu)));
+    let data =
+        probe_output(&args, OS_PROBE, MAX_LOGO_OUTPUT, &running).expect("run production OS probe");
+    assert!(
+        parse_host_logo(&data).is_some(),
+        "authenticated OS probe should recognize Linux"
+    );
+
+    fs::write(&known_hosts, "").unwrap();
+    assert!(matches!(
+        collect(&args, &running),
+        Err(CollectError::Connection)
+    ));
+    assert!(
+        fs::read(&known_hosts).unwrap().is_empty(),
+        "do not accept or save an unknown key"
+    );
+    let wrong_trust = pinned(&other_host_key);
+    fs::write(&known_hosts, &wrong_trust).unwrap();
+    assert!(matches!(
+        collect(&args, &running),
+        Err(CollectError::Connection)
+    ));
+    assert_eq!(
+        fs::read_to_string(&known_hosts).unwrap(),
+        wrong_trust,
+        "do not replace a changed key"
+    );
+    fs::write(&known_hosts, &good_trust).unwrap();
+    let wrong_identity = scoped_fixture_args(&plan(&other_key), &known_hosts);
+    assert!(matches!(
+        collect(&wrong_identity, &running),
+        Err(CollectError::Connection)
+    ));
+
+    assert_eq!(
+        probe_output(&args, "printf oversize", 2, &running),
+        Err(CollectError::InvalidMetrics)
+    );
+    assert_eq!(
+        probe_output_with_deadline(
+            &args,
+            "sleep 3",
+            MAX_LOGO_OUTPUT,
+            Duration::from_millis(500),
+            &running
+        ),
+        Err(CollectError::Timeout)
+    );
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let stop = Arc::clone(&cancelled);
+    let stop = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        stop.store(true, Ordering::Relaxed);
+    });
+    let result = probe_output(&args, "sleep 3", MAX_LOGO_OUTPUT, &cancelled);
+    stop.join().unwrap();
+    assert_eq!(result, Err(CollectError::Cancelled));
+}
