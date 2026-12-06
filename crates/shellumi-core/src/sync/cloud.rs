@@ -654,6 +654,75 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
         Ok(())
     }
 
+    /// Inspect a single explicitly anchored v3 recovery publication.
+    ///
+    /// This is a staged read path, not general Drive sync. An anchor must
+    /// come from outside this Drive listing (for example, a trusted device).
+    /// Legacy files, extra roots, and all revision chains are unsupported.
+    pub fn download_staged_credential_recovery(
+        &self,
+        token: &str,
+        vault_id: &crate::VaultId,
+        password: &str,
+        expected_publication: &str,
+    ) -> Result<(SyncVault, crate::VaultKey), SyncError> {
+        if expected_publication.len() != 64
+            || !expected_publication
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(protocol_error(
+                "An explicit trusted recovery publication is required",
+            ));
+        }
+        let matching = || -> Result<String, SyncError> {
+            let files = self.list_vault_files(token)?;
+            let mut relevant = files
+                .iter()
+                .filter(|file| matches_file(file, vault_id.as_str()));
+            let file = relevant
+                .next()
+                .filter(|_| relevant.next().is_none())
+                .ok_or_else(|| {
+                    protocol_error("Staged recovery requires exactly one Drive publication")
+                })?;
+            Ok(file.id.clone())
+        };
+        let file_id = matching()?;
+        let snapshot = self.download_vault(token, &file_id)?;
+        if snapshot.vault_id != vault_id.as_str()
+            || snapshot.schema_version != drive_groups::SNAPSHOT_SCHEMA
+            || snapshot.encrypted_directory.is_some()
+            || snapshot.staged_credential_inventory.is_none()
+            || snapshot.publication_id()? != expected_publication
+            || !snapshot.cloud_state.as_ref().is_some_and(|state| {
+                state.version == drive_groups::STATE_FORMAT
+                    && state.base_publications.is_empty()
+                    && state
+                        .publication
+                        .as_ref()
+                        .is_some_and(|publication| publication.cloud)
+            })
+        {
+            return Err(protocol_error(
+                "Unsupported or stale staged recovery publication",
+            ));
+        }
+        let envelope = snapshot
+            .key_envelope
+            .as_ref()
+            .ok_or_else(|| protocol_error("Staged recovery has no wrapped vault key"))?;
+        revisions::validate_key_envelope(vault_id.as_str(), envelope)?;
+        let key = crate::VaultKey::unwrap_with_password(vault_id, password, envelope)?;
+        drive_groups::DriveGroupInventory::open(&snapshot, vault_id, &key)?;
+        if matching()? != file_id {
+            return Err(protocol_error(
+                "Drive recovery listing changed during validation",
+            ));
+        }
+        Ok((snapshot, key))
+    }
+
     /// Read the current authenticated envelope/metadata, refusing concurrent forks.
     pub fn download_current_vault(
         &self,

@@ -10,6 +10,11 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ## Confirmed Defects
 
+### `AUTH-VAULT-01` — Host passwords are not portable
+
+The encrypted default personal vault can opt in to local-only RDP/VNC host passwords. Google Drive and Shellumi Server do not carry these passwords. Legacy snapshot export/import stops rather than omitting them. SSH/SFTP need a session-bound AskPass transport for vault secrets before the same local storage option can be enabled there. A staged, first-publication personal Drive adapter tests authenticated recovery using synthetic provider data, but does not enable uploads, wizard restore, existing history migration or shared credentials. Cross-device support still needs conflict handling and mixed-client compatibility. See [Credential storage](../security/credential-storage.md).
+
+
 ### `MON-001` — Terminal resource platform limits (native acceptance pending)
 
 The original sampler required noninteractive key authentication and only collected Linux counters. The draft extends collection to macOS and uses the authenticated direct terminal on Unix clients when available, including password-based terminals. Compatibility depends on the remote server allowing separate SSH command sessions. Cisco IOS / IOS XE resource collection is paused. No Cisco metrics commands run; an unrecognized SSH host may still receive the generic Linux/macOS capability check. If a connected switch refuses an extra SSH channel, Shellumi stops probing for that terminal; repeated SSH logins and read-only SNMPv3 collection are not automatic fallbacks. Verify with disposable real hosts using [the acceptance checklist](../qa/next-release-manual-acceptance.md#optional-resource-and-reachability-monitors).

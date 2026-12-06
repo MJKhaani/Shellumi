@@ -607,6 +607,9 @@ pub struct SyncVault {
     pub key_envelope: Option<EncryptedEnvelope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_state: Option<CloudState>,
+    /// Separate from the live Drive sync formats; included in the publication MAC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged_credential_inventory: Option<EncryptedEnvelope>,
 }
 
 impl SyncVault {
@@ -620,12 +623,13 @@ impl SyncVault {
             encrypted_directory: None,
             key_envelope: None,
             cloud_state: None,
+            staged_credential_inventory: None,
         }
     }
 
     /// Refuse an unknown record schema before publishing or importing a snapshot.
     pub fn validate_snapshot_version(&self) -> Result<(), SyncError> {
-        if !(1..=2).contains(&self.schema_version) {
+        if !(1..=2).contains(&self.schema_version) || self.staged_credential_inventory.is_some() {
             return Err(revisions::protocol_error(
                 "Unsupported vault snapshot schema. Update Shellumi before synchronizing this vault.",
             ));

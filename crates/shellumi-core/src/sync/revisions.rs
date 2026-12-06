@@ -484,29 +484,52 @@ pub fn normalize_records(
         {
             continue;
         }
-        let nonce = generate_nonce()?;
-        let data =
-            serde_json::to_vec(&payload).map_err(|e| SyncError::Serialization(e.to_string()))?;
-        record.envelope = Some(EncryptedEnvelope {
-            format_version: 1,
-            suite: "aes256gcm_dek_v1".into(),
-            key_epoch: 0,
-            salt: String::new(),
-            nonce: BASE64_STANDARD.encode(nonce),
-            ciphertext: BASE64_STANDARD.encode(seal_payload(
-                key.expose_bytes(),
-                &nonce,
-                &data,
-                aad.as_bytes(),
-            )?),
-            associated_data: aad,
-            kdf_iterations: 0,
-            argon2_m_cost: None,
-            argon2_t_cost: None,
-            argon2_p_cost: None,
-        });
+        record.envelope = Some(seal_drive_record(key, &aad, &payload)?);
     }
     Ok(())
+}
+
+/// Seal a typed record under the portable Drive DEK cipher and bind it to
+/// its vault, entity type, and object ID.
+pub fn seal_bound_drive_record(
+    key: &crate::VaultKey,
+    vault: &crate::VaultId,
+    kind: SyncEntityType,
+    object_id: &str,
+    payload: &impl Serialize,
+) -> Result<EncryptedEnvelope, SyncError> {
+    let aad = format!(
+        "shellumi:drive-record:v1:{}:{kind}:{object_id}",
+        vault.as_str()
+    );
+    seal_drive_record(key, &aad, payload)
+}
+
+fn seal_drive_record(
+    key: &crate::VaultKey,
+    aad: &str,
+    payload: &impl Serialize,
+) -> Result<EncryptedEnvelope, SyncError> {
+    let nonce = generate_nonce()?;
+    let data = serde_json::to_vec(payload).map_err(|e| SyncError::Serialization(e.to_string()))?;
+    Ok(EncryptedEnvelope {
+        format_version: 1,
+        suite: "aes256gcm_dek_v1".into(),
+        key_epoch: 0,
+        salt: String::new(),
+        nonce: BASE64_STANDARD.encode(nonce),
+        ciphertext: BASE64_STANDARD.encode(seal_payload(
+            key.expose_bytes(),
+            &nonce,
+            &data,
+            aad.as_bytes(),
+        )?),
+        associated_data: aad.to_owned(),
+        kdf_iterations: 0,
+        argon2_m_cost: None,
+        argon2_t_cost: None,
+        argon2_p_cost: None,
+    })
 }
 
 #[cfg(test)]

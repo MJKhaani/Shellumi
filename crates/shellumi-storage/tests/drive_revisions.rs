@@ -612,3 +612,181 @@ async fn metadata_and_password_updates_do_not_duplicate_unchanged_snippets_or_tu
     assert_eq!(second.store.list_snippets().await.unwrap().len(), 1);
     assert_eq!(second.store.list_tunnels().await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn staged_drive_recovers_nested_groups_and_passwords_on_a_fresh_device() {
+    use shellumi_core::{
+        sync::drive_vault_filename, AuthMethod, EphemeralCredentialStore, HostGroup, NewIdentity,
+        SecretString, SshDestination, VaultCredentialStore,
+    };
+    use shellumi_storage::{desktop, DriveCredentialRecovery, VaultHostPasswordEdit};
+
+    let directory = tempfile::tempdir().unwrap();
+    let source_path = directory.path().join("source.db");
+    let target_path = directory.path().join("target.db");
+    let key = VaultKey::generate().unwrap();
+    let mut source = HostStore::open_with_key(source_path.to_str().unwrap(), Some(&key))
+        .await
+        .unwrap();
+    let vault = source.vault_id().clone();
+    let source_credentials = EphemeralCredentialStore::new();
+    let target_credentials = EphemeralCredentialStore::new();
+    let secrets = VaultCredentialStore::new(&source_credentials, &vault);
+    let password = "synthetic host credential";
+    let login_password = "synthetic identity credential";
+    let reference = secrets
+        .store_unique("identity-password", login_password)
+        .unwrap();
+    let mut login = NewIdentity::new("Windows", "operator", AuthMethod::Password).unwrap();
+    login.password_secret_ref = Some(reference.clone());
+    let windows = source.create_identity(&login).await.unwrap();
+    let ssh = source
+        .create_identity(&NewIdentity::new("SSH", "operator", AuthMethod::Agent).unwrap())
+        .await
+        .unwrap();
+    let parent = HostGroup::new("Site", None, None, &[])
+        .unwrap()
+        .with_identity_id(Some(ssh))
+        .with_windows_identity_id(Some(windows));
+    let child = HostGroup::new("Room", None, None, &[])
+        .unwrap()
+        .with_parent_group(Some("Site".into()));
+    source.add_group(&parent).await.unwrap();
+    source.add_group(&child).await.unwrap();
+    let dest = SshDestination::new("rdp.example", "operator", 3389).unwrap();
+    source
+        .save_host_with_vault_password_and_journal_tx(
+            None,
+            "Desk",
+            &dest,
+            Some("Room"),
+            &[],
+            None,
+            None,
+            "rdp",
+            Some(r#"{"vault_host_password":true,"domain":"FIXTURE"}"#),
+            None,
+            None,
+            None,
+            false,
+            VaultHostPasswordEdit::Replace(&key, &SecretString::new(password.into())),
+        )
+        .await
+        .unwrap();
+
+    let source_graph = source.export_group_graph().await.unwrap();
+    let snapshot = source
+        .stage_drive_credential_recovery(&key, OLD, &source_credentials, "source", 1)
+        .await
+        .unwrap();
+    let id = snapshot.publication_id().unwrap();
+    let wire = snapshot.to_json().unwrap();
+    for private_value in [password, login_password, &reference, "rdp.example"] {
+        assert!(!wire.contains(private_value));
+    }
+    let drive = Drive::default();
+    let client = GoogleDriveSyncClient::new(drive.clone(), "test-client");
+    assert!(client.publish_immutable("token", &snapshot).is_err());
+    assert!(drive.0.lock().unwrap().requests.is_empty());
+    let seed = |file_id: &str, value: SyncVault| {
+        drive.0.lock().unwrap().files.insert(
+            file_id.into(),
+            (drive_vault_filename(vault.as_str()), value),
+        );
+    };
+    // The new writer is disabled. Seed the provider fixture, then read via the
+    // real Drive adapter's appData listing, fetch and publication verification.
+    seed("first", SyncVault::from_json(&wire).unwrap());
+    let recover = |pass: &str, trusted: &str| {
+        DriveCredentialRecovery::download(&client, "token", &vault, pass, trusted)
+    };
+    assert!(recover(NEW, &id).is_err());
+    assert!(recover(OLD, &"0".repeat(64)).is_err());
+    assert!(client
+        .download_current_vault("token", vault.as_str(), OLD)
+        .is_err());
+    assert!(!target_path.exists());
+
+    seed("extra", SyncVault::new(vault.as_str(), 0));
+    assert!(recover(OLD, &id).is_err());
+    drive.0.lock().unwrap().files.remove("extra");
+    let mut forged = snapshot.clone();
+    forged
+        .staged_credential_inventory
+        .as_mut()
+        .unwrap()
+        .ciphertext
+        .clear();
+    seed("first", forged);
+    assert!(recover(OLD, &id).is_err());
+
+    let mut mismatched = snapshot.clone();
+    mismatched
+        .records
+        .retain(|record| record.entity_type != shellumi_core::SyncEntityType::Host);
+    mismatched.sign_publication(&key, vec![]).unwrap();
+    let mismatched_id = mismatched.publication_id().unwrap();
+    seed("first", mismatched);
+    assert!(recover(OLD, &mismatched_id).is_err());
+    assert!(!target_path.exists());
+
+    seed("first", snapshot);
+    drop(source);
+    let recovery = recover(OLD, &id).unwrap();
+    assert_eq!(recovery.key().expose_bytes(), key.expose_bytes());
+    let target_file = target_path.to_str().unwrap();
+    let mut target = HostStore::open_with_key(target_file, Some(recovery.key()))
+        .await
+        .unwrap();
+    recovery
+        .restore_into(&mut target, &target_credentials)
+        .await
+        .unwrap();
+    assert!(recovery
+        .restore_into(&mut target, &target_credentials)
+        .await
+        .is_err());
+    let groups = target.export_group_graph().await.unwrap();
+    assert_eq!(groups.groups.len(), 2);
+    for source in &source_graph.groups {
+        assert!(groups.groups.contains(source));
+    }
+    let parent = target.get_group("Site").await.unwrap().unwrap();
+    let child = target.get_group("Room").await.unwrap().unwrap();
+    assert_eq!(child.parent_group.as_deref(), Some("Site"));
+    let identities = target.list_identities().await.unwrap();
+    assert_eq!(
+        parent.identity_id,
+        identities.iter().find(|i| i.name == "SSH").map(|i| i.id)
+    );
+    let restored_login = identities.iter().find(|i| i.name == "Windows").unwrap();
+    assert_eq!(parent.windows_identity_id, Some(restored_login.id));
+    let new_reference = restored_login.password_secret_ref.as_deref().unwrap();
+    assert_ne!(new_reference, reference);
+    assert_eq!(
+        VaultCredentialStore::new(&target_credentials, &vault)
+            .resolve(new_reference)
+            .unwrap()
+            .unwrap()
+            .expose_secret(),
+        login_password
+    );
+    let hosts = target.list_by_group("Room").await.unwrap();
+    assert_eq!(hosts.len(), 1);
+    let (_, resolved, _) = desktop::resolve_remote_desktop_auth_with_key(
+        target_file,
+        hosts[0].id,
+        Some(LEGACY_LOCAL_VAULT_ID),
+        Some(recovery.key()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.as_deref(), Some(password));
+    assert!(drive
+        .0
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .all(|request| { request.method == "GET" && !request.url.contains("generateIds") }));
+}

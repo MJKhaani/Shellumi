@@ -1,0 +1,625 @@
+//! Credential records shared by manual recovery and a future capability-gated Drive revision.
+use crate::{
+    group_backup::Inventory, host_password, HostStore, SavedHost, SavedIdentity, StorageError,
+};
+use serde::{Deserialize, Serialize};
+use shellumi_core::{
+    AuthMethod, CredentialStore, EncryptedEnvelope, SecretString, VaultCipher,
+    VaultCredentialStore, VaultKey,
+};
+use std::collections::BTreeMap;
+
+const FORMAT: &str = "shellumi-credential-inventory";
+const VERSION: u32 = 2;
+const TAG: &str = "credential-inventory:v2";
+
+/// Authenticated backup for restoring supported password credentials and group inventory.
+/// A new device must first recover and unlock the original vault DEK.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialInventoryBackup {
+    format: String,
+    format_version: u32,
+    vault_id: String,
+    pub(crate) envelope: EncryptedEnvelope,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CredentialInventory {
+    pub(crate) inventory: Inventory,
+    pub(crate) credentials: PortableCredentialRecords,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PortableCredentialRecords {
+    hosts: BTreeMap<String, EncryptedEnvelope>,
+    identities: BTreeMap<String, EncryptedEnvelope>,
+}
+
+fn invalid(message: &'static str) -> StorageError {
+    tracing::warn!(reason = message, "Rejected portable credential operation");
+    StorageError::Serialization(message.into())
+}
+
+fn identity_binding(id: &str, identity: &SavedIdentity) -> String {
+    format!(
+        "identity-password:v1:{}",
+        serde_json::to_string(&(
+            id,
+            &identity.name,
+            &identity.username,
+            &identity.auth_method
+        ))
+        .expect("identity password binding is serializable")
+    )
+}
+
+fn envelope_supported(envelope: &EncryptedEnvelope) -> bool {
+    envelope.format_version == 1
+        && envelope.suite == "aes256gcm_dek_v1"
+        && envelope.key_epoch == 1
+        && envelope.salt.is_empty()
+        && envelope.kdf_iterations == 0
+        && envelope.argon2_m_cost.is_none()
+        && envelope.argon2_t_cost.is_none()
+        && envelope.argon2_p_cost.is_none()
+}
+
+fn decrypt_password(
+    cipher: &VaultCipher<'_>,
+    tag: &str,
+    envelope: &EncryptedEnvelope,
+) -> Result<SecretString, StorageError> {
+    if !envelope_supported(envelope) {
+        return Err(invalid("Unsupported credential encryption envelope."));
+    }
+    let plaintext = cipher.decrypt_record(tag, envelope)?;
+    let value = std::str::from_utf8(&plaintext)
+        .map_err(|_| invalid("Invalid password in credential backup."))?;
+    if value.is_empty() {
+        return Err(invalid("Empty password in credential backup."));
+    }
+    Ok(SecretString::new(value.to_owned()))
+}
+
+fn scoped_secret(
+    secrets: &VaultCredentialStore<'_>,
+    reference: &str,
+) -> Result<SecretString, StorageError> {
+    secrets
+        .resolve(reference)
+        .map_err(|_| invalid("Cannot retrieve a vault-owned saved password."))?
+        .filter(|secret| !secret.expose_secret().is_empty())
+        .ok_or_else(|| invalid("A saved password is missing on this device."))
+}
+
+fn host_tag(id: &str, host: &SavedHost) -> String {
+    host_password::binding(
+        id,
+        &host.destination,
+        &host.protocol,
+        host.protocol_config.as_deref(),
+    )
+}
+
+impl HostStore {
+    pub(crate) async fn ensure_credential_backup_key(
+        &self,
+        key: &VaultKey,
+    ) -> Result<(), StorageError> {
+        let proposed = ring::digest::digest(&ring::digest::SHA256, key.expose_bytes());
+        if !self.supports_vault_host_passwords().await?
+            || !self
+                .database_key_fingerprint
+                .as_ref()
+                .is_some_and(|current| current.as_ref() == proposed.as_ref())
+        {
+            return Err(invalid(
+                "The original local vault key and an encrypted personal vault are required.",
+            ));
+        }
+        Ok(())
+    }
+
+    // The calling backup/revision transaction must take a consistent inventory snapshot.
+    pub(crate) async fn collect_portable_credentials(
+        &self,
+        key: &VaultKey,
+        credentials: &dyn CredentialStore,
+    ) -> Result<PortableCredentialRecords, StorageError> {
+        let cipher = VaultCipher::new(key, self.vault_id());
+        let secrets = VaultCredentialStore::new(credentials, self.vault_id());
+        let mut records = PortableCredentialRecords::default();
+        let host_ids = self.backup_ids("hosts").await?;
+        for host in self.list().await? {
+            let config: serde_json::Value = host
+                .protocol_config
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|_| invalid("Invalid host credential settings."))?
+                .unwrap_or_default();
+            let reference = config
+                .get("host_secret_ref")
+                .and_then(|value| value.as_str());
+            let vault_password = host_password::has_marker(host.protocol_config.as_deref());
+            if ["host_key_path", "host_passphrase_ref"].iter().any(|name| {
+                config
+                    .get(name)
+                    .and_then(|value| value.as_str())
+                    .is_some_and(|value| !value.is_empty())
+            }) {
+                return Err(invalid(
+                    "External host key files and key passphrases are not portable.",
+                ));
+            }
+            if !vault_password && reference.is_none() {
+                if config
+                    .get("local_credentials_required")
+                    .and_then(|value| value.as_bool())
+                    == Some(true)
+                {
+                    return Err(invalid(
+                        "A required host credential is missing on this device.",
+                    ));
+                }
+                continue;
+            }
+            if (vault_password && reference.is_some())
+                || !matches!(host.protocol.as_str(), "rdp" | "vnc")
+                || host.identity_id.is_some()
+            {
+                return Err(invalid(
+                    "Direct portable host passwords support only unambiguous RDP and VNC profiles.",
+                ));
+            }
+            let secret = if let Some(reference) = reference {
+                scoped_secret(&secrets, reference)?
+            } else {
+                self.resolve_vault_host_password(&host, Some(key))
+                    .await?
+                    .ok_or_else(|| invalid("A vault-backed host password is missing."))?
+            };
+            let id = host_ids
+                .get(&host.id)
+                .ok_or_else(|| invalid("Host is missing a portable ID."))?;
+            if records
+                .hosts
+                .insert(
+                    id.clone(),
+                    cipher
+                        .encrypt_record(&host_tag(id, &host), secret.expose_secret().as_bytes())?,
+                )
+                .is_some()
+            {
+                return Err(invalid("Duplicate portable host ID."));
+            }
+        }
+        let identity_ids = self.backup_ids("identities").await?;
+        for identity in self.list_identities().await? {
+            if identity.key_path.is_some()
+                || identity.certificate_path.is_some()
+                || identity.passphrase_secret_ref.is_some()
+                || matches!(
+                    identity.auth_method,
+                    AuthMethod::Certificate { .. } | AuthMethod::PublicKey { .. }
+                )
+            {
+                return Err(invalid(
+                    "External identity keys, certificates and key passphrases are not portable.",
+                ));
+            }
+            let Some(reference) = &identity.password_secret_ref else {
+                continue;
+            };
+            if identity.auth_method != AuthMethod::Password {
+                return Err(invalid(
+                    "Only saved Password identities carry credentials in this backup.",
+                ));
+            }
+            let secret = scoped_secret(&secrets, reference)?;
+            let id = identity_ids
+                .get(&identity.id)
+                .ok_or_else(|| invalid("Identity is missing a portable ID."))?;
+            if records
+                .identities
+                .insert(
+                    id.clone(),
+                    cipher.encrypt_record(
+                        &identity_binding(id, &identity),
+                        secret.expose_secret().as_bytes(),
+                    )?,
+                )
+                .is_some()
+            {
+                return Err(invalid("Duplicate portable identity ID."));
+            }
+        }
+        Ok(records)
+    }
+
+    /// Build the typed v2 sealed inventory without publishing a Drive or Server revision.
+    pub async fn export_credential_inventory(
+        &self,
+        key: &VaultKey,
+        credentials: &dyn CredentialStore,
+    ) -> Result<CredentialInventoryBackup, StorageError> {
+        self.connection.execute("BEGIN", ()).await?;
+        let result = async {
+            self.ensure_credential_backup_key(key).await?;
+            let payload = CredentialInventory {
+                inventory: self.build_inventory().await?,
+                credentials: self.collect_portable_credentials(key, credentials).await?,
+            };
+            CredentialInventoryBackup::seal(self.vault_id(), key, payload)
+        }
+        .await;
+        self.finish_credential_inventory(result).await
+    }
+
+    pub(crate) async fn finish_credential_inventory<T>(
+        &self,
+        result: Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        match result {
+            Ok(result) => match self.connection.execute("COMMIT", ()).await {
+                Ok(_) => Ok(result),
+                Err(error) => {
+                    if self.connection.execute("ROLLBACK", ()).await.is_err() {
+                        tracing::error!("Credential inventory transaction rollback failed");
+                    }
+                    Err(error.into())
+                }
+            },
+            Err(error) => {
+                if self.connection.execute("ROLLBACK", ()).await.is_err() {
+                    tracing::error!("Credential inventory transaction rollback failed");
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Recover v2 inventory into an empty matching personal vault using the recovered DEK.
+    pub async fn restore_credential_inventory(
+        &mut self,
+        key: &VaultKey,
+        credentials: &dyn CredentialStore,
+        backup: &CredentialInventoryBackup,
+    ) -> Result<(), StorageError> {
+        let payload = backup.open(self.vault_id(), key)?;
+        self.connection.execute("BEGIN IMMEDIATE", ()).await?;
+        let vault_id = self.vault_id().clone();
+        let secrets = VaultCredentialStore::new(credentials, &vault_id);
+        let mut staged_refs = Vec::new();
+        let result = async {
+            self.ensure_credential_backup_key(key).await?;
+            self.restore_inventory(payload.inventory).await?;
+            self.install_portable_credentials(key, &secrets, payload.credentials, &mut staged_refs)
+                .await
+        }
+        .await;
+        let result = self.finish_credential_inventory(result).await;
+        if result.is_err() {
+            for reference in staged_refs {
+                if secrets.delete(&reference).is_err() {
+                    tracing::warn!("An unreferenced staged credential could not be removed");
+                }
+            }
+        }
+        result
+    }
+
+    async fn install_portable_credentials(
+        &self,
+        key: &VaultKey,
+        secrets: &VaultCredentialStore<'_>,
+        mut records: PortableCredentialRecords,
+        staged_refs: &mut Vec<String>,
+    ) -> Result<(), StorageError> {
+        let cipher = VaultCipher::new(key, self.vault_id());
+        let host_ids = self.backup_ids("hosts").await?;
+        for host in self.list().await? {
+            let id = host_ids
+                .get(&host.id)
+                .ok_or_else(|| invalid("Missing restored host ID."))?;
+            let Some(envelope) = records.hosts.remove(id) else {
+                continue;
+            };
+            if host.identity_id.is_some() || !matches!(host.protocol.as_str(), "rdp" | "vnc") {
+                return Err(invalid(
+                    "Restored host does not support a direct vault password.",
+                ));
+            }
+            let secret = decrypt_password(&cipher, &host_tag(id, &host), &envelope)?;
+            let mut config: serde_json::Map<String, serde_json::Value> = host
+                .protocol_config
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|_| invalid("Invalid restored host settings."))?
+                .unwrap_or_default();
+            config.insert(
+                host_password::VAULT_HOST_PASSWORD_MARKER.into(),
+                true.into(),
+            );
+            config.remove("local_credentials_required");
+            config.remove("required_credential_kind");
+            let config = serde_json::to_string(&config)
+                .map_err(|_| invalid("Invalid restored host settings."))?;
+            self.apply_vault_host_password_edit(
+                crate::VaultHostPasswordEdit::Replace(key, &secret),
+                host.id,
+                id,
+                &host.destination,
+                &host.protocol,
+                Some(&config),
+            )
+            .await?;
+            self.connection
+                .execute(
+                    "UPDATE hosts SET protocol_config = ?1 WHERE id = ?2 AND vault_id = ?3",
+                    (config.as_str(), host.id, self.vault_id().as_str()),
+                )
+                .await?;
+        }
+        let identity_ids = self.backup_ids("identities").await?;
+        for identity in self.list_identities().await? {
+            let id = identity_ids
+                .get(&identity.id)
+                .ok_or_else(|| invalid("Missing restored identity ID."))?;
+            let Some(envelope) = records.identities.remove(id) else {
+                continue;
+            };
+            if identity.auth_method != AuthMethod::Password
+                || identity.password_secret_ref.is_some()
+            {
+                return Err(invalid(
+                    "Restored identity cannot receive a portable password.",
+                ));
+            }
+            let secret = decrypt_password(&cipher, &identity_binding(id, &identity), &envelope)?;
+            let reference = secrets
+                .plan_unique_ref("identity-password")
+                .map_err(|_| invalid("Could not stage restored identity credential."))?;
+            staged_refs.push(reference.clone());
+            secrets
+                .store_planned(&reference, secret.expose_secret())
+                .map_err(|_| invalid("Could not store restored identity credential."))?;
+            self.connection.execute(
+                "UPDATE identities SET password_secret_ref = ?1 WHERE id = ?2 AND vault_id = ?3",
+                (reference.as_str(), identity.id, self.vault_id().as_str()),
+            ).await?;
+        }
+        if !records.hosts.is_empty() || !records.identities.is_empty() {
+            return Err(invalid(
+                "Credential backup contains unresolved inventory records.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl CredentialInventoryBackup {
+    pub(crate) fn from_staged_envelope(
+        vault: &shellumi_core::VaultId,
+        envelope: EncryptedEnvelope,
+    ) -> Self {
+        Self {
+            format: FORMAT.into(),
+            format_version: VERSION,
+            vault_id: vault.as_str().into(),
+            envelope,
+        }
+    }
+
+    pub(crate) fn seal(
+        vault: &shellumi_core::VaultId,
+        key: &VaultKey,
+        payload: CredentialInventory,
+    ) -> Result<Self, StorageError> {
+        // All credential values have individually authenticated envelopes.
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|_| invalid("Could not encode credential inventory."))?;
+        Ok(Self {
+            format: FORMAT.into(),
+            format_version: VERSION,
+            vault_id: vault.as_str().into(),
+            envelope: VaultCipher::new(key, vault).encrypt_record(TAG, &bytes)?,
+        })
+    }
+
+    pub(crate) fn open(
+        &self,
+        vault: &shellumi_core::VaultId,
+        key: &VaultKey,
+    ) -> Result<CredentialInventory, StorageError> {
+        if self.format != FORMAT
+            || self.format_version != VERSION
+            || self.vault_id != vault.as_str()
+            || !envelope_supported(&self.envelope)
+        {
+            return Err(invalid("Unsupported or wrong-vault credential inventory."));
+        }
+        let payload = VaultCipher::new(key, vault).decrypt_record(TAG, &self.envelope)?;
+        let payload: CredentialInventory = serde_json::from_slice(&payload)
+            .map_err(|_| invalid("Invalid credential inventory."))?;
+        if payload.inventory.vault_id != self.vault_id {
+            return Err(invalid("Credential inventory vault mismatch."));
+        }
+        Ok(payload)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{desktop, VaultHostPasswordEdit, LEGACY_LOCAL_VAULT_ID};
+    use shellumi_core::{EphemeralCredentialStore, NewIdentity, SshDestination};
+
+    #[tokio::test]
+    async fn restores_ciphertext_inventory_and_credentials_to_a_fresh_device() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_path = directory.path().join("source.db");
+        let target_path = directory.path().join("target.db");
+        let source_path = source_path.to_str().unwrap();
+        let target_path = target_path.to_str().unwrap();
+        let key = VaultKey::generate().unwrap();
+        let wrong_key = VaultKey::generate().unwrap();
+        let source_credentials = EphemeralCredentialStore::new();
+        let target_credentials = EphemeralCredentialStore::new();
+        let mut source = HostStore::open_with_key(source_path, Some(&key))
+            .await
+            .unwrap();
+        let vault = source.vault_id().clone();
+        let source_secrets = VaultCredentialStore::new(&source_credentials, &vault);
+        let target_secrets = VaultCredentialStore::new(&target_credentials, &vault);
+        let identity_password = " Identity secret fixture ";
+        let host_password = " Vault host password fixture ";
+        let vnc_password = " VNC keychain password fixture ";
+        let old_ref = source_secrets
+            .store_unique("identity-password", identity_password)
+            .unwrap();
+        let mut identity =
+            NewIdentity::new("Password login", "operator", AuthMethod::Password).unwrap();
+        identity.password_secret_ref = Some(old_ref.clone());
+        let identity = source.create_identity(&identity).await.unwrap();
+        let rdp = SshDestination::new("desktop.example", "operator", 3389).unwrap();
+        source
+            .save_host_with_vault_password_and_journal_tx(
+                None,
+                "Desk",
+                &rdp,
+                None,
+                &[],
+                None,
+                None,
+                "rdp",
+                Some(r#"{"vault_host_password":true,"domain":"FIXTURE"}"#),
+                None,
+                None,
+                None,
+                false,
+                VaultHostPasswordEdit::Replace(&key, &SecretString::new(host_password.into())),
+            )
+            .await
+            .unwrap();
+        source
+            .add_full(
+                "Identity",
+                &rdp,
+                None,
+                &[],
+                None,
+                None,
+                "rdp",
+                None,
+                Some(identity),
+            )
+            .await
+            .unwrap();
+        let vnc = SshDestination::new("vnc.example", "operator", 5900).unwrap();
+        let ref_vnc = source_secrets
+            .store_unique("host-password", vnc_password)
+            .unwrap();
+        source
+            .add_full(
+                "VNC",
+                &vnc,
+                None,
+                &[],
+                None,
+                None,
+                "vnc",
+                Some(&serde_json::json!({"host_secret_ref": ref_vnc}).to_string()),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let backup = source
+            .export_credential_inventory(&key, &source_credentials)
+            .await
+            .unwrap();
+        let text = serde_json::to_string(&backup).unwrap();
+        for value in [
+            identity_password,
+            host_password,
+            vnc_password,
+            &old_ref,
+            &ref_vnc,
+        ] {
+            assert!(!text.contains(value));
+        }
+        let backup: CredentialInventoryBackup = serde_json::from_str(&text).unwrap();
+        let mut target = HostStore::open_with_key(target_path, Some(&key))
+            .await
+            .unwrap();
+        assert!(target
+            .restore_credential_inventory(&wrong_key, &target_credentials, &backup)
+            .await
+            .is_err());
+        assert!(target.list().await.unwrap().is_empty());
+        let mut rebound: CredentialInventoryBackup = serde_json::from_str(&text).unwrap();
+        let cipher = VaultCipher::new(&key, &vault);
+        let plaintext = cipher.decrypt_record(TAG, &rebound.envelope).unwrap();
+        let mut payload: CredentialInventory = serde_json::from_slice(&plaintext).unwrap();
+        let mut host_records = payload.credentials.hosts.iter_mut();
+        let (_, first) = host_records.next().unwrap();
+        let (_, second) = host_records.next().unwrap();
+        std::mem::swap(first, second);
+        rebound.envelope = cipher
+            .encrypt_record(TAG, &serde_json::to_vec(&payload).unwrap())
+            .unwrap();
+        assert!(target
+            .restore_credential_inventory(&key, &target_credentials, &rebound)
+            .await
+            .is_err());
+        assert!(target.list().await.unwrap().is_empty());
+        assert!(target.list_identities().await.unwrap().is_empty());
+        assert!(target_secrets.resolve(&old_ref).unwrap().is_none());
+        target
+            .restore_credential_inventory(&key, &target_credentials, &backup)
+            .await
+            .unwrap();
+        assert!(target
+            .restore_credential_inventory(&key, &target_credentials, &backup)
+            .await
+            .is_err());
+
+        let hosts = target.list().await.unwrap();
+        for (name, expected) in [("Desk", host_password), ("VNC", vnc_password)] {
+            let id = hosts.iter().find(|host| host.name == name).unwrap().id;
+            let (_, password, source) = desktop::resolve_remote_desktop_auth_with_key(
+                target_path,
+                id,
+                Some(LEGACY_LOCAL_VAULT_ID),
+                Some(&key),
+            )
+            .await
+            .unwrap();
+            assert_eq!(password.as_deref(), Some(expected));
+            assert_eq!(source, desktop::ResolvedAuthSource::HostSpecific);
+        }
+        let host = hosts.iter().find(|host| host.name == "Identity").unwrap();
+        let resolved = desktop::resolve_protocol_auth(&target, host, &target_credentials)
+            .await
+            .unwrap();
+        let new_ref = resolved.identity.unwrap().password_secret_ref.unwrap();
+        assert_ne!(new_ref, old_ref);
+        assert_eq!(
+            target_secrets
+                .resolve(&new_ref)
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            identity_password
+        );
+        assert!(target
+            .export_vault("test-password", "fixture-device")
+            .await
+            .is_err());
+    }
+}
