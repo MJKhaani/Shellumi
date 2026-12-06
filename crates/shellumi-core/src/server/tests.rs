@@ -737,3 +737,195 @@ fn test_multiplayer_session_server_coordination_and_fencing() {
     assert!(session.can_write("alice", Some(3)));
     assert!(!session.can_write("bob", Some(3)));
 }
+
+fn fixture_vault_metadata(vault_id: Uuid, format: Option<&str>) -> serde_json::Value {
+    let mut json = serde_json::json!({
+        "vault_id": vault_id,
+        "tenant_id": Uuid::new_v4(),
+        "owner_id": Uuid::new_v4(),
+        "vault_type": "team",
+        "active_key_epoch": 1,
+        "server_sequence": 0,
+        "role": "owner",
+        "created_at": 0,
+        "updated_at": 0
+    });
+    if let Some(format) = format {
+        json["record_format"] = serde_json::json!(format);
+    }
+    json
+}
+
+fn fixture_format_capabilities(features: &[&str]) -> CapabilitiesResponse {
+    CapabilitiesResponse {
+        server_instance_id: Uuid::new_v4(),
+        server_version: "test".into(),
+        protocol_version: 1,
+        min_protocol_version: 1,
+        supported_features: features.iter().map(|s| (*s).into()).collect(),
+        supported_e2ee_suites: vec!["aes256gcm_dek_v1".into()],
+        websocket: None,
+        limits: ServerLimits {
+            max_request_bytes: 1024,
+            max_record_bytes: 512,
+            max_mutations_per_commit: 8,
+            max_change_page: 64,
+        },
+    }
+}
+
+#[test]
+fn vault_format_creation_requires_capability_and_an_explicit_confirmation() {
+    let mock = MockHttpTransport::new();
+    let mut client =
+        ShellumiServerClient::with_transport("https://server.example.invalid", mock.clone());
+    client.set_token("fixture-token");
+    let req = CreateVaultRequest {
+        name: Some("Fixture".into()),
+        encrypted_name: None,
+        vault_type: "team".into(),
+    };
+    let id = Uuid::new_v4();
+
+    mock.queue_json_response(200, &fixture_format_capabilities(&[]));
+    let err = client
+        .create_vault_with_record_format(&req, VaultRecordFormat::StableGroupGraphV1)
+        .unwrap_err();
+    assert_eq!(err.error_code(), Some("VAULT_RECORD_FORMAT_MISMATCH"));
+    assert!(mock.last_req().unwrap().url.ends_with("/capabilities"));
+
+    mock.queue_json_response(
+        200,
+        &fixture_format_capabilities(&[VAULT_RECORD_FORMAT_FENCE_CAPABILITY]),
+    );
+    mock.queue_json_response(201, &fixture_vault_metadata(id, None));
+    let err = client
+        .create_vault_with_record_format(&req, VaultRecordFormat::StableGroupGraphV1)
+        .unwrap_err();
+    assert_eq!(err.error_code(), Some("VAULT_RECORD_FORMAT_MISMATCH"));
+    let post = mock.last_req().unwrap();
+    assert_eq!(post.method, "POST");
+    assert!(post.url.ends_with("/vaults"));
+    let body: serde_json::Value = serde_json::from_slice(&post.body).unwrap();
+    assert_eq!(body["record_format"], "stable_group_graph_v1");
+
+    mock.queue_json_response(
+        200,
+        &fixture_format_capabilities(&[VAULT_RECORD_FORMAT_FENCE_CAPABILITY]),
+    );
+    mock.queue_json_response(
+        201,
+        &fixture_vault_metadata(id, Some("stable_group_graph_v1")),
+    );
+    let vault = client
+        .create_vault_with_record_format(&req, VaultRecordFormat::StableGroupGraphV1)
+        .unwrap();
+    assert_eq!(vault.record_format, VaultRecordFormat::StableGroupGraphV1);
+
+    mock.queue_json_response(201, &fixture_vault_metadata(id, None));
+    let legacy = client.create_vault(&req).unwrap();
+    assert!(legacy.record_format.is_legacy());
+    let post = mock.last_req().unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&post.body).unwrap();
+    assert!(body.get("record_format").is_none());
+    assert!(
+        serde_json::from_value::<VaultResponse>(fixture_vault_metadata(id, Some("unknown_v2")))
+            .is_err()
+    );
+}
+
+#[test]
+fn vault_format_fence_is_per_vault_on_all_sync_requests() {
+    let mock = MockHttpTransport::new();
+    let mut client =
+        ShellumiServerClient::with_transport("https://server.example.invalid", mock.clone());
+    client.set_token("fixture-token");
+    let device = Uuid::new_v4();
+    let id = Uuid::new_v4();
+    let vault: VaultResponse =
+        serde_json::from_value(fixture_vault_metadata(id, Some("stable_group_graph_v1"))).unwrap();
+    assert!(client
+        .fetch_snapshot_for_vault(&vault, None)
+        .unwrap_err()
+        .is_unauthorized());
+    assert!(
+        mock.last_req().is_none(),
+        "no fenced requests without a device"
+    );
+    client.set_device_id(device);
+
+    let assert_fence = |suffix: &str| {
+        let req = mock.last_req().unwrap();
+        assert!(req.url.contains(&format!("/vaults/{id}/{suffix}")));
+        assert!(req
+            .headers
+            .iter()
+            .any(|(k, v)| k == "X-Shellumi-Record-Format" && v == "stable_group_graph_v1"));
+        assert!(req
+            .headers
+            .iter()
+            .any(|(k, v)| k == "X-Device-Id" && v == &device.to_string()));
+        assert!(req
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == "Bearer fixture-token"));
+    };
+    let mut batch = CommitBatchRequest {
+        protocol_version: 1,
+        vault_id: Uuid::new_v4(),
+        idempotency_key: "fixture-batch".into(),
+        base_cursor: None,
+        mutations: vec![],
+    };
+    assert!(client.commit_for_vault(&vault, &batch).is_err());
+    assert!(
+        mock.last_req().is_none(),
+        "no commit with mismatched vault IDs"
+    );
+    batch.vault_id = id;
+    mock.queue_json_response(
+        200,
+        &serde_json::json!({"vault_id":id,"commit_sequence":0,"next_cursor":"0","applied":[]}),
+    );
+    client.commit_for_vault(&vault, &batch).unwrap();
+    assert_fence("commits");
+    mock.queue_json_response(200, &serde_json::json!({"vault_id":id,"latest_sequence":0,"next_cursor":"0","has_more":false,"records":[]}));
+    client
+        .fetch_changes_for_vault(&vault, Some(0), None, Some(8))
+        .unwrap();
+    assert_fence("changes?since=0&limit=8");
+    for revision in [None, Some(1)] {
+        mock.queue_json_response(
+            200,
+            &serde_json::json!({"vault_id":id,"server_sequence":0,"records":[]}),
+        );
+        client.fetch_snapshot_for_vault(&vault, revision).unwrap();
+        assert_fence(if revision.is_some() {
+            "snapshots/1"
+        } else {
+            "snapshots"
+        });
+    }
+    let legacy: VaultResponse =
+        serde_json::from_value(fixture_vault_metadata(Uuid::new_v4(), None)).unwrap();
+    mock.queue_json_response(
+        200,
+        &serde_json::json!({"vault_id":legacy.vault_id,"server_sequence":0,"records":[]}),
+    );
+    client.fetch_snapshot_for_vault(&legacy, None).unwrap();
+    assert!(mock
+        .last_req()
+        .unwrap()
+        .headers
+        .iter()
+        .all(|(key, _)| key != "X-Shellumi-Record-Format"));
+
+    mock.queue_json_response(409, &serde_json::json!({"error_code":"VAULT_RECORD_FORMAT_MISMATCH","message":"Unsupported contract"}));
+    let err = client.fetch_snapshot_for_vault(&vault, None).unwrap_err();
+    assert_eq!(err.error_code(), Some("VAULT_RECORD_FORMAT_MISMATCH"));
+    assert!(
+        !err.is_conflict(),
+        "do not retry and downgrade a format rejection"
+    );
+    assert_fence("snapshots");
+}

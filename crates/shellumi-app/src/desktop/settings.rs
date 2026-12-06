@@ -566,6 +566,29 @@ impl Shellumi {
                             .into_any_element(),
                     )))
                     .when(!is_remote, |content| content.child(self.google_drive_settings(cx)));
+                if let Some((vault, hosts)) = self.shared_desktop_projection.as_ref() {
+                    if is_remote && vault == &self.active_vault_id {
+                        content = content.child(heading("Verified shared remote desktops"))
+                            .child(muted("Read-only preview. Connecting and editing are not enabled for this vault format."));
+                        if hosts.is_empty() {
+                            content = content.child(muted(
+                                "No supported RDP or VNC password profiles in this vault.",
+                            ));
+                        }
+                        for host in hosts {
+                            let path = host.group_path().join(" / ");
+                            content = content.child(row(
+                                "Shared host",
+                                format!(
+                                    "{} · {}",
+                                    host.name(),
+                                    if path.is_empty() { "Ungrouped" } else { &path }
+                                ),
+                                muted(host.target().protocol.as_str()).into_any_element(),
+                            ));
+                        }
+                    }
+                }
                 if !is_remote {
                     let (kind, label) = match drive_enabled {
                         Some(true) => (StatusKind::Online, "Enabled · Manual sync"),

@@ -110,3 +110,5 @@ Click the body of a group card to inspect it. Use its **Open group** icon button
 ## Host logos
 
 In the Host Inspector, use **Host logo (optional)** to choose artwork from the bundled icon pack. A chosen logo (including Generic server) always wins, even when automatic detection is off. Select **Automatic / protocol icon** to clear the override. If enabled in **Settings → Monitoring**, Shellumi detects supported operating systems when you open an eligible saved SSH terminal. The result appears in the Hosts grid and list; unknown hosts use the protocol icon. Windows, mobile OS, and other bundled logos can be selected manually without contacting the host.
+
+The fenced Server draft can show **Verified shared remote desktops** in **Settings → Synchronization** after a successful fetch of the selected, unlocked vault. This view is read-only and shows supported RDP/VNC profile names and their group paths. Connecting and editing are not available from this preview; ordinary local and legacy Server host views are unchanged.
