@@ -1,5 +1,5 @@
-//! Staged read-only Drive recovery of the first signed v3 personal snapshot.
-//! No active Drive writer, setup wizard, or server path calls this adapter.
+//! Independent credential backup and recovery for signed v3 personal snapshots.
+//! Regular Drive sync and Shellumi Server do not use this format.
 use crate::{
     group_backup::Inventory, portable_credentials::CredentialInventory, CredentialInventoryBackup,
     HostStore, StorageError, LEGACY_LOCAL_VAULT_ID,
@@ -34,18 +34,40 @@ fn invalid(reason: &'static str) -> StorageError {
 
 type LinkProjection = BTreeMap<(String, String), (SyncEntityType, Value)>;
 
-fn canonical_id(id: &str) -> Result<(), StorageError> {
-    let value = Uuid::parse_str(id).map_err(|_| invalid("Invalid stable inventory ID"))?;
-    if value.is_nil() || value.to_string() != id {
+fn canonical_id_is_valid(id: &str) -> bool {
+    Uuid::parse_str(id).is_ok_and(|value| !value.is_nil() && value.to_string() == id)
+}
+
+// Host and identity creation also emits opaque 256-bit lowercase hex IDs.
+// Keep those original IDs in the authenticated inventory (credential AAD
+// uses them). Project only the Drive link records to domain-separated UUIDs.
+fn projected_id(vault: &str, kind: SyncEntityType, id: &str) -> Result<String, StorageError> {
+    if canonical_id_is_valid(id) {
+        return Ok(id.to_owned());
+    }
+    if !matches!(kind, SyncEntityType::Host | SyncEntityType::Identity)
+        || id.len() != 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
         return Err(invalid("Invalid stable inventory ID"));
     }
-    Ok(())
+    let input = format!("shellumi:drive-credential-link:v1:{vault}:{kind}:{id}");
+    let hash = ring::digest::digest(&ring::digest::SHA256, input.as_bytes());
+    let mut uuid = [0u8; 16];
+    uuid.copy_from_slice(&hash.as_ref()[..16]);
+    uuid[6] = (uuid[6] & 0x0f) | 0x80; // custom RFC 9562 version 8
+    uuid[8] = (uuid[8] & 0x3f) | 0x80; // RFC variant
+    Ok(Uuid::from_bytes(uuid).to_string())
 }
 
 fn project_links(inventory: &Inventory) -> Result<LinkProjection, StorageError> {
     let mut records = BTreeMap::new();
     let mut insert = |kind: SyncEntityType, id: &str, payload: Value| {
-        canonical_id(id)?;
+        if !canonical_id_is_valid(id) {
+            return Err(invalid("Invalid stable inventory ID"));
+        }
         if records
             .insert((kind.to_string(), id.to_owned()), (kind, payload))
             .is_some()
@@ -55,15 +77,27 @@ fn project_links(inventory: &Inventory) -> Result<LinkProjection, StorageError> 
         Ok(())
     };
 
+    let to_identity = |id: &str| projected_id(&inventory.vault_id, SyncEntityType::Identity, id);
     let mut groups = BTreeMap::new();
     for group in &inventory.graph.groups {
         if groups.insert(group.name.as_str(), group.id).is_some() {
             return Err(invalid("Duplicate staged group name"));
         }
+        let mut projected = group.clone();
+        projected.ssh_identity_sync_id = group
+            .ssh_identity_sync_id
+            .as_deref()
+            .map(to_identity)
+            .transpose()?;
+        projected.windows_identity_sync_id = group
+            .windows_identity_sync_id
+            .as_deref()
+            .map(to_identity)
+            .transpose()?;
         insert(
             SyncEntityType::Group,
-            &group.id.to_string(),
-            serde_json::to_value(group).map_err(|_| invalid("Invalid staged group record"))?,
+            &projected.id.to_string(),
+            serde_json::to_value(projected).map_err(|_| invalid("Invalid staged group record"))?,
         )?;
     }
     for identity in &inventory.identities {
@@ -71,9 +105,10 @@ fn project_links(inventory: &Inventory) -> Result<LinkProjection, StorageError> 
             .sync_id
             .as_deref()
             .ok_or_else(|| invalid("A staged identity has no stable ID"))?;
+        let id = to_identity(id)?;
         insert(
             SyncEntityType::Identity,
-            id,
+            &id,
             json!({"sync_id": id, "auth_method": identity.auth_method}),
         )?;
     }
@@ -87,13 +122,19 @@ fn project_links(inventory: &Inventory) -> Result<LinkProjection, StorageError> 
                     .ok_or_else(|| invalid("Missing staged host group"))
             })
             .transpose()?;
+        let id = projected_id(&inventory.vault_id, SyncEntityType::Host, &host.sync_id)?;
+        let identity = host
+            .identity_sync_id
+            .as_deref()
+            .map(to_identity)
+            .transpose()?;
         insert(
             SyncEntityType::Host,
-            &host.sync_id,
+            &id,
             json!({
-                "sync_id": host.sync_id,
+                "sync_id": id,
                 "protocol": host.protocol,
-                "identity_sync_id": host.identity_sync_id,
+                "identity_sync_id": identity,
                 "group_sync_id": group
             }),
         )?;
@@ -417,5 +458,36 @@ fn cleanup_restored_refs(
         if scoped.delete(&reference).is_err() {
             tracing::warn!("Unable to clean up a staged credential reference");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drive_link_projection_handles_both_generated_id_shapes_without_guessing() {
+        let uuid = Uuid::from_u128(1).to_string();
+        assert_eq!(
+            projected_id("vault", SyncEntityType::Host, &uuid).unwrap(),
+            uuid
+        );
+        let original = "a1".repeat(32);
+        let host = projected_id("vault", SyncEntityType::Host, &original).unwrap();
+        assert!(canonical_id_is_valid(&host));
+        assert_eq!(
+            projected_id("vault", SyncEntityType::Host, &original).unwrap(),
+            host
+        );
+        assert_ne!(
+            projected_id("vault", SyncEntityType::Identity, &original).unwrap(),
+            host
+        );
+        assert_ne!(
+            projected_id("foreign", SyncEntityType::Host, &original).unwrap(),
+            host
+        );
+        assert!(projected_id("vault", SyncEntityType::Group, &original).is_err());
+        assert!(projected_id("vault", SyncEntityType::Host, "vault:host:2").is_err());
     }
 }
