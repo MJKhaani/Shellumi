@@ -563,3 +563,112 @@ fn refuses_authenticated_extended_groups_disguised_as_flat_drive_snapshots() {
     assert!(state.requests.iter().all(|r| r.method == "GET"));
     assert_eq!(state.files["extended"].1, extended);
 }
+
+#[test]
+fn rejected_checked_candidate_never_allocates_or_uploads_a_file() {
+    let key = crate::VaultKey::from_bytes([28; 32]);
+    let pass = hex::encode(key.expose_bytes());
+    let local = SyncVault::new("candidate-fence", 100);
+    let before = local.clone();
+    let client = GoogleDriveSyncClient::new(immutable_drive::Drive::default(), "test_client");
+    let error = execute_cloud_vault_sync_checked(&client, "token", &local, &pass, |candidate| {
+        candidate.validate_cloud_revision(&key, true)?;
+        assert_eq!(candidate.vault_id, local.vault_id);
+        Err(SyncError::Api(
+            "Fixture rejected invalid dependencies".into(),
+        ))
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("Fixture rejected invalid dependencies"),
+        "{error}"
+    );
+    assert_eq!(local, before);
+    let state = client.transport().0.lock().unwrap();
+    assert!(state.files.is_empty());
+    assert_eq!(state.next, 0);
+    assert!(state.requests.iter().all(|request| request.method == "GET"));
+}
+
+#[test]
+fn checked_drive_publisher_refuses_head_added_during_validation() {
+    let key = crate::VaultKey::from_bytes([29; 32]);
+    let pass = hex::encode(key.expose_bytes());
+    let local = SyncVault::new("before-upload-race", 100);
+    let mut other = SyncVault::new(&local.vault_id, 200);
+    other.prepare_cloud_revision(&key).unwrap();
+    other.sign_publication(&key, vec![]).unwrap();
+    let client = GoogleDriveSyncClient::new(immutable_drive::Drive::default(), "test_client");
+
+    let error = execute_cloud_vault_sync_checked(&client, "token", &local, &pass, |_| {
+        client.transport().0.lock().unwrap().files.insert(
+            "older-client".into(),
+            (drive_vault_filename(&local.vault_id), other.clone()),
+        );
+        Ok(())
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("changed before publication"), "{error}");
+    let state = client.transport().0.lock().unwrap();
+    assert_eq!(state.next, 0);
+    assert_eq!(state.files.len(), 1);
+    assert_eq!(state.files["older-client"].1, other);
+}
+
+#[test]
+fn unknown_drive_state_fails_closed_and_late_append_remains_intact() {
+    let key = crate::VaultKey::from_bytes([30; 32]);
+    let pass = hex::encode(key.expose_bytes());
+    let local = SyncVault::new("format-fence-race", 100);
+    let mut future = SyncVault::new(&local.vault_id, 200);
+    future.prepare_cloud_revision(&key).unwrap();
+    // Keep the legacy record schema to exercise the state fence itself. This
+    // is a synthetic publication, not a format emitted by this client.
+    future.cloud_state.as_mut().unwrap().version = 2;
+    future.sign_publication(&key, vec![]).unwrap();
+
+    let mut downgrade = future.clone();
+    downgrade.cloud_state.as_mut().unwrap().version = 1;
+    assert!(downgrade.validate_cloud_revision(&key, true).is_err());
+
+    let client = GoogleDriveSyncClient::new(immutable_drive::Drive::default(), "test_client");
+    assert!(client
+        .publish_immutable("token", &future)
+        .unwrap_err()
+        .to_string()
+        .contains("Unsupported cloud revision version"));
+    assert!(client.transport().0.lock().unwrap().requests.is_empty());
+
+    // A future client can still append after our last preflight read. Our
+    // own valid legacy append cannot overwrite it, and readback fails closed.
+    client.transport().0.lock().unwrap().race = Some(future.clone());
+    let error = execute_cloud_vault_sync(&client, "token", &local, &pass, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Unsupported cloud revision version"),
+        "{error}"
+    );
+    let mut state = client.transport().0.lock().unwrap();
+    assert_eq!(state.files.len(), 2);
+    assert_eq!(state.files["racing-publication"].1, future);
+    state.files["file-1"]
+        .1
+        .validate_cloud_revision(&key, true)
+        .unwrap();
+    state.requests.clear();
+    drop(state);
+
+    assert!(client
+        .download_current_vault("token", &local.vault_id, &pass)
+        .is_err());
+    assert!(execute_cloud_vault_sync(&client, "token", &local, &pass, None).is_err());
+    let state = client.transport().0.lock().unwrap();
+    assert_eq!(state.files.len(), 2);
+    assert!(state
+        .requests
+        .iter()
+        .all(|r| r.method == "GET" && !r.url.contains("generateIds?")));
+}

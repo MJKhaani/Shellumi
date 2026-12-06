@@ -2993,7 +2993,7 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
         vault: &SyncVault,
         boundary: &str,
     ) -> Result<DriveFileMetadata, SyncError> {
-        vault.validate_snapshot_version()?;
+        vault.validate_drive_format()?;
         let json = vault.to_json()?;
         let req = build_multipart_upload_request(access_token, filename, json.as_bytes(), boundary);
         let resp = self.transport.send(req)?;
@@ -3006,7 +3006,7 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
         file_id: &str,
         vault: &SyncVault,
     ) -> Result<(), SyncError> {
-        vault.validate_snapshot_version()?;
+        vault.validate_drive_format()?;
         let json = vault.to_json()?;
         let req = build_update_file_request(access_token, file_id, json.as_bytes());
         let resp = self.transport.send(req)?;
@@ -3112,6 +3112,20 @@ pub fn execute_cloud_vault_sync<T: HttpTransport>(
         .inspect_err(|_| tracing::warn!(vault_id=%local_vault.vault_id, "Cloud synchronization failed; local recovery state retained"))
 }
 
+/// Run automatic Drive sync with a read-only prepublication validator.
+/// A rejected candidate performs no upload. The validator is not called for
+/// no-op, unapplied conflict, or download-only sync results.
+pub fn execute_cloud_vault_sync_checked<T: HttpTransport>(
+    client: &GoogleDriveSyncClient<T>,
+    token: &str,
+    local: &SyncVault,
+    pass: &str,
+    validate_candidate: impl FnOnce(&SyncVault) -> Result<(), SyncError>,
+) -> Result<SyncCycleResult, SyncError> {
+    cloud::execute_bound_checked(client, token, local, pass, None, None, validate_candidate)
+        .inspect_err(|_| tracing::warn!(vault_id=%local.vault_id, "Validated cloud synchronization did not complete"))
+}
+
 /// Resolve exactly the conflict branches shown to the user; stale views fail closed.
 pub fn execute_cloud_vault_sync_bound<T: HttpTransport>(
     client: &GoogleDriveSyncClient<T>,
@@ -3128,6 +3142,28 @@ pub fn execute_cloud_vault_sync_bound<T: HttpTransport>(
         Some(&resolution.choices),
         Some(&resolution.context),
     ).inspect_err(|_| tracing::warn!(vault_id=%local.vault_id, "Reviewed cloud conflict resolution failed; refresh required"))
+}
+
+/// Apply a reviewed conflict decision with the same read-only publish
+/// validation used by automatic sync. The reviewed branches still have to match.
+pub fn execute_cloud_vault_sync_bound_checked<T: HttpTransport>(
+    client: &GoogleDriveSyncClient<T>,
+    token: &str,
+    local: &SyncVault,
+    pass: &str,
+    resolution: &CloudConflictResolution,
+    validate_candidate: impl FnOnce(&SyncVault) -> Result<(), SyncError>,
+) -> Result<SyncCycleResult, SyncError> {
+    cloud::execute_bound_checked(
+        client,
+        token,
+        local,
+        pass,
+        Some(&resolution.choices),
+        Some(&resolution.context),
+        validate_candidate,
+    )
+    .inspect_err(|_| tracing::warn!(vault_id=%local.vault_id, "Validated conflict resolution did not complete"))
 }
 
 #[cfg(test)]
