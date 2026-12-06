@@ -18,7 +18,7 @@ pub(crate) fn has_marker(config: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
-fn binding(
+pub(crate) fn binding(
     sync_id: &str,
     destination: &SshDestination,
     protocol: &str,

@@ -3,6 +3,8 @@ pub mod desktop;
 pub mod discard;
 mod drive_revisions;
 mod group_backup;
+mod portable_credentials;
+pub use portable_credentials::CredentialInventoryBackup;
 mod group_portability;
 pub mod migration;
 pub mod server_sync;
