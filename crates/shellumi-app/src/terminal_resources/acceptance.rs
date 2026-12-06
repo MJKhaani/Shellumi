@@ -252,10 +252,10 @@ fn monitor_acceptance_loopback() {
     let adjunct = AdjunctGate::default();
     assert!(
         matches!(
-            adjunct.run(&running, || collect_profile(&passenger, &running, None)),
+            adjunct.run(&running, || collect(&passenger, &running)),
             Err(CollectError::AdjunctRefused)
         ),
-        "MaxSessions=1 should be classified as an SSH channel refusal, not an IOS parsing error"
+        "MaxSessions=1 should be classified as an SSH channel refusal, not an unsupported platform"
     );
     assert_eq!(
         adjunct.run(&running, || panic!(

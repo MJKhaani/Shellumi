@@ -47,7 +47,7 @@ enum Reachability {
 impl Reachability {
     fn text(self) -> &'static str {
         match self {
-            Self::Unchecked => "ICMP: Not checked yet",
+            Self::Unchecked => "ICMP: No recent result",
             Self::Reply => "ICMP: Echo reply received",
             Self::NoReply => {
                 "ICMP: No echo reply. ICMP may be blocked; services can still be reachable."
@@ -475,7 +475,11 @@ fn heartbeat_icon(
             });
             #[cfg(feature = "monitoring-acceptance")]
             if matches!(pulse, Pulse::Fixture(_)) {
-                acceptance::record_stroke(acceptance::Stroke { base: bounds, halo });
+                acceptance::record_stroke(acceptance::Stroke {
+                    base: bounds,
+                    color,
+                    halo,
+                });
             }
             // The result is also returned to the opt-in native paint probe.
             let _ = halo;

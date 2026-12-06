@@ -1,10 +1,12 @@
 use super::*;
+use crate::{hosts_view::HostIconSize, ui::icon::IconName};
 use gpui::{size, App, AppContext, Bounds, Pixels, Window, WindowBounds, WindowOptions};
 use std::cell::RefCell;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Stroke {
     pub(super) base: Bounds<Pixels>,
+    pub(super) color: Hsla,
     pub(super) halo: Option<Bounds<Pixels>>,
 }
 
@@ -32,13 +34,29 @@ impl Render for LogoFixture {
             .gap_8()
             .p_6()
             .children(
-                [(1, "os_macos", 22.0), (2, "os_linux", 30.0)].map(|(id, logo, side)| {
-                    heartbeat_icon(
-                        id,
-                        Reachability::Reply,
-                        Pulse::Fixture(self.0),
-                        side,
-                        crate::ui::icon::render_icon(logo, false, side),
+                [
+                    (1, Some("os_macos"), HostIconSize::List, Reachability::Reply),
+                    (2, None, HostIconSize::List, Reachability::Reply),
+                    (3, Some("os_linux"), HostIconSize::Grid, Reachability::Reply),
+                    (4, None, HostIconSize::Grid, Reachability::Reply),
+                    (5, None, HostIconSize::Grid, Reachability::NoReply),
+                    (
+                        6,
+                        Some("os_macos"),
+                        HostIconSize::Grid,
+                        Reachability::Unchecked,
+                    ),
+                ]
+                .map(|(id, logo, size, state)| {
+                    size.slot(
+                        heartbeat_icon(
+                            id,
+                            state,
+                            Pulse::Fixture(self.0),
+                            size.image_side(),
+                            size.artwork(logo, IconName::Ssh),
+                        )
+                        .into_any_element(),
                     )
                 }),
             )
@@ -52,7 +70,7 @@ pub fn verify_host_logo_heartbeat(cx: &mut App) {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(280.0), px(150.0)),
+                    size(px(530.0), px(150.0)),
                     cx,
                 ))),
                 ..Default::default()
@@ -79,11 +97,23 @@ pub fn verify_host_logo_heartbeat(cx: &mut App) {
     let second_beat = probe(SECOND_BEAT_START_MS);
     let rest = probe(SECOND_BEAT_START_MS + SECOND_BEAT_MS);
     for frame in [&onset, &expansion, &second_beat, &rest] {
-        assert_eq!(frame.len(), 2, "both logos must paint a frame");
+        assert_eq!(
+            frame.len(),
+            6,
+            "both types of artwork and all status examples must paint"
+        );
         assert_eq!(frame[0].base.size, size(px(25.0), px(25.0)));
-        assert_eq!(frame[1].base.size, size(px(33.0), px(33.0)));
+        assert_eq!(frame[0].base.size, frame[1].base.size);
+        assert_eq!(frame[2].base.size, size(px(33.0), px(33.0)));
+        assert_eq!(frame[2].base.size, frame[3].base.size);
+        assert!(frame[..4]
+            .iter()
+            .all(|stroke| stroke.color == frame[0].color));
+        assert_ne!(frame[4].color, frame[0].color, "no reply is not a reply");
+        assert_ne!(frame[5].color, frame[4].color, "unchecked is not no reply");
+        assert!(frame[4..].iter().all(|stroke| stroke.halo.is_none()));
     }
-    for i in 0..2 {
+    for i in 0..4 {
         assert_eq!(
             onset[i].base, expansion[i].base,
             "halo must not move the logo"

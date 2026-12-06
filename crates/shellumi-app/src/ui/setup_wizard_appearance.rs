@@ -293,9 +293,9 @@ impl SetupWizardView {
                     div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
                         .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
                         .child(self.monitoring_toggle(0, "wizard-terminal-resources", draft.terminal_resources,
-                            "Show terminal resource line graphs", |draft| &mut draft.terminal_resources, cx))
+                            "Terminal resources (Experimental)", |draft| &mut draft.terminal_resources, cx))
                         .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
-                            .child("Compact CPU, memory, and network line graphs above supported SSH terminals. Available metrics depend on the host."))
+                            .child("Compact CPU, memory, and network line graphs on supported Linux and macOS SSH hosts. Cisco IOS and IOS XE monitoring is paused."))
                         .child(crate::terminal_resources::terminal_resources_preview()),
                 )
                 .child(

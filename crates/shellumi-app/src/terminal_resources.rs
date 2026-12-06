@@ -23,10 +23,6 @@ const HOST_PROBE: &str = concat!(
     r#"Darwin) printf 'shellumi-darwin-v1\n'; /usr/sbin/sysctl -n hw.memsize hw.logicalcpu && printf '\n--top--\n' && /usr/bin/top -l 2 -s 1 -n 0 && printf '\n--network--\n' && /usr/sbin/netstat -ibn;; "#,
     r#"*) printf 'unsupported\n';; esac"#,
 );
-const IOS_VERSION: &str = "show version | include ^Cisco IOS";
-const IOS_CPU: &str = "show processes cpu | include CPU utilization";
-const IOS_MEMORY: &str = "show memory statistics | include ^Processor";
-
 const MAX_LOGO_OUTPUT: usize = 4 * 1024;
 const MAX_LOGO_CACHE: usize = 128;
 const OS_PROBE: &str = concat!(
@@ -332,7 +328,7 @@ enum CollectError {
     AdjunctRefused,
     AdjunctBusy,
     AwaitingSsh,
-    IosCountersUnavailable,
+    UnsupportedPlatform,
     Timeout,
     Cancelled,
 }
@@ -351,7 +347,7 @@ impl CollectError {
             Self::AdjunctRefused => "This SSH session refused an extra channel. Monitoring stopped for this terminal.",
             Self::AdjunctBusy => "Waiting for the other SSH probe.",
             Self::AwaitingSsh => "Waiting for the terminal to finish SSH authentication.",
-            Self::IosCountersUnavailable => "Cisco IOS detected, but its SSH account or software did not provide the required CPU and memory counters.",
+            Self::UnsupportedPlatform => "Resource monitoring is available only for Linux and macOS SSH hosts.",
             Self::Timeout => "Metrics request timed out.",
             Self::Cancelled => "Metrics request stopped.",
         }
@@ -372,14 +368,14 @@ impl Collector for PosixMetrics {
 
     fn parse(&self, output: &[u8]) -> Result<Counters, CollectError> {
         let invalid = CollectError::InvalidMetrics;
-        let output = std::str::from_utf8(output).map_err(|_| invalid)?;
-        if output.starts_with("shellumi-darwin-v1\n") {
+        if output.starts_with(b"shellumi-darwin-v1\n") {
+            let output = std::str::from_utf8(output).map_err(|_| invalid)?;
             return darwin_counters(output).ok_or(invalid);
         }
-        if output.trim() == "unsupported" {
-            return Err(CollectError::Unsupported);
-        }
-        let output = output.strip_prefix("shellumi-linux-v1\n").ok_or(invalid)?;
+        let output = output
+            .strip_prefix(b"shellumi-linux-v1\n")
+            .ok_or(CollectError::UnsupportedPlatform)?;
+        let output = std::str::from_utf8(output).map_err(|_| invalid)?;
         let (stat, rest) = output.split_once("\n--memory--\n").ok_or(invalid)?;
         let (memory, network) = rest.split_once("\n--network--\n").ok_or(invalid)?;
         let cpu = stat
@@ -556,68 +552,6 @@ fn darwin_counters(data: &str) -> Option<Counters> {
         total_memory,
         available_memory: total_memory.saturating_sub(used),
         interfaces: darwin_interfaces(network),
-    })
-}
-
-fn ios_capable(data: &[u8]) -> bool {
-    std::str::from_utf8(data).is_ok_and(|data| {
-        data.lines().any(|line| {
-            line.trim_start().starts_with("Cisco IOS Software,")
-                || line.trim_start().starts_with("Cisco IOS XE Software,")
-        })
-    })
-}
-
-fn ios_counters(cpu: &[u8], memory: &[u8]) -> Option<Counters> {
-    let cpu = std::str::from_utf8(cpu).ok()?;
-    let cpu = cpu.lines().find_map(|line| {
-        let rest = line
-            .trim_start()
-            .strip_prefix("CPU utilization for five seconds:")?;
-        percent(rest.split_once('%')?.0)
-    })?;
-    let memory = std::str::from_utf8(memory).ok()?;
-    let (total_memory, available_memory) = memory.lines().find_map(|line| {
-        let line = line.trim_start();
-        if let Some(fields) = line.strip_prefix("Processor Pool Total:") {
-            let total: u64 = fields.split_whitespace().next()?.parse().ok()?;
-            let used: u64 = fields
-                .split_once("Used:")?
-                .1
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()?;
-            let free: u64 = fields
-                .split_once("Free:")?
-                .1
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()?;
-            return (total > 0 && used.checked_add(free) == Some(total)).then_some((total, free));
-        }
-        let mut fields = line.split_whitespace();
-        if fields.next()? != "Processor" {
-            return None;
-        }
-        let head = fields.next()?;
-        if !head.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        let total: u64 = fields.next()?.parse().ok()?;
-        let used: u64 = fields.next()?.parse().ok()?;
-        let free: u64 = fields.next()?.parse().ok()?;
-        (total > 0 && used.checked_add(free) == Some(total)).then_some((total, free))
-    })?;
-    Some(Counters {
-        total_cpu: 0,
-        idle_cpu: 0,
-        cpu_percent: Some(cpu),
-        cores: 0,
-        total_memory,
-        available_memory,
-        interfaces: BTreeMap::new(),
     })
 }
 
@@ -864,62 +798,16 @@ mod adjunct_tests {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum CollectorProfile {
-    Posix,
-    Ios,
-}
-
-fn ios_readings(args: &[String], cancel: &AtomicBool) -> Result<Counters, CollectError> {
-    let cpu = probe_output(args, IOS_CPU, MAX_LOGO_OUTPUT, cancel);
-    let cpu = match cpu {
-        Err(CollectError::RemoteCommand) => return Err(CollectError::IosCountersUnavailable),
-        result => result?,
-    };
-    let memory = match probe_output(args, IOS_MEMORY, MAX_LOGO_OUTPUT, cancel) {
-        Err(CollectError::RemoteCommand) => return Err(CollectError::IosCountersUnavailable),
-        result => result?,
-    };
-    ios_counters(&cpu, &memory).ok_or(CollectError::IosCountersUnavailable)
-}
-
-fn collect_profile(
-    args: &[String],
-    cancel: &AtomicBool,
-    selected: Option<CollectorProfile>,
-) -> Result<(Instant, Counters, CollectorProfile), CollectError> {
-    if selected == Some(CollectorProfile::Ios) {
-        return Ok((
-            Instant::now(),
-            ios_readings(args, cancel)?,
-            CollectorProfile::Ios,
-        ));
-    }
+fn collect_from(
+    execute: impl FnOnce(&'static str) -> Result<Vec<u8>, CollectError>,
+) -> Result<(Instant, Counters), CollectError> {
     let collector = PosixMetrics;
-    match probe_output(args, collector.command(), MAX_OUTPUT, cancel) {
-        Ok(payload) => match collector.parse(&payload) {
-            Ok(counters) => return Ok((Instant::now(), counters, CollectorProfile::Posix)),
-            Err(err) if selected.is_some() || payload.starts_with(b"shellumi-") => return Err(err),
-            Err(CollectError::Unsupported | CollectError::InvalidMetrics) => {}
-            Err(err) => return Err(err),
-        },
-        Err(CollectError::RemoteCommand) if selected.is_none() => {}
-        Err(error) => return Err(error),
-    }
-
-    // A second, benign probe identifies IOS explicitly. Never send more IOS
-    // commands just because a Unix command or authentication failed.
-    let version = probe_output(args, IOS_VERSION, MAX_LOGO_OUTPUT, cancel)?;
-    if !ios_capable(&version) {
-        return Err(CollectError::Unsupported);
-    }
-    let counters = ios_readings(args, cancel)?;
-    Ok((Instant::now(), counters, CollectorProfile::Ios))
+    let output = execute(collector.command())?;
+    Ok((Instant::now(), collector.parse(&output)?))
 }
 
-#[cfg(all(test, target_os = "linux"))]
 fn collect(args: &[String], cancel: &AtomicBool) -> Result<(Instant, Counters), CollectError> {
-    collect_profile(args, cancel, None).map(|(now, counters, _)| (now, counters))
+    collect_from(|command| probe_output(args, command, MAX_OUTPUT, cancel))
 }
 
 fn parse_host_logo(output: &[u8]) -> Option<&'static str> {
@@ -1249,78 +1137,71 @@ impl Shellumi {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         self.terminal_resources.cancel = Some(cancel.clone());
-        cx.spawn(async move |weak, cx| {
-            let mut profile = None;
-            loop {
-                if cancel.load(Ordering::Relaxed) {
-                    return;
-                }
-                let args = args.clone();
-                let adjunct = scope.adjunct.clone();
-                let request_cancel = cancel.clone();
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        adjunct.run(&request_cancel, || {
-                            collect_profile(&args, &request_cancel, profile)
-                        })
-                    })
-                    .await;
-                let delay = weak.update(cx, |app, cx| {
-                    if !request_current(
-                        &scope,
-                        app.terminal_resources_scope().as_ref(),
-                        &cancel,
-                        app.terminal_resources.cancel.as_ref(),
-                    ) {
-                        return None;
-                    }
-                    let monitor = &mut app.terminal_resources;
-                    match result {
-                        Ok((now, counters, detected)) => {
-                            profile = Some(detected);
-                            let reading =
-                                Reading::between(monitor.previous.as_ref(), now, &counters);
-                            monitor.previous = Some((now, counters));
-                            monitor.last_sample = Some(now);
-                            monitor.status = None;
-                            monitor.failures = 0;
-                            if monitor.history.len() == MAX_HISTORY {
-                                monitor.history.pop_front();
-                            }
-                            monitor.history.push_back(reading);
-                        }
-                        Err(CollectError::Cancelled) => return None,
-                        Err(CollectError::AdjunctBusy) => return Some(Duration::from_millis(200)),
-                        Err(CollectError::AwaitingSsh) => {
-                            monitor.status = Some(CollectError::AwaitingSsh.message());
-                            monitor.previous = None;
-                            monitor.failures = 0;
-                        }
-
-                        Err(err) => {
-                            tracing::debug!(reason = ?err, "Terminal resource probe unavailable");
-                            monitor.status = Some(err.message());
-                            monitor.previous = None;
-                            monitor.failures = monitor.failures.saturating_add(1);
-                            if matches!(
-                                err,
-                                CollectError::Unsupported
-                                    | CollectError::RemoteCommand
-                                    | CollectError::AdjunctRefused
-                                    | CollectError::IosCountersUnavailable
-                            ) {
-                                cx.notify();
-                                return None;
-                            }
-                        }
-                    }
-                    cx.notify();
-                    Some(scope.interval.saturating_mul(1 << monitor.failures.min(4)))
-                });
-                let Ok(Some(delay)) = delay else { return };
-                cx.background_executor().timer(delay).await;
+        cx.spawn(async move |weak, cx| loop {
+            if cancel.load(Ordering::Relaxed) {
+                return;
             }
+            let args = args.clone();
+            let adjunct = scope.adjunct.clone();
+            let request_cancel = cancel.clone();
+            let result = cx
+                .background_executor()
+                .spawn(
+                    async move { adjunct.run(&request_cancel, || collect(&args, &request_cancel)) },
+                )
+                .await;
+            let delay = weak.update(cx, |app, cx| {
+                if !request_current(
+                    &scope,
+                    app.terminal_resources_scope().as_ref(),
+                    &cancel,
+                    app.terminal_resources.cancel.as_ref(),
+                ) {
+                    return None;
+                }
+                let monitor = &mut app.terminal_resources;
+                match result {
+                    Ok((now, counters)) => {
+                        let reading = Reading::between(monitor.previous.as_ref(), now, &counters);
+                        monitor.previous = Some((now, counters));
+                        monitor.last_sample = Some(now);
+                        monitor.status = None;
+                        monitor.failures = 0;
+                        if monitor.history.len() == MAX_HISTORY {
+                            monitor.history.pop_front();
+                        }
+                        monitor.history.push_back(reading);
+                    }
+                    Err(CollectError::Cancelled) => return None,
+                    Err(CollectError::AdjunctBusy) => return Some(Duration::from_millis(200)),
+                    Err(CollectError::AwaitingSsh) => {
+                        monitor.status = Some(CollectError::AwaitingSsh.message());
+                        monitor.previous = None;
+                        monitor.failures = 0;
+                    }
+
+                    Err(err) => {
+                        tracing::debug!(reason = ?err, "Terminal resource probe unavailable");
+                        monitor.status = Some(err.message());
+                        monitor.previous = None;
+                        monitor.failures = monitor.failures.saturating_add(1);
+                        if matches!(
+                            err,
+                            CollectError::Unsupported
+                                | CollectError::RemoteCommand
+                                | CollectError::AdjunctRefused
+                                | CollectError::UnsupportedPlatform
+                        ) {
+                            cx.notify();
+                            return None;
+                        }
+                    }
+                }
+                cx.notify();
+                Some(scope.interval.saturating_mul(1 << monitor.failures.min(4)))
+            });
+            let Ok(Some(delay)) = delay else { return };
+            cx.background_executor().timer(delay).await;
         })
         .detach();
     }
@@ -1698,36 +1579,26 @@ mod tests {
     }
 
     #[test]
-    fn ios_requires_explicit_identity_and_supported_cpu_and_processor_pool() {
-        assert!(ios_capable(b"Cisco IOS XE Software, Version 17.09.04\r\n"));
-        assert!(ios_capable(
-            b"Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M)\r\n"
-        ));
-        assert!(!ios_capable(b"FreeBSD\nCisco IOS-like banner\n"));
-        let counters = ios_counters(
-            b"CPU utilization for five seconds: 21%/3%; one minute: 12%; five minutes: 7%\r\n",
-            b"Processor 017B1658 409600 102400 307200 300000 290000\r\n",
-        )
-        .unwrap();
-        let reading = Reading::between(None, Instant::now(), &counters);
-        assert_eq!(reading.cpu, Some(21.0));
-        assert_eq!(reading.memory_used, 102_400);
-        assert_eq!(reading.network, None);
-        assert!(ios_counters(
-            b"Total CPU utilization for five seconds: 7%; one minute: 5%",
-            b"Processor Pool Total: 409600 Used: 102400 Free: 307200",
-        )
-        .is_none()); // no substitution for a different CPU format
-        assert!(ios_counters(
-            b"CPU utilization for five seconds: 7%/0%; one minute: 5%",
-            b"Processor Pool Total: 409600 Used: 102400 Free: 307200",
-        )
-        .is_some());
-        assert!(ios_counters(
-            b"CPU utilization for five seconds: 220%/0%",
-            b"Processor Pool Total: 409600 Used: 102400 Free: 1",
-        )
-        .is_none());
+    fn metrics_send_only_a_generic_probe_to_unsupported_targets() {
+        for response in [
+            Ok(b"Cisco IOS XE Software, Version 17.09.04\r\n".to_vec()),
+            Ok(b"unsupported\n".to_vec()),
+            Ok(vec![0xff]),
+            Err(CollectError::RemoteCommand),
+        ] {
+            let expected = match &response {
+                Ok(_) => CollectError::UnsupportedPlatform,
+                Err(error) => *error,
+            };
+            let mut calls = Vec::new();
+            let result = collect_from(|command| {
+                calls.push(command);
+                response
+            });
+            assert_eq!(result.err(), Some(expected));
+            assert_eq!(calls, vec![HOST_PROBE]);
+            assert!(!calls[0].contains("show "));
+        }
     }
 
     #[cfg(unix)]
@@ -1812,7 +1683,7 @@ mod tests {
         );
         assert!(matches!(
             PosixMetrics.parse(b"unsupported\n"),
-            Err(CollectError::Unsupported)
+            Err(CollectError::UnsupportedPlatform)
         ));
         assert!(PosixMetrics
             .parse(FIXTURE.replace("2048 kB", "8192 kB").as_bytes())
