@@ -519,6 +519,13 @@ impl Shellumi {
         let Some(tab) = self.tabs.get_mut(idx) else {
             return;
         };
+        if tab.panes.iter().any(|pane| pane.imported_ssh_key.is_some()) {
+            self.desktop.message =
+                Some("Collaboration is disabled for protected SSH sessions.".into());
+            tracing::debug!("Blocked collaboration on a protected SSH tab");
+            cx.notify();
+            return;
+        }
 
         if tab.multiplayer.is_some() {
             if let Some(collab) = &tab.collab_state {
@@ -567,6 +574,13 @@ impl Shellumi {
         let Some(tab) = self.tabs.get_mut(idx) else {
             return;
         };
+        if tab.panes.iter().any(|pane| pane.imported_ssh_key.is_some()) {
+            self.desktop.message =
+                Some("Collaboration is disabled for protected SSH sessions.".into());
+            tracing::debug!("Blocked collaboration on a protected SSH tab");
+            cx.notify();
+            return;
+        }
         let tab_id = tab.id;
 
         let key = match generate_collab_session_key() {
@@ -769,6 +783,9 @@ impl Shellumi {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
+        if tab.panes.iter().any(|pane| pane.imported_ssh_key.is_some()) {
+            return;
+        }
         let Some(mp) = &tab.multiplayer else {
             return;
         };
@@ -817,6 +834,9 @@ impl Shellumi {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
+        if tab.panes.iter().any(|pane| pane.imported_ssh_key.is_some()) {
+            return;
+        }
         let Some(mp) = &tab.multiplayer else {
             return;
         };
@@ -915,6 +935,9 @@ impl Shellumi {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
+        if tab.panes.iter().any(|pane| pane.imported_ssh_key.is_some()) {
+            return;
+        }
         let Some(mp) = &mut tab.multiplayer else {
             return;
         };

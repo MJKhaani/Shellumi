@@ -745,6 +745,7 @@ impl Shellumi {
                     terminal
                 },
                 session,
+                imported_ssh_key: None,
                 message: None,
                 search_open: false,
                 search_input,

@@ -1416,6 +1416,59 @@ pub async fn resolve_connection_with_key(
     active_vault_id: Option<&str>,
     key: Option<&shellumi_core::VaultKey>,
 ) -> Result<shellumi_core::connection::ConnectionPlan, String> {
+    match resolve_saved_ssh_launch(database, host_id, active_vault_id, key, false).await? {
+        SavedSshLaunch::Standard(plan) => Ok(*plan),
+        SavedSshLaunch::Imported(_) => Err(IMPORTED_SSH_UNSUPPORTED.into()),
+    }
+}
+
+const IMPORTED_SSH_UNSUPPORTED: &str =
+    "This connection mode cannot use imported SSH keys. Open the saved host directly in a new SSH tab.";
+
+pub enum SavedSshLaunch {
+    Standard(Box<shellumi_core::connection::ConnectionPlan>),
+    Imported(Box<ImportedSavedSsh>),
+}
+
+/// Holds only the original, independently encrypted container. Do not retain it
+/// beyond connection preparation, or make it available to non-terminal callers.
+pub struct ImportedSavedSsh {
+    destination: shellumi_core::SshDestination,
+    identity: shellumi_core::Identity,
+    legacy_rsa: bool,
+    armored: zeroize::Zeroizing<Vec<u8>>,
+}
+
+impl ImportedSavedSsh {
+    /// Call only after secure, owner-only temporary custody is established.
+    pub fn prepare(
+        mut self,
+        materialize: impl FnOnce(&[u8]) -> Result<String, String>,
+    ) -> Result<shellumi_core::connection::ConnectionPlan, String> {
+        self.identity.key_path = Some(materialize(&self.armored)?);
+        shellumi_core::connection::ConnectionPlan::new(self.destination, Some(&self.identity), None)
+            .map(|plan| plan.with_legacy_rsa_host_key(self.legacy_rsa))
+    }
+}
+
+/// Opt-in resolution used by a direct, interactive SSH tab. Other consumers
+/// must use the ordinary resolver, which rejects imported keys explicitly.
+pub async fn resolve_interactive_saved_ssh(
+    database: &str,
+    host_id: i64,
+    active_vault_id: &str,
+    key: Option<&shellumi_core::VaultKey>,
+) -> Result<SavedSshLaunch, String> {
+    resolve_saved_ssh_launch(database, host_id, Some(active_vault_id), key, true).await
+}
+
+async fn resolve_saved_ssh_launch(
+    database: &str,
+    host_id: i64,
+    active_vault_id: Option<&str>,
+    key: Option<&shellumi_core::VaultKey>,
+    interactive: bool,
+) -> Result<SavedSshLaunch, String> {
     let resolved_key = if let Some(k) = key {
         Some(k.clone())
     } else if !crate::is_protected_vault_path(database) {
@@ -1453,7 +1506,16 @@ pub async fn resolve_connection_with_key(
         .await
         .map_err(|e| e.to_string())?
         .ok_or("Host no longer exists.")?;
-    resolve_ssh_for_saved_host(&store, &host).await
+    resolve_ssh_launch(
+        &store,
+        &host,
+        if interactive {
+            resolved_key.as_ref()
+        } else {
+            None
+        },
+    )
+    .await
 }
 
 /// Resolve SSH credentials from a host already loaded from this open vault.
@@ -1462,6 +1524,17 @@ pub async fn resolve_ssh_for_saved_host(
     store: &HostStore,
     host: &crate::SavedHost,
 ) -> Result<shellumi_core::connection::ConnectionPlan, String> {
+    match resolve_ssh_launch(store, host, None).await? {
+        SavedSshLaunch::Standard(plan) => Ok(*plan),
+        SavedSshLaunch::Imported(_) => Err(IMPORTED_SSH_UNSUPPORTED.into()),
+    }
+}
+
+async fn resolve_ssh_launch(
+    store: &HostStore,
+    host: &crate::SavedHost,
+    interactive_key: Option<&shellumi_core::VaultKey>,
+) -> Result<SavedSshLaunch, String> {
     let proto = host.protocol();
     if proto != shellumi_core::ConnectionProtocol::Ssh
         && proto != shellumi_core::ConnectionProtocol::Mosh
@@ -1530,16 +1603,44 @@ pub async fn resolve_ssh_for_saved_host(
         identity.as_ref(),
     )
     .map_err(|e| e.to_string())?;
+    let legacy_rsa =
+        shellumi_core::connection::legacy_rsa_host_key_enabled(host.protocol_config.as_deref());
+    if let Some(identity) = identity
+        .as_ref()
+        .filter(|value| crate::portable_ssh_keys::is_portable_ssh_method(&value.auth_method))
+    {
+        let Some(key) = interactive_key else {
+            tracing::debug!("Imported SSH key is unavailable for this connection mode");
+            return Err(IMPORTED_SSH_UNSUPPORTED.into());
+        };
+        if !host.is_ssh()
+            || host
+                .jump_host
+                .as_ref()
+                .is_some_and(|jump| !jump.trim().is_empty())
+        {
+            tracing::debug!("Imported SSH key is unavailable for an indirect connection");
+            return Err(
+                "Imported SSH keys require a direct SSH connection without a jump host.".into(),
+            );
+        }
+        let armored = store
+            .read_encrypted_ssh_identity(key, identity.id)
+            .await
+            .map_err(|_| "The vault could not authenticate the imported SSH key.".to_string())?;
+        return Ok(SavedSshLaunch::Imported(Box::new(ImportedSavedSsh {
+            destination,
+            identity: identity.clone(),
+            legacy_rsa,
+            armored,
+        })));
+    }
     shellumi_core::connection::ConnectionPlan::new(
         destination,
         identity.as_ref(),
         host.jump_host.as_deref(),
     )
-    .map(|plan| {
-        plan.with_legacy_rsa_host_key(shellumi_core::connection::legacy_rsa_host_key_enabled(
-            host.protocol_config.as_deref(),
-        ))
-    })
+    .map(|plan| SavedSshLaunch::Standard(Box::new(plan.with_legacy_rsa_host_key(legacy_rsa))))
 }
 
 #[cfg(test)]

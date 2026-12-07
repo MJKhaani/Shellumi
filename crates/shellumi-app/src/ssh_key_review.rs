@@ -1,6 +1,9 @@
-//! Review device-local OpenSSH identities without copying private material.
+//! Review local OpenSSH identities; portable import requires an explicit separate choice.
 use gpui::{div, prelude::*, Context, Div, IntoElement, SharedString};
-use shellumi_core::{identity::openssh_public_fingerprint, AuthMethod, NewIdentity};
+use shellumi_core::{
+    identity::openssh_public_fingerprint, vault_ssh_key::inspect_encrypted_ssh_key, AuthMethod,
+    NewIdentity,
+};
 use shellumi_storage::HostStore;
 use std::{
     collections::BTreeSet,
@@ -23,6 +26,14 @@ struct Candidate {
     name: String,
     algorithm: String,
     fingerprint: String,
+    import_eligible: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReviewDecision {
+    Link,
+    Import,
+    Ignore,
 }
 
 #[derive(Default)]
@@ -34,6 +45,22 @@ pub(crate) struct KeyReview {
     error: Option<&'static str>,
 }
 
+fn read_review_key(path: &Path) -> Option<Zeroizing<Vec<u8>>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_KEY_BYTES as u64 {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut secret = Zeroizing::new(Vec::new());
+    file.take(MAX_KEY_BYTES as u64 + 1)
+        .read_to_end(&mut secret)
+        .ok()?;
+    (secret.len() <= MAX_KEY_BYTES).then_some(secret)
+}
+
 fn candidate(path: &Path) -> Option<Candidate> {
     let name = path.file_name()?.to_str()?;
     if name.chars().any(char::is_control)
@@ -42,24 +69,16 @@ fn candidate(path: &Path) -> Option<Candidate> {
     {
         return None;
     }
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_KEY_BYTES as u64 {
-        return None;
-    }
-    let file = File::open(path).ok()?;
-    let mut secret = Zeroizing::new(Vec::new());
-    file.take(MAX_KEY_BYTES as u64 + 1)
-        .read_to_end(&mut secret)
-        .ok()?;
-    if secret.len() > MAX_KEY_BYTES {
-        return None;
-    }
+    let secret = read_review_key(path)?;
     let (algorithm, fingerprint) = openssh_public_fingerprint(&secret)?;
+    let import_eligible =
+        inspect_encrypted_ssh_key(&secret).is_ok_and(|info| info.fingerprint == fingerprint);
     Some(Candidate {
         file: path.to_owned(),
         name: name.to_owned(),
         algorithm,
         fingerprint,
+        import_eligible,
     })
 }
 
@@ -193,7 +212,12 @@ impl crate::Shellumi {
         .detach();
     }
 
-    fn decide_local_key(&mut self, entry: Candidate, link: bool, cx: &mut Context<Self>) {
+    fn decide_local_key(
+        &mut self,
+        entry: Candidate,
+        decision: ReviewDecision,
+        cx: &mut Context<Self>,
+    ) {
         if self.page != Some("Keychain")
             || !matches!(self.hosts, crate::HostState::Loaded(_))
             || self.desktop.key_review.writing
@@ -208,12 +232,23 @@ impl crate::Shellumi {
         let scope = (self.active_vault_id.clone(), self.vault_load_generation);
         let vault_id = scope.0.clone();
         let key = self.active_vault_key();
+        if decision == ReviewDecision::Import
+            && (!entry.import_eligible
+                || vault_id != shellumi_storage::LEGACY_LOCAL_VAULT_ID
+                || key.is_none())
+        {
+            tracing::warn!("Rejected an ineligible SSH key import request");
+            self.desktop.key_review.error =
+                Some("Unlock the default personal vault before importing an SSH key.");
+            cx.notify();
+            return;
+        }
         let fingerprint = entry.fingerprint.clone();
         self.desktop.key_review.writing = true;
         self.desktop.key_review.error = None;
         cx.notify();
         let task = cx.background_executor().spawn(async move {
-            if !link {
+            if decision == ReviewDecision::Ignore {
                 return remember_ignored(entry.fingerprint);
             }
             if candidate(&entry.file).as_ref() != Some(&entry) {
@@ -248,6 +283,22 @@ impl crate::Shellumi {
                         .find(|name| available(name))
                         .ok_or("Choose a different identity name in Keychain.")?
                 };
+                if decision == ReviewDecision::Import {
+                    let key = key.as_ref().ok_or("Unlock the personal vault first.")?;
+                    let bytes = read_review_key(&entry.file)
+                        .ok_or("This key changed since it was detected. Refresh and review it again.")?;
+                    store.import_encrypted_ssh_identity(
+                        key,
+                        &name,
+                        &user,
+                        &entry.fingerprint,
+                        &bytes,
+                    ).await.map_err(|_| {
+                        tracing::warn!("Could not import the reviewed encrypted SSH key");
+                        "This key could not be imported. Import requires the encrypted default personal vault with standard sync off and a supported passphrase-protected key."
+                    })?;
+                    return Ok(());
+                }
                 let mut identity = NewIdentity::new(
                     &name,
                     &user,
@@ -284,16 +335,13 @@ impl crate::Shellumi {
                         review
                             .entries
                             .retain(|entry| entry.fingerprint != fingerprint);
-                        tracing::info!(linked = link, "Recorded a local SSH key review decision");
-                        if link {
+                        tracing::info!("Recorded an SSH key review decision");
+                        if decision != ReviewDecision::Ignore {
                             app.load_identities(cx);
                         }
                     }
                     Err(error) => {
-                        tracing::warn!(
-                            linked = link,
-                            "Could not record a local SSH key review decision"
-                        );
+                        tracing::warn!("Could not record an SSH key review decision");
                         review.error = Some(error);
                     }
                 }
@@ -333,8 +381,13 @@ impl crate::Shellumi {
             })),
         );
         if review.expanded {
+            let import_scope = self.active_vault_id == shellumi_storage::LEGACY_LOCAL_VAULT_ID;
             panel = panel.child(notice_card(NoticeKind::Info, None,
                 "Using a key on this device links to the existing file. It does not copy or sync the private key."));
+            if import_scope && review.entries.iter().any(|entry| entry.import_eligible) {
+                panel = panel.child(notice_card(NoticeKind::Info, None,
+                    "Import stores an encrypted copy and includes it in manual credential backups. The key stays protected by its original passphrase, which Shellumi does not save. Team sharing and standard Drive sync are not supported for imported SSH keys."));
+            }
             for (idx, entry) in review.entries.iter().enumerate() {
                 let link_entry = entry.clone();
                 let ignore_entry = entry.clone();
@@ -357,7 +410,11 @@ impl crate::Shellumi {
                             )
                             .on_click(cx.listener(
                                 move |app, _, _, cx| {
-                                    app.decide_local_key(link_entry.clone(), true, cx)
+                                    app.decide_local_key(
+                                        link_entry.clone(),
+                                        ReviewDecision::Link,
+                                        cx,
+                                    )
                                 },
                             )),
                         )
@@ -369,10 +426,37 @@ impl crate::Shellumi {
                             )
                             .on_click(cx.listener(
                                 move |app, _, _, cx| {
-                                    app.decide_local_key(ignore_entry.clone(), false, cx)
+                                    app.decide_local_key(
+                                        ignore_entry.clone(),
+                                        ReviewDecision::Ignore,
+                                        cx,
+                                    )
                                 },
                             )),
                         );
+                }
+                if import_scope && entry.import_eligible {
+                    let import_entry = entry.clone();
+                    buttons = if review.writing || review.scanning {
+                        buttons.child(AppButton::disabled("Import into vault", ButtonSize::Md))
+                    } else {
+                        buttons.child(
+                            AppButton::new(
+                                ("import-local-ssh-key", idx),
+                                "Import into vault",
+                                ButtonVariant::Secondary,
+                            )
+                            .on_click(cx.listener(
+                                move |app, _, _, cx| {
+                                    app.decide_local_key(
+                                        import_entry.clone(),
+                                        ReviewDecision::Import,
+                                        cx,
+                                    )
+                                },
+                            )),
+                        )
+                    };
                 }
                 panel = panel.child(
                     div()
@@ -404,10 +488,13 @@ mod tests {
         };
         write_string(&mut wire, b"aes256-ctr");
         write_string(&mut wire, b"bcrypt");
-        write_string(&mut wire, b"test KDF metadata");
+        let mut params = Vec::new();
+        write_string(&mut params, &[2; 16]);
+        params.extend(16u32.to_be_bytes());
+        write_string(&mut wire, &params);
         wire.extend(1u32.to_be_bytes());
         write_string(&mut wire, &public);
-        write_string(&mut wire, b"synthetic ciphertext");
+        write_string(&mut wire, &[3; 96]);
         (
             format!(
                 "-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n",
@@ -450,5 +537,8 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "a");
         assert_eq!(entries[0].fingerprint, expected);
+        assert!(entries[0].import_eligible);
+        fs::write(ssh.join("a"), &first).unwrap();
+        assert_ne!(candidate(&entries[0].file).as_ref(), entries.first());
     }
 }

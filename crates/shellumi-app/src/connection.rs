@@ -360,6 +360,7 @@ impl Shellumi {
         let Some(path) = self.active_vault_db_path() else {
             return;
         };
+        let allow_imported_key = !sftp && split.is_none() && host.is_ssh();
         let tab_id = split.as_ref().map(|request| request.tab_id);
         let op_ctx = self.register_connection_op(host.id, window, tab_id, None, 0);
         let host = host.clone();
@@ -376,27 +377,55 @@ impl Shellumi {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;
-            let plan = runtime.block_on(shellumi_storage::desktop::resolve_connection_with_key(
-                &path,
-                host_id,
-                Some(&active_vault_id),
-                active_key.as_ref(),
-            ))?;
-            precheck_saved_ssh_plan(plan, legacy, !sftp)
+            use shellumi_storage::desktop::{self as storage, SavedSshLaunch};
+            let (plan, custody) = if allow_imported_key {
+                match runtime.block_on(storage::resolve_interactive_saved_ssh(
+                    &path,
+                    host_id,
+                    &active_vault_id,
+                    active_key.as_ref(),
+                ))? {
+                    SavedSshLaunch::Standard(plan) => (*plan, None),
+                    SavedSshLaunch::Imported(imported) => {
+                        let mut custody = None;
+                        let mut plan = imported.prepare(|bytes| {
+                            let file = crate::imported_ssh_file::ImportedKeyFile::stage(bytes)?;
+                            let path = file.ssh_path()?;
+                            custody = Some(file);
+                            Ok(path)
+                        })?;
+                        isolate_imported_ssh_identity(&mut plan);
+                        (plan, custody)
+                    }
+                }
+            } else {
+                let plan = runtime.block_on(storage::resolve_connection_with_key(
+                    &path,
+                    host_id,
+                    Some(&active_vault_id),
+                    active_key.as_ref(),
+                ))?;
+                (plan, None)
+            };
+            let precheck = precheck_saved_ssh_plan(plan, legacy, !sftp)?;
+            Ok::<_, String>((precheck, custody))
         });
         cx.spawn(async move |app, cx| {
             let result = match task.await {
-                Ok(precheck) => approve_saved_ssh_plan(precheck, &handle, &app, &op_ctx, cx).await,
+                Ok((precheck, custody)) => {
+                    approve_saved_ssh_plan(precheck, &handle, &app, &op_ctx, cx)
+                        .await.map(|plan| (plan, custody))
+                }
                 Err(error) => Err(error),
             };
             let result = match result {
-                Ok(plan) => {
+                Ok((plan, custody)) => {
                     cx.background_executor()
                         .spawn(async move {
-                            let socket = monitor
+                            let socket = (monitor && custody.is_none())
                                 .then(|| crate::terminal_resources::MonitorSocket::prepare(&plan))
                                 .flatten();
-                            Ok((plan, socket))
+                            Ok((plan, socket, custody))
                         })
                         .await
                 }
@@ -416,7 +445,7 @@ impl Shellumi {
                         );
                         return;
                     }
-                    let result = result.and_then(|(plan, socket)| {
+                    let result = result.and_then(|(plan, socket, custody)| {
                         let program = if sftp { "sftp" } else { "ssh" };
                         let mut arguments = if sftp {
                             plan.sftp_arguments.clone()
@@ -426,7 +455,14 @@ impl Shellumi {
                         if let Some(socket) = &socket {
                             socket.foreground_args(&mut arguments);
                         }
-                        Ok((askpass::command(program, arguments, &plan)?, plan, socket))
+                        let command = if custody.is_some() {
+                            // This is a local, non-echo OpenSSH prompt. The pane
+                            // cannot record or forward its input to collaborators.
+                            TerminalCommand::new(program).args(arguments).env("SSH_ASKPASS_REQUIRE", "never")
+                        } else {
+                            askpass::command(program, arguments, &plan)?
+                        };
+                        Ok((command, plan, socket, custody))
                     });
                     match result {
                         Err(error) => {
@@ -446,14 +482,14 @@ impl Shellumi {
                                 Some(format!("Connection could not start: {error}"));
                             cx.notify();
                         }
-                        Ok((command, plan, socket)) => {
+                        Ok((command, plan, socket, custody)) => {
                             app.desktop.message = None;
                             let helper_environment = command
                                 .env
                                 .iter()
                                 .map(|(key, value)| (key.clone(), value.clone()))
                                 .collect();
-                            let startup = if sftp {
+                            let startup = if sftp || custody.is_some() {
                                 None
                             } else {
                                 host.startup_snippet_id.map(|id| {
@@ -513,6 +549,15 @@ impl Shellumi {
                                 cx,
                             );
                             if !sftp && app.tabs.len() > previous_tab_count {
+                                if let Some(custody) = custody {
+                                    if let Some(pane) = app.tabs.last_mut().and_then(|tab| tab.panes.first_mut()) {
+                                        if pane.session.is_some() {
+                                            pane.imported_ssh_key = Some(custody);
+                                            pane.message = Some("Protected SSH session. Enter the key’s passphrase in the OpenSSH prompt. Recording and collaboration are off.".into());
+                                        }
+                                    }
+                                    return;
+                                }
                                 if let Some(pane_id) = app
                                     .tabs
                                     .last()
@@ -551,6 +596,35 @@ impl Shellumi {
         })
         .detach();
     }
+}
+
+/// No external config, forwarded agents, other identities or multiplexed
+/// transports may inherit the encrypted session key or its local passphrase.
+pub(crate) fn isolate_imported_ssh_identity(plan: &mut shellumi_core::connection::ConnectionPlan) {
+    for argument in &mut plan.ssh_arguments {
+        if argument == "StrictHostKeyChecking=ask" {
+            *argument = "StrictHostKeyChecking=yes".into();
+        }
+    }
+    let mut scoped = vec!["-F".to_owned(), "none".to_owned()];
+    for option in [
+        "IdentityAgent=none",
+        "AddKeysToAgent=no",
+        "ControlPath=none",
+        "ForwardAgent=no",
+        "PasswordAuthentication=no",
+        "KbdInteractiveAuthentication=no",
+        "HostbasedAuthentication=no",
+        "GSSAPIAuthentication=no",
+        "BatchMode=no",
+        "PermitLocalCommand=no",
+        "UpdateHostKeys=no",
+        "NoHostAuthenticationForLocalhost=no",
+        "ClearAllForwardings=yes",
+    ] {
+        scoped.extend(["-o".to_owned(), option.to_owned()]);
+    }
+    plan.ssh_arguments.splice(0..0, scoped);
 }
 
 pub(crate) type SavedSshPrecheck = (
@@ -953,6 +1027,53 @@ impl Shellumi {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn imported_ssh_plan_requires_strict_trust_and_disables_other_credential_sources() {
+        let marker = shellumi_core::Identity {
+            id: 1,
+            name: "fixture".into(),
+            username: "operator".into(),
+            auth_method: shellumi_core::AuthMethod::PublicKey {
+                key_name: "encrypted fixture".into(),
+            },
+            password_secret_ref: None,
+            key_path: Some("protected staging/identity".into()),
+            passphrase_secret_ref: None,
+            certificate_path: None,
+            tags: vec![],
+            comment: None,
+            created_at: None,
+            updated_at: None,
+        };
+        let mut plan = shellumi_core::connection::ConnectionPlan::new(
+            shellumi_core::SshDestination::new("example.test", "operator", 22).unwrap(),
+            Some(&marker),
+            None,
+        )
+        .unwrap();
+        super::isolate_imported_ssh_identity(&mut plan);
+        assert!(plan
+            .ssh_arguments
+            .starts_with(&["-F".into(), "none".into()]));
+        for option in [
+            "StrictHostKeyChecking=yes",
+            "IdentityAgent=none",
+            "IdentitiesOnly=yes",
+            "ControlPath=none",
+            "ClearAllForwardings=yes",
+            "ForwardAgent=no",
+            "PasswordAuthentication=no",
+            "KbdInteractiveAuthentication=no",
+        ] {
+            assert!(plan.ssh_arguments.iter().any(|arg| arg == option));
+        }
+        assert!(!plan
+            .ssh_arguments
+            .iter()
+            .any(|arg| arg == "StrictHostKeyChecking=ask"));
+        assert!(!plan.uses_askpass());
+    }
+
     #[test]
     fn saved_ssh_policy_applies_legacy_setting_before_trust_without_relaxing_host_checks() {
         let plan = shellumi_core::connection::ConnectionPlan::new(

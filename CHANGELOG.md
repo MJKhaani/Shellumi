@@ -2,6 +2,7 @@
 
 ## Unreleased — next-release
 
+- Add an experimental encrypted personal-vault import for passphrase-protected OpenSSH Ed25519 and RSA keys, manual credential backup and restore, and a protected direct SSH session. Preserve the encrypted pre-upgrade vault when moving to schema 37. Standard sync and team sharing do not carry these keys.
 - Reuse the open vault and check saved SSH hosts in parallel when opening a workspace. Closing an active session tab started from an inventory returns to that view without closing other tabs.
 - Match the Workspaces view toggle to other inventory toolbars, remove the desktop Duplicate action, and apply legacy SSH compatibility when reopening workspaces. Saved SSH panes use the same host-key checks as individual hosts.
 - Review detected local OpenSSH keys in Keychain before creating identities. Link a file on this device or ignore its public fingerprint. Existing identities are preserved.

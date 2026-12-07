@@ -40,6 +40,9 @@ pub(crate) struct InviteScope {
 mod app_render;
 mod askpass;
 mod bell_audio;
+#[cfg(all(test, target_os = "linux"))]
+mod imported_ssh_acceptance;
+mod imported_ssh_file;
 mod ssh_key_review;
 mod ssh_trust;
 
@@ -1698,6 +1701,7 @@ struct TerminalPane {
     terminal: Terminal,
     scroll: gpui::ScrollHandle,
     session: Option<Session>,
+    imported_ssh_key: Option<imported_ssh_file::ImportedKeyFile>,
     message: Option<String>,
     search_open: bool,
     search_input: Entity<TextInput>,

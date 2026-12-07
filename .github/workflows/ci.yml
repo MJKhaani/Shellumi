@@ -24,6 +24,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python scripts/verify-ui-architecture.py
+      - run: python scripts/verify-schema-upgrade.py
       - run: python scripts/test-gpui-supervisor.py
 
   verify-macos:
@@ -154,6 +155,7 @@ jobs:
         run: |
           sudo install -d -m 0755 /run/sshd
           cargo test --locked -p shellumi-app --lib monitor_acceptance_loopback -- --ignored --nocapture
+          cargo test --locked -p shellumi-app --lib imported_ssh_key_restored_loopback -- --ignored --nocapture
           cargo test --locked -p shellumi-app --lib native_ping_loopback -- --ignored --nocapture
 
       - name: Verify GPUI monitoring wizard controls

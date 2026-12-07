@@ -72,3 +72,32 @@ The explicit desktop credential-backup action uploads to the isolated recovery n
 ### Review of device-local SSH keys
 
 OpenSSH discovery is read-only. Keychain shows the filename and public SHA-256 fingerprint, and an identity is registered only on explicit **Use on this device**. The private key remains in its original OS file; the ignored-fingerprint list is device-local and contains no private keys or paths. No discovery choice enables portable credential backup or sharing for private keys.
+
+## Imported personal SSH keys
+
+A user-approved import stores the original passphrase-encrypted OpenSSH
+container inside a second, vault-authenticated envelope. The envelope is bound
+to the vault, immutable identity UUID and reviewed public fingerprint. The
+private key's original path is not copied into the vault or credential backup.
+Only the dedicated encrypted credential backup carries these records; plain
+inventory, ordinary Drive sync and Shellumi Server linking reject unsupported
+formats rather than discarding them.
+
+Direct desktop SSH verifies the endpoint before launching with only the imported
+identity and strict known-host checking. [OpenSSH's configuration isolation](https://man.openbsd.org/ssh.1)
+keeps user-configured alternate routes, key sources and multiplexing out of
+this connection. It reads a temporary copy that stays passphrase-encrypted.
+Unix permissions are checked before writing. On Windows the application applies
+and verifies the current user's protected DACL at creation using
+[Win32 file security](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights);
+filesystems that cannot enforce it are rejected. The session removes the copy
+when it ends or is canceled. Abrupt application termination can leave an
+owner-private, still-encrypted copy in the operating system's temporary folder.
+
+The key passphrase is entered into OpenSSH's non-echo local prompt, not
+persisted or passed through environment variables, arguments or AskPass.
+Shellumi disables recording, multiplayer and broadcast input on the protected
+session and does not send snippets or start monitoring. A local owner with filesystem or
+process access is outside this app-level isolation boundary. Native interactive
+acceptance, especially Windows prompt behavior, is not established by Linux
+loopback tests.

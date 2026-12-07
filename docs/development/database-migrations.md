@@ -4,19 +4,37 @@
 
 ---
 
-Shellumi uses local Turso SQLite databases at **`SCHEMA_VERSION = 33`** (`crates/shellumi-storage/src/lib.rs`).
+Shellumi uses local Turso SQLite databases at **`SCHEMA_VERSION = 37`** (`crates/shellumi-storage/src/lib.rs`).
 
-## Rules for Schema Changes
+## Required In-App Upgrade Plan
 
-1. **Transactional & Idempotent:** Wrap every migration step in `BEGIN IMMEDIATE` / `COMMIT` and check `PRAGMA table_info(<table>)` before `ALTER TABLE ADD COLUMN`.
-2. **Preserve Existing Data:** Never drop or overwrite user rows during migration.
-3. **Reject Future Schemas:** Opening a database with `PRAGMA user_version > SCHEMA_VERSION` must fail closed (`UnsupportedSchemaVersion`).
-4. **Required Regression Tests:** Add tests for:
-   - Clean upgrade from previous schema version(s).
-   - Rollback on injected failure leaving `PRAGMA user_version` and indexes intact.
-   - Reopen persistence after migration.
-   - Rejection of `SCHEMA_VERSION + 1`.
+1. **Plan before changing the vault.** Inspect `PRAGMA user_version` before use. Current databases need no migration; future databases fail closed with the supported version and upgrade guidance. Recheck the version inside `BEGIN IMMEDIATE` before backing up or changing an older database.
+2. **Verify a recovery copy.** For existing encrypted databases at a numbered older schema, preserve the encrypted database and any WAL under the original key before DDL. Keep the copy private and local; do not make a plaintext export, copy keys, or change credentials. The separate Setup Wizard already stages legacy data migration. For plaintext CLI databases, migrations are transactional; retain an external backup before upgrading.
+3. **Apply the whole migration atomically.** Preserve user rows, update the schema version in the same transaction, and commit only if the resulting version matches the client. A failed operation must never mark an incomplete migration successful. Opening the upgraded database again must not redo the migration.
+4. **For every schema increase:** add a plan below describing the source version, SQL/data changes, compatibility and recovery; update user-facing guidance when behavior changes; add automated previous-schema, data preservation, rollback, reopen, and future-version coverage. CI checks the documented version and latest migration plan. Use a legacy fixture with actual rows, not just a newly created database.
 
 ### Schema 33
 
-Adds nullable `parent_group` and `windows_identity_id` to groups, with a vault/parent index. Existing group identity IDs remain in the SSH/Linux slot; no Windows credential is inferred from a legacy identity. Review existing RDP/VNC groups and explicitly assign compatible credentials. The current portable snapshot format cannot preserve the added links, so extended-group export/import is rejected pending portable identity remapping and server compatibility. The migration and group transaction tests require CI verification.
+Adds nullable `parent_group` and `windows_identity_id` to groups, with a vault/parent index. Existing group identity IDs remain in the SSH/Linux slot; no Windows credential is inferred from a legacy identity.
+
+### Schema 34
+
+Adds stable UUIDs to groups and fills missing UUIDs on groups, identities and hosts without rewriting already-published IDs.
+
+### Schema 35
+
+Materializes valid legacy host-only group names as root groups in their own vault. Existing group identities, hierarchy, and sync IDs are not overwritten. Invalid names remain untouched for manual recovery.
+
+### Schema 36
+
+- **From:** Schema 35 directly; older supported schemas run their preceding steps in the same transaction.
+- **Changes:** Add `vault_host_passwords` for encrypted, host-bound password envelopes. Do not copy, remove, or invalidate existing Keychain credentials. Hosts, recordings, and other existing rows are unchanged. A nonempty credential table under an older header is rejected rather than adopted.
+- **Recovery:** Preserve the encrypted pre-upgrade checkpoint and its original unlock material. Do not set the header back to 35 or open the live upgraded copy in an older build. Reopen after correcting a failed backup or upgrade; consult the [vault upgrade guide](../user-guide/vaults.md#database-upgrades) before recovering a copy.
+- **Regression:** `encrypted_schema_35_upgrade_backs_up_and_preserves_recordings`, `failed_encrypted_upgrade_retains_old_schema_and_a_recovery_copy`, and `rejects_future_schema_with_upgrade_guidance`.
+
+### Schema 37
+
+- **From:** Schema 36 directly; earlier supported steps run in the same transaction.
+- **Changes:** Add separate authenticated SSH identity-key envelopes, keyed by vault and stable identity ID with public fingerprint uniqueness. Do not copy key files or rewrite identity paths during migration.
+- **Recovery:** Verify and retain the encrypted source data/WAL with its original key before DDL. A failed migration leaves the original schema unchanged. Do not reset the vault or downgrade a migrated copy; see [vault upgrades](../user-guide/vaults.md#database-upgrades).
+- **Regression:** `encrypted_schema_36_upgrade_preserves_identities_and_creates_empty_ssh_key_storage`, `failed_encrypted_upgrade_retains_old_schema_and_a_recovery_copy`, and `rejects_future_schema_with_upgrade_guidance`.

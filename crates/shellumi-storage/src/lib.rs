@@ -1,4 +1,4 @@
-//! Local Turso storage. Credentials are never stored in this database.
+//! Local Turso storage for vault data and encrypted host password envelopes.
 pub mod desktop;
 pub mod discard;
 mod drive_credential_recovery;
@@ -6,9 +6,11 @@ mod drive_revisions;
 pub use drive_credential_recovery::DriveCredentialRecovery;
 mod group_backup;
 mod portable_credentials;
+mod portable_ssh_keys;
 pub use portable_credentials::CredentialInventoryBackup;
 mod group_portability;
 pub mod migration;
+mod schema_upgrade;
 pub mod server_sync;
 use base64::Engine;
 pub use discard::{
@@ -34,9 +36,11 @@ use shellumi_core::{
 };
 use std::fmt;
 use std::str::FromStr;
-use turso::{transaction::TransactionBehavior, Builder, Connection, Database};
+#[cfg(test)]
+use turso::Builder;
+use turso::{transaction::TransactionBehavior, Connection, Database};
 
-const SCHEMA_VERSION: i64 = 36;
+const SCHEMA_VERSION: i64 = 37;
 mod host_password;
 pub use host_password::{VaultHostPasswordEdit, VAULT_HOST_PASSWORD_MARKER};
 
@@ -85,6 +89,8 @@ impl EnrollmentOperationRecord {
 pub enum StorageError {
     Database(turso::Error),
     UnsupportedSchema(i64),
+    SchemaBackupFailed { from: i64, to: i64 },
+    IncompleteSchemaUpgrade { from: i64, found: i64 },
     InvalidName,
     InvalidGroupName,
     InvalidTag,
@@ -145,8 +151,23 @@ impl fmt::Display for StorageError {
             Self::DatabaseBusy(msg) => write!(f, "database busy: {msg}"),
             Self::VaultLocked(msg) => write!(f, "vault locked: {msg}"),
             Self::UnsupportedSchema(version) => {
-                write!(f, "unsupported database schema version {version}")
+                if *version > SCHEMA_VERSION {
+                    write!(
+                        f,
+                        "this vault uses database schema {version}, but this Shellumi build supports up to {SCHEMA_VERSION}. Open it with a newer Shellumi build. Do not reset the vault."
+                    )
+                } else {
+                    write!(f, "invalid database schema version {version}; the vault was not upgraded")
+                }
             }
+            Self::SchemaBackupFailed { from, to } => write!(
+                f,
+                "could not verify the backup for vault upgrade {from} → {to}. No schema changes were applied. Close other Shellumi instances, check disk space and vault folder permissions, then reopen the vault."
+            ),
+            Self::IncompleteSchemaUpgrade { from, found } => write!(
+                f,
+                "vault upgrade from schema {from} did not reach schema {SCHEMA_VERSION} (found {found}). The upgrade was rolled back. Do not reset the vault."
+            ),
             Self::InvalidName => f.write_str("invalid host name"),
             Self::InvalidGroupName => f.write_str("group name must not contain control characters"),
             Self::InvalidTag => f.write_str("tag must not contain commas or control characters"),
@@ -266,6 +287,11 @@ pub struct SavedIdentity {
 }
 
 impl SavedIdentity {
+    /// The private key resides in a vault envelope rather than a local path.
+    pub fn is_imported_ssh_key(&self) -> bool {
+        portable_ssh_keys::is_portable_ssh_identity(self)
+    }
+
     pub fn to_identity(&self) -> shellumi_core::Identity {
         shellumi_core::Identity {
             id: self.id,
@@ -1585,48 +1611,32 @@ impl HostStore {
                     .to_string(),
             ));
         }
-        let builder = Builder::new_local(path);
-        let builder = if let Some(k) = key {
-            builder
-                .experimental_encryption(true)
-                .with_encryption(turso::core::EncryptionOpts {
-                    cipher: "aes256gcm".to_string(),
-                    hexkey: hex::encode(k.expose_bytes()),
-                })
-        } else {
-            builder
-        };
-        let database = builder.build().await?;
+        let database = schema_upgrade::open_database(path, key).await?;
         let mut connection = database.connect()?;
         connection.execute("PRAGMA foreign_keys = ON", ()).await?;
 
-        // Read schema version without holding a write transaction lock
-        let mut rows = connection.query("PRAGMA user_version", ()).await?;
-        let version: i64 = rows
-            .next()
-            .await?
-            .ok_or(StorageError::MissingSchemaVersion)?
-            .get(0)?;
-        drop(rows);
+        let version = schema_upgrade::version(&connection).await?;
+        let plan = schema_upgrade::SchemaPlan::for_version(version).inspect_err(|error| {
+            tracing::error!(version, max_version = SCHEMA_VERSION, %error, "Unsupported database schema version");
+        })?;
 
-        if !(0..=SCHEMA_VERSION).contains(&version) {
-            tracing::error!(
-                version,
-                max_version = SCHEMA_VERSION,
-                "Unsupported database schema version"
-            );
-            return Err(StorageError::UnsupportedSchema(version));
-        }
-
-        if version < SCHEMA_VERSION {
-            tracing::info!(
-                from_version = version,
-                to_version = SCHEMA_VERSION,
-                "Applying database schema migrations"
-            );
+        if plan != schema_upgrade::SchemaPlan::Current {
             let tx = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .await?;
+            // Another opener may have upgraded this vault while we waited for the
+            // writer lock. Read the version again before copying or changing it.
+            let version = schema_upgrade::version(&tx).await?;
+            let plan = schema_upgrade::SchemaPlan::for_version(version)?;
+            tracing::info!(?plan, "Preparing vault database schema");
+            if let (schema_upgrade::SchemaPlan::Upgrade { from, to }, Some(key), false) =
+                (plan, key, path == ":memory:")
+            {
+                let backup =
+                    schema_upgrade::backup_encrypted(std::path::Path::new(path), key, from, to)
+                        .await?;
+                tracing::info!(from, to, backup = %backup.display(), "Verified encrypted pre-upgrade vault backup");
+            }
             if version == 0 {
                 tx.execute(
                     "CREATE TABLE IF NOT EXISTS identities (
@@ -3702,6 +3712,48 @@ impl HostStore {
                 }
                 tx.execute("PRAGMA user_version = 36", ()).await?;
             }
+            if version < 37 {
+                // Keep portable private-key material in a separately authenticated
+                // envelope, not in generic identity metadata or a device path.
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_ssh_key_envelopes (
+                        identity_id INTEGER PRIMARY KEY REFERENCES identities(id) ON DELETE CASCADE,
+                        vault_id TEXT NOT NULL,
+                        identity_sync_id TEXT NOT NULL,
+                        fingerprint TEXT NOT NULL,
+                        envelope TEXT NOT NULL,
+                        UNIQUE (vault_id, identity_sync_id),
+                        UNIQUE (vault_id, fingerprint)
+                    )",
+                    (),
+                )
+                .await?;
+                {
+                    let mut existing = tx.query(
+                        "SELECT identity_id, vault_id, identity_sync_id, fingerprint, envelope FROM vault_ssh_key_envelopes LIMIT 1",
+                        (),
+                    ).await?;
+                    if existing.next().await?.is_some() {
+                        return Err(StorageError::Serialization(
+                            "Portable SSH key table is not empty under a pre-37 schema. Upgrade stopped without changing the vault.".into(),
+                        ));
+                    }
+                }
+                tx.execute("PRAGMA user_version = 37", ()).await?;
+            }
+            let applied = schema_upgrade::version(&tx).await?;
+            if applied != SCHEMA_VERSION {
+                tracing::error!(
+                    applied,
+                    expected = SCHEMA_VERSION,
+                    "Incomplete vault migration; rolling back"
+                );
+                tx.rollback().await?;
+                return Err(StorageError::IncompleteSchemaUpgrade {
+                    from: version,
+                    found: applied,
+                });
+            }
             tx.commit().await?;
         }
         tracing::debug!(
@@ -3781,6 +3833,19 @@ impl HostStore {
             None
         };
         let connection = tx.as_deref().unwrap_or(&self.connection);
+        if server.is_some()
+            && portable_ssh_keys::contains_portable_ssh_keys(connection, context.id().as_str())
+                .await?
+        {
+            if let Some(tx) = tx {
+                tx.rollback().await?;
+            }
+            tracing::warn!("Blocked server linking for a vault with imported SSH keys");
+            return Err(StorageError::Serialization(
+                "This vault contains imported SSH keys, which Shellumi Server cannot share yet."
+                    .into(),
+            ));
+        }
         if server.is_some()
             && host_password::contains_vault_host_passwords(connection, context.id().as_str())
                 .await?
@@ -4013,6 +4078,15 @@ impl HostStore {
             None
         };
         let connection = tx.as_deref().unwrap_or(&self.connection);
+        if enabled && portable_ssh_keys::contains_portable_ssh_keys(connection, vault_id).await? {
+            if let Some(tx) = tx {
+                tx.rollback().await?;
+            }
+            tracing::warn!("Blocked standard Drive sync for a vault with imported SSH keys");
+            return Err(StorageError::Serialization(
+                "Standard Google Drive sync cannot carry imported SSH keys. Use an encrypted credential backup instead.".into(),
+            ));
+        }
         if enabled && host_password::contains_vault_host_passwords(connection, vault_id).await? {
             if let Some(tx) = tx {
                 tx.rollback().await?;
@@ -4427,6 +4501,14 @@ impl HostStore {
                     let id_name: String = id_row.get(0)?;
                     let id_username: String = id_row.get(1)?;
                     let id_auth: String = id_row.get(2)?;
+                    if serde_json::from_str::<shellumi_core::AuthMethod>(&id_auth)
+                        .is_ok_and(|method| portable_ssh_keys::is_portable_ssh_method(&method))
+                    {
+                        tracing::warn!("Blocked cross-vault copy of an imported SSH identity");
+                        return Err(StorageError::Serialization(
+                            "Imported SSH identities cannot be copied across vaults. To copy only the host, exclude credentials.".into(),
+                        ));
+                    }
                     let id_pw: Option<String> = id_row.get(3)?;
                     let id_key: Option<String> = id_row.get(4)?;
                     let id_pass: Option<String> = id_row.get(5)?;
@@ -5571,6 +5653,14 @@ impl HostStore {
         password_edit: VaultHostPasswordEdit<'_>,
         materialize_group: bool,
     ) -> Result<(i64, Option<i64>), StorageError> {
+        if new_identity.is_some_and(|identity| {
+            portable_ssh_keys::is_portable_ssh_method(&identity.auth_method)
+        }) {
+            tracing::warn!("Rejected creation of an imported SSH identity in the host editor");
+            return Err(StorageError::Serialization(
+                "Use the encrypted SSH key import to create an imported identity.".into(),
+            ));
+        }
         let has_vault_password = host_password::has_marker(protocol_config);
         if (record_sync_mutations || existing_identity_id.is_some() || new_identity.is_some())
             && (has_vault_password || matches!(password_edit, VaultHostPasswordEdit::Replace(_, _)))
@@ -5886,6 +5976,14 @@ impl HostStore {
         record_sync_mutation: bool,
     ) -> Result<i64, StorageError> {
         server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
+        if portable_ssh_keys::is_portable_ssh_method(&identity.auth_method) {
+            tracing::warn!(
+                "Rejected creation of an imported SSH identity in the standard identity editor"
+            );
+            return Err(StorageError::Serialization(
+                "Use the encrypted SSH key import to create an imported identity.".into(),
+            ));
+        }
         let name = validated_name(&identity.name)?;
         let username = identity.username.trim();
         if username
@@ -5906,6 +6004,14 @@ impl HostStore {
 
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result: Result<i64, StorageError> = async {
+            if let Some(id) = editing_id {
+                if self.get_identity(id).await?.as_ref().is_some_and(portable_ssh_keys::is_portable_ssh_identity) {
+                    tracing::warn!("Rejected conversion of an imported SSH identity in the standard identity editor");
+                    return Err(StorageError::Serialization(
+                        "Imported SSH identities cannot be edited in the standard identity editor.".into(),
+                    ));
+                }
+            }
             let (saved_id, ident_sync_id) = if let Some(id) = editing_id {
                 let existing_sync_id: Option<String> = {
                     let mut rows = self
@@ -6141,6 +6247,12 @@ impl HostStore {
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result: Result<bool, StorageError> = async {
             self.ensure_group_identity_unreferenced(identity_id).await?;
+            self.connection
+                .execute(
+                    "DELETE FROM vault_ssh_key_envelopes WHERE identity_id = ?1 AND vault_id = ?2",
+                    (identity_id, self.host_vault_id.as_str()),
+                )
+                .await?;
             let ident_object_id: Option<String> = if record_sync_mutation {
                 let mut rows = self
                     .connection
@@ -6218,6 +6330,21 @@ impl HostStore {
     }
 
     pub async fn create_identity(
+        &mut self,
+        identity: &shellumi_core::NewIdentity,
+    ) -> Result<i64, StorageError> {
+        if portable_ssh_keys::is_portable_ssh_method(&identity.auth_method) {
+            tracing::warn!(
+                "Rejected creation of a portable SSH identity without its encrypted key"
+            );
+            return Err(StorageError::Serialization(
+                "Use the encrypted SSH key import to create an imported identity.".into(),
+            ));
+        }
+        self.insert_identity(identity).await
+    }
+
+    async fn insert_identity(
         &mut self,
         identity: &shellumi_core::NewIdentity,
     ) -> Result<i64, StorageError> {
@@ -6343,6 +6470,18 @@ impl HostStore {
         identity: &shellumi_core::NewIdentity,
     ) -> Result<bool, StorageError> {
         server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
+        if portable_ssh_keys::is_portable_ssh_method(&identity.auth_method)
+            || self
+                .get_identity(id)
+                .await?
+                .as_ref()
+                .is_some_and(portable_ssh_keys::is_portable_ssh_identity)
+        {
+            tracing::warn!("Rejected generic conversion of an imported SSH identity");
+            return Err(StorageError::Serialization(
+                "Imported SSH identities cannot be edited in the standard identity editor.".into(),
+            ));
+        }
         let name = validated_name(&identity.name)?;
         let username = identity.username.trim();
         if username

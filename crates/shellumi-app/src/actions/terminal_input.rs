@@ -167,10 +167,15 @@ impl Shellumi {
             }
         }
 
-        let broadcast = self.broadcast_manager.is_enabled();
+        let broadcast = self.broadcast_manager.is_enabled()
+            && tab
+                .panes
+                .get(active_pane_idx)
+                .is_some_and(|pane| pane.imported_ssh_key.is_none());
 
         if is_paste_keystroke(&event.keystroke) {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let text = zeroize::Zeroizing::new(text);
                 if broadcast {
                     if let BroadcastSafetyCheck::Dangerous {
                         pattern,
@@ -189,15 +194,19 @@ impl Shellumi {
                     let should_send = if idx == active_pane_idx {
                         true
                     } else {
-                        broadcast && !self.broadcast_manager.is_pane_excluded(p.id)
+                        broadcast
+                            && p.imported_ssh_key.is_none()
+                            && !self.broadcast_manager.is_pane_excluded(p.id)
                     };
                     if should_send {
                         let bracketed = p.terminal.modes().bracketed_paste;
-                        let bytes = encode_paste_bytes(&text, bracketed);
+                        let bytes = zeroize::Zeroizing::new(encode_paste_bytes(&text, bracketed));
                         if let Some(sess) = &p.session {
-                            match sess.input(bytes.clone()) {
+                            match sess.input(bytes.to_vec()) {
                                 Ok(()) => {
-                                    p.terminal.record_input_with_policy(&bytes, false);
+                                    if p.imported_ssh_key.is_none() {
+                                        p.terminal.record_input_with_policy(&bytes, false);
+                                    }
                                 }
                                 Err(crate::session::SessionInputError::QueueFull) => {
                                     p.message = Some(
@@ -208,6 +217,7 @@ impl Shellumi {
                                 Err(err) => {
                                     p.message = Some(err.to_string());
                                     p.session = None;
+                                    p.imported_ssh_key = None;
                                 }
                             }
                         }
@@ -224,7 +234,8 @@ impl Shellumi {
             .map(|p| *p.terminal.modes())
             .unwrap_or_default();
         if let Some(bytes) = key_bytes_for_modes(&event.keystroke, &active_modes) {
-            if broadcast && (bytes == *b"\r" || bytes == *b"\n") {
+            let bytes = zeroize::Zeroizing::new(bytes);
+            if broadcast && (bytes.as_slice() == b"\r" || bytes.as_slice() == b"\n") {
                 if let Some(active_p) = tab.panes.get(active_pane_idx) {
                     let cursor = active_p.terminal.grid().cursor();
                     let row_text = active_p
@@ -254,15 +265,21 @@ impl Shellumi {
                 let should_send = if idx == active_pane_idx {
                     true
                 } else {
-                    broadcast && !self.broadcast_manager.is_pane_excluded(p.id)
+                    broadcast
+                        && p.imported_ssh_key.is_none()
+                        && !self.broadcast_manager.is_pane_excluded(p.id)
                 };
                 if should_send {
-                    let target_bytes = key_bytes_for_modes(&event.keystroke, p.terminal.modes())
-                        .unwrap_or_else(|| bytes.clone());
+                    let target_bytes = zeroize::Zeroizing::new(
+                        key_bytes_for_modes(&event.keystroke, p.terminal.modes())
+                            .unwrap_or_else(|| bytes.to_vec()),
+                    );
                     if let Some(sess) = &p.session {
-                        match sess.input(target_bytes.clone()) {
+                        match sess.input(target_bytes.to_vec()) {
                             Ok(()) => {
-                                p.terminal.record_input_with_policy(&target_bytes, false);
+                                if p.imported_ssh_key.is_none() {
+                                    p.terminal.record_input_with_policy(&target_bytes, false);
+                                }
                             }
                             Err(crate::session::SessionInputError::QueueFull) => {
                                 p.message = Some(
@@ -272,6 +289,7 @@ impl Shellumi {
                             Err(err) => {
                                 p.message = Some(err.to_string());
                                 p.session = None;
+                                p.imported_ssh_key = None;
                             }
                         }
                     }

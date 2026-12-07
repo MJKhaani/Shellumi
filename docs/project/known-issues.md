@@ -20,7 +20,7 @@ The new in-app fingerprint check is limited to direct saved SSH terminals using 
 
 ### `AUTH-VAULT-01` — Host passwords are not portable
 
-The encrypted default personal vault can opt in to local-only RDP/VNC host passwords. Google Drive and Shellumi Server do not carry these passwords. Legacy snapshot export/import stops rather than omitting them. SSH/SFTP need a session-bound AskPass transport for vault secrets before the same local storage option can be enabled there. An explicit credential backup/restore draft uses a separate Drive namespace for an encrypted default personal vault. It does not migrate existing history, continuously sync credentials, or share them via Shellumi Server. Key-file identities and crash-atomic cross-store restore are still pending. See [Credential storage](../security/credential-storage.md).
+The encrypted default personal vault can opt in to local-only RDP/VNC host passwords. Google Drive and Shellumi Server do not carry these passwords. Legacy snapshot export/import stops rather than omitting them. SSH/SFTP need a session-bound AskPass transport for vault secrets before the same local storage option can be enabled there. An explicit credential backup/restore draft uses a separate Drive namespace for an encrypted default personal vault. It does not migrate existing history, continuously sync credentials, or share them via Shellumi Server. Passphrase-protected default-vault SSH imports have a separate direct connection path; team sharing, custom routes, hardware-backed or unencrypted keys, SFTP/workspaces and crash-atomic cross-store restore are still pending. See [Credential storage](../security/credential-storage.md).
 
 
 ### `MON-001` — Terminal resource platform limits (native acceptance pending)

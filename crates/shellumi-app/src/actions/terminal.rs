@@ -194,6 +194,7 @@ impl Shellumi {
                                     SessionEvent::Error(error) => {
                                         pane.message = Some(format!("Session error: {error}"));
                                         pane.session = None;
+                                        pane.imported_ssh_key = None;
                                         if pane.terminal.is_recording() {
                                             app.finalize_pane_recording(
                                                 pane_id,
@@ -205,6 +206,7 @@ impl Shellumi {
                                     SessionEvent::Closed => {
                                         pane.message = Some("Session ended.".into());
                                         pane.session = None;
+                                        pane.imported_ssh_key = None;
                                         if pane.terminal.is_recording() {
                                             app.finalize_pane_recording(
                                                 pane_id,
@@ -313,6 +315,7 @@ impl Shellumi {
                 terminal
             },
             session: Some(session),
+            imported_ssh_key: None,
             message: initial_message,
             search_open: false,
             search_input,
@@ -534,6 +537,7 @@ impl Shellumi {
                 terminal
             },
             session: Some(session),
+            imported_ssh_key: None,
             message: startup_snippet_name.map(|name| format!("Startup snippet '{name}' was not run automatically; run it manually after authentication.")),
             search_open: false,
             search_input,

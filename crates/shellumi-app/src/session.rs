@@ -36,7 +36,7 @@ pub enum SessionEvent {
 }
 
 enum SessionCommand {
-    Input(Vec<u8>),
+    Input(zeroize::Zeroizing<Vec<u8>>),
     #[allow(dead_code)]
     Resize(u16, u16),
     Close,
@@ -130,6 +130,7 @@ impl Session {
     }
 
     pub fn input(&self, bytes: Vec<u8>) -> Result<(), SessionInputError> {
+        let bytes = zeroize::Zeroizing::new(bytes);
         let len = bytes.len();
         if len > MAX_PASTE_BYTES {
             return Err(SessionInputError::PayloadTooLarge);

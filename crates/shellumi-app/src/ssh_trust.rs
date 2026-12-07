@@ -581,6 +581,11 @@ fn trust_arguments(connection: &[String]) -> Vec<String> {
                     args.extend([arg.clone(), value.clone()]);
                 }
             }
+            "-F" => {
+                if source.next().is_some_and(|value| value == "none") {
+                    args.extend(["-F".into(), "none".into()]);
+                }
+            }
             "-i" | "-J" => {
                 source.next();
             }
@@ -1021,6 +1026,8 @@ mod tests {
     #[test]
     fn strips_credentials_and_preserves_legacy_host_algorithms() {
         let source = [
+            "-F",
+            "none",
             "-p",
             "2222",
             "-l",
@@ -1036,6 +1043,7 @@ mod tests {
         ]
         .map(str::to_owned);
         let args = trust_arguments(&source);
+        assert!(args.windows(2).any(|pair| pair == ["-F", "none"]));
         for required in [
             "StrictHostKeyChecking=ask",
             "PreferredAuthentications=none",

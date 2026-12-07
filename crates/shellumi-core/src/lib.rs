@@ -40,6 +40,7 @@ pub mod vault_directory;
 pub mod vault_key;
 pub mod vault_manifest;
 pub mod vault_policy;
+pub mod vault_ssh_key;
 pub mod winrm;
 pub mod workspace;
 

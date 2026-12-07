@@ -76,6 +76,17 @@ impl Shellumi {
     }
 
     pub(crate) fn start_pane_recording(&mut self, pane_id: u64, cx: &mut Context<Self>) {
+        if let Some(pane) = self
+            .tabs
+            .iter_mut()
+            .flat_map(|tab| &mut tab.panes)
+            .find(|pane| pane.id == pane_id && pane.imported_ssh_key.is_some())
+        {
+            tracing::debug!("Recording is disabled for an imported SSH identity");
+            pane.message = Some("Recording is disabled for this protected SSH session.".into());
+            cx.notify();
+            return;
+        }
         let mut target_info = None;
         for tab in &self.tabs {
             for pane in &tab.panes {
