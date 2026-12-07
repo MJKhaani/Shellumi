@@ -43,6 +43,8 @@ These variables are **internal process-control signals** passed between `shellum
 | `SHELLUMI_ASKPASS_KEY` | Parent → helper | Identity key file path (`plan.identity_file`) for prompt matching | Path / metadata | `crates/shellumi-app/src/askpass.rs` |
 | `SHELLUMI_ASKPASS_PASSWORD_REF` | Parent → helper | Vault-scoped credential reference URI (`plan.password_ref`) | **Sensitive ref** | `crates/shellumi-app/src/askpass.rs` |
 | `SHELLUMI_ASKPASS_PASSPHRASE_REF` | Parent → helper | Vault-scoped passphrase reference URI (`plan.passphrase_ref`) | **Sensitive ref** | `crates/shellumi-app/src/askpass.rs` |
+| `SHELLUMI_ASKPASS_TRUST_REPORT` | Credential-free SSH probe → helper | Private temporary output path for a local OpenSSH host-key challenge; selects a mode with no secret lookup | Internal path | `crates/shellumi-app/src/ssh_trust.rs` |
+| `SHELLUMI_ASKPASS_TRUST_APPROVAL` | Credential-free SSH probe → helper | Exact endpoint and public SHA-256 fingerprint approved for the current retry | Public-key metadata | `crates/shellumi-app/src/ssh_trust.rs` |
 | `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE`, `DISPLAY`, `SSH_ASKPASS_PROMPT` | Parent → OpenSSH → helper | Standard OpenSSH askpass plumbing (`SSH_ASKPASS_REQUIRE=force`, `DISPLAY=shellumi:0`; `SSH_ASKPASS_PROMPT` cleared by parent, populated by OpenSSH) | Subprocess control | `crates/shellumi-app/src/askpass.rs` |
 | `TERM`, `COLORTERM` | Parent → PTY child | Set to `xterm-256color` and `truecolor` on spawned local PTY shells | Terminal env | `crates/shellumi-terminal/src/pty.rs` |
 
