@@ -1202,3 +1202,28 @@ async fn legacy_migration_rejects_existing_vault_host_passwords_without_touching
         .contains("contains local vault-backed host passwords"));
     fixture.originals_intact();
 }
+
+#[tokio::test]
+async fn legacy_migration_rejects_portable_ssh_key_envelopes_without_touching_source() {
+    let mut fixture = Fixture::new().await;
+    let path = fixture.base().join("shellumi.db");
+    let source = HostStore::open(path.to_str().unwrap()).await.unwrap();
+    source
+        .connection
+        .execute(
+            "INSERT INTO vault_ssh_key_envelopes (identity_id, vault_id, identity_sync_id, fingerprint, envelope)
+             VALUES ((SELECT id FROM identities WHERE vault_id = ?1 LIMIT 1), ?1, 'test-identity', 'test-fingerprint', 'unportable-envelope')",
+            (LEGACY_LOCAL_VAULT_ID,),
+        )
+        .await
+        .unwrap();
+    checkpoint(&source).await.unwrap();
+    drop(source);
+    fixture.source_bytes = fs::read(&path).unwrap();
+
+    let err = fixture.migrate(&mut |_| Ok(())).await.unwrap_err();
+    assert!(err
+        .to_string()
+        .contains("contains portable SSH key envelopes"));
+    fixture.originals_intact();
+}

@@ -498,7 +498,13 @@ mod tests {
         (
             format!(
                 "-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n",
-                STANDARD.encode(wire)
+                STANDARD
+                    .encode(wire)
+                    .as_bytes()
+                    .chunks(70)
+                    .map(|line| std::str::from_utf8(line).unwrap())
+                    .collect::<Vec<_>>()
+                    .join("\n")
             ),
             shellumi_core::identity::compute_sha256_fingerprint(&public),
         )

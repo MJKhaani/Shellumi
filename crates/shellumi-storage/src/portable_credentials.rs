@@ -571,7 +571,13 @@ mod tests {
         push(&mut bytes, &[3; 96]);
         let armor = format!(
             "-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n",
-            STANDARD.encode(bytes)
+            STANDARD
+                .encode(bytes)
+                .as_bytes()
+                .chunks(70)
+                .map(|line| std::str::from_utf8(line).unwrap())
+                .collect::<Vec<_>>()
+                .join("\n")
         );
         let fingerprint = inspect_encrypted_ssh_key(armor.as_bytes())
             .unwrap()

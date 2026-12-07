@@ -255,7 +255,17 @@ mod tests {
         if trailing {
             wire.push(0);
         }
-        format!("{BEGIN}\n{}\n{END}\n", STANDARD.encode(wire)).into_bytes()
+        format!(
+            "{BEGIN}\n{}\n{END}\n",
+            STANDARD
+                .encode(wire)
+                .as_bytes()
+                .chunks(70)
+                .map(|line| std::str::from_utf8(line).unwrap())
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+        .into_bytes()
     }
 
     #[test]
