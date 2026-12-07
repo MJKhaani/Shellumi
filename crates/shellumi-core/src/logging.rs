@@ -13,6 +13,7 @@
 //! 1. `SHELLUMI_LOG` environment variable (e.g., `SHELLUMI_LOG=info`, `SHELLUMI_LOG=shellumi_rdp=debug,error`)
 //! 2. `RUST_LOG` environment variable (fallback if `SHELLUMI_LOG` is unset)
 //! 3. A saved desktop log level, supplied as the desktop fallback.
+//!
 //! Internal callers may separately set an explicit filter via [`LoggingConfig`].
 
 use std::fmt;

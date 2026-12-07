@@ -8,6 +8,10 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ---
 
+## SSH: Windows and older OpenSSH host prompts
+
+Some direct saved hosts reported an unsupported host-key prompt without a visible explanation. The desktop controller now parses supported modern and older first-contact formats and uses an in-window safety alert for errors. Native Windows acceptance against the reported legacy RSA host remains unverified. Proxy and jump host flows are unchanged.
+
 ## Confirmed Defects
 
 ### `SSH-001` — Saved SSH trust prompts outside direct terminal sessions (open)
