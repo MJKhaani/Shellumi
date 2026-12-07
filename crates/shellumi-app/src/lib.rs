@@ -1763,11 +1763,28 @@ pub(crate) struct TabCollabState {
     pub(crate) token: String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SessionTabOrigin {
+    Hosts,
+    Page(&'static str),
+    Session,
+}
+
+impl SessionTabOrigin {
+    fn capture(page: Option<&'static str>, active_tab: Option<usize>) -> Self {
+        match (page, active_tab) {
+            (Some(page), _) => Self::Page(page),
+            (None, None) => Self::Hosts,
+            (None, Some(_)) => Self::Session,
+        }
+    }
+}
+
 struct SessionTab {
     id: u64,
     name: String,
     kind: SessionKind,
-    return_page: Option<&'static str>,
+    origin: SessionTabOrigin,
     panes: Vec<TerminalPane>,
     active_pane_idx: usize,
     split: Option<SplitDirection>,

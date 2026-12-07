@@ -372,7 +372,7 @@ impl Shellumi {
         };
 
         self.tabs.push(SessionTab {
-            return_page: None,
+            origin: crate::SessionTabOrigin::capture(self.page, self.active_tab_idx),
             id: tab_id,
             name,
             kind,
@@ -1019,15 +1019,10 @@ impl Shellumi {
                     input.update(cx, |input, cx| input.clear_secret(cx));
                 }
             }
-            let return_page = self.tabs.remove(pos).return_page;
+            let origin = self.tabs.remove(pos).origin;
             self.invalidate_layout();
-            (self.page, self.active_tab_idx) = tab_close_destination(
-                self.page,
-                self.active_tab_idx,
-                pos,
-                self.tabs.len(),
-                return_page,
-            );
+            (self.page, self.active_tab_idx) =
+                tab_close_destination(self.page, self.active_tab_idx, pos, self.tabs.len(), origin);
             window.focus(&self.focus);
             cx.notify();
         }
@@ -1346,10 +1341,14 @@ fn tab_close_destination(
     active: Option<usize>,
     removed: usize,
     remaining: usize,
-    return_page: Option<&'static str>,
+    origin: crate::SessionTabOrigin,
 ) -> (Option<&'static str>, Option<usize>) {
-    if page.is_none() && active == Some(removed) && return_page.is_some() {
-        return (return_page, None);
+    if page.is_none() && active == Some(removed) {
+        match origin {
+            crate::SessionTabOrigin::Page(page) => return (Some(page), None),
+            crate::SessionTabOrigin::Hosts => return (None, None),
+            crate::SessionTabOrigin::Session => {}
+        }
     }
     let next = if remaining == 0 {
         None
@@ -1372,30 +1371,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn closing_active_workspace_tab_returns_to_origin_even_with_other_tabs() {
-        for origin in ["Workspaces", "Overview"] {
+    fn closing_active_session_returns_to_launch_view_even_with_other_tabs() {
+        use crate::SessionTabOrigin as Origin;
+        for page in [
+            "Workspaces",
+            "Overview",
+            "Keychain",
+            "Port Forwarding",
+            "Settings",
+            "SFTP Files",
+        ] {
+            let origin = Origin::capture(Some(page), Some(1));
             for remaining in [0, 1, 3] {
                 assert_eq!(
-                    tab_close_destination(None, Some(0), 0, remaining, Some(origin)),
-                    (Some(origin), None)
+                    tab_close_destination(None, Some(0), 0, remaining, origin),
+                    (Some(page), None)
                 );
             }
         }
         assert_eq!(
-            tab_close_destination(Some("Settings"), None, 0, 1, Some("Workspaces")),
-            (Some("Settings"), None)
-        );
-        assert_eq!(
-            tab_close_destination(None, Some(1), 0, 1, Some("Workspaces")),
-            (None, Some(0))
-        );
-        assert_eq!(
-            tab_close_destination(None, Some(0), 0, 0, None),
+            tab_close_destination(None, Some(1), 1, 1, Origin::capture(None, None)),
             (None, None)
         );
         assert_eq!(
-            tab_close_destination(None, Some(0), 0, 1, None),
+            tab_close_destination(None, Some(0), 0, 1, Origin::capture(None, Some(0))),
             (None, Some(0))
+        );
+        assert_eq!(
+            tab_close_destination(Some("Settings"), None, 0, 1, Origin::Page("Workspaces")),
+            (Some("Settings"), None)
+        );
+        assert_eq!(
+            tab_close_destination(None, Some(1), 0, 1, Origin::Page("Workspaces")),
+            (None, Some(0))
+        );
+        assert_eq!(
+            tab_close_destination(None, Some(0), 0, 0, Origin::Session),
+            (None, None)
         );
     }
 

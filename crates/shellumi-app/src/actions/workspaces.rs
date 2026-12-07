@@ -196,7 +196,7 @@ impl Shellumi {
             }
         }
         // Save the page at invocation, not after async SSH checks and prompts.
-        let return_page = self.page.unwrap_or("Workspaces");
+        let origin = crate::SessionTabOrigin::capture(self.page, self.active_tab_idx);
         let scope = self.current_vault_scope();
         let active_vault_id = self.active_vault_id.clone();
         let active_key = self.active_vault_key();
@@ -470,7 +470,7 @@ impl Shellumi {
                     match result {
                         Ok(commands) => {
                             app.desktop.message = None;
-                            app.start_workspace(ws, commands, return_page, window, cx);
+                            app.start_workspace(ws, commands, origin, window, cx);
                         }
                         Err(error) => {
                             app.desktop.message =
@@ -488,7 +488,7 @@ impl Shellumi {
         &mut self,
         ws: SavedWorkspace,
         commands: Vec<TerminalCommand>,
-        return_page: &'static str,
+        origin: crate::SessionTabOrigin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -798,7 +798,7 @@ impl Shellumi {
             id: tab_id,
             name: ws.name,
             kind: panes.first().map(|p| p.kind).unwrap_or(SessionKind::Local),
-            return_page: Some(return_page),
+            origin,
             panes,
             active_pane_idx: 0,
             split,

@@ -451,7 +451,7 @@ impl Shellumi {
         };
 
         self.tabs.push(SessionTab {
-            return_page: None,
+            origin: crate::SessionTabOrigin::capture(self.page, self.active_tab_idx),
             id: tab_id,
             name: host.name.clone(),
             kind: SessionKind::RemoteDesktop,
@@ -832,7 +832,7 @@ impl Shellumi {
         };
 
         self.tabs.push(SessionTab {
-            return_page: None,
+            origin: crate::SessionTabOrigin::capture(self.page, self.active_tab_idx),
             id: tab_id,
             name: display_name,
             kind: SessionKind::RemoteDesktop,
