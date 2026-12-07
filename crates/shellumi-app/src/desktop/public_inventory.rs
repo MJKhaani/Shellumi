@@ -579,6 +579,7 @@ impl Shellumi {
                 .flex()
                 .flex_col()
                 .gap_4()
+                .children(self.render_local_key_review(cx))
                 .child(
                     div()
                         .text_sm()

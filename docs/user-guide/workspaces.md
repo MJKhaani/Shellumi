@@ -10,7 +10,8 @@ Workspaces save multi-session arrangements—associated hosts, split layouts (`s
 
 - An unlocked local or remote vault.
 - Open **Workspaces** via the Command Palette or `Cmd+Shift+K` (macOS) / `Ctrl+Shift+K` (Linux/Windows).
-- Click **New Workspace** or select an existing workspace to inspect, edit, open, duplicate, or delete it in the right-hand **Inspector**.
+- Use the view icon beside **New workspace** to switch between Grid and List. Shellumi remembers your choice on this device.
+- Click **New workspace** to create a layout in the Inspector, or use **Open**, **Edit**, or **Delete** on a saved workspace.
 
 ---
 
@@ -19,11 +20,12 @@ Workspaces save multi-session arrangements—associated hosts, split layouts (`s
 1. Open **Workspaces** and click **New Workspace**.
 2. Enter **Name** (e.g., `incident-triage`), **Layout** (`single`, `vertical`, `horizontal`, or `grid`) and optional **Description**.
 3. Add saved SSH hosts or local shells to the ordered terminal session list, configure broadcast exclusions, and click **Save**. Existing tags are preserved on edit. New workspace membership supports SSH and local shells; exact arbitrary split trees and other terminal protocols are not yet guaranteed.
-4. To launch the workspace, select it and click **Open** (or use **Duplicate** to clone its layout under a new name, or **Delete** to remove it).
+4. Click **Open** on the workspace to launch it. Use **Edit** to change the saved layout or **Delete** to remove it after confirmation.
 
 ### Saved Layout vs. Live Remote Processes
 
 - Reopening a workspace **launches fresh SSH/terminal sessions** for the saved host definitions and layout.
+- Saved SSH panes use the same host-key checks and legacy SSH setting as a standalone host connection. If legacy compatibility is off and the server offers a supported older algorithm, Shellumi can ask to try it once for that pane. Any host-key approval is separate. Canceling or failing a saved-host check leaves the workspace unopened. A destination-only SSH pane also honors the legacy setting, but OpenSSH handles its trust prompts in that pane.
 - Shellumi does **not** restore live remote OS processes (such as an already-running `htop` or `vim` process on a remote server) across application restarts (`REQ-TERM-006`).
 
 ---

@@ -29,6 +29,10 @@ Shellumi separates **reusable identities** from **host-specific credentials** an
 - **SSH Agent Integration:** Uses Unix `ssh-agent` (`SSH_AUTH_SOCK`) or compatible Windows SSH agents. Agent forwarding is **never** enabled silently and displays a security warning.
 - **Key Generation:** Generate Ed25519 keypairs via the Keychain view or `shellumi-cli keygen [--comment <comment>]`.
 
+### Review detected SSH keys
+
+When Keychain finds supported files under `~/.ssh`, expand **Review new SSH keys** and compare the filenames and public fingerprints. **Use on this device** links the file without changing it or copying its private contents. **Ignore** suppresses the fingerprint on this installation. Already linked identities are not changed. Agent-only keys can still be used with an SSH Agent identity; the app does not import them or hardware-backed private material. Local links are not portable private keys. Encrypted import and restored-key authentication are future work.
+
 ### Editing Existing Credentials: Keep, Replace, and Remove
 
 When editing a host or identity that already has a stored secret:

@@ -82,6 +82,65 @@ pub fn compute_sha256_fingerprint(wire_bytes: &[u8]) -> String {
     format!("SHA256:{}", STANDARD_NO_PAD.encode(hash.as_ref()))
 }
 
+fn ssh_string<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let (size, rest) = input.split_at_checked(4)?;
+    let len = u32::from_be_bytes(size.try_into().ok()?) as usize;
+    let (value, remaining) = rest.split_at_checked(len)?;
+    *input = remaining;
+    Some(value)
+}
+
+/// Read the public algorithm and SHA-256 fingerprint from a bounded OpenSSH
+/// private-key container without decrypting its protected section.
+/// Callers must bound the input before invoking this function.
+pub fn openssh_public_fingerprint(file: &[u8]) -> Option<(String, String)> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let file = std::str::from_utf8(file).ok()?;
+    let mut lines = file.lines();
+    if lines.next()? != "-----BEGIN OPENSSH PRIVATE KEY-----" {
+        return None;
+    }
+    let mut encoded = Zeroizing::new(String::new());
+    let mut ended = false;
+    for line in lines {
+        if line == "-----END OPENSSH PRIVATE KEY-----" {
+            ended = true;
+            break;
+        }
+        encoded.push_str(line);
+    }
+    if !ended {
+        return None;
+    }
+    let decoded = Zeroizing::new(STANDARD.decode(&*encoded).ok()?);
+    let mut remaining = decoded.strip_prefix(b"openssh-key-v1\0")?;
+    // Cipher, KDF and options precede the clear public-key section, even
+    // when the private section is encrypted with a passphrase.
+    for _ in 0..3 {
+        ssh_string(&mut remaining)?;
+    }
+    let (count, mut remaining) = remaining.split_at_checked(4)?;
+    if count != [0, 0, 0, 1] {
+        return None;
+    }
+    let public = ssh_string(&mut remaining)?;
+    let secured = ssh_string(&mut remaining)?;
+    if secured.is_empty() || !remaining.is_empty() {
+        return None;
+    }
+    let mut rest = public;
+    let algorithm = std::str::from_utf8(ssh_string(&mut rest)?).ok()?;
+    if rest.is_empty()
+        || algorithm.len() > 80
+        || !algorithm
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-@._".contains(&b))
+    {
+        return None;
+    }
+    Some((algorithm.to_owned(), compute_sha256_fingerprint(public)))
+}
+
 /// An SSH key pair where private bytes are securely zeroized from memory on drop.
 pub struct KeyPair {
     key_type: KeyType,

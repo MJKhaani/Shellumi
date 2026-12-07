@@ -7,6 +7,9 @@ impl Shellumi {
             inventory_grid, inventory_name_cell, inventory_table, inventory_table_row,
             inventory_text_cell,
         };
+        use crate::ui::icon::{Icon, IconName};
+        use shellumi_ui::components::button::{AppButton, ButtonVariant};
+
         let list_mode = self.desktop.workspaces_list;
         let mut grid = if list_mode {
             inventory_table(&["NAME", "LAYOUT / SESSIONS", "ACTIONS"])
@@ -16,7 +19,6 @@ impl Shellumi {
         for (index, workspace) in self.workspaces.iter().enumerate() {
             let id = workspace.id;
             let name = workspace.name.clone();
-            let duplicate = format!("{} copy", workspace.name);
             let glyph = match index % 4 {
                 0 => "◉",
                 1 => "⌘",
@@ -41,19 +43,6 @@ impl Shellumi {
                                 );
                             },
                         )),
-                    )
-                    .child(
-                        button(("duplicate-workspace", id as u64), "Duplicate").on_click(
-                            cx.listener(move |app, _, _, cx| {
-                                app.desktop_command(
-                                    Command::DuplicateWorkspace {
-                                        id,
-                                        name: duplicate.clone(),
-                                    },
-                                    cx,
-                                )
-                            }),
-                        ),
                     )
                     .child(button(("delete-workspace", id as u64), "Delete").on_click(
                         cx.listener(move |app, _, _, cx| {
@@ -171,29 +160,48 @@ impl Shellumi {
             .border_color(rgb(MacTheme::BORDER))
             .child(heading("Saved workspaces"))
             .child(
-                button_icon(
-                    "workspaces-view-toggle",
-                    if list_mode { "list_view" } else { "grid_view" },
-                    if list_mode { "List view" } else { "Grid view" },
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.set_inventory_list(
-                        crate::app_appearance::InventorySection::Workspaces,
-                        !app.desktop.workspaces_list,
-                        cx,
-                    );
-                })),
-            )
-            .child(
-                primary("new-workspace", "+ New workspace").on_click(cx.listener(
-                    |app, _, _, cx| {
-                        app.open_workspace_inspector_mode(
-                            None,
-                            crate::ui::inspector::InspectorMode::Create,
-                            cx,
-                        );
-                    },
-                )),
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        AppButton::responsive_toolbar(
+                            "workspaces-view-toggle",
+                            Icon::new(if list_mode {
+                                IconName::ListView
+                            } else {
+                                IconName::GridView
+                            })
+                            .size(18.0),
+                            if list_mode {
+                                "List view (switch to grid)"
+                            } else {
+                                "Grid view (switch to list)"
+                            },
+                            ButtonVariant::Secondary,
+                            false,
+                            true,
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.set_inventory_list(
+                                crate::app_appearance::InventorySection::Workspaces,
+                                !app.desktop.workspaces_list,
+                                cx,
+                            );
+                        })),
+                    )
+                    .child(
+                        primary("new-workspace", "+ New workspace").on_click(cx.listener(
+                            |app, _, _, cx| {
+                                app.open_workspace_inspector_mode(
+                                    None,
+                                    crate::ui::inspector::InspectorMode::Create,
+                                    cx,
+                                );
+                            },
+                        )),
+                    ),
             );
 
         let content_scroll = div()

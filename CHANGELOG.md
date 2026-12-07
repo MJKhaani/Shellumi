@@ -2,6 +2,9 @@
 
 ## Unreleased — next-release
 
+- Match the Workspaces view toggle to other inventory toolbars, remove the desktop Duplicate action, and apply legacy SSH compatibility when reopening workspaces. Saved SSH panes use the same host-key checks as individual hosts.
+- Review detected local OpenSSH keys in Keychain before creating identities. Link a file on this device or ignore its public fingerprint. Existing identities are preserved.
+
 - Use separate centered SSH prompts for an unsaved or mismatched key. Allow a verified replacement of one ordinary per-user known-host entry after a credential-free check. Hide the Windows consoles for background legacy-algorithm checks.
 - Add a device-local log-level picker under Settings → Diagnostics. Error remains the default; the dropdown applies changes immediately.
 - Show a verification or error dialog for direct saved SSH hosts with modern and older OpenSSH prompts. Offer a one-time legacy compatibility retry only after a compatible transport negotiation failure, without changing host-key trust.
