@@ -1453,6 +1453,15 @@ pub async fn resolve_connection_with_key(
         .await
         .map_err(|e| e.to_string())?
         .ok_or("Host no longer exists.")?;
+    resolve_ssh_for_saved_host(&store, &host).await
+}
+
+/// Resolve SSH credentials from a host already loaded from this open vault.
+/// Workspace panes reuse the vault connection instead of reopening it per pane.
+pub async fn resolve_ssh_for_saved_host(
+    store: &HostStore,
+    host: &crate::SavedHost,
+) -> Result<shellumi_core::connection::ConnectionPlan, String> {
     let proto = host.protocol();
     if proto != shellumi_core::ConnectionProtocol::Ssh
         && proto != shellumi_core::ConnectionProtocol::Mosh
@@ -1460,7 +1469,7 @@ pub async fn resolve_connection_with_key(
         return Err("The selected host does not use SSH authentication.".into());
     }
     let cred_store = shellumi_core::default_credential_store();
-    let resolved = resolve_protocol_auth(&store, &host, cred_store.as_ref()).await?;
+    let resolved = resolve_protocol_auth(store, host, cred_store.as_ref()).await?;
     let group = resolved.group;
     let mut identity = resolved.identity;
     fn absolute(path: &str) -> Result<String, String> {
@@ -1596,6 +1605,10 @@ mod connection_tests {
             )
             .await
             .unwrap();
+        let cached_host = store.get_host(explicit).await.unwrap().unwrap();
+        let open_vault_plan = resolve_ssh_for_saved_host(&store, &cached_host)
+            .await
+            .unwrap();
         drop(store);
         let inherited_plan = resolve_connection(path, inherited).await.unwrap();
         assert_eq!(inherited_plan.destination.username(), "group-user");
@@ -1606,6 +1619,7 @@ mod connection_tests {
             .sftp_arguments
             .contains(&"group-user@[2001:db8::1]".into()));
         let plan = resolve_connection(path, explicit).await.unwrap();
+        assert_eq!(open_vault_plan, plan);
         assert_eq!(plan.destination.username(), "host-user");
         assert_eq!(plan.destination.port().get(), 2200);
         assert!(Path::new(plan.identity_file.as_ref().unwrap()).is_absolute());

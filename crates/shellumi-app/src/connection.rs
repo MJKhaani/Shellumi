@@ -573,6 +573,26 @@ pub(crate) fn precheck_saved_ssh_plan(
     )
 }
 
+pub(crate) type LegacySshOptions = Vec<(String, String)>;
+
+pub(crate) fn precheck_workspace_ssh_plan(
+    plan: shellumi_core::connection::ConnectionPlan,
+    legacy: bool,
+    supported: &std::sync::OnceLock<LegacySshOptions>,
+) -> Result<SavedSshPrecheck, String> {
+    precheck_saved_ssh_plan_with(
+        plan,
+        legacy,
+        true,
+        || {
+            supported
+                .get_or_init(shellumi_core::connection::supported_legacy_ssh_options)
+                .clone()
+        },
+        |plan| ssh_trust::check(plan, None),
+    )
+}
+
 fn precheck_saved_ssh_plan_with(
     mut plan: shellumi_core::connection::ConnectionPlan,
     legacy: bool,

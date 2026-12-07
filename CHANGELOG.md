@@ -2,6 +2,7 @@
 
 ## Unreleased — next-release
 
+- Reuse the open vault and check saved SSH hosts in parallel when opening a workspace. Closing the active workspace tab returns to its originating page.
 - Match the Workspaces view toggle to other inventory toolbars, remove the desktop Duplicate action, and apply legacy SSH compatibility when reopening workspaces. Saved SSH panes use the same host-key checks as individual hosts.
 - Review detected local OpenSSH keys in Keychain before creating identities. Link a file on this device or ignore its public fingerprint. Existing identities are preserved.
 

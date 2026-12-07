@@ -451,6 +451,7 @@ impl Shellumi {
         };
 
         self.tabs.push(SessionTab {
+            return_page: None,
             id: tab_id,
             name: host.name.clone(),
             kind: SessionKind::RemoteDesktop,
@@ -831,6 +832,7 @@ impl Shellumi {
         };
 
         self.tabs.push(SessionTab {
+            return_page: None,
             id: tab_id,
             name: display_name,
             kind: SessionKind::RemoteDesktop,

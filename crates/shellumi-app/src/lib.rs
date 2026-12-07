@@ -1767,6 +1767,7 @@ struct SessionTab {
     id: u64,
     name: String,
     kind: SessionKind,
+    return_page: Option<&'static str>,
     panes: Vec<TerminalPane>,
     active_pane_idx: usize,
     split: Option<SplitDirection>,

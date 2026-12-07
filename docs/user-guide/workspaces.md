@@ -25,7 +25,9 @@ Workspaces save multi-session arrangements—associated hosts, split layouts (`s
 ### Saved Layout vs. Live Remote Processes
 
 - Reopening a workspace **launches fresh SSH/terminal sessions** for the saved host definitions and layout.
+- Closing the active workspace tab returns to the page you opened it from. If you have already switched to a different page, closing a background workspace does not navigate away.
 - Saved SSH panes use the same host-key checks and legacy SSH setting as a standalone host connection. If legacy compatibility is off and the server offers a supported older algorithm, Shellumi can ask to try it once for that pane. Any host-key approval is separate. Canceling or failing a saved-host check leaves the workspace unopened. A destination-only SSH pane also honors the legacy setting, but OpenSSH handles its trust prompts in that pane.
+- Shellumi loads workspace settings from the vault once, then checks saved SSH hosts in parallel before opening the panes. If approval is needed, prompts still appear in pane order.
 - Shellumi does **not** restore live remote OS processes (such as an already-running `htop` or `vim` process on a remote server) across application restarts (`REQ-TERM-006`).
 
 ---

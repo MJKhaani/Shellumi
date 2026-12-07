@@ -372,6 +372,7 @@ impl Shellumi {
         };
 
         self.tabs.push(SessionTab {
+            return_page: None,
             id: tab_id,
             name,
             kind,
@@ -1018,17 +1019,15 @@ impl Shellumi {
                     input.update(cx, |input, cx| input.clear_secret(cx));
                 }
             }
-            self.tabs.remove(pos);
+            let return_page = self.tabs.remove(pos).return_page;
             self.invalidate_layout();
-            if self.tabs.is_empty() {
-                self.active_tab_idx = None;
-            } else if let Some(active) = self.active_tab_idx {
-                if active == pos {
-                    self.active_tab_idx = Some(pos.min(self.tabs.len() - 1));
-                } else if active > pos {
-                    self.active_tab_idx = Some(active - 1);
-                }
-            }
+            (self.page, self.active_tab_idx) = tab_close_destination(
+                self.page,
+                self.active_tab_idx,
+                pos,
+                self.tabs.len(),
+                return_page,
+            );
             window.focus(&self.focus);
             cx.notify();
         }
@@ -1340,9 +1339,65 @@ pub(crate) fn build_mosh_terminal_command(
     Ok(command)
 }
 
+// A background close must not undo navigation the user already performed.
+// An active workspace returns to its originating page without closing other tabs.
+fn tab_close_destination(
+    page: Option<&'static str>,
+    active: Option<usize>,
+    removed: usize,
+    remaining: usize,
+    return_page: Option<&'static str>,
+) -> (Option<&'static str>, Option<usize>) {
+    if page.is_none() && active == Some(removed) && return_page.is_some() {
+        return (return_page, None);
+    }
+    let next = if remaining == 0 {
+        None
+    } else {
+        active.map(|active| {
+            if active == removed {
+                removed.min(remaining - 1)
+            } else if active > removed {
+                active - 1
+            } else {
+                active
+            }
+        })
+    };
+    (page, next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_active_workspace_tab_returns_to_origin_even_with_other_tabs() {
+        for origin in ["Workspaces", "Overview"] {
+            for remaining in [0, 1, 3] {
+                assert_eq!(
+                    tab_close_destination(None, Some(0), 0, remaining, Some(origin)),
+                    (Some(origin), None)
+                );
+            }
+        }
+        assert_eq!(
+            tab_close_destination(Some("Settings"), None, 0, 1, Some("Workspaces")),
+            (Some("Settings"), None)
+        );
+        assert_eq!(
+            tab_close_destination(None, Some(1), 0, 1, Some("Workspaces")),
+            (None, Some(0))
+        );
+        assert_eq!(
+            tab_close_destination(None, Some(0), 0, 0, None),
+            (None, None)
+        );
+        assert_eq!(
+            tab_close_destination(None, Some(0), 0, 1, None),
+            (None, Some(0))
+        );
+    }
 
     fn sample_mosh_plan() -> shellumi_core::connection::ConnectionPlan {
         shellumi_core::connection::ConnectionPlan {
