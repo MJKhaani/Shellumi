@@ -176,3 +176,9 @@ The experimental Desktop stable team vault workflow has a typed shared RDP
 editor. Native multi-device acceptance, shared SSH/VNC launches, rotation and
 old-epoch recovery remain unverified or unimplemented as described in the
 synchronization architecture.
+
+### WinRM login and Windows metrics
+
+The experimental CLI checks only a configured HTTPS listener. Vault
+credentials, authenticated PowerShell sessions, and opt-in Windows metrics
+remain open in [issue #17](https://github.com/MJKhaani/Shellumi/issues/17).

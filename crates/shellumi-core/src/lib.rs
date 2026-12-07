@@ -40,6 +40,7 @@ pub mod vault_directory;
 pub mod vault_key;
 pub mod vault_manifest;
 pub mod vault_policy;
+pub mod winrm;
 pub mod workspace;
 
 pub use server::{
