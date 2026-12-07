@@ -84,15 +84,18 @@ impl Shellumi {
             _ => &[],
         };
 
-        // Find member hosts belonging to this group
-        let member_hosts: Vec<SavedHost> = hosts
+        let group_tree = crate::hosts_view::GroupTree::new(&self.desktop.groups);
+        let scope = group_tree.subtree(&name_str);
+        let member_hosts =
+            crate::hosts_view::visible_inventory_hosts(hosts, Some(&scope), None, "");
+        let member_count = member_hosts.len();
+        // Browsing is recursive, but bulk connection keeps its existing direct scope.
+        let hosts_to_connect: Vec<SavedHost> = member_hosts
             .iter()
-            .filter(|h| h.group_name.as_deref() == Some(&name_str))
+            .copied()
+            .filter(|host| host.group_name.as_deref() == Some(name_str.as_str()))
             .cloned()
             .collect();
-
-        let member_count = member_hosts.len();
-        let hosts_to_connect = member_hosts.clone();
         let name_for_edit = name_str.clone();
         let name_for_delete = name_str.clone();
 
@@ -134,11 +137,11 @@ impl Shellumi {
 
         let mut body = div().flex().flex_col().gap_4();
 
-        if member_count > 0 {
+        if !hosts_to_connect.is_empty() {
             body = body.child(
                 AppButton::new(
                     "group-connect-all-btn",
-                    "Connect All Hosts",
+                    "Connect Direct Hosts",
                     ButtonVariant::Secondary,
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
@@ -223,7 +226,7 @@ impl Shellumi {
                     .text_xs()
                     .text_color(text_secondary())
                     .p_2()
-                    .child("No hosts assigned to this group yet."),
+                    .child("No saved hosts in this group or its subgroups."),
             );
         } else {
             let mut host_list = div()
@@ -237,6 +240,10 @@ impl Shellumi {
             for (idx, host) in member_hosts.into_iter().enumerate() {
                 let h_id = host.id;
                 let h_name = host.name.clone();
+                let subgroup = host
+                    .group_name
+                    .as_ref()
+                    .filter(|group| group.as_str() != name_str.as_str());
                 let proto_icon = match host.protocol() {
                     crate::ConnectionProtocol::Ssh => IconName::Ssh,
                     crate::ConnectionProtocol::Rdp => IconName::Rdp,
@@ -273,10 +280,24 @@ impl Shellumi {
                                 .child(Icon::new(proto_icon).size(16.0))
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(text_primary())
-                                        .child(h_name),
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .truncate()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(text_primary())
+                                                .child(h_name),
+                                        )
+                                        .children(subgroup.map(|group| {
+                                            div()
+                                                .text_xs()
+                                                .truncate()
+                                                .text_color(text_secondary())
+                                                .child(group.clone())
+                                        })),
                                 ),
                         )
                         .child(div().text_xs().text_color(accent_blue()).child("Inspect →")),

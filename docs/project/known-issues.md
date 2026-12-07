@@ -10,6 +10,10 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ## Confirmed Defects
 
+### `SSH-001` — Saved SSH trust prompts outside direct terminal sessions (open)
+
+The new in-app fingerprint check is limited to direct saved SSH terminals using saved credentials. Jump hosts, SFTP and tunnels still require separately established trust on saved-credential paths. An old fingerprint from custom/system known-host files may not appear in the warning; inspect the matching OpenSSH known-host files or consult the administrator.
+
 ### `AUTH-VAULT-01` — Host passwords are not portable
 
 The encrypted default personal vault can opt in to local-only RDP/VNC host passwords. Google Drive and Shellumi Server do not carry these passwords. Legacy snapshot export/import stops rather than omitting them. SSH/SFTP need a session-bound AskPass transport for vault secrets before the same local storage option can be enabled there. An explicit credential backup/restore draft uses a separate Drive namespace for an encrypted default personal vault. It does not migrate existing history, continuously sync credentials, or share them via Shellumi Server. Key-file identities and crash-atomic cross-store restore are still pending. See [Credential storage](../security/credential-storage.md).
@@ -26,6 +30,10 @@ At baseline `fa95cdf`, the new-group action was not reachable from the Hosts too
 ### `GROUP-002` — Extended group portability (open)
 
 Nested groups and Windows identities are supported locally; the schema-33 migration fixture covers preservation of both links across separate encrypted vaults. Local identity deletion and Drive consent now reject incompatible group operations before mutating data. The next-release graph model validates complete hierarchies, orders parents before children and resolves both identity slots through vault-local stable-ID mappings. Schema 34 adds persistent group UUIDs; the storage graph export and transactional merge preserve UUIDs across rename and reject collisions and unresolved identities. Authenticated local inventory backup/restore is now wired through Settings for extended groups, with transactional identity and startup snippet remapping into an empty matching vault. Unsupported linked entities are rejected; secrets remain device-local. Drive now rejects unsupported snapshots before publishing, and the inspector explains the specific backend restriction. A standalone v3 reader now validates the authenticated wrapper, stable link IDs, dual roles and tombstones, with detached receiver fixtures. Google Drive still needs migration across accepted v2 heads, runtime cutover, and transactional full-inventory apply before the restriction can be lifted. Shellumi Server needs its own negotiated capability and compatible authenticated outbox and receive path. The restriction stays on both until multi-device acceptance. CI and native verification pending.
+
+### `GROUP-003` — Parent group omitted nested hosts (fixed; native acceptance pending)
+
+The Hosts view and group inspector previously matched only the selected group name. Grid, List, and the inspector now use the same descendant-aware host filter and includes nested hosts in group totals. Native click-through acceptance is pending.
 
 ### `UPDATE-001` — Verified updates and installation (open)
 

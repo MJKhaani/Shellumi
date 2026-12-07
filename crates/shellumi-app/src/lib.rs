@@ -40,6 +40,7 @@ pub(crate) struct InviteScope {
 mod app_render;
 mod askpass;
 mod bell_audio;
+mod ssh_trust;
 
 mod connection;
 mod data_path;
@@ -2673,10 +2674,6 @@ fn host_form_field(label: &'static str, input: Entity<TextInput>) -> gpui::Div {
                 .child(label),
         )
         .child(input)
-}
-
-fn group_matches(host_group: Option<&str>, selected_group: Option<&str>) -> bool {
-    selected_group.is_none_or(|group| host_group == Some(group))
 }
 
 #[allow(dead_code)]

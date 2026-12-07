@@ -3,6 +3,9 @@
 ## Unreleased — next-release
 
 - Put a searchable Group picker above Username in the Host inspector. Create new groups with the host, reuse matching password identities in the same vault, and allow SSH/Mosh and RDP hosts to inherit a username. Create and select identities directly in the Group inspector. Native interactive acceptance pending.
+- Show hosts from all nested subgroups when opening a group in Grid, List, or the group inspector. Group host counts include the entire subtree.
+- Add credential-free SSH fingerprint verification before direct saved SSH sessions. First use asks for explicit approval; changed host keys are blocked without sending saved credentials.
+
 - Experimental new shared team vault setup on the enrolled owner device, with restart-safe encrypted key submission and verified readback. A guarded shared editor writes nested groups, Password identities and RDP hosts using the current enrolled device.
 - Add an explicit Google Drive credential backup in Settings and an isolated restore-by-code path in onboarding for the local default vault. Ordinary sync is unchanged. Native live-provider acceptance is pending.
 
