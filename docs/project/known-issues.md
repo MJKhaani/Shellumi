@@ -10,13 +10,13 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ## SSH: Windows and older OpenSSH host prompts
 
-Some direct saved hosts reported an unsupported host-key prompt without a visible explanation. The desktop controller now parses supported modern and older first-contact formats and uses an in-window safety alert for errors. Native Windows acceptance against the reported legacy RSA host remains unverified. Proxy and jump host flows are unchanged.
+Some direct saved hosts reported an unsupported host-key prompt without a visible explanation. The desktop controller supports modern and older known first-contact formats and uses the centered shared safety alert for trust prompts. Background legacy capability queries no longer request a Windows console. Native Windows acceptance against the reported legacy RSA host and confirmation that no windows flash remain unverified. Proxy and jump host flows are unchanged.
 
 ## Confirmed Defects
 
 ### `SSH-001` — Saved SSH trust prompts outside direct terminal sessions (open)
 
-The new in-app fingerprint check is limited to direct saved SSH terminals using saved credentials. Jump hosts, SFTP and tunnels still require separately established trust on saved-credential paths. An old fingerprint from custom/system known-host files may not appear in the warning; inspect the matching OpenSSH known-host files or consult the administrator.
+The new in-app fingerprint check is limited to direct saved SSH terminals using saved credentials. Jump hosts, SFTP and tunnels still require separately established trust on saved-credential paths. An old fingerprint from custom/system known-host files may not appear in the warning. Only a single literal entry in the standard per-user file can be replaced in-app; consult OpenSSH or the administrator for other entries.
 
 ### `AUTH-VAULT-01` — Host passwords are not portable
 

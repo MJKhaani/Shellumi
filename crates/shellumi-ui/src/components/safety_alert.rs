@@ -63,6 +63,7 @@ impl gpui::Render for SafetyPrompt {
             self.actions.iter().enumerate().map(|(index, button)| {
                 let style = match button {
                     gpui::PromptButton::Cancel(_) => ButtonVariant::Secondary,
+                    gpui::PromptButton::Other(_) if self.critical => ButtonVariant::Danger,
                     _ => ButtonVariant::Primary,
                 };
                 AppButton::new(
@@ -73,22 +74,26 @@ impl gpui::Render for SafetyPrompt {
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(gpui::PromptResponse(index))))
             }),
         );
-        alert_backdrop(alert_dialog(
-            self.title.clone(),
-            self.details.clone(),
-            None,
-            self.critical,
-            controls,
-        ))
-        .track_focus(&self.focus)
-        .on_key_down(cx.listener(move |_, event: &gpui::KeyDownEvent, _, cx| {
-            if event.keystroke.key == "escape" {
-                if let Some(index) = dismiss {
-                    cx.stop_propagation();
-                    cx.emit(gpui::PromptResponse(index));
+        div()
+            .size_full()
+            .relative()
+            .occlude()
+            .child(alert_backdrop(alert_dialog(
+                self.title.clone(),
+                self.details.clone(),
+                None,
+                self.critical,
+                controls,
+            )))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(move |_, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    if let Some(index) = dismiss {
+                        cx.stop_propagation();
+                        cx.emit(gpui::PromptResponse(index));
+                    }
                 }
-            }
-        }))
+            }))
     }
 }
 

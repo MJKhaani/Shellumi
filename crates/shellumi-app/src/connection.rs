@@ -456,16 +456,16 @@ impl Shellumi {
                     ssh_trust::HostTrust::LegacyRequired(_) => Err(INCOMPATIBLE.into()),
                     ssh_trust::HostTrust::Unknown { endpoint, fingerprint } => {
                         let detail = format!(
-                            "{endpoint}\n\n{fingerprint}\n\nCompare this fingerprint with the server console or another trusted source. Approve only if it matches."
+                            "{endpoint}\n\nServer fingerprint: {fingerprint}\n\nVerify it from the server console or another trusted source. Saving the key allows Shellumi to connect. Cancel leaves it unsaved."
                         );
                         let response = handle.update(cx, |_, window, cx| {
                             app.update(cx, |app, cx| {
                                 app.check_saved_ssh_prompt_is_current(&op_ctx, window).then(|| {
                                     ssh_safety_prompt(window,
-                                        gpui::PromptLevel::Warning, "Verify this SSH server",
+                                        gpui::PromptLevel::Warning, "SSH server key isn’t saved",
                                         Some(&detail),
                                         &[gpui::PromptButton::Cancel("Cancel".into()),
-                                          gpui::PromptButton::Other("Trust verified key".into())],
+                                          gpui::PromptButton::Other("Save key and connect".into())],
                                         cx,
                                     )
                                 })
@@ -486,8 +486,8 @@ impl Shellumi {
                         }).await?;
                         match approved {
                             (plan, ssh_trust::HostTrust::Ready) => Ok(require_verified_ssh_host(plan)),
-                            (_, ssh_trust::HostTrust::Changed { presented, saved }) => {
-                                show_changed_ssh_key(&handle, &app, &op_ctx, presented, saved, cx);
+                            (_, ssh_trust::HostTrust::Changed { presented, saved, .. }) => {
+                                std::mem::drop(changed_ssh_key_prompt(&handle, &app, &op_ctx, presented, saved, false, cx));
                                 Err(KEY_CHANGED.into())
                             }
                             (_, ssh_trust::HostTrust::Unknown { .. }) => {
@@ -497,9 +497,25 @@ impl Shellumi {
                             _ => Err("OpenSSH could not verify the approved key. No login was started.".into()),
                         }
                     }
-                    ssh_trust::HostTrust::Changed { presented, saved } => {
-                        show_changed_ssh_key(&handle, &app, &op_ctx, presented, saved, cx);
-                        Err(KEY_CHANGED.into())
+                    ssh_trust::HostTrust::Changed { presented, saved, replacement } => {
+                        let answer = changed_ssh_key_prompt(
+                            &handle, &app, &op_ctx, presented, saved, replacement.is_some(), cx,
+                        );
+                        let Some(replacement) = replacement else {
+                            return Err(KEY_CHANGED.into());
+                        };
+                        let Some(answer) = answer else {
+                            return Err(CANCELED.into());
+                        };
+                        if answer.await != Some(1)
+                            || !saved_ssh_prompt_current(&handle, &app, &op_ctx, cx)
+                        {
+                            return Err(CANCELED.into());
+                        }
+                        cx.background_executor().spawn(async move {
+                            ssh_trust::replace_verified_key(&plan, &replacement)?;
+                            Ok(require_verified_ssh_host(plan))
+                        }).await
                     }
                 }
             }.await;
@@ -707,43 +723,61 @@ fn require_verified_ssh_host(
     plan
 }
 
-fn show_changed_ssh_key(
+fn changed_ssh_key_prompt(
     handle: &gpui::AnyWindowHandle,
     app: &gpui::WeakEntity<Shellumi>,
     op: &crate::ConnectionOperationContext,
     presented: Option<String>,
     saved: Vec<String>,
+    can_replace: bool,
     cx: &mut gpui::AsyncApp,
-) {
+) -> Option<impl std::future::Future<Output = Option<usize>> + use<>> {
     let presented = presented.as_deref().unwrap_or("Unavailable");
     let saved = if saved.is_empty() {
         "Unavailable from the default known_hosts file".to_owned()
     } else {
         saved.join(", ")
     };
+    let instruction = if can_replace {
+        "This could be a key rotation or a different server. Verify the new fingerprint from the server console or another trusted source before replacing the saved key."
+    } else {
+        "This could be a key rotation or a different server. Verify the new fingerprint independently. Shellumi can’t safely replace this known-host entry; review it in OpenSSH."
+    };
     let detail = format!(
-        "Presented fingerprint: {presented}\nSaved fingerprints: {saved}\n\nNo credentials were sent. Verify the rotation through a trusted channel before updating the affected OpenSSH known_hosts entry."
+        "Saved fingerprint(s): {saved}\nNew fingerprint: {presented}\n\nNo credentials were sent. {instruction}"
     );
-    if let Err(error) = handle.update(cx, |_, window, cx| {
+    let buttons = if can_replace {
+        vec![
+            gpui::PromptButton::Cancel("Cancel".into()),
+            gpui::PromptButton::Other("Replace verified key and connect".into()),
+        ]
+    } else {
+        vec![gpui::PromptButton::Ok("Close".into())]
+    };
+    match handle.update(cx, |_, window, cx| {
         if app
             .update(cx, |app, _| {
                 app.check_saved_ssh_prompt_is_current(op, window)
             })
             .unwrap_or(false)
         {
-            // GPUI retains the native prompt until it is dismissed. There is
-            // deliberately no trust or replacement button on a mismatch.
-            std::mem::drop(ssh_safety_prompt(
+            Some(ssh_safety_prompt(
                 window,
                 gpui::PromptLevel::Critical,
-                "SSH server key changed",
+                "SSH server key doesn’t match",
                 Some(&detail),
-                &[gpui::PromptButton::Ok("Close".into())],
+                &buttons,
                 cx,
-            ));
+            ))
+        } else {
+            None
         }
     }) {
-        tracing::debug!(reason = %error, "SSH warning window no longer available");
+        Ok(prompt) => prompt,
+        Err(_) => {
+            tracing::debug!("Could not show SSH key mismatch because the owning window closed");
+            None
+        }
     }
 }
 

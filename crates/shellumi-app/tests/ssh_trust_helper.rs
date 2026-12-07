@@ -73,9 +73,15 @@ fn desktop_askpass_legacy_yes_is_bound_to_the_approved_endpoint_and_key() {
     assert!(first.stdout.is_empty());
     assert!(report.exists());
     std::fs::remove_file(&report).unwrap();
-    let approved = helper(&report, &[&prompt], &approval);
-    assert!(approved.status.success());
-    assert_eq!(String::from_utf8_lossy(&approved.stdout).trim(), "yes");
+    for prompt in [
+        &prompt,
+        &prompt.replace(".\r\nAre you sure", "\r\nAre you sure"),
+    ] {
+        let approved = helper(&report, &[prompt], &approval);
+        assert!(approved.status.success());
+        assert_eq!(String::from_utf8_lossy(&approved.stdout).trim(), "yes");
+        assert!(!report.exists());
+    }
     let conflict = prompt.replace(
         "established.",
         "established\r\nbut keys of different type are already known for this host.",

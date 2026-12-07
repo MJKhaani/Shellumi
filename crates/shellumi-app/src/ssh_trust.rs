@@ -4,8 +4,12 @@
 use shellumi_core::connection::ConnectionPlan;
 use std::{
     io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -21,6 +25,7 @@ pub(super) enum HostTrust {
     Changed {
         presented: Option<String>,
         saved: Vec<String>,
+        replacement: Option<Box<KeyReplacement>>,
     },
 }
 
@@ -84,19 +89,35 @@ enum ProbeReport {
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_OUTPUT: u64 = 128 * 1024;
+// Serialize Shellumi's own writes so a concurrent first-use enrollment cannot
+// be lost between the rotation's snapshot comparison and atomic rename.
+static KNOWN_HOSTS_WRITE: Mutex<()> = Mutex::new(());
 
 pub(super) fn check(
     plan: &ConnectionPlan,
     approval: Option<(&str, &str)>,
 ) -> Result<HostTrust, String> {
+    let _write = if approval.is_some() {
+        Some(
+            KNOWN_HOSTS_WRITE
+                .lock()
+                .map_err(|_| "Could not lock SSH host-key enrollment.")?,
+        )
+    } else {
+        None
+    };
+    check_with_known_hosts(plan, approval, None)
+}
+
+fn check_with_known_hosts(
+    plan: &ConnectionPlan,
+    approval: Option<(&str, &str)>,
+    staged: Option<&Path>,
+) -> Result<HostTrust, String> {
     if plan.jump_host.is_some() {
         return Ok(HostTrust::ConfiguredRoute);
     }
-    let g = run(Command::new("ssh").arg("-G").args(&plan.ssh_arguments))?;
-    let config = String::from_utf8_lossy(&g);
-    if !config.lines().any(|line| line.starts_with("hostname ")) {
-        return Err("OpenSSH could not resolve this host’s configuration.".into());
-    }
+    let config = effective_ssh_config(plan)?;
     if config.lines().any(|line| {
         ["proxycommand ", "proxyjump "].iter().any(|prefix| {
             line.strip_prefix(prefix)
@@ -114,7 +135,21 @@ pub(super) fn check(
     let directory = tempfile::tempdir().map_err(|_| "Could not prepare the SSH trust check.")?;
     let report = directory.path().join("fingerprint.json");
     let executable = super::askpass::executable()?;
-    let args = trust_arguments(&plan.ssh_arguments);
+    let mut args = trust_arguments(&plan.ssh_arguments);
+    if let Some(path) = staged {
+        if !path
+            .parent()
+            .is_some_and(|dir| rotation_config_allowed(&config, dir))
+        {
+            return Err("The effective SSH host-key policy changed during review.".into());
+        }
+        let path = known_hosts_option_path(path)
+            .ok_or("Could not safely use the staged known-host file.")?;
+        args.splice(
+            0..0,
+            ["-o".to_owned(), format!("UserKnownHostsFile={path}")],
+        );
+    }
     let output = run(Command::new("ssh")
         .args(&args)
         .env("SSH_ASKPASS", executable)
@@ -135,21 +170,12 @@ pub(super) fn check(
                 .unwrap_or_default(),
         ))?;
     let diagnostic = String::from_utf8_lossy(&output);
-    if diagnostic
-        .lines()
-        .any(|line| line.trim() == "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @")
-    {
-        let presented = diagnostic
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("SHA256:"))
-            .map(|suffix| format!("SHA256:{}", suffix.trim_end_matches('.')))
-            .filter(|value| is_fingerprint(value));
-        return Ok(changed(&config, presented));
-    }
-    if diagnostic
-        .lines()
-        .any(|line| line.trim() == "@       WARNING: REVOKED HOST KEY DETECTED!               @")
-    {
+    let warning = |expected| {
+        diagnostic.lines().any(|line| {
+            line.trim_matches(|ch: char| ch == '@' || ch.is_ascii_whitespace()) == expected
+        })
+    };
+    if warning("WARNING: REVOKED HOST KEY DETECTED!") {
         tracing::warn!("OpenSSH rejected a revoked host key");
         return Err("The SSH server key is revoked. No login was started. Verify this host through a trusted channel.".into());
     }
@@ -157,6 +183,30 @@ pub(super) fn check(
         .lines()
         .find_map(|line| line.strip_prefix("debug1: Server host key: "))
         .and_then(|key| key.split_ascii_whitespace().last());
+    if warning("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!") {
+        let presented = diagnostic
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("SHA256:"))
+            .map(|suffix| format!("SHA256:{}", suffix.trim_end_matches('.')))
+            .filter(|value| is_fingerprint(value));
+        // Never offer replacement from a staging probe or during enrollment.
+        let mut trust = changed(&config, presented.clone());
+        if let HostTrust::Changed {
+            saved, replacement, ..
+        } = &mut trust
+        {
+            if let Some(fingerprint) = presented.filter(|value| {
+                approval.is_none()
+                    && staged.is_none()
+                    && saved.len() == 1
+                    && negotiated == Some(value.as_str())
+            }) {
+                *replacement =
+                    replacement_candidate(&config, &diagnostic, fingerprint).map(Box::new);
+            }
+        }
+        return Ok(trust);
+    }
     if report.exists() {
         let data =
             std::fs::read_to_string(report).map_err(|_| "Could not read the SSH trust prompt.")?;
@@ -203,6 +253,15 @@ pub(super) fn check(
     }
 }
 
+fn effective_ssh_config(plan: &ConnectionPlan) -> Result<String, String> {
+    let output = run(Command::new("ssh").arg("-G").args(&plan.ssh_arguments))?;
+    let config = String::from_utf8_lossy(&output);
+    if !config.lines().any(|line| line.starts_with("hostname ")) {
+        return Err("OpenSSH could not resolve this host’s configuration.".into());
+    }
+    Ok(config.into_owned())
+}
+
 fn changed(config: &str, presented: Option<String>) -> HostTrust {
     tracing::warn!("OpenSSH reported a conflicting host key; saved authentication was not started");
     let saved = lookup_name(config)
@@ -226,7 +285,242 @@ fn changed(config: &str, presented: Option<String>) -> HostTrust {
             },
         )
         .unwrap_or_default();
-    HostTrust::Changed { presented, saved }
+    HostTrust::Changed {
+        presented,
+        saved,
+        replacement: None,
+    }
+}
+
+const MAX_KNOWN_HOSTS_SIZE: u64 = 4 * 1024 * 1024;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct KeyReplacement {
+    path: PathBuf,
+    endpoint: String,
+    fingerprint: String,
+    original: Vec<u8>,
+    removed: Vec<u8>,
+}
+
+/// Restrict management to an exact, single-name entry in the ordinary per-user
+/// file. Other entries (including hashed names, lists, and site policy) are
+/// intentionally left to OpenSSH administrators.
+fn replacement_candidate(
+    config: &str,
+    diagnostic: &str,
+    fingerprint: String,
+) -> Option<KeyReplacement> {
+    let endpoint = lookup_name(config)?;
+    if !endpoint.is_ascii()
+        || !valid_endpoint(&endpoint)
+        || endpoint.starts_with('-')
+        || endpoint
+            .bytes()
+            .any(|b| b",*?!|".contains(&b) || b == 92 || b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let dir = crate::data_path::user_home_dir()?.join(".ssh");
+    let path = dir.join("known_hosts");
+    if !std::fs::symlink_metadata(&dir).ok()?.file_type().is_dir() {
+        return None;
+    }
+    if !rotation_config_allowed(config, &dir) {
+        return None;
+    }
+    let (offending_file, number) = diagnostic.lines().find_map(|line| {
+        let (_, location) = line.strip_prefix("Offending ")?.split_once(" key in ")?;
+        let (file, number) = location.rsplit_once(':')?;
+        Some((Path::new(file), number.parse::<usize>().ok()?))
+    })?;
+    if offending_file.canonicalize().ok()? != path.canonicalize().ok()? {
+        return None;
+    }
+    let original = read_known_hosts(&path)?;
+    // -F understands aliases, hashed names and multiple-key records. It must
+    // agree with OpenSSH's precise offending record before we stage anything.
+    let matched = run(Command::new("ssh-keygen")
+        .args(["-F", &endpoint, "-f"])
+        .arg(&path))
+    .ok()?;
+    let matched = std::str::from_utf8(&matched).ok()?;
+    let mut matched = matched
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty());
+    let entry = matched.next()?;
+    if matched.next().is_some() {
+        return None;
+    }
+    let removed = remove_exact_record(&original, &endpoint, number, entry)?;
+    Some(KeyReplacement {
+        path,
+        endpoint,
+        fingerprint,
+        original,
+        removed,
+    })
+}
+
+fn rotation_config_allowed(config: &str, ssh_dir: &Path) -> bool {
+    config
+        .lines()
+        .find_map(|line| line.strip_prefix("userknownhostsfile "))
+        .is_some_and(|files| ordinary_known_host_files(files, ssh_dir))
+        && matches!(ssh_dir.join("known_hosts2").symlink_metadata(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        && config.lines().any(|line| line == "checkhostip no")
+        && !config.lines().any(|line| {
+            line.strip_prefix("knownhostscommand ")
+                .is_some_and(|v| v != "none")
+        })
+}
+
+fn ordinary_known_host_files(files: &str, ssh_dir: &Path) -> bool {
+    if matches!(
+        files,
+        "~/.ssh/known_hosts" | "~/.ssh/known_hosts ~/.ssh/known_hosts2"
+    ) {
+        return true;
+    }
+    let first = ssh_dir.join("known_hosts");
+    let second = ssh_dir.join("known_hosts2");
+    let (Some(first), Some(second)) = (first.to_str(), second.to_str()) else {
+        return false;
+    };
+    // -G can print either expanded platform paths or slash-normalized paths.
+    let normalize = |value: &str| value.replace(char::from(92), "/");
+    let files = normalize(files);
+    let first = normalize(first);
+    files == first || files == format!("{first} {}", normalize(second))
+}
+
+fn read_known_hosts(path: &Path) -> Option<Vec<u8>> {
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_KNOWN_HOSTS_SIZE {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_KNOWN_HOSTS_SIZE + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= MAX_KNOWN_HOSTS_SIZE).then_some(bytes)
+}
+
+fn remove_exact_record(
+    original: &[u8],
+    endpoint: &str,
+    number: usize,
+    entry: &str,
+) -> Option<Vec<u8>> {
+    let mut lines = original.split_inclusive(|&byte| byte == b'\n');
+    let index = number.checked_sub(1)?;
+    let line = lines.nth(index)?;
+    let next = std::str::from_utf8(line)
+        .ok()?
+        .trim_end_matches(['\r', '\n']);
+    if next != entry || next.split_ascii_whitespace().next()? != endpoint {
+        return None;
+    }
+    let mut removed = Vec::with_capacity(original.len() - line.len());
+    for (i, record) in original.split_inclusive(|&byte| byte == b'\n').enumerate() {
+        if i != index {
+            removed.extend_from_slice(record);
+        }
+    }
+    Some(removed)
+}
+
+fn known_hosts_option_path(path: &Path) -> Option<String> {
+    let path = path.to_str()?.replace('\\', "/");
+    if path
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '"' | '%' | '$'))
+    {
+        return None;
+    }
+    Some(format!("\"{path}\""))
+}
+
+/// Let OpenSSH enroll the verified key into an isolated copy before changing
+/// the real file. If the server, route or original file changes, do not commit.
+pub(super) fn replace_verified_key(
+    plan: &ConnectionPlan,
+    expected: &KeyReplacement,
+) -> Result<(), String> {
+    const CHANGED: &str = "The SSH key, route or known-host file changed during review. Reconnect and verify it again.";
+    const FAILED: &str = "Could not safely update the saved SSH key. No login was started.";
+    let _write = KNOWN_HOSTS_WRITE.lock().map_err(|_| FAILED)?;
+    let HostTrust::Changed {
+        replacement: Some(current),
+        ..
+    } = check_with_known_hosts(plan, None, None)?
+    else {
+        return Err(CHANGED.into());
+    };
+    if current.as_ref() != expected {
+        return Err(CHANGED.into());
+    }
+    let parent = expected.path.parent().ok_or(FAILED)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|_| FAILED)?;
+    let mut retained = expected.removed.clone();
+    if !retained.is_empty() && !retained.ends_with(b"\n") {
+        retained.push(b'\n');
+    }
+    staged.write_all(&retained).map_err(|_| FAILED)?;
+    staged.flush().map_err(|_| FAILED)?;
+    // The fingerprint must be re-observed from the same expected endpoint
+    // using the staged file. We never accept a bare affirmative to a mismatch.
+    let HostTrust::Unknown {
+        endpoint,
+        fingerprint,
+    } = check_with_known_hosts(plan, None, Some(staged.path()))?
+    else {
+        return Err(CHANGED.into());
+    };
+    if fingerprint != expected.fingerprint
+        || !matches_lookup_endpoint(&endpoint, &expected.endpoint)
+    {
+        return Err(CHANGED.into());
+    }
+    if check_with_known_hosts(plan, Some((&endpoint, &fingerprint)), Some(staged.path()))?
+        != HostTrust::Ready
+    {
+        return Err(CHANGED.into());
+    }
+    let mut output = tempfile::NamedTempFile::new_in(parent).map_err(|_| FAILED)?;
+    let enrolled = read_known_hosts(staged.path()).ok_or(FAILED)?;
+    let added = enrolled.strip_prefix(retained.as_slice()).ok_or(FAILED)?;
+    if added.is_empty()
+        || !added.ends_with(b"\n")
+        || added.split_inclusive(|&byte| byte == b'\n').count() != 1
+    {
+        return Err(FAILED.into());
+    }
+    output.write_all(&enrolled).map_err(|_| FAILED)?;
+    output.as_file().sync_all().map_err(|_| FAILED)?;
+    let config = effective_ssh_config(plan)?;
+    if !rotation_config_allowed(&config, parent)
+        || lookup_name(&config).as_deref() != Some(expected.endpoint.as_str())
+        || read_known_hosts(&expected.path).as_deref() != Some(expected.original.as_slice())
+    {
+        return Err(CHANGED.into());
+    }
+    output.persist(&expected.path).map_err(|_| FAILED)?;
+    // The ordinary file and system policy must still verify the key.
+    if check_with_known_hosts(plan, Some((&endpoint, &fingerprint)), None)? != HostTrust::Ready {
+        return Err(CHANGED.into());
+    }
+    tracing::info!("Replaced one individually verified SSH host key");
+    Ok(())
+}
+
+fn matches_lookup_endpoint(challenge: &str, lookup: &str) -> bool {
+    challenge
+        .split_once(" (")
+        .is_some_and(|(host, address)| host == lookup && address.ends_with(')'))
 }
 
 fn lookup_name(config: &str) -> Option<String> {
@@ -310,7 +604,7 @@ fn run(command: &mut Command) -> Result<Vec<u8>, String> {
     let is_config = command
         .get_args()
         .next()
-        .is_some_and(|arg| arg == "-G" || arg == "-l");
+        .is_some_and(|arg| arg == "-G" || arg == "-l" || arg == "-F");
     let mut child = command
         .stdin(Stdio::null())
         .stdout(if is_config {
@@ -466,19 +760,12 @@ fn first_use_prompt(prompt: &str) -> Option<(String, &str, bool, PromptReply)> {
     {
         return None;
     }
-    let (fingerprint, reply, ending) = match parts.next()? {
-        "is:" => (
-            parts.next()?,
-            PromptReply::Fingerprint,
-            "(yes/no/[fingerprint])?",
-        ),
-        "is" => (
-            parts.next()?.strip_suffix('.')?,
-            PromptReply::LegacyYes,
-            "(yes/no)?",
-        ),
-        _ => return None,
-    };
+    let separator = parts.next()?;
+    if !matches!(separator, "is:" | "is") {
+        return None;
+    }
+    let raw_fingerprint = parts.next()?;
+    let fingerprint = raw_fingerprint.strip_suffix('.').unwrap_or(raw_fingerprint);
     if !is_fingerprint(fingerprint) {
         return None;
     }
@@ -486,8 +773,12 @@ fn first_use_prompt(prompt: &str) -> Option<(String, &str, bool, PromptReply)> {
     // using the same public key. Require the exact final confirmation, and
     // don't interpret or display any of that supplemental text.
     let mut tail = parts.rev();
+    let reply = match tail.next()? {
+        "(yes/no/[fingerprint])?" => PromptReply::Fingerprint,
+        "(yes/no)?" if separator == "is" => PromptReply::LegacyYes,
+        _ => return None,
+    };
     for token in [
-        ending,
         "connecting",
         "continue",
         "to",
@@ -636,6 +927,73 @@ mod tests {
             ))
         );
         assert!(first_use_prompt("Warning: the RSA host key differs from the key for the IP address.\nAre you sure you want to continue connecting (yes/no)?").is_none());
+    }
+
+    #[test]
+    fn recognizes_older_windows_rsa_prompts_without_terminal_punctuation() {
+        let prompt = format!("The authenticity of host 'router.test (192.0.2.10)' can't be established.\r\nRSA key fingerprint is {FP}\r\nAre you sure you want to continue connecting (yes/no)?");
+        assert_eq!(
+            first_use_prompt(&prompt),
+            Some((
+                "router.test (192.0.2.10)".into(),
+                FP,
+                false,
+                PromptReply::LegacyYes
+            ))
+        );
+        let modern = prompt.replace("(yes/no)?", "(yes/no/[fingerprint])?");
+        assert_eq!(
+            first_use_prompt(&modern).unwrap().3,
+            PromptReply::Fingerprint
+        );
+        let invalid = prompt.replace("can't be established.", "has changed.");
+        assert!(first_use_prompt(&invalid).is_none());
+    }
+
+    #[test]
+    fn host_key_rotation_preserves_every_other_byte_and_rejects_nonliteral_matches() {
+        let original =
+            b"# entry comments\r\nrouter.test ssh-rsa AAAA first\r\nother.test ssh-rsa BBBB\r\n";
+        let exact = "router.test ssh-rsa AAAA first";
+        assert_eq!(
+            remove_exact_record(original, "router.test", 2, exact).as_deref(),
+            Some(b"# entry comments\r\nother.test ssh-rsa BBBB\r\n".as_slice())
+        );
+        assert!(remove_exact_record(original, "router.test", 3, exact).is_none());
+        assert!(
+            remove_exact_record(original, "router.test", 2, "router.test ssh-rsa AAAAB").is_none()
+        );
+        for shared in [
+            "router.test,other.test ssh-rsa AAAA",
+            "|1|salt|hash ssh-rsa AAAA",
+            "@revoked router.test ssh-rsa AAAA",
+            "*.test ssh-rsa AAAA",
+        ] {
+            assert!(remove_exact_record(shared.as_bytes(), "router.test", 1, shared).is_none());
+        }
+    }
+
+    #[test]
+    fn host_key_rotation_checks_effective_file_set_and_port_scoped_endpoint() {
+        let dir = Path::new("/test users/sample/.ssh");
+        let primary = "/test users/sample/.ssh/known_hosts";
+        let secondary = "/test users/sample/.ssh/known_hosts2";
+        assert!(ordinary_known_host_files(
+            &format!("{primary} {secondary}"),
+            dir
+        ));
+        assert!(!ordinary_known_host_files(
+            &format!("{primary} /etc/site-trust"),
+            dir
+        ));
+        assert!(matches_lookup_endpoint(
+            "[router.test]:2222 (192.0.2.10)",
+            "[router.test]:2222"
+        ));
+        assert!(!matches_lookup_endpoint(
+            "router.test (192.0.2.10)",
+            "[router.test]:2222"
+        ));
     }
 
     #[test]
