@@ -111,6 +111,7 @@ impl Shellumi {
         let auth_source_kind = persisted.auth_source_kind;
         let credential_kind = persisted.credential_kind;
         let persistence_choice = persisted.persistence_choice;
+        let has_host_secret = persisted.has_host_secret;
         let host_secret_ref = persisted.host_secret_ref;
         let host_passphrase_ref = persisted.host_passphrase_ref;
         let has_host_passphrase = persisted.has_host_passphrase;
@@ -132,6 +133,8 @@ impl Shellumi {
             inspector_expanded: [false; 5],
             protocol_picker_open: false,
             identity_picker_open: false,
+            host_logo: crate::host_logo::manual_logo(protocol_config.as_deref()),
+            host_logo_picker_open: false,
             identity_id,
             id,
             name: cx.new(|cx| TextInput::new(cx, &name, "Display name")),
@@ -155,7 +158,7 @@ impl Shellumi {
                 TextInput::new(
                     cx,
                     "",
-                    if host_secret_ref.is_some() {
+                    if has_host_secret {
                         "Credential configured (enter to replace)"
                     } else {
                         "Password…"
@@ -751,6 +754,11 @@ impl Shellumi {
         let secret_update_action = form.secret_update_action;
         let passphrase_update_action = form.passphrase_update_action;
         let existing_host_secret_ref = form.host_secret_ref.clone();
+        let existing_vault_password = form
+            .protocol_config
+            .as_deref()
+            .and_then(|value| serde_json::from_str::<HostAuthMetadata>(value).ok())
+            .is_some_and(|metadata| metadata.vault_host_password);
         let existing_host_passphrase_ref = form.host_passphrase_ref.clone();
         // Preserve exact password/passphrase whitespace!
         let raw_password = form.auth_password.read(cx).value().to_string();
@@ -913,6 +921,7 @@ impl Shellumi {
             _ => form.protocol_config.clone(),
         };
 
+        let host_logo = form.host_logo;
         let id = form.id;
         self.saving = true;
         self.form_error = None;
@@ -923,7 +932,12 @@ impl Shellumi {
         let wants_new_identity = auth_source_kind == HostAuthSourceKind::EnterCredentials
             && persistence_choice == HostPersistenceChoice::SaveAsIdentity;
         let wants_host_secret = auth_source_kind == HostAuthSourceKind::EnterCredentials
-            && persistence_choice == HostPersistenceChoice::SaveForThisHost;
+            && matches!(
+                persistence_choice,
+                HostPersistenceChoice::SaveForThisHost | HostPersistenceChoice::SaveInLocalVault
+            );
+        let wants_vault_password =
+            wants_host_secret && persistence_choice == HostPersistenceChoice::SaveInLocalVault;
         let auth_mode_str = match auth_source_kind {
             HostAuthSourceKind::NoAuthentication => Some("no_auth".to_string()),
             HostAuthSourceKind::AskOnConnect => Some("ask".to_string()),
@@ -1017,6 +1031,53 @@ impl Shellumi {
                     identity_id = None;
                 }
 
+                use shellumi_storage::VaultHostPasswordEdit;
+                let vault_password_allowed = !is_remote
+                    && matches!(proto, ConnectionProtocol::Rdp | ConnectionProtocol::Vnc)
+                    && store
+                        .supports_vault_host_passwords()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                if wants_vault_password && !vault_password_allowed {
+                    return Err("Vault-backed passwords require the encrypted personal default vault with Google Drive turned off, and an RDP or VNC host.".into());
+                }
+                if wants_host_secret && secret_update_action != shellumi_core::SecretUpdateAction::Remove
+                    && raw_password.is_empty() && (existing_vault_password != wants_vault_password)
+                    && (existing_vault_password || wants_vault_password) {
+                    return Err("Enter the password to change where it is saved. The existing credential remains unchanged.".into());
+                }
+                let vault_password = wants_vault_password
+                    && !raw_password.is_empty()
+                    && secret_update_action != shellumi_core::SecretUpdateAction::Remove
+                    && vault_password_allowed;
+                let vault_secret =
+                    vault_password.then(|| shellumi_core::SecretString::new(raw_password.clone()));
+                if existing_vault_password
+                    && wants_host_secret
+                    && secret_update_action == shellumi_core::SecretUpdateAction::Replace
+                    && !vault_password
+                {
+                    return Err(
+                        "Enter a new password in an unlocked local vault, or choose Keep Saved."
+                            .into(),
+                    );
+                }
+                let keep_vault_password = existing_vault_password
+                    && wants_vault_password
+                    && !vault_password
+                    && secret_update_action == shellumi_core::SecretUpdateAction::Keep;
+                let password_edit = if let Some(ref password) = vault_secret {
+                    VaultHostPasswordEdit::Replace(
+                        vault_key
+                            .as_ref()
+                            .ok_or("Unlock the vault before saving a password.")?,
+                        password,
+                    )
+                } else if existing_vault_password && !keep_vault_password {
+                    VaultHostPasswordEdit::Remove
+                } else {
+                    VaultHostPasswordEdit::Keep
+                };
                 // Handle host-scoped secret (SaveForThisHost) via non-secret ref in protocol_config
                 let mut host_secret_ref_to_save = existing_host_secret_ref.clone();
                 let mut host_passphrase_ref_to_save = existing_host_passphrase_ref.clone();
@@ -1041,16 +1102,22 @@ impl Shellumi {
                             old_refs.push(prev_pass);
                         }
                         host_passphrase_ref_to_save = None;
-                        plan_host_secret_update(
-                            &vault_store,
-                            "host-password",
-                            secret_update_action,
-                            &raw_password,
-                            &mut host_secret_ref_to_save,
-                            &mut old_refs,
-                            &mut planned_new_refs,
-                            &mut staged_secrets,
-                        )?;
+                        if vault_password || keep_vault_password {
+                            // Keep the old Keychain item during this opt-in replacement; it
+                            // is no longer canonical and is not scheduled for deletion.
+                            host_secret_ref_to_save = None;
+                        } else {
+                            plan_host_secret_update(
+                                &vault_store,
+                                "host-password",
+                                secret_update_action,
+                                &raw_password,
+                                &mut host_secret_ref_to_save,
+                                &mut old_refs,
+                                &mut planned_new_refs,
+                                &mut staged_secrets,
+                            )?;
+                        }
                     }
                 } else {
                     if let Some(prev) = existing_host_secret_ref.clone() {
@@ -1077,8 +1144,16 @@ impl Shellumi {
                         "host_key_path",
                         "host_passphrase_ref",
                         "auth_mode",
+                        "host_logo",
+                        shellumi_storage::VAULT_HOST_PASSWORD_MARKER,
                     ] {
                         map.remove(stale_key);
+                    }
+                    if vault_password || keep_vault_password {
+                        map.insert(
+                            shellumi_storage::VAULT_HOST_PASSWORD_MARKER.into(),
+                            serde_json::Value::Bool(true),
+                        );
                     }
                     if let Some(ref r) = host_secret_ref_to_save {
                         map.insert(
@@ -1097,6 +1172,9 @@ impl Shellumi {
                             "host_passphrase_ref".to_string(),
                             serde_json::Value::String(pr.clone()),
                         );
+                    }
+                    if let Some(logo) = host_logo {
+                        map.insert("host_logo".into(), serde_json::Value::String(logo.into()));
                     }
                     if let Some(ref m) = auth_mode_str {
                         map.insert(
@@ -1172,7 +1250,7 @@ impl Shellumi {
                 }
 
                 let tx_res = store
-                    .save_host_with_identity_and_journal_tx(
+                    .save_host_with_vault_password_and_journal_tx(
                         id,
                         &name,
                         &destination,
@@ -1190,6 +1268,7 @@ impl Shellumi {
                             None
                         },
                         is_remote,
+                        password_edit,
                     )
                     .await;
 
@@ -1570,6 +1649,7 @@ mod tests {
     #[test]
     fn test_persisted_host_auth_restores_ssh_key_passphrase_and_inherit_group() {
         let key_meta = serde_json::to_string(&HostAuthMetadata {
+            vault_host_password: false,
             host_secret_ref: None,
             host_key_path: Some("~/.ssh/id_ed25519".to_string()),
             host_passphrase_ref: Some("keychain:shellumi:vault-v1-abc".to_string()),

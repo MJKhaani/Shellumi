@@ -374,7 +374,7 @@ impl Shellumi {
             for (h_idx, host) in hosts.into_iter().enumerate() {
                 let h_clone = host.clone();
                 let is_ssh = host.protocol.is_empty() || host.protocol == "ssh";
-                let os_icon = resolve_host_os_icon(&host);
+                let os_icon = self.saved_host_logo(&host).unwrap_or("server");
                 hosts_grid = hosts_grid.child(
                     div()
                         .id((

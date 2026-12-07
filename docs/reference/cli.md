@@ -126,7 +126,7 @@ shellumi-cli <database-path> vault cloud-sync --token <oauth-token> --passphrase
 shellumi-cli <database-path> vault oauth-url [--client-id <id>] [--redirect-uri <uri>]
 ```
 
-- `--resolve` accepts `keep-local` or `accept-remote` when resolving sync conflicts.
+- `--resolve` accepts `keep-local` or `accept-remote` when resolving sync conflicts. An unsupported vault snapshot version or a group payload with a parent or Windows identity is refused before Drive publication. Choosing a conflict policy does not bypass this check.
 
 ## 10. Team Vaults, Members & Collaboration Sessions
 
@@ -193,3 +193,20 @@ shellumi-cli keychain get <service> <account>
 shellumi-cli keychain delete <service> <account>
 shellumi-cli <database-path> keychain <status|set|get|delete>
 ```
+
+## WinRM HTTPS endpoint check (Experimental)
+
+```sh
+shellumi-cli winrm probe https://windows.example.org:5986/wsman
+```
+
+On an authorized endpoint, this performs an anonymous WS-Management Identify
+request and exits after reporting whether the service answered. It does not
+open a vault or send credentials. Supply a hostname matching the certificate;
+the HTTPS listener must use a certificate trusted by the client's native trust
+roots. With no port or path, the probe uses port 5986 and `/wsman`. HTTP,
+embedded credentials, redirects and certificate bypass are not supported.
+
+A successful probe is not proof of login or PowerShell access. Interactive
+WinRM sessions, stored WinRM identities and Windows metrics are not available
+in this increment. Live Windows listener acceptance is **NOT TESTED**.

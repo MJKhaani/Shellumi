@@ -116,6 +116,28 @@ impl RdpClientConfig {
         microphone_control: Option<crate::microphone::MicrophoneControlState>,
         worker_tx: Option<async_channel::Sender<shellumi_remote_desktop::SessionEvent>>,
     ) -> Result<Config, RdpConfigError> {
+        self.to_ironrdp_config_with_security(
+            backend,
+            sound_control,
+            display_control,
+            drive_control,
+            microphone_control,
+            worker_tx,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn to_ironrdp_config_with_security(
+        &self,
+        backend: Option<crate::clipboard::ShellumiCliprdrBackend>,
+        sound_control: Option<crate::sound::ShellumiRdpsndControl>,
+        display_control: Option<crate::display::DisplayControlState>,
+        drive_control: Option<crate::drive::DriveControlState>,
+        microphone_control: Option<crate::microphone::MicrophoneControlState>,
+        worker_tx: Option<async_channel::Sender<shellumi_remote_desktop::SessionEvent>>,
+        require_nla: bool,
+    ) -> Result<Config, RdpConfigError> {
         if self.host.trim().is_empty() {
             return Err(RdpConfigError::InvalidEndpoint(
                 "Host address cannot be empty".into(),
@@ -142,7 +164,7 @@ impl RdpClientConfig {
             // Keep TLS/NLA and display control; disable bulk compression until the
             // compatible upstream fix is integrated and tested.
             .with_compression(false)
-            .with_tls(true)
+            .with_tls(!require_nla)
             .with_credssp(true)
             // CredSSP already authenticates the user. The extra Client Info
             // auto-logon flag can leave Windows reconnects stuck at "Please wait".

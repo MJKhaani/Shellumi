@@ -7,6 +7,7 @@ publish = false
 
 [features]
 remote-desktop-harness = []
+monitoring-acceptance = []
 
 [dependencies]
 gpui = "=0.2.2"
@@ -65,3 +66,10 @@ name = "gpui_remote_desktop_harness"
 harness = false
 test = false
 required-features = ["remote-desktop-harness"]
+
+
+[[test]]
+name = "gpui_monitoring_harness"
+harness = false
+test = false
+required-features = ["monitoring-acceptance"]

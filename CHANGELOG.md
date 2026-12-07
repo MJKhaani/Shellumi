@@ -4,6 +4,25 @@
 
 - Add credential-free SSH fingerprint verification before direct saved SSH sessions. First use asks for explicit approval; changed host keys are blocked without sending saved credentials.
 
+- Experimental new shared team vault setup on the enrolled owner device, with restart-safe encrypted key submission and verified readback. A guarded shared editor writes nested groups, Password identities and RDP hosts using the current enrolled device.
+- Add an explicit Google Drive credential backup in Settings and an isolated restore-by-code path in onboarding for the local default vault. Ordinary sync is unchanged. Native live-provider acceptance is pending.
+
+- Add a staged, read-only personal Drive recovery adapter for a trusted first v3 publication. The integration fixture exercises key recovery, nested groups, and supported password credentials on a fresh receiving database; live Drive remains unchanged.
+
+- Add an authenticated UUID-keyed Drive group inventory codec and detached two-receiver acceptance fixtures. Live nested-group synchronization is not enabled yet.
+
+- Reject unsupported Drive snapshot formats before publishing and identify the backend that blocks extended group settings in the group inspector. Extended group cloud sync remains gated.
+- Add an explicit local-only vault password option for RDP/VNC in the encrypted personal default vault, preserving existing Keychain credentials. Legacy backup/export and cloud sync cannot carry these passwords.
+
+- Add compact, equal-width CPU, memory and network line graphs for supported SSH hosts. Direct ICMP checks now frame the OS logo in Grid and List with an expanding double heartbeat while the last ping is a reply. The independent device settings and wizard examples remain opt-in. Real-device acceptance pending.
+- Keep names visible in the Hosts grid after moving reachability to the host logo.
+
+- Match reachability frames for OS and protocol artwork in both host views. Label terminal monitoring Experimental and pause Cisco IOS / IOS XE resource collection.
+
+- Add opt-in host logo detection for supported SSH systems and a bundled logo override in the Host Inspector.
+
+- Add a Personalize step with app theme previews, a terminal palette preview, and optional legacy SSHv2 compatibility. Choices are saved on this device at setup completion.
+
 - Add an opt-in experimental Windows portable installer helper. It waits for normal application exit, re-verifies a private package copy, extracts to a new versioned directory, and launches the updated executable without overwriting the previous installation or vault files. Native validation and startup-health rollback remain pending.
 
 - Harden flat vault backup/Drive export and import with portable metadata and stable identity/host association, startup snippet name remapping, dependency ordering, rejection of duplicate/unsupported records, and SQL transaction rollback. Wizard restoration now consumes normalized authenticated records instead of retrying failed writes with another password. Extended cloud group synchronization and cross-store recovery remain gated.

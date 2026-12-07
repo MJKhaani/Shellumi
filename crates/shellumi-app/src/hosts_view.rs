@@ -3,7 +3,105 @@ use super::*;
 use crate::ui::icon::{Icon, IconName};
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 
+#[cfg(feature = "monitoring-acceptance")]
+pub(crate) mod acceptance;
+
+fn host_grid_caption(
+    id: i64,
+    name: gpui::SharedString,
+    name_text: gpui::StyledText,
+    detail: String,
+) -> gpui::Div {
+    use shellumi_ui::components::button::AppTooltip;
+
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(
+            div()
+                .id(("host-grid-label", id as u64))
+                .w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                // Clip at the final card width instead of asking the text engine
+                // to ellipsize during the zero-width flex measurement pass.
+                .tooltip(move |_, cx| cx.new(|_| AppTooltip(name.clone())).into())
+                .child(name_text),
+        )
+        .child(
+            div()
+                .w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_xs()
+                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child(detail),
+        )
+}
+
+/// A logo and its protocol fallback share the same image and frame footprint.
+#[derive(Clone, Copy)]
+pub(crate) enum HostIconSize {
+    Grid,
+    List,
+}
+
+impl HostIconSize {
+    pub(crate) fn image_side(self) -> f32 {
+        match self {
+            Self::Grid => 30.0,
+            Self::List => 22.0,
+        }
+    }
+
+    pub(crate) fn slot(self, image: gpui::AnyElement) -> gpui::Div {
+        let width = match self {
+            Self::Grid => 38.0,
+            Self::List => 28.0,
+        };
+        div()
+            .size(px(width))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(image)
+    }
+
+    pub(crate) fn artwork(
+        self,
+        os_logo: Option<&str>,
+        protocol_icon: IconName,
+    ) -> gpui::AnyElement {
+        let side = self.image_side();
+        match os_logo {
+            Some(logo) => crate::ui::icon::render_icon(logo, false, side),
+            None => Icon::new(protocol_icon).size(side).into_any_element(),
+        }
+    }
+}
+
 impl Shellumi {
+    fn inventory_host_icon(&self, host: &SavedHost, size: HostIconSize) -> gpui::Div {
+        let protocol_icon = match host.protocol() {
+            ConnectionProtocol::Ssh => IconName::Ssh,
+            ConnectionProtocol::Serial => IconName::Serial,
+            ConnectionProtocol::Mosh => IconName::Mosh,
+            ConnectionProtocol::Telnet => IconName::Terminal,
+            ConnectionProtocol::Local => IconName::LocalTerminal,
+            ConnectionProtocol::Vnc => IconName::Vnc,
+            ConnectionProtocol::Rdp => IconName::Rdp,
+        };
+        let image = size.artwork(self.saved_host_logo(host), protocol_icon);
+        size.slot(self.inventory_reachability_icon(host, image, size.image_side()))
+    }
+
     /// Use the same connection pipeline as the inspector, without selecting a host.
     fn connect_inventory_host(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let host = match &self.hosts {
@@ -46,6 +144,7 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        self.reconcile_host_reachability(cx);
         let hosts = match &self.hosts {
             HostState::Loaded(hosts) => hosts.as_slice(),
             _ => &[],
@@ -716,34 +815,6 @@ impl Shellumi {
             let is_sel = selected.is_some_and(|s| s.id == id);
             let select_host_id = id;
 
-            let badge_bg = match host.protocol() {
-                ConnectionProtocol::Ssh => rgb(0x0f3661),
-                ConnectionProtocol::Serial => rgb(0x0e3b2e),
-                ConnectionProtocol::Mosh => rgb(0x3d2800),
-                ConnectionProtocol::Telnet => rgb(0x3e1717),
-                ConnectionProtocol::Local => rgb(0x1a2e26),
-                ConnectionProtocol::Vnc => rgb(0x3a1b5c),
-                ConnectionProtocol::Rdp => rgb(0x103d3d),
-            };
-            let badge_fg = match host.protocol() {
-                ConnectionProtocol::Ssh => rgb(0x389bf2),
-                ConnectionProtocol::Serial => rgb(0x3dd68c),
-                ConnectionProtocol::Mosh => rgb(0xf5a623),
-                ConnectionProtocol::Telnet => rgb(0xeb5757),
-                ConnectionProtocol::Local => rgb(0x3dd68c),
-                ConnectionProtocol::Vnc => rgb(0xbb86fc),
-                ConnectionProtocol::Rdp => rgb(0x3de0d8),
-            };
-            let protocol_icon = match host.protocol() {
-                ConnectionProtocol::Ssh => IconName::Ssh,
-                ConnectionProtocol::Serial => IconName::Serial,
-                ConnectionProtocol::Mosh => IconName::Mosh,
-                ConnectionProtocol::Telnet => IconName::Terminal,
-                ConnectionProtocol::Local => IconName::LocalTerminal,
-                ConnectionProtocol::Vnc => IconName::Vnc,
-                ConnectionProtocol::Rdp => IconName::Rdp,
-            };
-
             let card = div()
                 .id(("host-card", id as u64))
                 .w(px(card_width))
@@ -776,63 +847,21 @@ impl Shellumi {
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.inspector_select_host(select_host_id, cx);
                 }))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .w(px(38.0))
-                        .h(px(38.0))
-                        .rounded_md()
-                        .bg(badge_bg)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(badge_fg)
-                        .text_base()
-                        .child(
-                            if let Some(p) =
-                                resolve_icon_path(resolve_host_os_icon(host), false, 48)
-                            {
-                                div()
-                                    .w(px(38.0))
-                                    .h(px(38.0))
-                                    .child(gpui::img(p).size_full())
-                                    .into_any_element()
-                            } else {
-                                Icon::new(protocol_icon).size(24.0).into_any_element()
-                            },
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                .truncate()
-                                .child(host.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .truncate()
-                                .child(format!(
-                                    "{}, {}",
-                                    host.protocol().display_name().to_lowercase(),
-                                    if host.destination.username().is_empty() {
-                                        "default"
-                                    } else {
-                                        host.destination.username()
-                                    }
-                                )),
-                        ),
-                )
+                .child(self.inventory_host_icon(host, HostIconSize::Grid))
+                .child(host_grid_caption(
+                    id,
+                    host.name.clone().into(),
+                    gpui::StyledText::new(host.name.clone()),
+                    format!(
+                        "{}, {}",
+                        host.protocol().display_name().to_lowercase(),
+                        if host.destination.username().is_empty() {
+                            "default"
+                        } else {
+                            host.destination.username()
+                        }
+                    ),
+                ))
                 .child(self.inventory_connect_button(id, cx));
             hosts_grid = hosts_grid.child(card);
         }
@@ -915,16 +944,6 @@ impl Shellumi {
                         ConnectionProtocol::Vnc => rgb(0xbb86fc),
                         ConnectionProtocol::Rdp => rgb(0x3de0d8),
                     };
-                    let protocol_icon = match host.protocol() {
-                        ConnectionProtocol::Ssh => IconName::Ssh,
-                        ConnectionProtocol::Serial => IconName::Serial,
-                        ConnectionProtocol::Mosh => IconName::Mosh,
-                        ConnectionProtocol::Telnet => IconName::Terminal,
-                        ConnectionProtocol::Local => IconName::LocalTerminal,
-                        ConnectionProtocol::Vnc => IconName::Vnc,
-                        ConnectionProtocol::Rdp => IconName::Rdp,
-                    };
-
                     let mut row = div()
                         .id(("host-list-row", l_idx))
                         .flex()
@@ -950,19 +969,7 @@ impl Shellumi {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    if let Some(p) =
-                                        resolve_icon_path(resolve_host_os_icon(host), false, 48)
-                                    {
-                                        div()
-                                            .w(px(22.0))
-                                            .h(px(22.0))
-                                            .child(gpui::img(p).size_full())
-                                            .into_any_element()
-                                    } else {
-                                        Icon::new(protocol_icon).size(20.0).into_any_element()
-                                    },
-                                )
+                                .child(self.inventory_host_icon(host, HostIconSize::List))
                                 .child(
                                     div()
                                         .text_sm()

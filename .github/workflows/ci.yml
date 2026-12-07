@@ -80,8 +80,15 @@ jobs:
           python3 scripts/gpui-supervisor.py --test gpui_terminal_harness --mode graphical --timeout 60
           python3 scripts/gpui-supervisor.py --test gpui_remote_desktop_harness --features remote-desktop-harness --mode graphical --timeout 60
 
+      - name: Verify GPUI monitoring and host names (macOS)
+        timeout-minutes: 10
+        run: python3 scripts/gpui-supervisor.py --test gpui_monitoring_harness --features monitoring-acceptance --mode graphical --timeout 60
+
       - name: Run native macOS SSH/SFTP acceptance tests
         run: cargo test --locked -p shellumi-app --test ssh_sftp_acceptance -- --ignored --nocapture
+
+      - name: Verify native macOS resource counters
+        run: cargo test --locked -p shellumi-app --lib darwin_monitor_acceptance_native -- --ignored --nocapture
 
       - name: Build release binaries
         run: |
@@ -105,7 +112,7 @@ jobs:
             libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libasound2-dev desktop-file-utils xvfb xauth \
             libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri vulkan-tools \
-            vulkan-validationlayers libvulkan-dev x11-apps x11-utils openbox
+            vulkan-validationlayers libvulkan-dev x11-apps x11-utils openbox iputils-ping openssh-server
 
       - name: Provision pinned terminal fonts
         run: python scripts/provision-terminal-fonts.py
@@ -141,6 +148,21 @@ jobs:
       - name: Run workspace tests
         timeout-minutes: 30
         run: cargo test --locked --workspace
+
+      - name: Verify monitoring over loopback
+        timeout-minutes: 5
+        run: |
+          sudo install -d -m 0755 /run/sshd
+          cargo test --locked -p shellumi-app --lib monitor_acceptance_loopback -- --ignored --nocapture
+          cargo test --locked -p shellumi-app --lib native_ping_loopback -- --ignored --nocapture
+
+      - name: Verify GPUI monitoring wizard controls
+        timeout-minutes: 10
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          xvfb-run -a -s '-screen 0 1440x900x24 +extension GLX +render -noreset' python3 scripts/gpui-supervisor.py --test gpui_monitoring_harness --features monitoring-acceptance --mode graphical --timeout 60
 
       - name: Run GPUI lifecycle reproduction (G01 & G02)
         run: python3 scripts/gpui-supervisor.py --test gpui_lifecycle_repro --timeout 60

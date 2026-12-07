@@ -25,3 +25,15 @@ flowchart TD
 - **UI Thread (GPUI):** Renders views at 60/120 FPS. Database I/O, cryptography, and network operations never block the main UI thread.
 - **Background Executors:** `cx.background_executor()` spawns async tasks running single-threaded or multi-threaded `tokio` runtimes (`features = ["rt", "rt-multi-thread"]`).
 - **Multi-Window Vault Binding:** `open_vault_in_new_window` (`Cmd+Shift+N` / `Ctrl+Shift+N`) opens independent `Shellumi` root views in the same process, each bound to its own `active_vault_id`, host list, `InspectorCoordinator`, `ConnectionOpRegistry`, and WebSocket notification subscription.
+
+## Wizard appearance preferences
+
+The native Personalize page holds only an in-memory draft. Application and terminal previews do not write settings or switch other windows. Finalization merges explicit changes into the existing device settings after vault verification and before committing the setup completion checkpoint. No vault schema, recovery artifact, or sync format changes.
+
+### Optional monitor lifecycles
+
+Wizard previews are deterministic UI samples and never invoke a collector. The terminal bar renders live data only from a matching, authorized saved SSH host in the active unlocked vault. Collection happens independently of the terminal byte stream. On macOS and Linux clients, a monitoring-enabled direct SSH terminal can service separate command channels through its own private OpenSSH control socket. An already-open terminal may need reconnecting after a setting changes. Logo detection and resource sampling serialize background probes per terminal; an additional-channel refusal stops them without a second login. The Hosts inventory presents opt-in, bounded ICMP results on the existing host icon while that inventory is visible. A fresh reply enables a short recurring double pulse around the actual logo. The existing inventory tick starts the pulses without changing ICMP cadence; the painter stops frame requests between bursts and when clipped or unfocused. Both monitors discard stale results after vault, host or UI context changes. No samples are persisted in the vault or included in sync.
+
+## Local vault-backed host passwords
+
+A default personal vault with Drive consent disabled can store an RDP/VNC host password in its own authenticated envelope. Storage commits the host metadata marker and password in the same transaction and binds the secret to the authorized destination. The Remote Desktop worker resolves it only after obtaining the unlocked DEK. Existing Keychain references, SSH AskPass, and shared-vault paths do not use this local-only format.
