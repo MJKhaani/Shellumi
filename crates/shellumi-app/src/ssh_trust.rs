@@ -12,6 +12,8 @@ use std::{
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum HostTrust {
     Ready,
+    ConfiguredRoute,
+    LegacyRequired(LegacyNegotiation),
     Unknown {
         endpoint: String,
         fingerprint: String,
@@ -22,6 +24,64 @@ pub(super) enum HostTrust {
     },
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct LegacyNegotiation {
+    category: &'static str,
+    offered: Vec<String>,
+}
+
+impl LegacyNegotiation {
+    fn from_diagnostic(stderr: &str) -> Option<Self> {
+        stderr.lines().find_map(|line| {
+            let line = line.strip_prefix("Unable to negotiate with ")?;
+            let (_, failure) = line.split_once(": no matching ")?;
+            let (category, offers) = failure.split_once(" found. Their offer: ")?;
+            let category = match category {
+                "host key type" => "HostKeyAlgorithms",
+                "key exchange method" => "KexAlgorithms",
+                "cipher" => "Ciphers",
+                "MAC" => "MACs",
+                _ => return None,
+            };
+            let offered: Vec<_> = offers.trim().split(',').map(str::to_owned).collect();
+            if offered.is_empty()
+                || offered.len() > 64
+                || offered.iter().any(|name| {
+                    name.is_empty()
+                        || name.len() > 128
+                        || !name
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.@+".contains(&byte))
+                })
+            {
+                return None;
+            }
+            Some(Self { category, offered })
+        })
+    }
+
+    pub(super) fn overlaps(&self, options: &[(String, String)]) -> bool {
+        options.iter().any(|(category, names)| {
+            category == self.category
+                && names.strip_prefix('+').is_some_and(|names| {
+                    names
+                        .split(',')
+                        .any(|name| self.offered.iter().any(|offer| offer == name))
+                })
+        })
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum ProbeReport {
+    Fingerprint {
+        endpoint: String,
+        fingerprint: String,
+        already_known: bool,
+    },
+    UnsupportedPrompt,
+}
+
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_OUTPUT: u64 = 128 * 1024;
 
@@ -29,8 +89,8 @@ pub(super) fn check(
     plan: &ConnectionPlan,
     approval: Option<(&str, &str)>,
 ) -> Result<HostTrust, String> {
-    if !plan.uses_askpass() || plan.jump_host.is_some() {
-        return Ok(HostTrust::Ready);
+    if plan.jump_host.is_some() {
+        return Ok(HostTrust::ConfiguredRoute);
     }
     let g = run(Command::new("ssh").arg("-G").args(&plan.ssh_arguments))?;
     let config = String::from_utf8_lossy(&g);
@@ -47,7 +107,7 @@ pub(super) fn check(
         return if approval.is_some() {
             Err("The OpenSSH route changed after approval. Reconnect to verify again.".into())
         } else {
-            Ok(HostTrust::Ready)
+            Ok(HostTrust::ConfiguredRoute)
         };
     }
 
@@ -64,6 +124,8 @@ pub(super) fn check(
         .env_remove("SSH_ASKPASS_PROMPT")
         .env_remove("SHELLUMI_ASKPASS_PASSWORD_REF")
         .env_remove("SHELLUMI_ASKPASS_PASSPHRASE_REF")
+        .env_remove("SHELLUMI_ASKPASS_TARGET")
+        .env_remove("SHELLUMI_ASKPASS_KEY")
         .env("SHELLUMI_ASKPASS_MODE", "1")
         .env("SHELLUMI_ASKPASS_TRUST_REPORT", &report)
         .env(
@@ -84,13 +146,35 @@ pub(super) fn check(
             .filter(|value| is_fingerprint(value));
         return Ok(changed(&config, presented));
     }
+    if diagnostic
+        .lines()
+        .any(|line| line.trim() == "@       WARNING: REVOKED HOST KEY DETECTED!               @")
+    {
+        tracing::warn!("OpenSSH rejected a revoked host key");
+        return Err("The SSH server key is revoked. No login was started. Verify this host through a trusted channel.".into());
+    }
+    let negotiated = diagnostic
+        .lines()
+        .find_map(|line| line.strip_prefix("debug1: Server host key: "))
+        .and_then(|key| key.split_ascii_whitespace().last());
     if report.exists() {
         let data =
             std::fs::read_to_string(report).map_err(|_| "Could not read the SSH trust prompt.")?;
-        let (endpoint, fingerprint, already_known): (String, String, bool) =
-            serde_json::from_str(&data).map_err(|_| "Invalid SSH trust prompt.")?;
-        if !is_fingerprint(&fingerprint) || !valid_endpoint(&endpoint) {
-            return Err("Invalid SSH trust prompt.".into());
+        let report =
+            serde_json::from_str::<ProbeReport>(&data).map_err(|_| "Invalid SSH trust prompt.")?;
+        let ProbeReport::Fingerprint {
+            endpoint,
+            fingerprint,
+            already_known,
+        } = report
+        else {
+            return Err("OpenSSH showed a host-key prompt Shellumi could not safely read. No login was started. Verify and enroll the server’s fingerprint using OpenSSH, then reconnect.".into());
+        };
+        if !is_fingerprint(&fingerprint)
+            || !valid_endpoint(&endpoint)
+            || negotiated != Some(fingerprint.as_str())
+        {
+            return Err("The SSH host fingerprint could not be verified against the handshake. No login was started.".into());
         }
         if already_known {
             return Ok(changed(&config, Some(fingerprint)));
@@ -101,13 +185,11 @@ pub(super) fn check(
         });
     }
     if let Some((_, approved)) = approval {
-        let negotiated = diagnostic
-            .lines()
-            .find_map(|line| line.strip_prefix("debug1: Server host key: "))
-            .and_then(|key| key.split_whitespace().last());
         if negotiated != Some(approved) {
             return Err("The server advertised a different key after approval. No saved credentials were used.".into());
         }
+    } else if let Some(legacy) = LegacyNegotiation::from_diagnostic(&diagnostic) {
+        return Ok(HostTrust::LegacyRequired(legacy));
     }
     if diagnostic.lines().any(|line| {
         line.starts_with("debug1: Authentications that can continue:")
@@ -166,6 +248,8 @@ fn trust_arguments(connection: &[String]) -> Vec<String> {
     for option in [
         "StrictHostKeyChecking=ask",
         "FingerprintHash=sha256",
+        "VisualHostKey=no",
+        "NoHostAuthenticationForLocalhost=no",
         "UpdateHostKeys=no",
         "PreferredAuthentications=none",
         "PubkeyAuthentication=no",
@@ -258,9 +342,11 @@ fn run(command: &mut Command) -> Result<Vec<u8>, String> {
                     return Ok::<_, std::io::Error>(bytes);
                 }
                 let line = &bytes[begin..];
+                let line = line.strip_suffix(b"\n").unwrap_or(line);
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
                 if !is_config
                     && line.starts_with(b"Authenticated to ")
-                    && line.ends_with(b"using \"none\".\n")
+                    && line.ends_with(b"using \"none\".")
                 {
                     flag.store(true, Ordering::Relaxed);
                 }
@@ -311,40 +397,120 @@ fn valid_endpoint(value: &str) -> bool {
     !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
 }
 
-fn first_use_prompt(prompt: &str) -> Option<(&str, &str, bool)> {
-    let mut lines = prompt.lines();
-    let first = lines.next()?.strip_prefix("The authenticity of host '")?;
-    let (endpoint, suffix) = first.rsplit_once("' can't be established")?;
-    let already_known = match suffix {
-        "." => false,
-        "" if lines.next()? == "but keys of different type are already known for this host." => {
+#[derive(Debug, PartialEq, Eq)]
+enum PromptReply {
+    Fingerprint,
+    LegacyYes,
+}
+
+fn first_use_prompt(prompt: &str) -> Option<(String, &str, bool, PromptReply)> {
+    // Win32 builds may deliver CRLF or flatten line boundaries when spawning
+    // askpass. Ignore whitespace between tokens, not the prompt structure.
+    if prompt.len() > 8192 {
+        return None;
+    }
+    let mut parts = prompt.split_ascii_whitespace();
+    for token in ["The", "authenticity", "of", "host"] {
+        if parts.next()? != token {
+            return None;
+        }
+    }
+    let mut endpoint = String::new();
+    for token in parts.by_ref() {
+        if token == "can't" {
+            break;
+        }
+        if !endpoint.is_empty() {
+            endpoint.push(' ');
+        }
+        endpoint.push_str(token);
+        if endpoint.len() > 514 {
+            return None;
+        }
+    }
+    let endpoint = endpoint.strip_prefix('\'')?.strip_suffix('\'')?;
+    if !valid_endpoint(endpoint) || parts.next()? != "be" {
+        return None;
+    }
+    let already_known = match parts.next()? {
+        "established." => false,
+        "established" => {
+            for token in [
+                "but",
+                "keys",
+                "of",
+                "different",
+                "type",
+                "are",
+                "already",
+                "known",
+                "for",
+                "this",
+                "host.",
+            ] {
+                if parts.next()? != token {
+                    return None;
+                }
+            }
             true
         }
         _ => return None,
     };
-    if !valid_endpoint(endpoint)
-        || !prompt
-            .trim_end()
-            .ends_with("Are you sure you want to continue connecting (yes/no/[fingerprint])?")
-    {
-        return None;
-    }
-    let (algorithm, fingerprint) = lines.next()?.split_once(" key fingerprint is: ")?;
-    if algorithm.is_empty()
+    let algorithm = parts.next()?;
+    if algorithm.len() > 32
         || !algorithm
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        || parts.next()? != "key"
+        || parts.next()? != "fingerprint"
     {
         return None;
     }
-    is_fingerprint(fingerprint).then_some((endpoint, fingerprint, already_known))
+    let (fingerprint, reply, ending) = match parts.next()? {
+        "is:" => (
+            parts.next()?,
+            PromptReply::Fingerprint,
+            "(yes/no/[fingerprint])?",
+        ),
+        "is" => (
+            parts.next()?.strip_suffix('.')?,
+            PromptReply::LegacyYes,
+            "(yes/no)?",
+        ),
+        _ => return None,
+    };
+    if !is_fingerprint(fingerprint) {
+        return None;
+    }
+    // OpenSSH can include visual art, DNS details and names of other hosts
+    // using the same public key. Require the exact final confirmation, and
+    // don't interpret or display any of that supplemental text.
+    let mut tail = parts.rev();
+    for token in [
+        ending,
+        "connecting",
+        "continue",
+        "to",
+        "want",
+        "you",
+        "sure",
+        "you",
+        "Are",
+    ] {
+        if tail.next()? != token {
+            return None;
+        }
+    }
+    Some((endpoint.to_owned(), fingerprint, already_known, reply))
 }
 
 /// Dedicated helper mode, with no path to the credential store. An ordinary
 /// SSH authentication prompt cannot reach this mode during the real session.
 pub(super) fn answer_probe(prompt: &str, report: &std::path::Path) -> Result<(), &'static str> {
-    let (endpoint, fingerprint, already_known) =
-        first_use_prompt(prompt).ok_or("Unsupported host-key prompt.")?;
+    let Some((endpoint, fingerprint, already_known, reply)) = first_use_prompt(prompt) else {
+        write_report(report, &ProbeReport::UnsupportedPrompt)?;
+        return Err("Unsupported host-key prompt.");
+    };
     let approval = std::env::var("SHELLUMI_ASKPASS_TRUST_APPROVAL")
         .ok()
         .and_then(|value| serde_json::from_str::<(String, String)>(&value).ok());
@@ -352,23 +518,42 @@ pub(super) fn answer_probe(prompt: &str, report: &std::path::Path) -> Result<(),
         && approval
             .as_ref()
             .map(|(host, key)| (host.as_str(), key.as_str()))
-            == Some((endpoint, fingerprint))
+            == Some((endpoint.as_str(), fingerprint))
     {
+        // Older OpenSSH only accepts yes/no. Only send yes for its exact
+        // first-contact format after matching the explicitly approved endpoint
+        // plus SHA-256 pin. A changed-key prompt never enters this branch.
+        let response = match reply {
+            PromptReply::Fingerprint => fingerprint,
+            PromptReply::LegacyYes => "yes",
+        };
         let mut stdout = std::io::stdout().lock();
-        writeln!(stdout, "{fingerprint}")
+        writeln!(stdout, "{response}")
             .and_then(|()| stdout.flush())
             .map_err(|_| "Could not return the approved public fingerprint.")?;
-        tracing::debug!("Returned an explicitly approved SSH host fingerprint");
+        tracing::debug!(
+            "Answered a first-contact challenge for an explicitly approved SSH fingerprint"
+        );
         return Ok(());
     }
+    write_report(
+        report,
+        &ProbeReport::Fingerprint {
+            endpoint,
+            fingerprint: fingerprint.to_owned(),
+            already_known,
+        },
+    )?;
+    Err("The SSH host fingerprint is not approved.")
+}
+
+fn write_report(report: &std::path::Path, value: &ProbeReport) -> Result<(), &'static str> {
     let file = std::fs::OpenOptions::new()
         .create_new(true)
         .write(true)
         .open(report)
         .map_err(|_| "Could not record the SSH trust prompt.")?;
-    serde_json::to_writer(file, &(endpoint, fingerprint, already_known))
-        .map_err(|_| "Could not record the SSH trust prompt.")?;
-    Err("The SSH host fingerprint is not approved.")
+    serde_json::to_writer(file, value).map_err(|_| "Could not record the SSH trust prompt.")
 }
 
 #[cfg(test)]
@@ -382,7 +567,12 @@ mod tests {
         let prompt = format!("The authenticity of host '[2001:db8::1]:2222 (2001:db8::1)' can't be established.\nRSA key fingerprint is: {FP}\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ");
         assert_eq!(
             first_use_prompt(&prompt),
-            Some(("[2001:db8::1]:2222 (2001:db8::1)", FP, false))
+            Some((
+                "[2001:db8::1]:2222 (2001:db8::1)".to_owned(),
+                FP,
+                false,
+                PromptReply::Fingerprint
+            ))
         );
         let conflict = prompt.replace(
             "established.",
@@ -390,10 +580,84 @@ mod tests {
         );
         assert_eq!(
             first_use_prompt(&conflict),
-            Some(("[2001:db8::1]:2222 (2001:db8::1)", FP, true))
+            Some((
+                "[2001:db8::1]:2222 (2001:db8::1)".to_owned(),
+                FP,
+                true,
+                PromptReply::Fingerprint
+            ))
         );
         assert!(first_use_prompt(&prompt.replace(FP, "SHA256:wrong")).is_none());
         assert!(first_use_prompt("Password:").is_none());
+    }
+
+    #[test]
+    fn recognizes_flattened_windows_rsa_host_key_prompt() {
+        let prompt = format!("The authenticity of host 'router.test (192.0.2.10)' can't be established.\r\nRSA key fingerprint is: {FP}\r\nThis key is not known by any other names.\r\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ");
+        for rendered in [
+            prompt.clone(),
+            prompt
+                .split_ascii_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        ] {
+            assert_eq!(
+                first_use_prompt(&rendered),
+                Some((
+                    "router.test (192.0.2.10)".into(),
+                    FP,
+                    false,
+                    PromptReply::Fingerprint
+                ))
+            );
+        }
+        let conflict = prompt.replace(
+            "established.",
+            "established\r\nbut keys of different type are already known for this host.",
+        );
+        assert!(first_use_prompt(&conflict).unwrap().2);
+        let arbitrary = format!("Keyboard-interactive prompt with {FP} Are you sure you want to continue connecting (yes/no/[fingerprint])?");
+        assert!(first_use_prompt(&arbitrary).is_none());
+        assert!(
+            first_use_prompt(&prompt.replace("(yes/no/[fingerprint])?", "(yes/no)?")).is_none()
+        );
+    }
+
+    #[test]
+    fn recognizes_older_openssh_yes_no_only_for_the_exact_first_contact_format() {
+        let prompt = format!("The authenticity of host 'router.test (192.0.2.10)' can't be established.\nRSA key fingerprint is {FP}.\nAre you sure you want to continue connecting (yes/no)?");
+        assert_eq!(
+            first_use_prompt(&prompt),
+            Some((
+                "router.test (192.0.2.10)".into(),
+                FP,
+                false,
+                PromptReply::LegacyYes
+            ))
+        );
+        assert!(first_use_prompt("Warning: the RSA host key differs from the key for the IP address.\nAre you sure you want to continue connecting (yes/no)?").is_none());
+    }
+
+    #[test]
+    fn legacy_retry_requires_a_matching_transport_offer_supported_by_the_client() {
+        let options = [("HostKeyAlgorithms".into(), "+ssh-rsa".into())];
+        let rsa = "Unable to negotiate with 192.0.2.10 port 22: no matching host key type found. Their offer: ssh-rsa,ssh-dss";
+        assert!(LegacyNegotiation::from_diagnostic(rsa)
+            .unwrap()
+            .overlaps(&options));
+        assert!(
+            !LegacyNegotiation::from_diagnostic(&rsa.replace("ssh-rsa,", ""))
+                .unwrap()
+                .overlaps(&options)
+        );
+        for other in [
+            "Permission denied (publickey,password).",
+            "ssh: connect to host 192.0.2.10 port 22: Connection refused",
+            "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @",
+            "Unable to negotiate with 192.0.2.10 port 22: no matching host key type found. Their offer: -o StrictHostKeyChecking=no",
+        ] {
+            assert!(LegacyNegotiation::from_diagnostic(other).is_none());
+        }
     }
 
     #[test]

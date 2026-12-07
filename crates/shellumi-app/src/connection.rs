@@ -391,17 +391,69 @@ impl Shellumi {
                 );
             }
             let trust = if sftp {
-                ssh_trust::HostTrust::Ready
+                ssh_trust::HostTrust::ConfiguredRoute
             } else {
                 ssh_trust::check(&plan, None)?
             };
-            Ok::<_, String>((plan, trust))
+            let compatible = if let ssh_trust::HostTrust::LegacyRequired(ref offer) = trust {
+                if legacy {
+                    None
+                } else {
+                    let options = shellumi_core::connection::supported_legacy_ssh_options();
+                    offer.overlaps(&options).then_some(options)
+                }
+            } else {
+                None
+            };
+            Ok::<_, String>((plan, trust, compatible))
         });
         cx.spawn(async move |app, cx| {
+            const CANCELED: &str = "SSH connection canceled.";
+            const KEY_CHANGED: &str = "SSH connection blocked because the server’s host key changed.";
+            const INCOMPATIBLE: &str = "This server did not negotiate a supported SSH algorithm. Check the server’s configuration or update its SSH software.";
             let result: Result<shellumi_core::connection::ConnectionPlan, String> = async {
-                let (plan, trust) = task.await?;
+                let (mut plan, mut trust, compatible) = task.await?;
+                if matches!(trust, ssh_trust::HostTrust::LegacyRequired(_)) {
+                    let Some(options) = compatible else {
+                        return Err(INCOMPATIBLE.into());
+                    };
+                    let answer = handle.update(cx, |_, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.check_saved_ssh_prompt_is_current(&op_ctx, window).then(|| ssh_safety_prompt(window,
+                                gpui::PromptLevel::Warning,
+                                "Try legacy SSH algorithms?",
+                                Some("This server offers an older SSH algorithm your client supports. Try legacy compatibility for this connection only? Host-key verification remains required. Update the server to use modern algorithms when possible."),
+                                &[gpui::PromptButton::Cancel("Cancel".into()),
+                                  gpui::PromptButton::Other("Try once".into())],
+                                cx,
+                            ))
+                        }).ok().flatten()
+                    }).ok().flatten();
+                    let Some(answer) = answer else {
+                        return Err(CANCELED.into());
+                    };
+                    if answer.await != Some(1)
+                        || !saved_ssh_prompt_current(&handle, &app, &op_ctx, cx)
+                    {
+                        return Err(CANCELED.into());
+                    }
+                    tracing::info!("User approved legacy SSH algorithms for one connection");
+                    let retried = cx.background_executor().spawn(async move {
+                        shellumi_core::connection::append_legacy_ssh_options(
+                            &mut plan.ssh_arguments, &options,
+                        );
+                        let trust = ssh_trust::check(&plan, None)?;
+                        Ok::<_, String>((plan, trust))
+                    }).await?;
+                    (plan, trust) = retried;
+                    if trust == ssh_trust::HostTrust::ConfiguredRoute {
+                        return Err("The SSH route changed. Reconnect before using legacy algorithms.".into());
+                    }
+                }
                 match trust {
-                    ssh_trust::HostTrust::Ready => Ok(plan),
+                    ssh_trust::HostTrust::Ready => Ok(require_verified_ssh_host(plan)),
+                    ssh_trust::HostTrust::ConfiguredRoute => Ok(plan),
+                    ssh_trust::HostTrust::LegacyRequired(_) => Err(INCOMPATIBLE.into()),
                     ssh_trust::HostTrust::Unknown { endpoint, fingerprint } => {
                         let detail = format!(
                             "{endpoint}\n\n{fingerprint}\n\nCompare this fingerprint with the server console or another trusted source. Approve only if it matches."
@@ -409,7 +461,7 @@ impl Shellumi {
                         let response = handle.update(cx, |_, window, cx| {
                             app.update(cx, |app, cx| {
                                 app.check_saved_ssh_prompt_is_current(&op_ctx, window).then(|| {
-                                    window.prompt(
+                                    ssh_safety_prompt(window,
                                         gpui::PromptLevel::Warning, "Verify this SSH server",
                                         Some(&detail),
                                         &[gpui::PromptButton::Cancel("Cancel".into()),
@@ -420,37 +472,34 @@ impl Shellumi {
                             }).ok().flatten()
                         }).ok().flatten();
                         let Some(response) = response else {
-                            return Err("SSH host verification was canceled.".into());
+                            return Err(CANCELED.into());
                         };
-                        if response.await != Ok(1) {
-                            return Err("SSH host verification was canceled.".into());
+                        if response.await != Some(1) {
+                            return Err(CANCELED.into());
                         }
-                        let current = handle.update(cx, |_, window, cx| {
-                            app.update(cx, |app, _| app.check_saved_ssh_prompt_is_current(&op_ctx, window))
-                                .unwrap_or(false)
-                        }).unwrap_or(false);
-                        if !current {
-                            return Err("SSH host verification was canceled.".into());
+                        if !saved_ssh_prompt_current(&handle, &app, &op_ctx, cx) {
+                            return Err(CANCELED.into());
                         }
                         let approved = cx.background_executor().spawn(async move {
                             let state = ssh_trust::check(&plan, Some((&endpoint, &fingerprint)))?;
                             Ok::<_, String>((plan, state))
                         }).await?;
                         match approved {
-                            (plan, ssh_trust::HostTrust::Ready) => Ok(plan),
+                            (plan, ssh_trust::HostTrust::Ready) => Ok(require_verified_ssh_host(plan)),
                             (_, ssh_trust::HostTrust::Changed { presented, saved }) => {
                                 show_changed_ssh_key(&handle, &app, &op_ctx, presented, saved, cx);
-                                Err("SSH connection blocked because the server’s host key changed.".into())
+                                Err(KEY_CHANGED.into())
                             }
                             (_, ssh_trust::HostTrust::Unknown { .. }) => {
                                 tracing::warn!("The SSH host fingerprint did not match the approved challenge");
                                 Err("The SSH server offered a different fingerprint. Reconnect and verify it before trusting it.".into())
                             }
+                            _ => Err("OpenSSH could not verify the approved key. No login was started.".into()),
                         }
                     }
                     ssh_trust::HostTrust::Changed { presented, saved } => {
                         show_changed_ssh_key(&handle, &app, &op_ctx, presented, saved, cx);
-                        Err("SSH connection blocked because the server’s host key changed.".into())
+                        Err(KEY_CHANGED.into())
                     }
                 }
             }.await;
@@ -492,6 +541,16 @@ impl Shellumi {
                     match result {
                         Err(error) => {
                             tracing::debug!("Saved SSH or SFTP connection stopped before launch");
+                            if !sftp && error != CANCELED && error != KEY_CHANGED {
+                                tracing::warn!("Showing a saved SSH connection error before login");
+                                std::mem::drop(ssh_safety_prompt(window,
+                                    gpui::PromptLevel::Critical,
+                                    "SSH connection could not start",
+                                    Some(&error),
+                                    &[gpui::PromptButton::Ok("Close".into())],
+                                    cx,
+                                ));
+                            }
                             app.desktop.message =
                                 Some(format!("Connection could not start: {error}"));
                             cx.notify();
@@ -603,6 +662,51 @@ impl Shellumi {
     }
 }
 
+fn ssh_safety_prompt(
+    window: &mut Window,
+    level: gpui::PromptLevel,
+    message: &str,
+    detail: Option<&str>,
+    responses: &[gpui::PromptButton],
+    cx: &mut gpui::App,
+) -> impl std::future::Future<Output = Option<usize>> {
+    // The Windows native task-dialog backend can fail to create a dialog
+    // without falling back. This prompt uses our shared in-app safety dialog.
+    cx.set_prompt_builder(shellumi_ui::components::safety_alert::safety_prompt_renderer);
+    let response = window.prompt(level, message, detail, responses, cx);
+    cx.reset_prompt_builder();
+    async move { response.await.ok() }
+}
+
+fn saved_ssh_prompt_current(
+    handle: &gpui::AnyWindowHandle,
+    app: &gpui::WeakEntity<Shellumi>,
+    op: &crate::ConnectionOperationContext,
+    cx: &mut gpui::AsyncApp,
+) -> bool {
+    handle
+        .update(cx, |_, window, cx| {
+            app.update(cx, |app, _| {
+                app.check_saved_ssh_prompt_is_current(op, window)
+            })
+            .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
+fn require_verified_ssh_host(
+    mut plan: shellumi_core::connection::ConnectionPlan,
+) -> shellumi_core::connection::ConnectionPlan {
+    shellumi_core::connection::append_legacy_ssh_options(
+        &mut plan.ssh_arguments,
+        &[
+            ("StrictHostKeyChecking".into(), "yes".into()),
+            ("NoHostAuthenticationForLocalhost".into(), "no".into()),
+        ],
+    );
+    plan
+}
+
 fn show_changed_ssh_key(
     handle: &gpui::AnyWindowHandle,
     app: &gpui::WeakEntity<Shellumi>,
@@ -629,7 +733,8 @@ fn show_changed_ssh_key(
         {
             // GPUI retains the native prompt until it is dismissed. There is
             // deliberately no trust or replacement button on a mismatch.
-            std::mem::drop(window.prompt(
+            std::mem::drop(ssh_safety_prompt(
+                window,
                 gpui::PromptLevel::Critical,
                 "SSH server key changed",
                 Some(&detail),
@@ -714,6 +819,31 @@ impl Shellumi {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn verified_saved_ssh_keeps_strict_host_checking_without_touching_sftp() {
+        let plan = shellumi_core::connection::ConnectionPlan::new(
+            shellumi_core::SshDestination::new("router.test", "admin", 22).unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        let sftp = plan.sftp_arguments.clone();
+        let verified = super::require_verified_ssh_host(plan);
+        assert!(verified
+            .ssh_arguments
+            .iter()
+            .any(|arg| arg == "StrictHostKeyChecking=yes"));
+        assert!(!verified
+            .ssh_arguments
+            .iter()
+            .any(|arg| arg == "StrictHostKeyChecking=ask"));
+        assert!(verified
+            .ssh_arguments
+            .iter()
+            .any(|arg| arg == "NoHostAuthenticationForLocalhost=no"));
+        assert_eq!(verified.sftp_arguments, sftp);
+    }
+
     use crate::{ConnectionOpRegistry, ConnectionOperationState};
 
     #[test]
