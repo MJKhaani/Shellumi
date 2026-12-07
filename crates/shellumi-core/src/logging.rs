@@ -12,7 +12,8 @@
 //! and minimal noise unless explicitly overridden via:
 //! 1. `SHELLUMI_LOG` environment variable (e.g., `SHELLUMI_LOG=info`, `SHELLUMI_LOG=shellumi_rdp=debug,error`)
 //! 2. `RUST_LOG` environment variable (fallback if `SHELLUMI_LOG` is unset)
-//! 3. Explicit programmatic configuration via [`LoggingConfig`].
+//! 3. A saved desktop log level, supplied as the desktop fallback.
+//! Internal callers may separately set an explicit filter via [`LoggingConfig`].
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,7 +77,8 @@ impl<T> fmt::Display for Redacted<T> {
 #[derive(Debug, Clone)]
 pub struct LoggingConfig {
     /// Default log level when neither `SHELLUMI_LOG` nor `RUST_LOG` is specified.
-    /// Non-negotiable default is `LevelFilter::ERROR`.
+    /// Use `LevelFilter::ERROR` except when deliberately configuring a fallback,
+    /// such as the desktop user preference.
     pub default_level: LevelFilter,
     /// Optional programmatic override filter directive (e.g., `"info"`, `"shellumi_vnc=debug"`).
     pub env_filter: Option<String>,
@@ -138,27 +140,11 @@ impl LoggingConfig {
             }
         }
 
-        // 2. SHELLUMI_LOG environment variable
-        if let Some(env_val) = shellumi_log {
-            let trimmed = env_val.trim();
-            if !trimmed.is_empty() {
-                if let Ok(filter) = EnvFilter::try_new(trimmed) {
-                    return filter;
-                }
-            }
+        if let Some((_, filter)) = environment_filter(shellumi_log, rust_log) {
+            return filter;
         }
 
-        // 3. RUST_LOG environment variable fallback
-        if let Some(env_val) = rust_log {
-            let trimmed = env_val.trim();
-            if !trimmed.is_empty() {
-                if let Ok(filter) = EnvFilter::try_new(trimmed) {
-                    return filter;
-                }
-            }
-        }
-
-        // 4. Fallback default level with quiet Turso page/WAL/SQL diagnostics
+        // Fallback default level with quiet Turso page/WAL/SQL diagnostics
         // when default_level is more verbose than WARN (explicit SHELLUMI_LOG or RUST_LOG overrides).
         let mut filter = EnvFilter::default().add_directive(self.default_level.into());
         if self.default_level > tracing::Level::WARN {
@@ -170,6 +156,29 @@ impl LoggingConfig {
         }
         filter
     }
+}
+
+fn environment_filter(
+    shellumi_log: Option<&str>,
+    rust_log: Option<&str>,
+) -> Option<(&'static str, EnvFilter)> {
+    [("SHELLUMI_LOG", shellumi_log), ("RUST_LOG", rust_log)]
+        .into_iter()
+        .find_map(|(name, value)| {
+            let value = value?.trim();
+            if value.is_empty() {
+                return None;
+            }
+            EnvFilter::try_new(value).ok().map(|filter| (name, filter))
+        })
+}
+
+/// Name of the valid environment directive that overrides desktop preferences,
+/// without exposing the directive's contents in the UI or logs.
+pub fn environment_override_name() -> Option<&'static str> {
+    let shellumi_log = std::env::var("SHELLUMI_LOG").ok();
+    let rust_log = std::env::var("RUST_LOG").ok();
+    environment_filter(shellumi_log.as_deref(), rust_log.as_deref()).map(|(name, _)| name)
 }
 
 /// Error type returned during logging initialization failure.
@@ -375,6 +384,21 @@ mod tests {
                 .to_string(),
             "error"
         );
+    }
+
+    #[test]
+    fn diagnostics_override_name_follows_the_effective_filter() {
+        assert_eq!(
+            environment_filter(Some("shellumi_app=debug"), Some("trace"))
+                .map(|(source, filter)| (source, filter.to_string())),
+            Some(("SHELLUMI_LOG", "shellumi_app=debug".into())),
+        );
+        assert_eq!(
+            environment_filter(Some("[invalid"), Some("warn"))
+                .map(|(source, filter)| (source, filter.to_string())),
+            Some(("RUST_LOG", "warn".into())),
+        );
+        assert!(environment_filter(Some(" "), None).is_none());
     }
 
     #[test]

@@ -664,9 +664,59 @@ impl Shellumi {
                     content = content.child(row(name, "".into(), muted(key).into_any_element()));
                 }
             }
-            _ => {
-                content=content.child(button("run-diagnostics-settings","Run diagnostics").on_click(cx.listener(|app,_,_,cx|app.open_diagnostics_modal(cx)))).child(muted("No telemetry. No mandatory account. Credentials are not stored in the host database."));
+            "Diagnostics" => {
+                use crate::app_log_level::{AppLogLevel, LogLevel};
+                use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+                use shellumi_ui::components::notice::{notice_card, NoticeKind};
+                if let Some(settings) = cx.try_global::<AppLogLevel>() {
+                    let mut controls = div().flex().flex_wrap().gap_1().w_full();
+                    if settings.can_save() {
+                        controls = controls.children(LogLevel::ALL.map(|level| {
+                            AppButton::control(
+                                gpui::SharedString::from(format!(
+                                    "diagnostic-log-level-{}",
+                                    level.id()
+                                )),
+                                ButtonVariant::Secondary,
+                                ButtonSize::Sm,
+                                level == settings.saved,
+                            )
+                            .child(level.label())
+                            .on_click(
+                                cx.listener(move |_, _, _, cx| AppLogLevel::change(level, cx)),
+                            )
+                        }));
+                    } else {
+                        controls = controls.child(muted(if settings.saving {
+                            "Saving…"
+                        } else {
+                            "Settings folder unavailable"
+                        }));
+                    }
+                    content = content.child(row(
+                        "Log level",
+                        settings.status(),
+                        controls.into_any_element(),
+                    ));
+                    if settings.save_failed {
+                        content = content.child(notice_card(
+                            NoticeKind::Error,
+                            None,
+                            "Couldn't save the log level. Check the Shellumi settings folder and try again.",
+                        ));
+                    }
+                    content = content.child(muted(
+                        "Debug and Trace add diagnostic detail. Review logs before sharing, and return to Error when finished.",
+                    ));
+                }
+                content = content
+                    .child(
+                        button("run-diagnostics-settings", "Run diagnostics")
+                            .on_click(cx.listener(|app, _, _, cx| app.open_diagnostics_modal(cx))),
+                    )
+                    .child(muted("No telemetry. No mandatory account."));
             }
+            _ => {}
         }
         let action_bar = div()
             .id("settings-action-bar")
@@ -1164,7 +1214,7 @@ fn settings_keywords(section: &str) -> &'static str {
         "Synchronization" => "synchronization google drive oauth shellumi server websocket vault sharing",
         "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
         "Updates" => "updates software release stable preview download install startup check",
-        "Diagnostics" => "diagnostics logs errors report",
+        "Diagnostics" => "diagnostics log level logs error warn info debug trace report",
         _ => "",
     }
 }

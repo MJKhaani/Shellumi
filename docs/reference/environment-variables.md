@@ -23,8 +23,8 @@ This reference documents environment variables read or constructed by Shellumi's
 | `SHELLUMI_DEVICE_ID` | Installation identifier for Google Drive sync metadata | Non-empty string; defaults to a persisted installation UUID when unset or set to the old `desktop-app` value | Runtime (macOS, Linux, Windows) | Metadata | `crates/shellumi-app/src/actions/sync.rs` |
 | `SHELLUMI_EXPERIMENTAL_PORTABLE_UPDATE` | Enable the experimental signed portable update helper | `1` enables the Windows-only opt-in, provided a signing key is pinned; unset disables it | Runtime (Windows) | Non-secret | `crates/shellumi-app/src/desktop_update.rs` |
 | `SHELLUMI_NATIVE_CHROME` | Request native workspace window decorations as a compatibility fallback | `1` enables native decorations; unset uses integrated workspace chrome | Runtime (Windows, Linux) | Non-secret | `crates/shellumi-app/src/ui/window_chrome.rs` |
-| `SHELLUMI_LOG` | Logging filter directive (higher precedence than `RUST_LOG`) | `tracing_subscriber` filter (e.g. `info`, `shellumi_app=debug`) | Runtime (macOS, Linux, Windows) | Non-secret | `crates/shellumi-core/src/logging.rs` |
-| `RUST_LOG` | Standard Rust tracing filter fallback when `SHELLUMI_LOG` is unset | `tracing_subscriber` filter | Runtime (macOS, Linux, Windows) | Non-secret | `crates/shellumi-core/src/logging.rs` |
+| `SHELLUMI_LOG` | Logging filter directive (higher precedence than `RUST_LOG` and the saved desktop log level) | `tracing_subscriber` filter (e.g. `info`, `shellumi_app=debug`) | Runtime (macOS, Linux, Windows) | Non-secret | `crates/shellumi-core/src/logging.rs` |
+| `RUST_LOG` | Standard Rust tracing fallback, before the saved desktop log level | `tracing_subscriber` filter | Runtime (macOS, Linux, Windows) | Non-secret | `crates/shellumi-core/src/logging.rs` |
 | `SHELLUMI_ICONS_DIR` | Override icon pack asset directory | Directory path; unset uses bundled/manifest `resources/icon_pack/icons` | Runtime (macOS, Linux, Windows) | Path | `crates/shellumi-app/src/ui/icon.rs` |
 
 > [!WARNING]

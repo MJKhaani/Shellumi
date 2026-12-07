@@ -113,6 +113,7 @@ use text_input::TextInput;
 use theme::rgb;
 
 mod app_appearance;
+mod app_log_level;
 mod terminal_fonts;
 mod terminal_resources;
 mod terminal_theme;
@@ -4473,7 +4474,13 @@ pub fn run_app() {
         std::process::exit(exit_code);
     }
     let askpass_mode = std::env::var("SHELLUMI_ASKPASS_MODE").as_deref() == Ok("1");
+    let log_level = if askpass_mode {
+        app_log_level::AppLogLevel::default()
+    } else {
+        app_log_level::AppLogLevel::load()
+    };
     let mut logging = shellumi_core::logging::LoggingConfig::for_app();
+    log_level.configure(&mut logging);
     if askpass_mode {
         // OpenSSH treats the helper's streams as a credential protocol. Keep
         // structured diagnostics in the native log even with verbose filters.
@@ -4486,6 +4493,7 @@ pub fn run_app() {
         }
         eprintln!("Warning: Failed to initialize application logging: {e}");
     }
+    log_level.log_startup_warning();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         git_sha = option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown"),
@@ -4612,6 +4620,7 @@ pub fn run_app() {
     Application::new()
         .with_assets(crate::ui::icon::ShellumiAssetSource::new())
         .run(move |cx: &mut App| {
+            cx.set_global(log_level);
             terminal_fonts::register(cx);
             cx.on_action(|_: &Quit, cx: &mut App| {
                 cx.quit();
