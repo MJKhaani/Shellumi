@@ -3,6 +3,8 @@
 ## Unreleased — next-release
 
 - Add WinRM HTTPS hosts and authenticated PowerShell commands on Windows, with optional encrypted personal-vault passwords and experimental CPU, RAM, and network graphs. Live Windows listener acceptance is pending.
+- Add subtle menu, inspector, notice, selection and wizard transitions without animating terminal or remote-desktop content. Turn off interface motion in Settings → Appearance.
+- Add an optional system tray icon and a separate keep-running option for the final window on Windows and macOS. Linux supports the icon on StatusNotifierItem desktops, without changing window closing.
 - Add an experimental encrypted personal-vault import for passphrase-protected OpenSSH Ed25519 and RSA keys, manual credential backup and restore, and a protected direct SSH session. Preserve the encrypted pre-upgrade vault when moving to schema 37. Standard sync and team sharing do not carry these keys.
 - Reuse the open vault and check saved SSH hosts in parallel when opening a workspace. Closing an active session tab started from an inventory returns to that view without closing other tabs.
 - Match the Workspaces view toggle to other inventory toolbars, remove the desktop Duplicate action, and apply legacy SSH compatibility when reopening workspaces. Saved SSH panes use the same host-key checks as individual hosts.

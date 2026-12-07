@@ -1,6 +1,35 @@
 //! Storage actions.
 use super::*;
 
+#[derive(Debug)]
+enum StartupStorageError {
+    VaultUpgrade(String),
+    Other(String),
+}
+
+impl From<String> for StartupStorageError {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl StartupStorageError {
+    fn database(error: shellumi_storage::StorageError) -> Self {
+        if error.is_schema_upgrade_error() {
+            Self::VaultUpgrade(error.to_string())
+        } else {
+            Self::Other(error.to_string())
+        }
+    }
+
+    fn into_message(self) -> (String, bool) {
+        match self {
+            Self::VaultUpgrade(message) => (message, true),
+            Self::Other(message) => (message, false),
+        }
+    }
+}
+
 impl Shellumi {
     /// Returns the database path for the vault registry (always default.db).
     pub(crate) fn registry_db_path(&self) -> Option<String> {
@@ -103,7 +132,7 @@ impl Shellumi {
                     )
                 {
                     return Err(
-                        "MigrationRequired: Legacy data detected. Complete migration in the Setup Wizard before opening storage.".to_string(),
+                        "MigrationRequired: Legacy data detected. Complete migration in the Setup Wizard before opening storage.".to_string().into(),
                     );
                 }
             }
@@ -129,7 +158,7 @@ impl Shellumi {
             runtime.block_on(async {
                 let mut store = HostStore::open_with_key(&path, key.as_ref())
                     .await
-                    .map_err(|error| error.to_string())?;
+                    .map_err(StartupStorageError::database)?;
                 if let Ok(vid) = shellumi_core::VaultId::new(&active_vault_id_task) {
                     store.set_vault_id(vid);
                 }
@@ -191,7 +220,7 @@ impl Shellumi {
                         Err(error) => tracing::warn!(%error, "Unable to open device replacement journal"),
                     }
                 }
-                Ok::<_, String>((
+                Ok::<_, StartupStorageError>((
                     hosts, snippets, workspaces, identities, tunnels, cloud_providers,
                     groups, preferences, team, replacement_pending, key,
                 ))
@@ -294,6 +323,7 @@ impl Shellumi {
                         }
                     }
                     Err(error) => {
+                        let (error, vault_upgrade) = error.into_message();
                         if let Some(tx) = app.startup_ready_tx.take() {
                             tracing::error!(vault_id = %active_vault_id, error = %error, "Startup storage initialization failed");
                             let _ = tx.try_send(Err(error.clone()));
@@ -302,9 +332,10 @@ impl Shellumi {
                             app.hosts = HostState::MigrationRequired(error.clone());
                         } else {
                             app.hosts = HostState::Error(error.clone());
-                            if error.contains("encryption")
-                                || error.contains("key")
-                                || error.contains("locked")
+                            if !vault_upgrade
+                                && (error.contains("encryption")
+                                    || error.contains("key")
+                                    || error.contains("locked"))
                             {
                                 let vid = app.active_vault_id.clone();
                                 let vname = app.active_vault.clone();

@@ -166,9 +166,23 @@ pub fn transient_notice(
     message: impl Into<SharedString>,
     on_dismiss: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Div {
+    transient_notice_visual(message).child(
+        AppButton::sized(
+            "dismiss-transient-notice",
+            "Dismiss ×",
+            ButtonVariant::Ghost,
+            ButtonSize::Sm,
+        )
+        .on_click(on_dismiss),
+    )
+}
+
+/// Visual-only counterpart so a disappearing notice cannot take focus or clicks.
+pub fn transient_notice_visual(message: impl Into<SharedString>) -> Div {
     let message = message.into();
     div()
         .w_full()
+        .h(px(36.0))
         .min_w_0()
         .flex_shrink_0()
         .flex()
@@ -187,15 +201,6 @@ pub fn transient_notice(
                 .text_sm()
                 .text_color(text_primary())
                 .child(preview(&safe_diagnostic(message.as_ref()))),
-        )
-        .child(
-            AppButton::sized(
-                "dismiss-transient-notice",
-                "Dismiss ×",
-                ButtonVariant::Ghost,
-                ButtonSize::Sm,
-            )
-            .on_click(on_dismiss),
         )
 }
 

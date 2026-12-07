@@ -22,7 +22,7 @@ Shellumi uses local async **Turso** (`turso`) SQLite databases with experimental
 ## Transactional & Migration Guarantees
 
 - **Schema Compatibility:** `HostStore::open_with_key` rejects a newer schema with upgrade guidance. It rereads older schemas under the write lock and runs all required steps in one transaction on a background task in the desktop app.
-- **Encrypted Recovery Copy:** Existing numbered encrypted vaults are copied before schema changes. The database and any WAL are checked against the source, and the copy is reopened at the original schema using the original key. A failed backup prevents migration; the final schema is verified before commit.
+- **Encrypted Recovery Copy:** Existing numbered encrypted vaults are copied before schema changes. The database and any WAL are checked against the source, and the copy is reopened read-only at the original schema using the original key. The verified checkpoint is published before DDL; failed verification aborts the upgrade. The final schema and its SQLite integrity are verified before commit. Unversioned nonempty encrypted vaults are checkpointed and never treated as fresh databases.
 - **Fail-Closed Encryption:** Opening an encrypted vault path without its 256-bit DEK is refused before any SQLite file creation or query executes.
 - **Atomic Host+Identity+Sync Commits:** `save_host_with_identity_and_journal_tx_inner` creates/updates the identity and host, serializes sanitized sync payloads, updates `vault_mutations`, and marks `credential_operations` as `Committed` in a single SQLite transaction.
 

@@ -365,6 +365,11 @@ impl Shellumi {
             );
         modal_box = modal_box.child(footer);
 
-        overlay.child(modal_box)
+        overlay.child(shellumi_ui::motion::enter(
+            modal_box,
+            "palette-entrance",
+            self.desktop.preferences.animations_enabled,
+            shellumi_ui::motion::Entrance::Popover,
+        ))
     }
 }

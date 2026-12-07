@@ -31,7 +31,15 @@ pub(crate) async fn open_database(
     path: &str,
     key: Option<&VaultKey>,
 ) -> Result<Database, StorageError> {
-    let builder = Builder::new_local(path);
+    open_database_with_access(path, key, false).await
+}
+
+async fn open_database_with_access(
+    path: &str,
+    key: Option<&VaultKey>,
+    read_only: bool,
+) -> Result<Database, StorageError> {
+    let builder = Builder::new_local(path).read_only(read_only);
     let builder = if let Some(key) = key {
         builder
             .experimental_encryption(true)
@@ -52,6 +60,30 @@ pub(crate) async fn version(connection: &Connection) -> Result<i64, StorageError
         .await?
         .ok_or(StorageError::MissingSchemaVersion)?
         .get(0)?)
+}
+
+pub(crate) async fn is_empty_schema(connection: &Connection) -> Result<bool, StorageError> {
+    let mut rows = connection
+        .query("SELECT 1 FROM sqlite_schema LIMIT 1", ())
+        .await?;
+    Ok(rows.next().await?.is_none())
+}
+
+/// A valid version number is not sufficient if a database page or WAL
+/// frame cannot be read. Fail closed without logging or exposing raw rows.
+pub(crate) async fn check_integrity(connection: &Connection) -> Result<(), StorageError> {
+    let mut rows = connection.query("PRAGMA quick_check", ()).await?;
+    let result = rows
+        .next()
+        .await?
+        .map(|row| row.get::<String>(0))
+        .transpose()?;
+    if result.as_deref() != Some("ok") || rows.next().await?.is_some() {
+        return Err(StorageError::Serialization(
+            "Database integrity verification failed".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn checksum(path: &Path) -> io::Result<ring::digest::Digest> {
@@ -119,7 +151,7 @@ pub(crate) async fn backup_encrypted(
             .ok_or_else(|| io::Error::other("missing database name"))?;
         let prefix = format!(".{}.schema-{from}-to-{to}-", name.to_string_lossy());
         let mut temp = tempfile::Builder::new();
-        temp.prefix(&prefix);
+        temp.prefix(".shellumi-schema-staging-");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -139,29 +171,12 @@ pub(crate) async fn backup_encrypted(
         if wal_before.is_some() {
             copy_file(&source_wal, &target_wal)?;
         }
-        for (original, copied, expected) in [
-            (source, target.as_path(), db_before.as_ref()),
-            (
-                source_wal.as_path(),
-                target_wal.as_path(),
-                wal_before.as_ref(),
-            ),
-        ] {
-            if !same(expected, fingerprint(original)?.as_ref())
-                || !same(expected, fingerprint(copied)?.as_ref())
-            {
-                return Err(io::Error::other(
-                    "database files changed while taking backup",
-                ));
-            }
-        }
-
         // Reopen the copy with the original vault key without running a migration.
         let target_str = target
             .to_str()
             .ok_or_else(|| io::Error::other("invalid backup path"))?;
         {
-            let database = open_database(target_str, Some(key))
+            let database = open_database_with_access(target_str, Some(key), true)
                 .await
                 .map_err(|error| io::Error::other(error.to_string()))?;
             let connection = database
@@ -176,13 +191,35 @@ pub(crate) async fn backup_encrypted(
                     "backup schema version does not match the source",
                 ));
             }
+            check_integrity(&connection)
+                .await
+                .map_err(|error| io::Error::other(error.to_string()))?;
+        }
+        // Never present a partially copied directory under the recovery name.
+        // Reopening read-only does not checkpoint or rewrite the copied files.
+        for (original, copied, expected) in [
+            (source, target.as_path(), db_before.as_ref()),
+            (
+                source_wal.as_path(),
+                target_wal.as_ref(),
+                wal_before.as_ref(),
+            ),
+        ] {
+            if !same(expected, fingerprint(original)?.as_ref())
+                || !same(expected, fingerprint(copied)?.as_ref())
+            {
+                return Err(io::Error::other(
+                    "database files changed while verifying backup",
+                ));
+            }
         }
         #[cfg(unix)]
-        {
-            File::open(staging.path())?.sync_all()?;
-            File::open(parent)?.sync_all()?;
-        }
-        Ok(staging.keep())
+        File::open(staging.path())?.sync_all()?;
+        let published = parent.join(format!("{prefix}{}", uuid::Uuid::new_v4()));
+        fs::rename(staging.path(), &published)?;
+        #[cfg(unix)]
+        File::open(parent)?.sync_all()?;
+        Ok(published)
     }
     .await;
     result.map_err(|error| {
@@ -300,9 +337,10 @@ mod tests {
             .await
             .unwrap();
         drop(old);
-        assert!(HostStore::open_existing_with_key(path, Some(&key))
-            .await
-            .is_err());
+        assert!(matches!(
+            HostStore::open_existing_with_key(path, Some(&key)).await,
+            Err(StorageError::SchemaUpgradeFailed { from: 34, .. })
+        ));
         let database = open_database(path, Some(&key)).await.unwrap();
         assert_eq!(version(&database.connect().unwrap()).await.unwrap(), 34);
         let count = fs::read_dir(temp.path())
@@ -368,6 +406,69 @@ mod tests {
             .query("SELECT fingerprint FROM vault_ssh_key_envelopes", ())
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn encrypted_unversioned_database_is_preserved_instead_of_initialized() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("unversioned.db");
+        let path = db_path.to_str().unwrap();
+        let key = VaultKey::generate().unwrap();
+        let raw = open_database(path, Some(&key)).await.unwrap();
+        let conn = raw.connect().unwrap();
+        conn.execute("CREATE TABLE legacy_data (value TEXT NOT NULL)", ())
+            .await
+            .unwrap();
+        conn.execute("INSERT INTO legacy_data VALUES ('preserve me')", ())
+            .await
+            .unwrap();
+        drop(conn);
+        drop(raw);
+
+        assert!(matches!(
+            HostStore::open_existing_with_key(path, Some(&key)).await,
+            Err(StorageError::SchemaContentConflict(_))
+        ));
+        let recovery = fs::read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.is_dir())
+            .unwrap()
+            .join("unversioned.db");
+        for candidate in [db_path, recovery] {
+            let database = open_database_with_access(candidate.to_str().unwrap(), Some(&key), true)
+                .await
+                .unwrap();
+            let conn = database.connect().unwrap();
+            assert_eq!(version(&conn).await.unwrap(), 0);
+            let mut rows = conn
+                .query("SELECT value FROM legacy_data", ())
+                .await
+                .unwrap();
+            assert_eq!(
+                rows.next()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .get::<String>(0)
+                    .unwrap(),
+                "preserve me"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn unreadable_recovery_source_never_publishes_a_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("corrupt.db");
+        fs::write(&source, b"not a database").unwrap();
+        let key = VaultKey::generate().unwrap();
+        assert!(matches!(
+            backup_encrypted(&source, &key, 36, 37).await,
+            Err(StorageError::SchemaBackupFailed { from: 36, to: 37 })
+        ));
+        assert_eq!(fs::read(&source).unwrap(), b"not a database");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
     }
 
     #[test]

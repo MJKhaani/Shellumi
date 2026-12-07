@@ -549,6 +549,10 @@ impl Shellumi {
                     cx.notify();
                 }
             }
+            crate::ui::inspector::NavigationRequest::QuitApplication => {
+                self.pending_window_action = Some(crate::PendingWindowAction::QuitApp);
+                cx.notify();
+            }
             crate::ui::inspector::NavigationRequest::CloseWindow => {
                 self.inspector_coordinator.close();
                 if let Some(win) = window {
