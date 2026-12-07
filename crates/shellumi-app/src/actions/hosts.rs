@@ -2,6 +2,107 @@
 use super::*;
 
 impl Shellumi {
+    fn match_host_group(&self, query: &str) -> Option<&shellumi_core::HostGroup> {
+        self.desktop
+            .groups
+            .iter()
+            .find(|g| g.name == query)
+            .or_else(|| {
+                let query = query.to_lowercase();
+                self.desktop
+                    .groups
+                    .iter()
+                    .find(|g| g.name.to_lowercase() == query)
+            })
+    }
+
+    fn host_group_defaults(&self, name: &str) -> Option<shellumi_core::HostGroup> {
+        let groups = &self.desktop.groups;
+        let current = groups.iter().find(|g| g.name == name)?;
+        let mut effective = current.clone();
+        let mut parent = current.parent_group.as_deref();
+        for _ in 0..64 {
+            let Some(name) = parent else {
+                return Some(effective);
+            };
+            let group = groups.iter().find(|g| g.name == name)?;
+            effective.inherit_from(group);
+            parent = group.parent_group.as_deref();
+        }
+        None
+    }
+
+    pub(crate) fn host_group_identity(
+        &self,
+        form: &crate::HostForm,
+        cx: &gpui::App,
+    ) -> Option<&shellumi_storage::SavedIdentity> {
+        let caps = shellumi_core::ProtocolCapabilities::for_protocol(form.protocol);
+        if !caps.allows_group_inheritance {
+            return None;
+        }
+        let group = self.match_host_group(form.group.read(cx).value().trim())?;
+        let id = self
+            .host_group_defaults(&group.name)?
+            .identity_for_protocol(form.protocol)?;
+        self.identities
+            .iter()
+            .find(|i| i.id == id && caps.is_auth_method_compatible(&i.auth_method))
+    }
+
+    pub(crate) fn effective_host_auth_source(
+        &self,
+        form: &crate::HostForm,
+        cx: &gpui::App,
+    ) -> HostAuthSourceKind {
+        if !form.auth_source_explicit && self.host_group_identity(form, cx).is_some() {
+            HostAuthSourceKind::InheritGroup
+        } else {
+            form.auth_source_kind
+        }
+    }
+
+    pub(crate) fn host_inherited_username(
+        &self,
+        form: &crate::HostForm,
+        cx: &gpui::App,
+    ) -> Option<&str> {
+        let caps = shellumi_core::ProtocolCapabilities::for_protocol(form.protocol);
+        let source = self.effective_host_auth_source(form, cx);
+        let from_identity = match source {
+            HostAuthSourceKind::InheritGroup => self.host_group_identity(form, cx),
+            HostAuthSourceKind::ExistingIdentity => self.identities.iter().find(|i| {
+                Some(i.id) == form.identity_id && caps.is_auth_method_compatible(&i.auth_method)
+            }),
+            _ => None,
+        }
+        .map(|i| i.username.trim())
+        .filter(|u| !matches!(*u, "" | "-"));
+        from_identity.or_else(|| {
+            if !matches!(
+                source,
+                HostAuthSourceKind::InheritGroup | HostAuthSourceKind::AskOnConnect
+            ) || !matches!(
+                form.protocol,
+                ConnectionProtocol::Ssh | ConnectionProtocol::Mosh
+            ) {
+                return None;
+            }
+            let mut group = self.match_host_group(form.group.read(cx).value().trim());
+            for _ in 0..64 {
+                let current = group?;
+                if let Some(username) = current.default_username.as_deref() {
+                    return Some(username);
+                }
+                group = current
+                    .parent_group
+                    .as_deref()
+                    .and_then(|parent| self.desktop.groups.iter().find(|g| g.name == parent));
+            }
+            None
+        })
+    }
+
     pub(crate) fn edit_host(&mut self, host: Option<&SavedHost>, cx: &mut Context<Self>) {
         if self.saving {
             return;
@@ -23,7 +124,13 @@ impl Shellumi {
                 Some(host.id),
                 host.name.clone(),
                 host.destination.host().to_owned(),
-                host.destination.username().to_owned(),
+                if host.destination.username() == shellumi_core::group::INHERITED_USERNAME
+                    || (host.is_vnc() && host.destination.username() == "-")
+                {
+                    String::new()
+                } else {
+                    host.destination.username().to_owned()
+                },
                 host.destination.port().to_string(),
                 host.group_name.clone().unwrap_or_default(),
                 host.tags.join(", "),
@@ -130,9 +237,14 @@ impl Shellumi {
         let form = HostForm {
             draft_generation,
             active_category: HostEditorCategory::General,
-            inspector_expanded: [false; 5],
+            inspector_expanded: [false, false, host.is_none(), false, false],
             protocol_picker_open: false,
             identity_picker_open: false,
+            group_picker_open: false,
+            group_search_base: group.clone(),
+            group_highlight: None,
+            group_focus_subscriptions: None,
+            auth_source_explicit: host.is_some(),
             host_logo: crate::host_logo::manual_logo(protocol_config.as_deref()),
             host_logo_picker_open: false,
             identity_id,
@@ -218,8 +330,18 @@ impl Shellumi {
             app.inspector_mark_dirty(cx);
         })
         .detach();
-        cx.observe(&form.group, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
+        cx.observe(&form.group, move |app, _, cx| {
+            if let Some(form) = app
+                .form
+                .as_mut()
+                .filter(|f| f.draft_generation == draft_generation)
+            {
+                form.group_highlight = None;
+                app.inspector_mark_dirty(cx);
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe(&form.tags, |app, _, cx| app.inspector_mark_dirty(cx))
             .detach();
         cx.observe(&form.jump_host, |app, _, cx| app.inspector_mark_dirty(cx))
@@ -334,6 +456,7 @@ impl Shellumi {
                 }
             }
             HostEditEvent::SetAuthSource(source) => {
+                form.auth_source_explicit = true;
                 form.auth_source_kind = source;
                 form.identity_picker_open = false;
                 if source != HostAuthSourceKind::ExistingIdentity {
@@ -557,12 +680,23 @@ impl Shellumi {
         let host = form.hostname.read(cx).value().to_owned();
         let username = form.username.read(cx).value().to_owned();
         let port = form.port.read(cx).value().parse::<u16>();
-        let group_raw = form.group.read(cx).value().trim().to_string();
-        let group = if group_raw.is_empty() {
-            None
-        } else {
-            Some(group_raw)
-        };
+        let group_raw = form.group.read(cx).value().trim();
+        let group = (!group_raw.is_empty()).then(|| {
+            if let Some(group) = self.match_host_group(group_raw) {
+                return group.name.clone();
+            }
+            let hosts = match &self.hosts {
+                HostState::Loaded(hosts) => hosts.as_slice(),
+                _ => &[],
+            };
+            let mut legacy = hosts.iter().filter_map(|h| h.group_name.as_deref());
+            let wanted = group_raw.to_lowercase();
+            legacy
+                .find(|name| name.to_lowercase() == wanted)
+                .unwrap_or(group_raw)
+                .to_string()
+        });
+        let auth_source_kind = self.effective_host_auth_source(form, cx);
         let tags: Vec<String> = form
             .tags
             .read(cx)
@@ -670,26 +804,16 @@ impl Shellumi {
                 }
             }
         } else {
-            let username = if username.trim().is_empty()
-                && (proto == ConnectionProtocol::Ssh || proto == ConnectionProtocol::Mosh)
-            {
-                let inherited_id = form.identity_id.or_else(|| {
-                    group
-                        .as_ref()
-                        .and_then(|name| self.desktop.groups.iter().find(|g| &g.name == name))
-                        .and_then(|g| g.identity_id)
-                });
-                self.identities
-                    .iter()
-                    .find(|identity| Some(identity.id) == inherited_id)
-                    .map(|identity| identity.username.clone())
-                    .or_else(|| {
-                        group
-                            .as_ref()
-                            .and_then(|name| self.desktop.groups.iter().find(|g| &g.name == name))
-                            .and_then(|g| g.default_username.clone())
-                    })
-                    .unwrap_or(username)
+            let username = if username.trim().is_empty() {
+                if self.host_inherited_username(form, cx).is_some() {
+                    shellumi_core::group::INHERITED_USERNAME.to_string()
+                } else if proto == ConnectionProtocol::Vnc
+                    && form.credential_kind != shellumi_core::CredentialKind::VncUsernamePassword
+                {
+                    "-".to_string()
+                } else {
+                    username
+                }
             } else {
                 username
             };
@@ -748,7 +872,6 @@ impl Shellumi {
         }
 
         // Gather authentication / credential choices
-        let auth_source_kind = form.auth_source_kind;
         let credential_kind = form.credential_kind;
         let persistence_choice = form.persistence_choice;
         let secret_update_action = form.secret_update_action;
@@ -877,7 +1000,8 @@ impl Shellumi {
                     });
                 cfg.host = destination.host().to_string();
                 cfg.port = destination.port().get();
-                cfg.username = if destination.username().is_empty() {
+                cfg.username = if destination.username() == shellumi_core::group::INHERITED_USERNAME
+                {
                     None
                 } else {
                     Some(destination.username().to_string())
@@ -979,8 +1103,26 @@ impl Shellumi {
                 let mut old_refs: Vec<String> = Vec::new();
                 let mut staged_secrets: Vec<(String, String)> = Vec::new();
 
+                // Only the explicit Save as Identity path may read candidate passwords.
+                // Exact comparison stays inside the active vault and off the UI thread.
+                let reusable_password_kind = matches!(
+                    credential_kind,
+                    shellumi_core::CredentialKind::Password
+                        | shellumi_core::CredentialKind::RdpPassword
+                        | shellumi_core::CredentialKind::VncPassword
+                        | shellumi_core::CredentialKind::VncUsernamePassword
+                );
+                if wants_new_identity && reusable_password_kind {
+                    identity_id = store
+                        .find_matching_password_identity(destination.username(), &raw_password, credential_store.as_ref())
+                        .await
+                        .map_err(|_| {
+                            tracing::warn!("Could not verify reusable password; identity save stopped");
+                            "Could not check existing saved credentials. Unlock the system keychain and try again.".to_owned()
+                        })?;
+                }
                 let mut new_identity: Option<shellumi_core::NewIdentity> = None;
-                if wants_new_identity {
+                if wants_new_identity && identity_id.is_none() {
                     let password_ref = if !raw_password.is_empty() {
                         let r = vault_store
                             .plan_unique_ref("identity-password")
@@ -1198,7 +1340,7 @@ impl Shellumi {
                         vault_id: active_vault_id_task.clone(),
                         target_host_id: id,
                         target_identity_id: identity_id,
-                        operation_type: if wants_new_identity {
+                        operation_type: if new_identity.is_some() {
                             "save_host_with_new_identity".to_string()
                         } else {
                             "save_host_credentials".to_string()
@@ -1250,7 +1392,7 @@ impl Shellumi {
                 }
 
                 let tx_res = store
-                    .save_host_with_vault_password_and_journal_tx(
+                    .save_inspector_host_with_group_and_journal_tx(
                         id,
                         &name,
                         &destination,
@@ -1367,6 +1509,7 @@ impl Shellumi {
                         app.selected_host_id = final_host_id;
                         app.load_hosts(cx);
                         app.load_identities(cx);
+                        app.desktop_command(shellumi_storage::desktop::Command::Refresh, cx);
                         if app.is_active_vault_remote() {
                             app.sync_active_vault(cx);
                         }
@@ -1382,8 +1525,13 @@ impl Shellumi {
                         }
                     }
                     Err(error) => {
-                        app.form_error = Some(error.clone());
-                        app.inspector_coordinator.fail_save(&active_vid, gen, error);
+                        if app
+                            .inspector_coordinator
+                            .fail_save(&active_vid, gen, error.clone())
+                        {
+                            tracing::warn!("Host inspector save failed");
+                            app.form_error = Some(error);
+                        }
                     }
                 }
                 cx.notify();

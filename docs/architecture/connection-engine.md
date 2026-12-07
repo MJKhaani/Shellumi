@@ -27,7 +27,8 @@ Every operation captures `vault_id`, `vault_load_generation`, `host_id`, `host_r
    - Saved `host.identity_id` (validated against `ProtocolCapabilities::is_auth_method_compatible`).
    - Host-specific credentials (`host_secret_ref`, `host_key_path`, `host_passphrase_ref`), or fail closed if `local_credentials_required == true` with no local secret.
    - Explicit `auth_mode` (`ask` or `no_auth` where `caps.allows_no_auth`).
-   - Group inheritance (`group.identity_id`), failing closed if the group's identity dependency is unresolved.
+   - Group inheritance selects the nearest protocol-specific slot: Linux/SSH for SSH and Mosh, Windows/RDP for RDP. An unresolved group identity dependency fails closed. VNC does not consume either group slot.
+   - Hosts saved without a username use the existing inherited-username marker rather than copying the identity’s username. An explicit RDP host username overrides the inherited one.
 2. For SSH, SFTP, Tunnels, and Mosh, secrets are never passed on command lines. Instead, `crates/shellumi-app/src/askpass.rs` configures `SSH_ASKPASS` pointing to the `shellumi-app` executable with `SHELLUMI_ASKPASS_MODE=1` and a scoped secret reference. Mosh (`build_mosh_terminal_command`) propagates askpass setup errors explicitly and aborts launch on failure.
 
 ## Saved SSH host-key verification

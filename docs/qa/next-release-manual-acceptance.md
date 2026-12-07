@@ -28,6 +28,9 @@ Full workspace tests and native/live-server tests remain required before release
 
 ## Notification and update settings regression checks
 
+- NOT TESTED: In a local test vault, focus Group on a new host and confirm the five largest subtrees appear. Filter, choose via keyboard, then type a new group name. Cancel to verify no group was created; save to verify both group and host exist. Check compact-width focus and legibility.
+- NOT TESTED: Enter a username and password, follow the inline suggestion, and verify that saving the same credentials on a second host reuses the first identity. Verify that a different password or another vault does not reuse it.
+- NOT TESTED: Create separate SSH and Windows identities inside the Group Inspector, save, and check that SSH and RDP hosts inherit only the correct slot. Check that a blank username follows updates to the assigned identity and that explicit host credentials and Ask on Connect still override group auth.
 - NOT TESTED: Create an identity with the inspector open at minimum window size; the transient notice must occupy layout space at the bottom of the primary workspace, never cover Save or Connect, and Dismiss must clear it immediately.
 - NOT TESTED: Open Settings → Updates and verify the installed version, channel, startup check, manual check and signed-download controls. About must not contain update controls.
 - Native OS notifications, migration consent and synchronized group hierarchy acceptance remain separate work items.

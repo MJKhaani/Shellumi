@@ -225,6 +225,12 @@ impl InspectorCoordinator {
         }
     }
 
+    pub fn is_saving(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|state| matches!(state.operation, AsyncOperationState::Saving { .. }))
+    }
+
     /// Begin an asynchronous save operation. Returns the assigned generation token.
     /// Returns None if already saving (prevents duplicate submissions!).
     pub fn start_save(&mut self) -> Option<u64> {
@@ -270,6 +276,21 @@ impl InspectorCoordinator {
         s.dirty = false;
         if let Some(ref mut d) = s.draft {
             d.set_dirty(false);
+        }
+        s.operation = AsyncOperationState::Idle;
+        true
+    }
+
+    /// Finish an inline child save without closing or clearing the parent draft.
+    pub fn complete_inline_save(&mut self, vault_id: &str, generation: u64) -> bool {
+        let Some(s) = self.active.as_mut() else {
+            return false;
+        };
+        if s.vault_id != vault_id
+            || s.generation != generation
+            || !matches!(s.operation, AsyncOperationState::Saving { generation: token } if token == generation)
+        {
+            return false;
         }
         s.operation = AsyncOperationState::Idle;
         true
@@ -776,6 +797,25 @@ mod tests {
         assert!(!coord.is_guard_active());
         assert!(!coord.is_dirty());
         assert!(!coord.is_open());
+    }
+
+    #[test]
+    fn inline_identity_save_keeps_group_draft_open_and_dirty() {
+        let mut coord = InspectorCoordinator::new();
+        assert!(coord.open(
+            "vault",
+            InspectorTarget::Group(None),
+            InspectorMode::Create,
+            None
+        ));
+        coord.set_dirty(true);
+        let gen = coord.start_save().unwrap();
+        assert!(!coord.complete_inline_save("other-vault", gen));
+        assert!(coord.complete_inline_save("vault", gen));
+        let active = coord.active().unwrap();
+        assert_eq!(active.mode, InspectorMode::Create);
+        assert!(active.dirty);
+        assert!(!coord.is_saving());
     }
 
     #[test]

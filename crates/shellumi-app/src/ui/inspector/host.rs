@@ -14,9 +14,67 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{format_endpoint, ConnectionProtocol, SavedHost, Shellumi};
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
-    Window,
+    div, prelude::*, px, Context, Div, Focusable, FontWeight, IntoElement, ParentElement, Stateful,
+    Styled, Window,
 };
+
+/// Rank by the number of hosts in each group's subtree. Results are bounded,
+/// with stable name ordering when host counts tie.
+fn host_group_choices<'a>(
+    groups: &'a [shellumi_core::HostGroup],
+    assignments: impl Iterator<Item = &'a str>,
+    query: &str,
+) -> Vec<(&'a str, usize)> {
+    use std::collections::HashMap;
+    let by_name: HashMap<_, _> = groups.iter().map(|g| (g.name.as_str(), g)).collect();
+    let mut counts = HashMap::new();
+    for group in assignments {
+        *counts.entry(group).or_insert(0) += 1;
+        let mut parent = by_name.get(group).and_then(|g| g.parent_group.as_deref());
+        for _ in 1..64 {
+            let Some(current) = parent.and_then(|n| by_name.get(n)) else {
+                break;
+            };
+            *counts.entry(current.name.as_str()).or_insert(0) += 1;
+            parent = current.parent_group.as_deref();
+        }
+    }
+    let query = query.trim().to_lowercase();
+    let mut choices: Vec<_> = groups
+        .iter()
+        .map(|g| g.name.as_str())
+        .chain(
+            counts
+                .keys()
+                .copied()
+                .filter(|name| !by_name.contains_key(name)),
+        )
+        .filter(|name| name.to_lowercase().contains(&query))
+        .map(|name| (name, counts.get(name).copied().unwrap_or(0)))
+        .collect();
+    choices.sort_by(|(a, a_count), (b, b_count)| b_count.cmp(a_count).then_with(|| a.cmp(b)));
+    choices.truncate(5);
+    choices
+}
+
+#[cfg(test)]
+#[test]
+fn group_search_ranks_subtrees_and_limits_initial_results() {
+    let mut groups: Vec<_> = ["A", "B", "C", "D", "E", "F"]
+        .into_iter()
+        .map(|name| shellumi_core::HostGroup::new(name, None, None, &[]).unwrap())
+        .collect();
+    groups[5].parent_group = Some("A".into());
+    let assignments = ["F", "F", "B", "missing"];
+    assert_eq!(
+        host_group_choices(&groups, assignments.into_iter(), ""),
+        [("A", 2), ("F", 2), ("B", 1), ("missing", 1), ("C", 0)],
+    );
+    assert_eq!(
+        host_group_choices(&groups, assignments.into_iter(), " f "),
+        [("F", 2)]
+    );
+}
 
 impl Shellumi {
     /// Render the unified Host Inspector for viewing or editing a host.
@@ -30,7 +88,7 @@ impl Shellumi {
         match mode {
             InspectorMode::View => self.render_host_view_inspector(host_id, window, cx),
             InspectorMode::Edit | InspectorMode::Create => {
-                self.render_host_edit_inspector(host_id, mode == InspectorMode::Create, cx)
+                self.render_host_edit_inspector(host_id, mode == InspectorMode::Create, window, cx)
             }
         }
     }
@@ -310,7 +368,12 @@ impl Shellumi {
             .flex_col()
             .gap_1()
             .child(self.render_detail_row(auth_label, auth_value));
-        if caps.supports_username && !host.destination.username().is_empty() {
+        if caps.supports_username
+            && !matches!(
+                host.destination.username(),
+                "" | "-" | shellumi_core::group::INHERITED_USERNAME
+            )
+        {
             auth_items = auth_items
                 .child(self.render_detail_row("Username", host.destination.username().to_string()));
         }
@@ -421,8 +484,10 @@ impl Shellumi {
         &mut self,
         _host_id: Option<i64>,
         is_create: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.observe_host_group_focus(window, cx);
         let Some(form) = &self.form else {
             return InspectorShell::new(
                 div().p_4().child("Form not initialized"),
@@ -494,8 +559,21 @@ impl Shellumi {
                 ));
         }
 
+        form_body = form_body.child(self.render_host_group_picker(form, cx));
+
         if caps.supports_username {
-            form_body = form_body.child(simple_field("Username", form.username.clone()));
+            let inherited_user = self.host_inherited_username(form, cx);
+            let optional = inherited_user.is_some()
+                || (proto == ConnectionProtocol::Vnc
+                    && form.credential_kind != shellumi_core::CredentialKind::VncUsernamePassword);
+            form_body = form_body.child(if optional {
+                simple_field("Username (optional)", form.username.clone())
+            } else {
+                required_field("Username", form.username.clone())
+            });
+            if let Some(username) = inherited_user {
+                form_body = form_body.child(caption(format!("Leave blank to use {username}.")));
+            }
         }
 
         if caps.allows_saved_identity
@@ -503,7 +581,7 @@ impl Shellumi {
             || caps.supports_domain
             || caps.cleartext_warning.is_some()
         {
-            let auth = match form.auth_source_kind {
+            let auth = match self.effective_host_auth_source(form, cx) {
                 crate::HostAuthSourceKind::AskOnConnect => "Authentication · Ask on Connect",
                 crate::HostAuthSourceKind::ExistingIdentity => "Authentication · Saved Identity",
                 crate::HostAuthSourceKind::EnterCredentials => "Authentication · Credentials",
@@ -525,7 +603,6 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(simple_field("Group (optional)", form.group.clone()))
                     .child(simple_field("Tags (comma separated)", form.tags.clone())),
                 cx,
             ),
@@ -658,6 +735,163 @@ impl Shellumi {
             Some(footer),
             self.active_inspector_width(),
         )
+    }
+
+    fn observe_host_group_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.form.as_mut() else {
+            return;
+        };
+        if form.group_focus_subscriptions.is_some() {
+            return;
+        }
+        let input = form.group.clone();
+        let focus = input.focus_handle(cx);
+        let entity = input.entity_id();
+        let on_focus = cx.on_focus(&focus, window, move |app, _, cx| {
+            if let Some(form) = app.form.as_mut().filter(|f| f.group.entity_id() == entity) {
+                form.group_picker_open = true;
+                form.group_search_base = form.group.read(cx).value().trim().to_string();
+                form.group_highlight = None;
+                form.protocol_picker_open = false;
+                form.identity_picker_open = false;
+                cx.notify();
+            }
+        });
+        let on_blur = cx.on_blur(&focus, window, move |app, _, cx| {
+            if let Some(form) = app.form.as_mut().filter(|f| f.group.entity_id() == entity) {
+                form.group_picker_open = false;
+                cx.notify();
+            }
+        });
+        if let Some(form) = self.form.as_mut() {
+            form.group_focus_subscriptions = Some((on_focus, on_blur));
+        }
+    }
+
+    fn render_host_group_picker(&self, form: &crate::HostForm, cx: &mut Context<Self>) -> Div {
+        let input = form.group.clone();
+        let entity = input.entity_id();
+        let selected = input.read(cx).value().trim().to_string();
+        let groups = &self.desktop.groups;
+        let hosts = match &self.hosts {
+            crate::HostState::Loaded(hosts) => hosts.as_slice(),
+            _ => &[],
+        };
+        let assignments = || hosts.iter().filter_map(|host| host.group_name.as_deref());
+        let wanted = selected.to_lowercase();
+        let is_new = !selected.is_empty()
+            && !groups
+                .iter()
+                .map(|g| g.name.as_str())
+                .chain(assignments())
+                .any(|name| name.to_lowercase() == wanted);
+        let mut options = Vec::new();
+        if form.group_picker_open {
+            let query = if selected != form.group_search_base {
+                selected.as_str()
+            } else {
+                ""
+            };
+            options.extend(
+                host_group_choices(groups, assignments(), query)
+                    .into_iter()
+                    .map(|(name, count)| (name.to_string(), format!("{name} · {count}"))),
+            );
+            if is_new {
+                options.push((selected.clone(), format!("Create “{selected}” on save")));
+            }
+            if !selected.is_empty() {
+                options.push((String::new(), "No group".to_string()));
+            }
+        }
+        let names: Vec<_> = options.iter().map(|(name, _)| name.clone()).collect();
+        let select = move |app: &mut Shellumi, name: &str, cx: &mut Context<Self>| {
+            if let Some(form) = app.form.as_mut().filter(|f| f.group.entity_id() == entity) {
+                form.group_picker_open = false;
+                form.group.update(cx, |input, cx| input.set_value(name, cx));
+                app.inspector_mark_dirty(cx);
+                cx.notify();
+            }
+        };
+        let trigger = div()
+            .id("host-group-search")
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |app, _, _, cx| {
+                    if let Some(form) = app.form.as_mut().filter(|f| f.group.entity_id() == entity)
+                    {
+                        if !form.group_picker_open {
+                            form.group_picker_open = true;
+                            form.group_search_base = form.group.read(cx).value().trim().to_string();
+                            form.group_highlight = None;
+                            cx.notify();
+                        }
+                    }
+                }),
+            )
+            .on_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, _, cx| {
+                let Some(form) = app.form.as_mut().filter(|f| f.group.entity_id() == entity) else {
+                    return;
+                };
+                match event.keystroke.key.as_str() {
+                    "down" if !form.group_picker_open => {
+                        form.group_picker_open = true;
+                        form.group_search_base = form.group.read(cx).value().trim().to_string();
+                        form.group_highlight = None;
+                    }
+                    "down" if !names.is_empty() => {
+                        form.group_highlight = Some(
+                            form.group_highlight
+                                .map_or(0, |i| (i + 1).min(names.len() - 1)),
+                        );
+                    }
+                    "up" if !names.is_empty() => {
+                        form.group_highlight = Some(
+                            form.group_highlight
+                                .map_or(names.len() - 1, |i| i.saturating_sub(1)),
+                        );
+                    }
+                    "enter" if form.group_picker_open => {
+                        let picked = form.group_highlight.and_then(|i| names.get(i));
+                        form.group_picker_open = false;
+                        if let Some(name) = picked {
+                            select(app, name, cx);
+                        }
+                    }
+                    "escape" if form.group_picker_open => form.group_picker_open = false,
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(input);
+        let menu = form.group_picker_open.then(|| {
+            let mut menu = div().id("host-group-options");
+            if options.is_empty() {
+                return menu.child(caption("Type a group name to search or create it."));
+            }
+            for (index, (name, label)) in options.into_iter().enumerate() {
+                let active = form
+                    .group_highlight
+                    .map_or(name == selected, |i| i == index);
+                menu = menu.child(
+                    combo_box_option(("host-group-choice", index), label, active)
+                        .on_click(cx.listener(move |app, _, _, cx| select(app, &name, cx))),
+                );
+            }
+            menu
+        });
+        let field = simple_field(
+            "Group (optional)",
+            combo_box(trigger, menu, self.host_combo_width()),
+        );
+        if is_new && !form.group_picker_open {
+            field.child(caption(
+                "A new group will be created when you save this host.",
+            ))
+        } else {
+            field
+        }
     }
 
     fn render_host_logo_picker(&self, form: &crate::HostForm, cx: &mut Context<Self>) -> Div {
@@ -833,6 +1067,7 @@ impl Shellumi {
     ) -> Div {
         let draft_gen = form.draft_generation;
         let mut section = div().flex().flex_col().gap_3();
+        let auth_source = self.effective_host_auth_source(form, cx);
 
         if caps.supports_domain {
             section = section.child(simple_field("Domain (optional)", form.rd_domain.clone()));
@@ -870,7 +1105,7 @@ impl Shellumi {
 
         let mut source_row = div().flex().flex_wrap().gap_1p5();
         for (idx, (src, label)) in sources.into_iter().enumerate() {
-            let is_sel = form.auth_source_kind == src;
+            let is_sel = auth_source == src;
             source_row = source_row.child(
                 div()
                     .id(("host-auth-src", idx))
@@ -919,7 +1154,7 @@ impl Shellumi {
                 .child(source_row),
         );
 
-        match form.auth_source_kind {
+        match auth_source {
             crate::HostAuthSourceKind::ExistingIdentity => {
                 section = section.child(self.render_compatible_identity_picker(
                     form.identity_id,
@@ -1132,6 +1367,45 @@ impl Shellumi {
                     }
                 }
 
+                let password_entered = matches!(
+                    form.credential_kind,
+                    shellumi_core::CredentialKind::Password
+                        | shellumi_core::CredentialKind::RdpPassword
+                        | shellumi_core::CredentialKind::VncUsernamePassword
+                ) && !form.auth_password.read(cx).value().is_empty()
+                    && !form.username.read(cx).value().trim().is_empty();
+                if password_entered
+                    && form.persistence_choice != crate::HostPersistenceChoice::SaveAsIdentity
+                {
+                    section = section.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(caption(
+                                "Use these credentials on other hosts without typing them again.",
+                            ))
+                            .child(
+                                AppButton::new(
+                                    "host-suggest-reusable-identity",
+                                    "Save as reusable identity",
+                                    ButtonVariant::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    move |app, _, _, cx| {
+                                        app.apply_host_edit(
+                                            draft_gen,
+                                            crate::HostEditEvent::SetPersistence(
+                                                crate::HostPersistenceChoice::SaveAsIdentity,
+                                            ),
+                                            cx,
+                                        )
+                                    },
+                                )),
+                            ),
+                    );
+                }
+
                 if form.persistence_choice == crate::HostPersistenceChoice::SaveInLocalVault {
                     section = section.child(div().text_xs().text_color(text_secondary()).child(
                         "This password stays in the encrypted local vault. Sync and snapshot export are blocked until the vault no longer contains local-only passwords.",
@@ -1219,6 +1493,11 @@ impl Shellumi {
                         false,
                     ));
                 } else if form.persistence_choice == crate::HostPersistenceChoice::SaveAsIdentity {
+                    if password_entered {
+                        section = section.child(caption(
+                            "If these credentials already match an identity in this vault, Shellumi will reuse it.",
+                        ));
+                    }
                     section = section
                         .child(
                             crate::ui::components::TextField::new(
@@ -1243,7 +1522,10 @@ impl Shellumi {
             crate::HostAuthSourceKind::InheritGroup => {
                 section = section.child(crate::ui::components::inline_notice(
                     None::<gpui::AnyElement>,
-                    "Uses the parent group's default identity and username if configured.",
+                    self.host_group_identity(form, cx).map_or_else(
+                        || "No compatible group identity is selected. Shellumi will ask for credentials if needed.".to_string(),
+                        |identity| format!("Uses {} from this group or its nearest parent.", identity.name),
+                    ),
                     false,
                 ));
             }

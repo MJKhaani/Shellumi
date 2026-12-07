@@ -2,6 +2,10 @@
 use super::*;
 
 impl Shellumi {
+    pub(crate) fn allows_local_group_links(&self) -> bool {
+        self.extended_group_sync_limitation().is_none()
+    }
+
     pub(crate) fn extended_group_sync_limitation(&self) -> Option<&'static str> {
         group_sync_limitation(
             self.is_active_vault_remote(),
@@ -56,6 +60,7 @@ impl Shellumi {
             identity_id,
             windows_identity_id,
             group_picker: None,
+            inline_identity: None,
             cloud_sync: true,
             error: None,
         });
@@ -63,7 +68,11 @@ impl Shellumi {
     }
 
     pub(crate) fn save_group_inspector(&mut self, cx: &mut Context<Self>) {
-        if self.group_inspector.is_none() {
+        if self
+            .group_inspector
+            .as_ref()
+            .is_none_or(|ins| ins.inline_identity.is_some())
+        {
             return;
         }
         let Some(gen) = self.inspector_coordinator.start_save() else {

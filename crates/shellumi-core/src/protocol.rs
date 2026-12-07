@@ -1593,7 +1593,7 @@ impl ProtocolCapabilities {
                 supports_serial_options: false,
                 allows_saved_identity: true,
                 allows_ask_on_connect: true,
-                allows_group_inheritance: false,
+                allows_group_inheritance: true,
                 allows_no_auth: false,
                 supported_credentials: &[CredentialKind::RdpPassword],
                 cleartext_warning: None,

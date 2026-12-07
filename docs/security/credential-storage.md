@@ -10,6 +10,10 @@
 - **Memory Zeroization:** Sensitive secret buffers and invitation tokens implement `Zeroize` / `ZeroizeOnDrop` where supported by the Rust toolchain.
 - **Crash-Safe Replacement & Cleanup:** Secret updates and deletions are journaled in `credential_operations` (Schema 31) and reconciled on vault load.
 
+## Inline identity creation
+
+Only an explicit host **Save as Identity** requests a password comparison. The background lookup reads only eligible identities with the same username in the active vault and resolves their device-local secret references through that vault’s credential store. Passwords are compared without trimming and never logged or placed in sync metadata. A keychain access error stops the save rather than treating an unreadable secret as a mismatch. The Group Inspector uses the same journaled credential creation path as Keychain.
+
 ## Experimental local RDP and VNC passwords
 
 The Host Inspector offers **Save in Vault (Local Only)** for RDP/VNC in the encrypted, unsynced default personal vault. Schema 36 stores only an AES-256-GCM envelope bound to the vault, stable host ID, protocol, destination, username and RDP domain. The saved password is resolved by the Remote Desktop connection worker after vault unlock; it is not included in logs, portable metadata, or sync records. A changed target requires replacing or removing its password. Authentication failures do not fall back to an unrelated identity.

@@ -5505,6 +5505,48 @@ impl HostStore {
             record_sync_mutations,
             false,
             password_edit,
+            false,
+        )
+        .await
+    }
+
+    /// The inspector materializes new root groups in the same transaction as the host.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn save_inspector_host_with_group_and_journal_tx(
+        &mut self,
+        host_id: Option<i64>,
+        name: &str,
+        destination: &SshDestination,
+        group_name: Option<&str>,
+        tags: &[String],
+        jump_host: Option<&str>,
+        startup_snippet_id: Option<i64>,
+        protocol: &str,
+        protocol_config: Option<&str>,
+        existing_identity_id: Option<i64>,
+        new_identity: Option<&shellumi_core::NewIdentity>,
+        journal_op_id: Option<&str>,
+        record_sync_mutations: bool,
+        password_edit: VaultHostPasswordEdit<'_>,
+    ) -> Result<(i64, Option<i64>), StorageError> {
+        server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
+        self.save_host_with_identity_and_journal_tx_inner(
+            host_id,
+            name,
+            destination,
+            group_name,
+            tags,
+            jump_host,
+            startup_snippet_id,
+            protocol,
+            protocol_config,
+            existing_identity_id,
+            new_identity,
+            journal_op_id,
+            record_sync_mutations,
+            false,
+            password_edit,
+            true,
         )
         .await
     }
@@ -5527,6 +5569,7 @@ impl HostStore {
         record_sync_mutations: bool,
         inject_sync_failure: bool,
         password_edit: VaultHostPasswordEdit<'_>,
+        materialize_group: bool,
     ) -> Result<(i64, Option<i64>), StorageError> {
         let has_vault_password = host_password::has_marker(protocol_config);
         if (record_sync_mutations || existing_identity_id.is_some() || new_identity.is_some())
@@ -5576,6 +5619,17 @@ impl HostStore {
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
 
         let result: Result<(i64, Option<i64>), StorageError> = async {
+            if let Some(name) = group.as_deref().filter(|_| materialize_group) {
+                shellumi_core::HostGroup::new(name, None, None, &[])
+                    .map_err(StorageError::InvalidGroup)?;
+                let sync_id = uuid::Uuid::new_v4().to_string();
+                self.connection.execute(
+                    "INSERT INTO groups (name, tags, vault_id, sync_id) VALUES (?1, '', ?2, ?3)
+                     ON CONFLICT(name, vault_id) DO NOTHING",
+                    (name, self.host_vault_id.as_str(), sync_id.as_str()),
+                ).await?;
+            }
+
             let mut resolved_identity_sync_id: Option<String> = None;
             let resolved_identity_id = if let Some(ident) = new_identity {
                 let ident_name = validated_name(&ident.name)?;
@@ -6237,6 +6291,35 @@ impl HostStore {
         } else {
             Ok(None)
         }
+    }
+
+    /// Find an exact password match without reading secrets for other usernames.
+    /// Identity rows and credential references are both scoped to this store’s vault.
+    pub async fn find_matching_password_identity(
+        &self,
+        username: &str,
+        password: &str,
+        credential_store: &dyn shellumi_core::CredentialStore,
+    ) -> Result<Option<i64>, StorageError> {
+        let vault_store =
+            shellumi_core::VaultCredentialStore::new(credential_store, &self.host_vault_id);
+        for identity in self.list_identities().await? {
+            if identity.username != username
+                || identity.auth_method != shellumi_core::AuthMethod::Password
+            {
+                continue;
+            }
+            if let Some(reference) = identity.password_secret_ref.as_deref() {
+                if vault_store
+                    .resolve(reference)
+                    .map_err(StorageError::InvalidCredential)?
+                    .is_some_and(|secret| secret.expose_secret() == password)
+                {
+                    return Ok(Some(identity.id));
+                }
+            }
+        }
+        Ok(None)
     }
 
     pub async fn list_identities(&self) -> Result<Vec<SavedIdentity>, StorageError> {
@@ -15595,7 +15678,101 @@ mod tests {
             .unwrap();
         assert_eq!(replayed_host.identity_id, Some(replayed_ident.id));
 
-        // 4. Inject sync mutation failure -> full rollback of host, identity, and journal stays Staged.
+        assert_eq!(
+            store1
+                .find_matching_password_identity("deploy", "pw1", &cred_store)
+                .await
+                .unwrap(),
+            Some(ident_id),
+        );
+        assert_eq!(
+            store1
+                .find_matching_password_identity("deploy", " pw1", &cred_store)
+                .await
+                .unwrap(),
+            None,
+        );
+        assert_eq!(
+            store1
+                .find_matching_password_identity("someone-else", "pw1", &cred_store)
+                .await
+                .unwrap(),
+            None,
+        );
+        store1.set_vault_id(shellumi_core::VaultId::new("unrelated-vault").unwrap());
+        assert_eq!(
+            store1
+                .find_matching_password_identity("deploy", "pw1", &cred_store)
+                .await
+                .unwrap(),
+            None,
+        );
+        store1.set_vault_id(vid.clone());
+
+        let (inspector_host, _) = store1
+            .save_inspector_host_with_group_and_journal_tx(
+                None,
+                "Inspector Host",
+                &dest,
+                Some("Inspector group"),
+                &[],
+                None,
+                None,
+                "ssh",
+                None,
+                None,
+                None,
+                None,
+                false,
+                VaultHostPasswordEdit::Keep,
+            )
+            .await
+            .unwrap();
+        let inspector_group = store1.get_group("Inspector group").await.unwrap().unwrap();
+        assert!(inspector_group.tags.is_empty());
+        assert_eq!(
+            store1
+                .get_host(inspector_host)
+                .await
+                .unwrap()
+                .unwrap()
+                .group_name
+                .as_deref(),
+            Some("Inspector group")
+        );
+        let configured = HostGroup::new("Inspector group", Some("ops"), None, &[]).unwrap();
+        assert!(store1.update_group(&configured).await.unwrap());
+        store1
+            .save_inspector_host_with_group_and_journal_tx(
+                Some(inspector_host),
+                "Inspector Host",
+                &dest,
+                Some("Inspector group"),
+                &[],
+                None,
+                None,
+                "ssh",
+                None,
+                None,
+                None,
+                None,
+                false,
+                VaultHostPasswordEdit::Keep,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store1
+                .get_group("Inspector group")
+                .await
+                .unwrap()
+                .unwrap()
+                .default_username
+                .as_deref(),
+            Some("ops")
+        );
+
+        // 4. Inject sync mutation failure -> full rollback of host, group, identity, and journal stays Staged.
         let staged_fail_ref = vault_creds
             .store_unique("identity-password", "pw-fail")
             .unwrap();
@@ -15632,7 +15809,7 @@ mod tests {
                 None,
                 "Fail Host",
                 &dest,
-                None,
+                Some("Uncommitted group"),
                 &[],
                 None,
                 None,
@@ -15644,6 +15821,7 @@ mod tests {
                 true,
                 true,
                 VaultHostPasswordEdit::Keep,
+                true,
             )
             .await;
         assert!(fail_res.is_err());
@@ -15659,6 +15837,12 @@ mod tests {
             .unwrap()
             .iter()
             .any(|i| i.name == "Fail Ident"));
+
+        assert!(store1
+            .get_group("Uncommitted group")
+            .await
+            .unwrap()
+            .is_none());
 
         // Reopen store1 and verify journal recovery cleans up staged_fail_ref and keeps committed op1 intact.
         drop(store1);
