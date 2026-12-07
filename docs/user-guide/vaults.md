@@ -29,3 +29,21 @@ shellumi-cli ~/vault.db vault rollback <snapshot-id> --passphrase "<pass>"
 ```
 
 See [`SYNC-004`](../project/known-issues.md#sync-004--full-vault-exportimport-does-not-consistently-preserve-stable-object-associations) regarding full-vault export/import associations and [`SEC-001`](../project/known-issues.md#platform-security--operational-gaps) regarding CLI `--passphrase` visibility.
+
+### New shared team vault (experimental)
+
+In **Create or Connect Vault → Remote Server**, select **Create a new shared
+team vault**. Use a trusted HTTPS Server that supports stable-group vaults,
+checked writes, and first-device key setup. This creates a new team vault;
+it never picks an existing vault by name or copies personal credentials.
+Open **Settings → Synchronization** to check setup. An interrupted key
+submission can resume on the same enrolled device by syncing the vault again.
+In **Settings → Synchronization**, select **Refresh shared inventory**.
+Authorized members can use **New RDP host**, **New Group**, and **New Password
+identity**. Select an existing entry to edit or remove it. A Windows identity
+on a parent group can supply the login for an RDP host in a child group; a
+dedicated host password applies only to that host. Inherited username may be
+left blank. A stale edit asks you to refresh and reapply instead of
+overwriting another device’s work. Shared RDP requires NLA and an operating
+system-trusted certificate for the server hostname. Shared SSH/VNC launches
+and rotation are not enabled by this editor.

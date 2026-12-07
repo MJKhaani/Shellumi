@@ -2,7 +2,18 @@
 use super::*;
 use shellumi_core::server::ShellumiServerClient;
 use shellumi_storage::desktop::Command;
-use shellumi_storage::ServerSyncEngine;
+use shellumi_storage::{
+    server_sync::fenced_inventory::{
+        project_shared_remote_desktops, pull_verified_inventory, SharedDesktopSelection,
+    },
+    server_sync::owner_key_setup::resume_owner_key_setup,
+    ServerSyncEngine, ServerSyncReport,
+};
+
+enum ActiveServerSync {
+    Legacy(ServerSyncReport),
+    Fenced(Vec<SharedDesktopSelection>),
+}
 
 /// Summary metadata for a registered vault context in the application.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +212,7 @@ impl Shellumi {
             return;
         }
 
+        self.clear_shared_inventory_editor(cx);
         self.form = None;
         self.group_inspector = None;
         self.snippet_form = None;
@@ -212,6 +224,10 @@ impl Shellumi {
         self.selected_host_id = None;
 
         self.finalize_all_active_recordings("Vault switched", cx);
+        let old_vault = self.active_vault_id.clone();
+        if old_vault != vault_id {
+            self.cancel_shared_rdp_in_vault(&old_vault, cx);
+        }
         self.invalidate_invitation_scope();
         self.active_vault_id = vault_id;
         self.drive_consent = None;
@@ -237,6 +253,7 @@ impl Shellumi {
         self.incomplete_enrollments.clear();
         self.has_pending_device_replacements = false;
 
+        self.shared_desktop_projection = None;
         self.start_storage(false, cx);
         self.recover_pending_journals_for_active_vault(cx);
 
@@ -272,26 +289,14 @@ impl Shellumi {
         let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
         let active_key = self.active_vault_key();
 
-        let passphrase = match std::env::var("SHELLUMI_VAULT_PASSPHRASE") {
-            Ok(value) if value.chars().count() >= 8 => value,
-            _ => {
-                if let Some(ref key) = active_key {
-                    hex::encode(key.expose_bytes())
-                } else {
-                    self.sync_status = AppSyncStatus::Error(
-                        "Active vault must be unlocked before server sync can proceed.".into(),
-                    );
-                    cx.notify();
-                    return;
-                }
-            }
-        };
-
+        self.shared_desktop_projection = None;
         self.is_server_sync_in_progress = true;
         self.sync_status = AppSyncStatus::Syncing;
         cx.notify();
 
         let active_vault_id = self.active_vault_id.clone();
+        let displayed_vault = active_vault_id.clone();
+        let expected_generation = self.vault_load_generation;
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
@@ -354,6 +359,37 @@ impl Shellumi {
                 let vault_id_obj = shellumi_core::VaultId::new(&active_vault_id)
                     .map_err(|e| format!("Invalid local vault ID: {e}"))?;
 
+                let remote = client.get_vault(remote_uuid).map_err(|_| {
+                    "Could not verify the active Server vault.".to_string()
+                })?;
+                if remote.vault_id != remote_uuid {
+                    return Err("Server returned a different vault.".into());
+                }
+                if remote.record_format == shellumi_core::server::VaultRecordFormat::StableGroupGraphV1 {
+                    let Some(cache_key) = active_key.as_ref() else {
+                        return Err("Unlock the selected vault before viewing shared hosts.".into());
+                    };
+                let mut vault_store = HostStore::open_with_key(&vault_db_path, Some(cache_key))
+                    .await
+                    .map_err(|e| format!("Failed to open active vault database: {e}"))?;
+                vault_store.set_vault_id(vault_id_obj.clone());
+
+                    let binding = reg_store.resolve_verified_remote_vault_binding(
+                        &active_vault_id, Some(&server_conn_id),
+                    ).await.map_err(|error| error.to_string())?;
+                    resume_owner_key_setup(&reg_store, &vault_store, &binding, cache_key, &client, cred_store.as_ref())
+                        .await.map_err(|error| error.to_string())?;
+                    pull_verified_inventory(&reg_store, &mut vault_store, &binding, &client, cred_store.as_ref())
+                        .await.map_err(|error| error.to_string())?;
+                    let rows = project_shared_remote_desktops(&reg_store, &vault_store, &binding, &client, cred_store.as_ref())
+                        .await.map_err(|error| error.to_string())?;
+                    return Ok(ActiveServerSync::Fenced(rows));
+                }
+                let passphrase = match std::env::var("SHELLUMI_VAULT_PASSPHRASE") {
+                    Ok(value) if value.chars().count() >= 8 => value,
+                    _ => active_key.as_ref().map(|key| hex::encode(key.expose_bytes()))
+                        .ok_or_else(|| "Active vault must be unlocked before server sync can proceed.".to_string())?,
+                };
                 let mut vault_store = HostStore::open_with_key(&vault_db_path, active_key.as_ref())
                     .await
                     .map_err(|e| format!("Failed to open active vault database: {e}"))?;
@@ -371,7 +407,7 @@ impl Shellumi {
                 .await
                 .map_err(|e| e.to_string())?;
 
-                Ok::<_, String>(report)
+                Ok::<_, String>(ActiveServerSync::Legacy(report))
             })
         });
 
@@ -379,8 +415,29 @@ impl Shellumi {
             let result = task.await;
             let _ = app.update(cx, |app, cx| {
                 app.is_server_sync_in_progress = false;
+                if app.active_vault_id != displayed_vault {
+                    if app.is_active_vault_remote() {
+                        app.sync_active_vault(cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+                if app.vault_load_generation != expected_generation {
+                    cx.notify();
+                    return;
+                }
                 match result {
-                    Ok(report) => {
+                    Ok(ActiveServerSync::Fenced(rows)) => {
+                        app.shared_desktop_projection = Some((displayed_vault, rows));
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs();
+                        app.sync_status = AppSyncStatus::UpToDate {
+                            last_sync_time: now,
+                        };
+                    }
+                    Ok(ActiveServerSync::Legacy(report)) => {
                         let now = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .unwrap_or_default()

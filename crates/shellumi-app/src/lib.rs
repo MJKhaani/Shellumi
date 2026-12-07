@@ -2,12 +2,23 @@
 
 mod actions;
 pub use actions::setup_wizard_controller::inspect_onboarding;
+#[cfg(feature = "monitoring-acceptance")]
+pub use host_reachability::acceptance::verify_host_logo_heartbeat;
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub use hosts_view::acceptance::verify_host_grid_labels;
 pub use shellumi_core::{
     OnboardingRoute, OperationPhase, OperationState, SetupState, SetupStep, SetupWizardMode,
     WizardPage,
 };
 pub use shellumi_storage::LegacyDiscardEngine;
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub use terminal_resources::graph_acceptance::verify_terminal_resource_line_graphs;
 pub use ui::icon::ShellumiAssetSource;
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub use ui::setup_wizard_window::appearance::acceptance::verify_monitoring_wizard;
 pub use ui::setup_wizard_window::SetupWizardView;
 
 pub(crate) struct CreatedInvite {
@@ -38,6 +49,8 @@ mod desktop_update;
 #[cfg(target_os = "windows")]
 pub use desktop_update::maybe_run_update_helper;
 mod embedded_icons;
+mod host_logo;
+mod host_reachability;
 mod hosts_view;
 mod migration_worker;
 #[allow(unexpected_cfgs)]
@@ -100,6 +113,7 @@ use theme::rgb;
 
 mod app_appearance;
 mod terminal_fonts;
+mod terminal_resources;
 mod terminal_theme;
 
 #[cfg(target_os = "macos")]
@@ -553,8 +567,16 @@ pub(crate) enum CreateVaultModalTab {
     Local,
 }
 
+pub(crate) type MemberKeyChoices = (
+    String,
+    u64,
+    Vec<shellumi_storage::server_sync::member_key_delivery::MemberKeyRecipient>,
+);
+
 pub(crate) struct CreateVaultModalState {
     pub(crate) active_tab: CreateVaultModalTab,
+    pub(crate) new_shared_team_vault: bool,
+    pub(crate) shared_team_invite_input: Entity<TextInput>,
     pub(crate) server_url_input: Entity<TextInput>,
     pub(crate) username_input: Entity<TextInput>,
     pub(crate) password_input: Entity<TextInput>,
@@ -611,6 +633,7 @@ pub(crate) struct SetupWizardModalState {
     pub(crate) cloud_snapshots: Vec<shellumi_core::SyncVault>,
     pub(crate) cloud_vaults: Vec<shellumi_core::CloudVaultSummary>,
     pub(crate) cloud_vault_password_input: Entity<TextInput>,
+    pub(crate) cloud_credential_backup_code: Entity<TextInput>,
     pub(crate) is_fetching_snapshots: bool,
     pub(crate) sync_default_opt_in: bool,
     // Step 4: Additional Vaults inputs
@@ -862,7 +885,14 @@ struct Shellumi {
     sftp_jobs: std::collections::HashMap<(u64, u64), sftp_transfer::TransferJob>,
     connection_ops: ConnectionOpRegistry,
     rd_credential_edit_gen: std::collections::HashMap<u64, u64>,
+    shared_rdp_selections: std::collections::HashMap<
+        u64,
+        shellumi_storage::server_sync::fenced_inventory::SharedDesktopSelection,
+    >,
+    shared_rdp_cancel: std::collections::HashMap<u64, tokio::sync::watch::Sender<bool>>,
     desktop: desktop::DesktopUi,
+    pub(crate) terminal_resources: terminal_resources::TerminalResources,
+    pub(crate) host_reachability: host_reachability::HostReachability,
     database: Option<String>,
     hosts: HostState,
     selected_host_id: Option<i64>,
@@ -893,6 +923,7 @@ struct Shellumi {
     pub(crate) team_invite_token_input: Option<Entity<TextInput>>,
     pub(crate) team_enrollment_busy: bool,
     pub(crate) team_enrollment_error: Option<String>,
+    pub(crate) member_key_choices: Option<MemberKeyChoices>,
     pub(crate) pending_device_revoke: Option<(String, String, String)>,
     pub(crate) pending_device_replace: Option<(String, String, String)>,
     pub(crate) invite_scope: Option<InviteScope>,
@@ -926,7 +957,12 @@ struct Shellumi {
     active_vault: String,
     active_vault_id: String,
     pub(crate) active_vault_keys: std::collections::HashMap<String, shellumi_core::VaultKey>,
+    pub(crate) shared_editor: actions::shared_editor::SharedEditorState,
     pub(crate) is_server_sync_in_progress: bool,
+    pub(crate) shared_desktop_projection: Option<(
+        String,
+        Vec<shellumi_storage::server_sync::fenced_inventory::SharedDesktopSelection>,
+    )>,
     server_ws_status: Option<shellumi_core::server::WsConnectionStatus>,
     active_ws_client: Option<shellumi_core::server::ShellumiWsClient>,
     available_vaults: Vec<actions::VaultContextSummary>,
@@ -1760,12 +1796,15 @@ pub(crate) enum HostAuthSourceKind {
 pub(crate) enum HostPersistenceChoice {
     SessionOnly,
     SaveForThisHost,
+    SaveInLocalVault,
     SaveAsIdentity,
 }
 
 /// Non-secret authentication metadata stored in `protocol_config` (never contains plaintext secrets).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct HostAuthMetadata {
+    #[serde(default)]
+    pub vault_host_password: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_secret_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1803,8 +1842,10 @@ impl PersistedHostAuth {
         let host_key_path = auth_meta.host_key_path;
         let host_passphrase_ref = auth_meta.host_passphrase_ref;
         let has_host_passphrase = host_passphrase_ref.is_some();
-        let has_host_credentials =
-            host_secret_ref.is_some() || host_key_path.is_some() || has_host_passphrase;
+        let has_host_credentials = auth_meta.vault_host_password
+            || host_secret_ref.is_some()
+            || host_key_path.is_some()
+            || has_host_passphrase;
 
         let auth_source_kind = if !caps.allows_saved_identity && !caps.allows_ask_on_connect {
             if caps.allows_no_auth {
@@ -1837,7 +1878,9 @@ impl PersistedHostAuth {
                 .unwrap_or(shellumi_core::CredentialKind::None)
         };
 
-        let persistence_choice = if has_host_credentials {
+        let persistence_choice = if auth_meta.vault_host_password {
+            HostPersistenceChoice::SaveInLocalVault
+        } else if has_host_credentials {
             HostPersistenceChoice::SaveForThisHost
         } else {
             HostPersistenceChoice::SessionOnly
@@ -1888,6 +1931,8 @@ struct HostForm {
     group_highlight: Option<usize>,
     group_focus_subscriptions: Option<(gpui::Subscription, gpui::Subscription)>,
     auth_source_explicit: bool,
+    host_logo: Option<&'static str>,
+    host_logo_picker_open: bool,
     identity_id: Option<i64>,
     id: Option<i64>,
     name: Entity<TextInput>,
@@ -2419,7 +2464,11 @@ impl Shellumi {
                 host_revisions: std::collections::HashMap::new(),
             },
             rd_credential_edit_gen: std::collections::HashMap::new(),
+            shared_rdp_selections: std::collections::HashMap::new(),
+            shared_rdp_cancel: std::collections::HashMap::new(),
             desktop,
+            terminal_resources: terminal_resources::TerminalResources::default(),
+            host_reachability: host_reachability::HostReachability::default(),
             database,
             hosts: HostState::NoDatabase,
             selected_host_id: None,
@@ -2450,6 +2499,7 @@ impl Shellumi {
             team_invite_token_input: None,
             team_enrollment_busy: false,
             team_enrollment_error: None,
+            member_key_choices: None,
             pending_device_revoke: None,
             pending_device_replace: None,
             invite_scope: None,
@@ -2483,7 +2533,9 @@ impl Shellumi {
             active_vault: vault_name.clone(),
             active_vault_id: vault_id.clone(),
             active_vault_keys: std::collections::HashMap::new(),
+            shared_editor: actions::shared_editor::SharedEditorState::default(),
             is_server_sync_in_progress: false,
+            shared_desktop_projection: None,
             server_ws_status: None,
             active_ws_client: None,
             available_vaults: vec![actions::VaultContextSummary {
@@ -2759,59 +2811,6 @@ fn resolve_logo_path() -> Option<std::path::PathBuf> {
         return Some(local);
     }
     None
-}
-
-pub(crate) fn resolve_host_os_icon(host: &SavedHost) -> &'static str {
-    let lower_name = host.name.to_lowercase();
-    let tags_str = host.tags.join(" ").to_lowercase();
-    let combined = format!("{} {}", lower_name, tags_str);
-    if combined.contains("ubuntu") {
-        "os_ubuntu"
-    } else if combined.contains("debian") {
-        "os_debian"
-    } else if combined.contains("arch") {
-        "os_arch"
-    } else if combined.contains("fedora") {
-        "os_fedora"
-    } else if combined.contains("centos") {
-        "os_centos"
-    } else if combined.contains("rhel") || combined.contains("redhat") {
-        "os_rhel"
-    } else if combined.contains("rocky") {
-        "os_rocky"
-    } else if combined.contains("almalinux") || combined.contains("alma") {
-        "os_almalinux"
-    } else if combined.contains("alpine") {
-        "os_alpine"
-    } else if combined.contains("opensuse") || combined.contains("suse") {
-        "os_opensuse"
-    } else if combined.contains("kali") {
-        "os_kali"
-    } else if combined.contains("windows server") || combined.contains("winserver") {
-        "os_windows_server"
-    } else if combined.contains("windows") || combined.contains("win") {
-        "os_windows"
-    } else if combined.contains("macos")
-        || combined.contains("darwin")
-        || combined.contains("apple")
-        || combined.contains("mac")
-    {
-        "os_macos"
-    } else if combined.contains("freebsd") {
-        "os_freebsd"
-    } else if combined.contains("netbsd") {
-        "os_netbsd"
-    } else if combined.contains("openbsd") {
-        "os_openbsd"
-    } else if combined.contains("android") {
-        "os_android"
-    } else if combined.contains("ios") {
-        "os_ios"
-    } else if combined.contains("linux") {
-        "os_linux"
-    } else {
-        "server"
-    }
 }
 
 pub(crate) fn format_file_timestamp(secs_opt: Option<u64>) -> String {
@@ -4856,6 +4855,7 @@ pub fn run_app() {
 
                 let handle = ui::setup_wizard_window::SetupWizardView::open_window(
                     wizard_base_dir,
+                    database.clone(),
                     force_wizard,
                     Some(std::sync::Arc::new(move |keys, attempt_id, cx| {
                         let db_for_main = db_for_main.clone();

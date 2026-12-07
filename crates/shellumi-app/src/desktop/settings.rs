@@ -20,6 +20,7 @@ impl Shellumi {
             ("Files", "sftp", ""),
             ("Security", "security_audit", "DATA & SECURITY"),
             ("Session Recording", "session_record", ""),
+            ("Monitoring", "terminal", ""),
             ("Synchronization", "cloud_sync", ""),
             ("Updates", "settings", "SYSTEM"),
             ("Notifications", "bell", ""),
@@ -45,6 +46,9 @@ impl Shellumi {
                 .child(crate::ui::icon::render_icon(icon, selected, 20.0))
                 .child(div().text_sm().child(section))
                 .on_click(cx.listener(move |app, _, _, cx| {
+                    if section != "Synchronization" {
+                        app.clear_shared_inventory_editor(cx);
+                    }
                     app.desktop.settings_section = section;
                     app.desktop.settings_font_menu = false;
                     app.desktop.settings_theme_menu = false;
@@ -81,7 +85,7 @@ impl Shellumi {
                     .when(
                         matches!(
                             self.desktop.settings_section,
-                            "General" | "Appearance" | "Terminal" | "Files" | "Connections" | "Security" | "Session Recording"
+                            "General" | "Appearance" | "Terminal" | "Files" | "Connections" | "Security" | "Session Recording" | "Monitoring"
                         ),
                         |header| {
                             header.child(shellumi_ui::components::button::AppButton::new(
@@ -415,6 +419,42 @@ impl Shellumi {
                         .into_any_element(),
                     ));
             }
+            "Monitoring" => {
+                content = content
+                    .child(row(
+                        "Automatic host logos",
+                        "Identify supported systems only after opening a saved SSH terminal. A manual logo in the Host inspector always wins.".into(),
+                        button("monitor-host-logos-pref", if prefs.host_logo_detection_enabled { "On" } else { "Off" })
+                            .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_host_logos", 0, cx)))
+                            .into_any_element(),
+                    ))
+                    .child(row(
+                        "Terminal resources (Experimental)",
+                        "Show compact line graphs for Linux and macOS SSH hosts. Cisco IOS and IOS XE are not monitored for now. Off by default.".into(),
+                        button("monitor-terminal-pref", if prefs.terminal_resources_enabled { "On" } else { "Off" })
+                            .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_terminal", 0, cx)))
+                            .into_any_element(),
+                    ))
+                    .child(row(
+                        "Resource sample interval",
+                        "Time between samples, from 5 seconds to 5 minutes.".into(),
+                        self.preference_stepper("monitor_terminal_seconds", format!("{} s", prefs.terminal_resources_seconds), 1, cx)
+                            .into_any_element(),
+                    ))
+                    .child(row(
+                        "Host reachability (ICMP)",
+                        "Frame the host logo with the latest direct ping result. A green double heartbeat repeats while the latest ping is a reply. No reply does not mean offline.".into(),
+                        button("monitor-host-pref", if prefs.host_reachability_enabled { "On" } else { "Off" })
+                            .on_click(cx.listener(|app, _, _, cx| app.change_preference("monitor_hosts", 0, cx)))
+                            .into_any_element(),
+                    ))
+                    .child(row(
+                        "Reachability interval",
+                        "Time between checks, from 15 seconds to 10 minutes.".into(),
+                        self.preference_stepper("monitor_host_seconds", format!("{} s", prefs.host_reachability_seconds), 5, cx)
+                            .into_any_element(),
+                    ));
+            }
             "Session Recording" => {
                 content = content.child(row(
                     "Record input (opt-in)",
@@ -529,6 +569,48 @@ impl Shellumi {
                             .into_any_element(),
                     )))
                     .when(!is_remote, |content| content.child(self.google_drive_settings(cx)));
+                if let Some((vault, hosts)) = self.shared_desktop_projection.as_ref() {
+                    if is_remote && vault == &self.active_vault_id {
+                        content = content.child(heading("Verified shared remote desktops"))
+                            .child(muted("RDP uses the verified shared account and requires a trusted server certificate. VNC connections are not enabled."));
+                        if hosts.is_empty() {
+                            content = content.child(muted(
+                                "No supported RDP or VNC password profiles in this vault.",
+                            ));
+                        }
+                        for host in hosts {
+                            let path = host.group_path().join(" / ");
+                            content = content.child(row(
+                                "Shared host",
+                                format!(
+                                    "{} · {}",
+                                    host.name(),
+                                    if path.is_empty() { "Ungrouped" } else { &path }
+                                ),
+                                if host.target().protocol == shellumi_core::ConnectionProtocol::Rdp
+                                {
+                                    let selected = host.clone();
+                                    button(
+                                        gpui::SharedString::from(format!(
+                                            "shared-rdp-connect-{}",
+                                            host.host_id()
+                                        )),
+                                        "Connect RDP",
+                                    )
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.launch_shared_rdp(selected.clone(), window, cx);
+                                    }))
+                                    .into_any_element()
+                                } else {
+                                    muted("VNC preview only").into_any_element()
+                                },
+                            ));
+                        }
+                    }
+                }
+                if is_remote {
+                    content = content.child(self.render_shared_inventory_editor(cx));
+                }
                 if !is_remote {
                     let (kind, label) = match drive_enabled {
                         Some(true) => (StatusKind::Online, "Enabled · Manual sync"),
@@ -1078,6 +1160,7 @@ fn settings_keywords(section: &str) -> &'static str {
         "Files" => "files sftp hidden files browser",
         "Security" => "security privacy host key verification osc 52 clipboard",
         "Session Recording" => "session recording record keyboard input logs",
+        "Monitoring" => "cpu ram memory network graphs resource monitoring ping icmp host reachability interval logo operating system detection",
         "Synchronization" => "synchronization google drive oauth shellumi server websocket vault sharing",
         "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
         "Updates" => "updates software release stable preview download install startup check",

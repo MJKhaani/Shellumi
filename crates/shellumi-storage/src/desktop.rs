@@ -89,6 +89,11 @@ pub struct Preferences {
     pub font_ligatures: bool,
     pub allow_legacy_ssh_algorithms: bool,
     pub allow_ssh_v1: bool,
+    pub terminal_resources_enabled: bool,
+    pub terminal_resources_seconds: u16,
+    pub host_reachability_enabled: bool,
+    pub host_logo_detection_enabled: bool,
+    pub host_reachability_seconds: u16,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -114,9 +119,17 @@ impl Default for Preferences {
             font_ligatures: false,
             allow_legacy_ssh_algorithms: false,
             allow_ssh_v1: false,
+            terminal_resources_enabled: false,
+            terminal_resources_seconds: 5,
+            host_reachability_enabled: false,
+            host_logo_detection_enabled: false,
+            host_reachability_seconds: 30,
         }
     }
 }
+pub const TERMINAL_RESOURCES_INTERVAL: std::ops::RangeInclusive<u16> = 5..=300;
+pub const HOST_REACHABILITY_INTERVAL: std::ops::RangeInclusive<u16> = 15..=600;
+
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
         if !matches!(
@@ -153,6 +166,11 @@ impl Preferences {
         if !matches!(self.cursor_shape.as_str(), "block" | "underline" | "beam") {
             return Err("Unsupported cursor shape.".into());
         }
+        if !TERMINAL_RESOURCES_INTERVAL.contains(&self.terminal_resources_seconds)
+            || !HOST_REACHABILITY_INTERVAL.contains(&self.host_reachability_seconds)
+        {
+            return Err("Monitoring interval is outside the supported range.".into());
+        }
         Ok(())
     }
     /// Reset only the selected category; vaults and credentials are unaffected.
@@ -186,6 +204,13 @@ impl Preferences {
             }
             "Security" => self.osc52_policy = defaults.osc52_policy,
             "Session Recording" => self.record_input_enabled = defaults.record_input_enabled,
+            "Monitoring" => {
+                self.terminal_resources_enabled = defaults.terminal_resources_enabled;
+                self.terminal_resources_seconds = defaults.terminal_resources_seconds;
+                self.host_reachability_enabled = defaults.host_reachability_enabled;
+                self.host_logo_detection_enabled = defaults.host_logo_detection_enabled;
+                self.host_reachability_seconds = defaults.host_reachability_seconds;
+            }
             _ => return false,
         }
         true
@@ -727,6 +752,25 @@ mod tests {
             .is_empty());
     }
     #[test]
+    fn device_monitoring_is_opt_in_and_intervals_are_bounded() {
+        let mut prefs: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(!prefs.terminal_resources_enabled);
+        assert!(!prefs.host_reachability_enabled);
+        assert!(!prefs.host_logo_detection_enabled);
+        assert_eq!(prefs.terminal_resources_seconds, 5);
+        assert_eq!(prefs.host_reachability_seconds, 30);
+        prefs.terminal_resources_seconds = 1;
+        assert!(prefs.validate().is_err());
+        prefs.terminal_resources_seconds = 90;
+        prefs.host_reachability_seconds = 601;
+        assert!(prefs.validate().is_err());
+        prefs.host_reachability_enabled = true;
+        assert!(prefs.reset_category("Monitoring"));
+        assert!(!prefs.host_reachability_enabled);
+        assert!(prefs.validate().is_ok());
+    }
+
+    #[test]
     fn invalid_preferences_are_rejected_without_replacing_existing_settings() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("test.db");
@@ -1089,6 +1133,9 @@ pub async fn resolve_protocol_auth(
                 .unwrap_or("pending")
         ));
     }
+    if crate::host_password::has_marker(host.protocol_config.as_deref()) {
+        return Err("This host requires the vault-aware Remote Desktop password resolver.".into());
+    }
     let caps = shellumi_core::ProtocolCapabilities::for_protocol(proto);
     let group = if let Some(name) = &host.group_name {
         store
@@ -1317,6 +1364,21 @@ pub async fn resolve_remote_desktop_auth_with_key(
         && proto != shellumi_core::ConnectionProtocol::Vnc
     {
         return Err("The selected host is not a remote desktop host.".into());
+    }
+    if !host.auth_dependency_unresolved {
+        if let Some(password) = store
+            .resolve_vault_host_password(&host, resolved_key.as_ref())
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            let username = host.destination.username();
+            let username = (!username.is_empty() && username != "-").then(|| username.to_owned());
+            return Ok((
+                username,
+                Some(password.expose_secret().to_owned()),
+                ResolvedAuthSource::HostSpecific,
+            ));
+        }
     }
     let cred_store = shellumi_core::default_credential_store();
     let resolved = resolve_protocol_auth(&store, &host, cred_store.as_ref()).await?;
