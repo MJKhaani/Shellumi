@@ -576,7 +576,13 @@ impl Shellumi {
             }
         }
 
-        if caps.allows_saved_identity
+        if proto == ConnectionProtocol::WinRm {
+            form_body = form_body.child(inline_notice(
+                None,
+                "WinRM opens a remote PowerShell command session over trusted HTTPS. Connect from the Windows app; it will ask for the password without saving it.",
+                false,
+            ));
+        } else if caps.allows_saved_identity
             || caps.allows_ask_on_connect
             || caps.supports_domain
             || caps.cleartext_warning.is_some()
@@ -1016,6 +1022,7 @@ impl Shellumi {
             for protocol in [
                 ConnectionProtocol::Ssh,
                 ConnectionProtocol::Rdp,
+                ConnectionProtocol::WinRm,
                 ConnectionProtocol::Vnc,
                 ConnectionProtocol::Serial,
                 ConnectionProtocol::Telnet,

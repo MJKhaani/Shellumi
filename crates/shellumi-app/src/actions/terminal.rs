@@ -1285,6 +1285,15 @@ impl Shellumi {
                     );
                 }
             }
+            ConnectionProtocol::WinRm => {
+                if split.is_none() {
+                    self.open_winrm_session(host, cx);
+                } else {
+                    self.desktop.message =
+                        Some("WinRM opens its own PowerShell window; it cannot be split.".into());
+                    cx.notify();
+                }
+            }
             ConnectionProtocol::Vnc => {
                 if split.is_none() {
                     self.launch_remote_desktop(host, RemoteDesktopProtocol::Vnc, window, cx);

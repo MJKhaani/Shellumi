@@ -1,5 +1,7 @@
 //! Explicit, credential-free WinRM HTTPS endpoint identification (WS-Management).
-//! No remote command execution, saved-host integration, or automatic polling.
+//! The authenticated desktop transport is deliberately separate from this anonymous probe.
+
+pub mod session;
 
 use std::{fmt, time::Duration};
 use url::Url;
@@ -18,6 +20,28 @@ const IDENTIFY: &str = concat!(
 pub struct WinRmEndpoint(Url);
 
 impl WinRmEndpoint {
+    pub fn from_saved_host(host: &str, port: u16) -> Result<Self, WinRmProbeError> {
+        if host.is_empty()
+            || host
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || "/\\@?#%".contains(c))
+        {
+            return Err(WinRmProbeError::InvalidEndpoint);
+        }
+        let bare = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(host);
+        let host = if bare.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("[{bare}]")
+        } else if bare.contains([':', '[', ']']) || bare != host {
+            return Err(WinRmProbeError::InvalidEndpoint);
+        } else {
+            host.to_owned()
+        };
+        Self::parse(&format!("https://{host}:{port}/wsman"))
+    }
+
     pub fn parse(value: &str) -> Result<Self, WinRmProbeError> {
         if !value.starts_with("https://")
             || value
@@ -216,6 +240,32 @@ fn parse_identify_response(body: &[u8]) -> Result<(), WinRmProbeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn winrm_saved_host_cannot_override_scheme_path_or_authority() {
+        for host in [
+            "",
+            "winrm.example/path",
+            "user@winrm.example",
+            "winrm.example:80",
+            "winrm.example\\query",
+            "winrm.example#other",
+            "winrm.example?other",
+            "winrm%2eexample",
+            "winrm.example ",
+            "[winrm.example]",
+        ] {
+            assert!(
+                WinRmEndpoint::from_saved_host(host, 5986).is_err(),
+                "{host}"
+            );
+        }
+        let ipv6 = WinRmEndpoint::from_saved_host("::1", 5986).unwrap();
+        assert_eq!(ipv6.0.as_str(), "https://[::1]:5986/wsman");
+        let host = WinRmEndpoint::from_saved_host("winrm.example", 443).unwrap();
+        assert_eq!(host.0.as_str(), "https://winrm.example/wsman");
+        assert!(WinRmEndpoint::from_saved_host("winrm.example", 0).is_err());
+    }
 
     #[test]
     fn winrm_endpoint_enforces_https_only_and_supports_custom_port_and_ipv6() {

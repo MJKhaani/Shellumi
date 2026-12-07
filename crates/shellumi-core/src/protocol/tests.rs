@@ -428,3 +428,17 @@ fn verifies_protocol_capabilities_and_identity_compatibility() {
     assert!(!local.allows_saved_identity);
     assert!(local.supports_startup_snippet);
 }
+
+#[test]
+fn winrm_is_a_separate_persisted_https_protocol_with_explicit_login() {
+    let protocol = ConnectionProtocol::WinRm;
+    assert_eq!(serde_json::to_string(&protocol).unwrap(), "\"winrm\"");
+    assert_eq!(ConnectionProtocol::parse("winrm"), Some(protocol));
+    assert_eq!(protocol.as_str(), "winrm");
+    let caps = ProtocolCapabilities::for_protocol(protocol);
+    assert_eq!(caps.default_port_str(), "5986");
+    assert!(protocol.is_encrypted() && protocol.requires_network_destination());
+    assert!(caps.allows_ask_on_connect && caps.supports_username);
+    assert!(!caps.allows_saved_identity && !caps.allows_group_inheritance);
+    assert!(!protocol.is_graphical() && !protocol.supports_jump_host());
+}

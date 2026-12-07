@@ -122,3 +122,28 @@ In the shared RDP draft, the preview offers **Connect RDP** on a verified RDP pr
 In the default personal vault, open **Settings → Synchronization**, connect Google Drive, and choose **Create credential backup**. Enter a backup password and save it with the returned backup code. This is an explicit encrypted backup, separate from ordinary Drive sync. It does not enable sync or replace your normal backup. The backup contains supported host metadata, nested groups, snippets and saved SSH/RDP/VNC passwords and Password identities, but it does not copy external SSH key files or certificates. The app refuses unsupported or inaccessible credentials rather than silently leaving them out.
 
 On a fresh installation, sign into the same Google account, then choose **Restore credential backup** in the Google Drive restore page and enter the saved code and backup password. Shellumi will not overwrite a local vault. The backup password unlocks the restored vault; setup supplies a new emergency recovery code. Backup restore does not enable ordinary sync or remember the vault key in the OS credential store. SSH and Password identities receive fresh device-local credential references after restore.
+
+
+## WinRM PowerShell (experimental)
+
+In the Windows desktop app, choose **Hosts → New host → Connection Type → WinRM (HTTPS)**.
+Enter the Windows hostname that matches its certificate, the HTTPS listener
+port (default **5986**), and a Windows username. Save the host, then choose
+**Connect to host**. Enter the account password in the WinRM window;
+Shellumi does not save it or reuse an SSH or RDP identity. The Windows host
+must have WinRM HTTPS configured at `/wsman`, a certificate trusted by the
+Windows client, and a PowerShell remoting endpoint accessible to that account.
+
+Run one PowerShell command at a time with **Run remotely**. Output appears in
+the same window. This is a command-and-output console, not a PTY; interactive
+remote prompts and full-screen programs are not supported. Close the window or
+choose **Disconnect** to close the helper. Disconnect interrupts the local
+request; a command already started remotely might continue on the Windows host.
+Locking or switching the originating vault closes its WinRM windows.
+
+The authenticated session requires Windows PowerShell 5.1 on the Windows
+client. macOS and Linux can keep the host profile but cannot open the session
+in this version. Quick Connect, bulk group connect, session splitting, WinRM password storage,
+shared-vault WinRM credentials, and Windows resource metrics are not included.
+The [CLI probe](../reference/cli.md#winrm-https-endpoint-check-experimental)
+remains a separate, credential-free listener check.

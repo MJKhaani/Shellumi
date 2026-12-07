@@ -636,6 +636,38 @@ async fn saved_host_logo_survives_database_reopen_and_can_be_cleared() {
     assert!(saved.protocol_config.is_none());
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn winrm_host_reopens_as_a_distinct_protocol_without_a_credential() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("winrm.db");
+    let path = path.to_str().unwrap();
+    let destination = SshDestination::new("winrm.example.invalid", "DOMAIN\\user", 5986).unwrap();
+    let mut store = HostStore::open(path).await.unwrap();
+    let (id, _) = store
+        .save_host_with_identity_tx(
+            None,
+            "WinRM fixture",
+            &destination,
+            None,
+            &[],
+            None,
+            None,
+            "winrm",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    drop(store);
+    let store = HostStore::open(path).await.unwrap();
+    let host = store.get_host(id).await.unwrap().unwrap();
+    assert_eq!(host.protocol(), shellumi_core::ConnectionProtocol::WinRm);
+    assert_eq!(host.destination, destination);
+    assert!(host.identity_id.is_none());
+}
+
 /// Merge an incoming portable host configuration with the receiving device's
 /// local credential references, preserving valid local credentials and
 /// invalidating incompatible ones.

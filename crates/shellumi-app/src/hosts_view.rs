@@ -164,6 +164,7 @@ impl Shellumi {
             ConnectionProtocol::Telnet => IconName::Terminal,
             ConnectionProtocol::Local => IconName::LocalTerminal,
             ConnectionProtocol::Vnc => IconName::Vnc,
+            ConnectionProtocol::WinRm => IconName::Terminal,
             ConnectionProtocol::Rdp => IconName::Rdp,
         };
         let image = size.artwork(self.saved_host_logo(host), protocol_icon);
@@ -983,6 +984,7 @@ impl Shellumi {
                         ConnectionProtocol::Local => rgb(0x3dd68c),
                         ConnectionProtocol::Vnc => rgb(0xbb86fc),
                         ConnectionProtocol::Rdp => rgb(0x3de0d8),
+                        ConnectionProtocol::WinRm => rgb(MacTheme::TEXT_SECONDARY),
                     };
                     let mut row = div()
                         .id(("host-list-row", l_idx))

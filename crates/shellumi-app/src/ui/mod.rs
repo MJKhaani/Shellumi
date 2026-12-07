@@ -31,3 +31,5 @@ mod snippet_modal;
 mod team_modal;
 mod tunnel_modal;
 mod unlock_vault_modal;
+
+pub(crate) mod winrm_session;

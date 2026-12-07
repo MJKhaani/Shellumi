@@ -1515,6 +1515,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         );
                     }
                 }
+                ConnectionProtocol::WinRm => {
+                    return Err(invalid("Authenticated WinRM is supported by the Windows desktop app; the CLI provides only winrm probe.").into());
+                }
                 ConnectionProtocol::Rdp => {
                     let rdp_cfg = host.rdp_config().unwrap_or_else(|| {
                         shellumi_core::RdpConfig::new(

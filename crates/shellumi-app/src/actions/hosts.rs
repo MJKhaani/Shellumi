@@ -573,6 +573,11 @@ impl Shellumi {
             }
         }
 
+        if protocol == ConnectionProtocol::WinRm {
+            form.auth_source_kind = HostAuthSourceKind::AskOnConnect;
+            form.auth_source_explicit = true;
+        }
+
         if !new_caps.supports_domain {
             form.rd_domain
                 .update(cx, |input, cx| input.set_value("", cx));
@@ -832,6 +837,20 @@ impl Shellumi {
                 }
             }
         };
+
+        if proto == ConnectionProtocol::WinRm
+            && shellumi_core::winrm::WinRmEndpoint::from_saved_host(
+                destination.host(),
+                destination.port().get(),
+            )
+            .is_err()
+        {
+            let msg = "Enter a WinRM hostname or IP address, not a URL.".to_owned();
+            self.form_error = Some(msg.clone());
+            self.inspector_coordinator.fail_save(&active_vid, gen, msg);
+            cx.notify();
+            return;
+        }
 
         if name.trim().is_empty() || name.chars().any(char::is_control) {
             self.form_error = Some("Enter a display name without control characters.".into());

@@ -187,6 +187,7 @@ synchronization architecture.
 
 ### WinRM login and Windows metrics
 
-The experimental CLI checks only a configured HTTPS listener. Vault
-credentials, authenticated PowerShell sessions, and opt-in Windows metrics
-remain open in [issue #17](https://github.com/MJKhaani/Shellumi/issues/17).
+The experimental CLI checks only a configured HTTPS listener. The Windows
+desktop adds an authenticated HTTPS PowerShell command console with a fresh
+password prompt. Live Windows listener acceptance, vault-backed WinRM
+credentials, non-Windows clients, and opt-in Windows metrics remain open in [issue #17](https://github.com/MJKhaani/Shellumi/issues/17).

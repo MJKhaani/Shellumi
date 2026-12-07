@@ -890,6 +890,10 @@ struct Shellumi {
         u64,
         shellumi_storage::server_sync::fenced_inventory::SharedDesktopSelection,
     >,
+    winrm_windows: Vec<(
+        String,
+        gpui::WindowHandle<ui::winrm_session::WinRmSessionView>,
+    )>,
     shared_rdp_cancel: std::collections::HashMap<u64, tokio::sync::watch::Sender<bool>>,
     desktop: desktop::DesktopUi,
     pub(crate) terminal_resources: terminal_resources::TerminalResources,
@@ -2466,6 +2470,7 @@ impl Shellumi {
             },
             rd_credential_edit_gen: std::collections::HashMap::new(),
             shared_rdp_selections: std::collections::HashMap::new(),
+            winrm_windows: Vec::new(),
             shared_rdp_cancel: std::collections::HashMap::new(),
             desktop,
             terminal_resources: terminal_resources::TerminalResources::default(),
@@ -3165,6 +3170,7 @@ impl Shellumi {
         if self.approved_close_once {
             self.approved_close_once = false;
             self.finalize_all_active_recordings("Window closed", cx);
+            self.close_all_winrm_windows(cx);
             return true;
         }
         if !self
@@ -3179,6 +3185,7 @@ impl Shellumi {
             return false;
         }
         self.finalize_all_active_recordings("Window closed", cx);
+        self.close_all_winrm_windows(cx);
         true
     }
 
