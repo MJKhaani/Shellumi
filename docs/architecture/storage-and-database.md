@@ -6,11 +6,12 @@
 
 Shellumi uses local async **Turso** (`turso`) SQLite databases with experimental AES-256-GCM page encryption enabled for every vault (`vaults/default.db` and `vaults/<vault-id>.db`).
 
-## Current Schema Version: `32`
+## Current Schema Version: `36`
 
 | Table(s) | Purpose |
 | :--- | :--- |
 | `hosts`, `groups`, `identities` | Vault-scoped inventory; Schema 32 adds `sync_id` and `unresolved_identity_sync_id` / `unresolved_identity_name` / `auth_dependency_unresolved` |
+| `vault_host_passwords` (Schema 36) | Encrypted password envelopes bound to the vault and host, not plaintext or OS credential references |
 | `snippets`, `tunnels`, `workspaces` | Reusable scripts, SSH port-forwarding rules, and saved multi-session layouts |
 | `sftp_transfers`, `session_recordings` | Transfer history and opt-in Asciicast v2 recording metadata |
 | `cloud_providers`, `discovered_hosts` | Local infrastructure provider records and merged discovery inventory |
@@ -20,7 +21,8 @@ Shellumi uses local async **Turso** (`turso`) SQLite databases with experimental
 
 ## Transactional & Migration Guarantees
 
-- **Idempotent Migrations:** `HostStore::open_with_key` runs migrations inside `BEGIN IMMEDIATE` transactions, checks `PRAGMA table_info(...)` before `ALTER TABLE` in Schema 32, and rejects databases whose `PRAGMA user_version > SCHEMA_VERSION`.
+- **Schema Compatibility:** `HostStore::open_with_key` rejects a newer schema with upgrade guidance. It rereads older schemas under the write lock and runs all required steps in one transaction on a background task in the desktop app.
+- **Encrypted Recovery Copy:** Existing numbered encrypted vaults are copied before schema changes. The database and any WAL are checked against the source, and the copy is reopened at the original schema using the original key. A failed backup prevents migration; the final schema is verified before commit.
 - **Fail-Closed Encryption:** Opening an encrypted vault path without its 256-bit DEK is refused before any SQLite file creation or query executes.
 - **Atomic Host+Identity+Sync Commits:** `save_host_with_identity_and_journal_tx_inner` creates/updates the identity and host, serializes sanitized sync payloads, updates `vault_mutations`, and marks `credential_operations` as `Committed` in a single SQLite transaction.
 

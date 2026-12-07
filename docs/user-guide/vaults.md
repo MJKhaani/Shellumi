@@ -19,6 +19,14 @@ Every host, group, identity, snippet, tunnel, workspace, and session recording i
 - Switching vaults or closing one window never alters or terminates another window's sessions.
 - Cross-vault copying/moving requires explicit user confirmation so company credentials never mix silently.
 
+## Database Upgrades
+
+When you first open an encrypted vault after installing a build with a newer database schema, Shellumi verifies a local encrypted recovery copy before applying the upgrade. It applies the schema changes together; if they fail, Shellumi does not mark the vault as upgraded. No setup or reset is needed. If Shellumi cannot verify the copy, close other instances, check disk space and vault folder permissions, then reopen the vault.
+
+The hidden `.<db-name>.schema-<old>-to-<new>-…` folder next to the database contains the pre-upgrade copy. It requires the original vault key and its matching manifest or unlock material. Keep it private. Do not copy over the live vault or change its schema version manually. For recovery, close all Shellumi processes and work from a **separate copy** of the backup database and its matching WAL, if present. Keep the original backup and the current vault intact; the older copy cannot contain changes made after the upgrade.
+
+If an older build refuses to open a vault already upgraded by a newer build, use the newer Shellumi executable. The current schema is independent of the app's displayed release version.
+
 ## Backup, Export, Rollback & CLI
 
 ```bash

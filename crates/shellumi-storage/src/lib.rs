@@ -1,4 +1,4 @@
-//! Local Turso storage. Credentials are never stored in this database.
+//! Local Turso storage for vault data and encrypted host password envelopes.
 pub mod desktop;
 pub mod discard;
 mod drive_credential_recovery;
@@ -9,6 +9,7 @@ mod portable_credentials;
 pub use portable_credentials::CredentialInventoryBackup;
 mod group_portability;
 pub mod migration;
+mod schema_upgrade;
 pub mod server_sync;
 use base64::Engine;
 pub use discard::{
@@ -34,7 +35,9 @@ use shellumi_core::{
 };
 use std::fmt;
 use std::str::FromStr;
-use turso::{transaction::TransactionBehavior, Builder, Connection, Database};
+#[cfg(test)]
+use turso::Builder;
+use turso::{transaction::TransactionBehavior, Connection, Database};
 
 const SCHEMA_VERSION: i64 = 36;
 mod host_password;
@@ -85,6 +88,8 @@ impl EnrollmentOperationRecord {
 pub enum StorageError {
     Database(turso::Error),
     UnsupportedSchema(i64),
+    SchemaBackupFailed { from: i64, to: i64 },
+    IncompleteSchemaUpgrade { from: i64, found: i64 },
     InvalidName,
     InvalidGroupName,
     InvalidTag,
@@ -145,8 +150,23 @@ impl fmt::Display for StorageError {
             Self::DatabaseBusy(msg) => write!(f, "database busy: {msg}"),
             Self::VaultLocked(msg) => write!(f, "vault locked: {msg}"),
             Self::UnsupportedSchema(version) => {
-                write!(f, "unsupported database schema version {version}")
+                if *version > SCHEMA_VERSION {
+                    write!(
+                        f,
+                        "this vault uses database schema {version}, but this Shellumi build supports up to {SCHEMA_VERSION}. Open it with a newer Shellumi build. Do not reset the vault."
+                    )
+                } else {
+                    write!(f, "invalid database schema version {version}; the vault was not upgraded")
+                }
             }
+            Self::SchemaBackupFailed { from, to } => write!(
+                f,
+                "could not verify the backup for vault upgrade {from} → {to}. No schema changes were applied. Close other Shellumi instances, check disk space and vault folder permissions, then reopen the vault."
+            ),
+            Self::IncompleteSchemaUpgrade { from, found } => write!(
+                f,
+                "vault upgrade from schema {from} did not reach schema {SCHEMA_VERSION} (found {found}). The upgrade was rolled back. Do not reset the vault."
+            ),
             Self::InvalidName => f.write_str("invalid host name"),
             Self::InvalidGroupName => f.write_str("group name must not contain control characters"),
             Self::InvalidTag => f.write_str("tag must not contain commas or control characters"),
@@ -1585,48 +1605,32 @@ impl HostStore {
                     .to_string(),
             ));
         }
-        let builder = Builder::new_local(path);
-        let builder = if let Some(k) = key {
-            builder
-                .experimental_encryption(true)
-                .with_encryption(turso::core::EncryptionOpts {
-                    cipher: "aes256gcm".to_string(),
-                    hexkey: hex::encode(k.expose_bytes()),
-                })
-        } else {
-            builder
-        };
-        let database = builder.build().await?;
+        let database = schema_upgrade::open_database(path, key).await?;
         let mut connection = database.connect()?;
         connection.execute("PRAGMA foreign_keys = ON", ()).await?;
 
-        // Read schema version without holding a write transaction lock
-        let mut rows = connection.query("PRAGMA user_version", ()).await?;
-        let version: i64 = rows
-            .next()
-            .await?
-            .ok_or(StorageError::MissingSchemaVersion)?
-            .get(0)?;
-        drop(rows);
+        let version = schema_upgrade::version(&connection).await?;
+        let plan = schema_upgrade::SchemaPlan::for_version(version).inspect_err(|error| {
+            tracing::error!(version, max_version = SCHEMA_VERSION, %error, "Unsupported database schema version");
+        })?;
 
-        if !(0..=SCHEMA_VERSION).contains(&version) {
-            tracing::error!(
-                version,
-                max_version = SCHEMA_VERSION,
-                "Unsupported database schema version"
-            );
-            return Err(StorageError::UnsupportedSchema(version));
-        }
-
-        if version < SCHEMA_VERSION {
-            tracing::info!(
-                from_version = version,
-                to_version = SCHEMA_VERSION,
-                "Applying database schema migrations"
-            );
+        if plan != schema_upgrade::SchemaPlan::Current {
             let tx = connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .await?;
+            // Another opener may have upgraded this vault while we waited for the
+            // writer lock. Read the version again before copying or changing it.
+            let version = schema_upgrade::version(&tx).await?;
+            let plan = schema_upgrade::SchemaPlan::for_version(version)?;
+            tracing::info!(?plan, "Preparing vault database schema");
+            if let (schema_upgrade::SchemaPlan::Upgrade { from, to }, Some(key), false) =
+                (plan, key, path == ":memory:")
+            {
+                let backup =
+                    schema_upgrade::backup_encrypted(std::path::Path::new(path), key, from, to)
+                        .await?;
+                tracing::info!(from, to, backup = %backup.display(), "Verified encrypted pre-upgrade vault backup");
+            }
             if version == 0 {
                 tx.execute(
                     "CREATE TABLE IF NOT EXISTS identities (
@@ -3701,6 +3705,19 @@ impl HostStore {
                     }
                 }
                 tx.execute("PRAGMA user_version = 36", ()).await?;
+            }
+            let applied = schema_upgrade::version(&tx).await?;
+            if applied != SCHEMA_VERSION {
+                tracing::error!(
+                    applied,
+                    expected = SCHEMA_VERSION,
+                    "Incomplete vault migration; rolling back"
+                );
+                tx.rollback().await?;
+                return Err(StorageError::IncompleteSchemaUpgrade {
+                    from: version,
+                    found: applied,
+                });
             }
             tx.commit().await?;
         }

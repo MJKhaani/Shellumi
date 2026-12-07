@@ -229,7 +229,7 @@ impl Render for Shellumi {
                     .items_center()
                     .justify_center()
                     .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                    .child("Opening vault…"),
+                    .child("Opening vault and checking for database upgrades…"),
             );
         }
 
