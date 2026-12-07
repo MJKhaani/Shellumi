@@ -40,6 +40,7 @@ pub(crate) struct InviteScope {
 mod app_render;
 mod askpass;
 mod bell_audio;
+mod ssh_trust;
 
 mod connection;
 mod data_path;

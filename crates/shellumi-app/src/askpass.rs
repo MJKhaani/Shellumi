@@ -1,6 +1,21 @@
-//! OpenSSH-only credential helper. It never examines terminal output or confirms trust.
+//! OpenSSH helper with separate credential and credential-free trust modes.
 use shellumi_core::connection::{askpass_reference, is_askpass_secret_supported, ConnectionPlan};
 use shellumi_terminal::TerminalCommand;
+
+pub(super) fn executable() -> Result<String, String> {
+    let executable = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "The askpass executable path is not UTF-8.")?;
+    #[cfg(windows)]
+    let executable = if executable.contains(' ') && !executable.starts_with('"') {
+        format!("\"{executable}\"")
+    } else {
+        executable
+    };
+    Ok(executable)
+}
 
 pub(super) fn environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>, String> {
     tracing::debug!(
@@ -13,17 +28,7 @@ pub(super) fn environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>
     }
     // The helper performs the secure-store lookup itself. Doing it here as
     // well causes duplicate OS authorization prompts without proving delivery.
-    let executable = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .into_os_string()
-        .into_string()
-        .map_err(|_| "The askpass executable path is not UTF-8.")?;
-    #[cfg(windows)]
-    let executable = if executable.contains(' ') && !executable.starts_with('"') {
-        format!("\"{executable}\"")
-    } else {
-        executable
-    };
+    let executable = executable()?;
     let mut env = vec![
         ("SSH_ASKPASS".into(), executable),
         ("SSH_ASKPASS_REQUIRE".into(), "force".into()),
@@ -50,6 +55,8 @@ pub(super) fn environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>
     }
     // Clear the confirmation flag: only OpenSSH's own invocation may set it.
     env.push(("SSH_ASKPASS_PROMPT".into(), String::new()));
+    env.push(("SHELLUMI_ASKPASS_TRUST_REPORT".into(), String::new()));
+    env.push(("SHELLUMI_ASKPASS_TRUST_APPROVAL".into(), String::new()));
     Ok(env)
 }
 pub(super) fn command(
@@ -67,6 +74,10 @@ pub(super) fn run() -> i32 {
     fn invoke() -> Result<(), String> {
         let prompt = std::env::args().nth(1).ok_or("Missing askpass prompt.")?;
         let env = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+        if let Some(report) = env("SHELLUMI_ASKPASS_TRUST_REPORT") {
+            return super::ssh_trust::answer_probe(&prompt, std::path::Path::new(&report))
+                .map_err(str::to_owned);
+        }
         let target = env("SHELLUMI_ASKPASS_TARGET").ok_or("Missing authentication target.")?;
         let key = env("SHELLUMI_ASKPASS_KEY");
         let password = env("SHELLUMI_ASKPASS_PASSWORD_REF");
