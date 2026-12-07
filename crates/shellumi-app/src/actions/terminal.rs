@@ -100,7 +100,8 @@ impl Shellumi {
                                                 shellumi_terminal::TerminalEvent::Bell => {
                                                     let bell_mode =
                                                         app.desktop.preferences.bell_mode.as_str();
-                                                    if bell_mode == "visual" || bell_mode == "both"
+                                                    if app.desktop.preferences.animations_enabled
+                                                        && (bell_mode == "visual" || bell_mode == "both")
                                                     {
                                                         pane.bell_flash_until = Some(
                                                             std::time::Instant::now()

@@ -162,6 +162,23 @@ When total window width or available primary content width drops below the minim
 
 ---
 
+### Interface motion
+
+Use the shared `shellumi-ui::motion` one-shot fade and selection tokens for
+deliberate changes. The device-local **Settings → Appearance → Interface
+animations** toggle defaults on and takes effect without restarting. Turning
+it off removes these transitions, the optional reachability heartbeat and
+the decorative terminal bell flash; the static state, audible bell setting,
+the cursor preference and actual data graphs remain independent.
+
+Menus, command palette, and light wizard pages fade in without delaying
+focus; the inspector sets its final width immediately and then fades. Keep
+the notification footer at a constant height and fade only its card; stale
+dismiss timers must not clear a newer notice. Selectors ease only their
+background. Never animate workspace or PTY geometry, SFTP list rows, or RDP
+framebuffer coordinates. Security/destructive decisions stay immediate.
+Native visual and rendering performance acceptance is separate from tests.
+
 ## 5. Remote Desktop Coordinate Mapping
 
 Coordinate mapping converts measured window coordinates to native remote framebuffer coordinates:

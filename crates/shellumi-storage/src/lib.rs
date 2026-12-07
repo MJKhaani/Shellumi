@@ -91,6 +91,8 @@ pub enum StorageError {
     UnsupportedSchema(i64),
     SchemaBackupFailed { from: i64, to: i64 },
     IncompleteSchemaUpgrade { from: i64, found: i64 },
+    SchemaUpgradeFailed { from: i64, to: i64 },
+    SchemaContentConflict(&'static str),
     InvalidName,
     InvalidGroupName,
     InvalidTag,
@@ -120,6 +122,19 @@ pub enum StorageError {
 }
 
 impl StorageError {
+    /// Schema errors require compatibility or recovery guidance, never another
+    /// password prompt or a setup restart.
+    pub fn is_schema_upgrade_error(&self) -> bool {
+        matches!(
+            self,
+            Self::UnsupportedSchema(_)
+                | Self::SchemaBackupFailed { .. }
+                | Self::IncompleteSchemaUpgrade { .. }
+                | Self::SchemaUpgradeFailed { .. }
+                | Self::SchemaContentConflict(_)
+        )
+    }
+
     /// Returns true if this error represents database concurrency contention or lock timeout.
     pub fn is_busy(&self) -> bool {
         match self {
@@ -167,6 +182,14 @@ impl fmt::Display for StorageError {
             Self::IncompleteSchemaUpgrade { from, found } => write!(
                 f,
                 "vault upgrade from schema {from} did not reach schema {SCHEMA_VERSION} (found {found}). The upgrade was rolled back. Do not reset the vault."
+            ),
+            Self::SchemaUpgradeFailed { from, to } => write!(
+                f,
+                "database upgrade from schema {from} to {to} failed before it could finish safely. Keep the original vault and any recovery copy. Do not reset the vault."
+            ),
+            Self::SchemaContentConflict(reason) => write!(
+                f,
+                "{reason}. Upgrade stopped without changing the vault. Keep the original vault and any recovery copy. Do not reset the vault."
             ),
             Self::InvalidName => f.write_str("invalid host name"),
             Self::InvalidGroupName => f.write_str("group name must not contain control characters"),
@@ -1627,7 +1650,14 @@ impl HostStore {
             // Another opener may have upgraded this vault while we waited for the
             // writer lock. Read the version again before copying or changing it.
             let version = schema_upgrade::version(&tx).await?;
-            let plan = schema_upgrade::SchemaPlan::for_version(version)?;
+            let plan = if version == 0 && !schema_upgrade::is_empty_schema(&tx).await? {
+                schema_upgrade::SchemaPlan::Upgrade {
+                    from: version,
+                    to: SCHEMA_VERSION,
+                }
+            } else {
+                schema_upgrade::SchemaPlan::for_version(version)?
+            };
             tracing::info!(?plan, "Preparing vault database schema");
             if let (schema_upgrade::SchemaPlan::Upgrade { from, to }, Some(key), false) =
                 (plan, key, path == ":memory:")
@@ -1636,6 +1666,12 @@ impl HostStore {
                     schema_upgrade::backup_encrypted(std::path::Path::new(path), key, from, to)
                         .await?;
                 tracing::info!(from, to, backup = %backup.display(), "Verified encrypted pre-upgrade vault backup");
+            }
+            let migration = async {
+            if matches!(plan, schema_upgrade::SchemaPlan::Upgrade { from: 0, .. }) {
+                return Err(StorageError::SchemaContentConflict(
+                    "This database contains data but has no recognized schema version",
+                ));
             }
             if version == 0 {
                 tx.execute(
@@ -3705,8 +3741,8 @@ impl HostStore {
                         )
                         .await?;
                     if existing.next().await?.is_some() {
-                        return Err(StorageError::Serialization(
-                            "Vault password table is not empty under a pre-36 schema. Upgrade stopped without changing the vault.".into(),
+                        return Err(StorageError::SchemaContentConflict(
+                            "Vault password table is not empty under a pre-36 schema",
                         ));
                     }
                 }
@@ -3734,27 +3770,52 @@ impl HostStore {
                         (),
                     ).await?;
                     if existing.next().await?.is_some() {
-                        return Err(StorageError::Serialization(
-                            "Portable SSH key table is not empty under a pre-37 schema. Upgrade stopped without changing the vault.".into(),
+                        return Err(StorageError::SchemaContentConflict(
+                            "Portable SSH key table is not empty under a pre-37 schema",
                         ));
                     }
                 }
                 tx.execute("PRAGMA user_version = 37", ()).await?;
             }
-            let applied = schema_upgrade::version(&tx).await?;
-            if applied != SCHEMA_VERSION {
-                tracing::error!(
-                    applied,
-                    expected = SCHEMA_VERSION,
-                    "Incomplete vault migration; rolling back"
-                );
+                let applied = schema_upgrade::version(&tx).await?;
+                if applied != SCHEMA_VERSION {
+                    tracing::error!(
+                        applied,
+                        expected = SCHEMA_VERSION,
+                        "Incomplete vault migration; rolling back"
+                    );
+                    return Err(StorageError::IncompleteSchemaUpgrade {
+                        from: version,
+                        found: applied,
+                    });
+                }
+                if matches!(plan, schema_upgrade::SchemaPlan::Upgrade { .. }) {
+                    schema_upgrade::check_integrity(&tx).await?;
+                }
+                Ok::<_, StorageError>(())
+            }
+            .await;
+            if let Err(error) = migration {
+                tracing::error!(from = version, to = SCHEMA_VERSION, %error, "Vault schema migration failed");
                 tx.rollback().await?;
-                return Err(StorageError::IncompleteSchemaUpgrade {
+                if !matches!(plan, schema_upgrade::SchemaPlan::Upgrade { .. })
+                    || error.is_schema_upgrade_error()
+                {
+                    return Err(error);
+                }
+                return Err(StorageError::SchemaUpgradeFailed {
                     from: version,
-                    found: applied,
+                    to: SCHEMA_VERSION,
                 });
             }
-            tx.commit().await?;
+            tx.commit().await.map_err(|error| {
+                tracing::error!(from = version, to = SCHEMA_VERSION, %error, "Could not commit vault schema transaction");
+                if matches!(plan, schema_upgrade::SchemaPlan::Upgrade { .. }) {
+                    StorageError::SchemaUpgradeFailed { from: version, to: SCHEMA_VERSION }
+                } else {
+                    error.into()
+                }
+            })?;
         }
         tracing::debug!(
             path,

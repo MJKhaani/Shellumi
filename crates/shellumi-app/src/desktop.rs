@@ -32,6 +32,7 @@ pub(super) struct DesktopUi {
     pub message: Option<String>,
     pub notice_observed: Option<String>,
     pub notice_generation: u64,
+    pub notice_exiting: Option<String>,
     pub selected_snippet: Option<i64>,
     pub snippet_tag: Option<String>,
     pub search: Entity<TextInput>,
@@ -123,6 +124,7 @@ impl DesktopUi {
             message: None,
             notice_observed: None,
             notice_generation: 0,
+            notice_exiting: None,
             selected_snippet: None,
             snippet_tag: None,
             search,
@@ -893,6 +895,7 @@ impl Shellumi {
                     (preferences.scrollback_lines as i32 + delta).clamp(100, 50000) as usize
             }
             "hidden" => preferences.show_hidden_files = !preferences.show_hidden_files,
+            "animations" => preferences.animations_enabled = !preferences.animations_enabled,
             "legacy_ssh" => {
                 preferences.allow_legacy_ssh_algorithms = !preferences.allow_legacy_ssh_algorithms;
             }
@@ -986,7 +989,8 @@ impl Shellumi {
         if vault_policy {
             self.desktop_command(Command::SavePreferences(preferences), cx);
         } else {
-            let monitoring_only = key.starts_with("monitor_")
+            let monitoring_only = key == "animations"
+                || key.starts_with("monitor_")
                 || (key == "reset" && self.desktop.settings_section == "Monitoring");
             self.save_device_preferences_and_apply(preferences, !monitoring_only, cx);
         }
@@ -1128,10 +1132,31 @@ impl Shellumi {
         if self.desktop.notice_observed == self.desktop.message {
             return;
         }
-        self.desktop.notice_observed = self.desktop.message.clone();
+        let previous = std::mem::replace(
+            &mut self.desktop.notice_observed,
+            self.desktop.message.clone(),
+        );
         self.desktop.notice_generation = self.desktop.notice_generation.wrapping_add(1);
         let generation = self.desktop.notice_generation;
+        self.desktop.notice_exiting = None;
         let Some(message) = self.desktop.message.clone() else {
+            if self.desktop.preferences.animations_enabled {
+                self.desktop.notice_exiting = previous;
+            }
+            if self.desktop.notice_exiting.is_some() {
+                cx.spawn(async move |app, cx| {
+                    cx.background_executor()
+                        .timer(shellumi_ui::motion::NOTICE_EXIT)
+                        .await;
+                    let _ = app.update(cx, |app, cx| {
+                        if app.desktop.notice_generation == generation {
+                            app.desktop.notice_exiting = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
             return;
         };
         cx.spawn(async move |app, cx| {
@@ -1143,7 +1168,6 @@ impl Shellumi {
                     && app.desktop.message.as_ref() == Some(&message)
                 {
                     app.desktop.message = None;
-                    app.desktop.notice_observed = None;
                     cx.notify();
                 }
             });
@@ -1151,17 +1175,43 @@ impl Shellumi {
         .detach();
     }
 
-    pub(crate) fn render_transient_notice(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        self.desktop.message.as_ref().map(|message| {
-            shellumi_ui::components::notice::transient_notice(
+    pub(crate) fn transient_notice_slot(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use shellumi_ui::{components::notice, motion};
+        let enabled = self.desktop.preferences.animations_enabled;
+        // The notice never borrows rows from the live terminal. Reserve its
+        // small footer lane, even when the previous generation is gone.
+        let slot = div()
+            .h(px(36.0))
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .overflow_hidden();
+        if let Some(message) = &self.desktop.message {
+            let card = notice::transient_notice(
                 message.clone(),
                 cx.listener(|app, _, _, cx| {
                     app.desktop.message = None;
                     cx.notify();
                 }),
-            )
-        })
+            );
+            return slot.child(motion::enter(
+                card,
+                ("notice-open", self.desktop.notice_generation),
+                enabled,
+                motion::Entrance::Notice,
+            ));
+        }
+        if enabled {
+            if let Some(message) = &self.desktop.notice_exiting {
+                return slot.child(motion::notice_exit(
+                    notice::transient_notice_visual(message.clone()),
+                    ("notice-close", self.desktop.notice_generation),
+                ));
+            }
+        }
+        slot
     }
+
     fn tools_page(&self, page: &'static str, cx: &mut Context<Self>) -> gpui::Div {
         if page == "Vaults" {
             if let Some(modal) = &self.team_modal {

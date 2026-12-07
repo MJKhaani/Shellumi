@@ -305,7 +305,7 @@ impl SetupWizardView {
                             "Check host reachability (ICMP)", |draft| &mut draft.host_reachability, cx))
                         .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY))
                             .child("Show the latest ping result around each host logo. A reply shows a repeating double heartbeat; no reply does not mean offline."))
-                        .child(crate::host_reachability::host_reachability_preview()),
+                        .child(crate::host_reachability::host_reachability_preview(self.interface_animations)),
                 )
                 .child(
                     div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()

@@ -52,6 +52,7 @@ pub enum NavigationRequest {
     SwitchTab(Option<usize>),
     CloseTab(u64),
     CloseWindow,
+    QuitApplication,
 }
 
 /// State of the active Inspector in a window.
@@ -338,7 +339,8 @@ impl InspectorCoordinator {
                 | NavigationRequest::BrowseGroup(_)
                 | NavigationRequest::SwitchTab(_)
                 | NavigationRequest::CloseTab(_)
-                | NavigationRequest::CloseWindow => {
+                | NavigationRequest::CloseWindow
+                | NavigationRequest::QuitApplication => {
                     self.active = None;
                 }
             }
@@ -907,6 +909,26 @@ mod tests {
         assert!(!allowed);
         assert!(coord.is_guard_active());
         assert_eq!(coord.pending_guard(), Some(&NavigationRequest::CloseWindow));
+    }
+
+    #[test]
+    fn dirty_window_keeps_an_explicit_quit_distinct_from_window_close() {
+        let mut coord = InspectorCoordinator::new();
+        coord.open(
+            "v1",
+            InspectorTarget::Workspace(Some(30)),
+            InspectorMode::Edit,
+            None,
+        );
+        coord.set_dirty(true);
+        assert!(!coord.request_navigation(NavigationRequest::QuitApplication));
+        assert_eq!(
+            coord.pending_guard(),
+            Some(&NavigationRequest::QuitApplication)
+        );
+        coord.confirm_discard();
+        assert!(!coord.is_open());
+        assert!(!coord.is_guard_active());
     }
 
     #[test]

@@ -75,6 +75,7 @@ pub struct Preferences {
     pub terminal_line_height_percent: u16,
     pub scrollback_lines: usize,
     pub ui_font_size: u16,
+    pub animations_enabled: bool,
     pub show_hidden_files: bool,
     pub startup_overview: bool,
     pub update_channel: shellumi_core::update::UpdateChannel,
@@ -105,6 +106,7 @@ impl Default for Preferences {
             terminal_line_height_percent: 150,
             scrollback_lines: 5000,
             ui_font_size: 13,
+            animations_enabled: true,
             show_hidden_files: false,
             startup_overview: true,
             update_channel: shellumi_core::update::UpdateChannel::default(),
@@ -182,7 +184,10 @@ impl Preferences {
                 self.update_channel = defaults.update_channel;
                 self.automatic_update_check = defaults.automatic_update_check;
             }
-            "Appearance" => self.ui_font_size = defaults.ui_font_size,
+            "Appearance" => {
+                self.ui_font_size = defaults.ui_font_size;
+                self.animations_enabled = defaults.animations_enabled;
+            }
             "Terminal" => {
                 self.terminal_theme = defaults.terminal_theme;
                 self.local_shell = defaults.local_shell;
@@ -2038,5 +2043,23 @@ mod settings_rebuild_tests {
         assert!(prefs.record_input_enabled);
         prefs.terminal_line_height_percent = 201;
         assert!(prefs.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod interface_motion_tests {
+    use super::Preferences;
+
+    #[test]
+    fn interface_motion_defaults_on_and_off_survives_reload() {
+        let defaults: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(defaults.animations_enabled);
+        let saved: Preferences = serde_json::from_str(r#"{"animations_enabled":false}"#).unwrap();
+        assert!(!saved.animations_enabled);
+        let mut reopened: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert!(!reopened.animations_enabled);
+        assert!(reopened.reset_category("Appearance"));
+        assert!(reopened.animations_enabled);
     }
 }

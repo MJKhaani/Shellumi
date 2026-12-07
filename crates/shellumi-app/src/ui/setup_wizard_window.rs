@@ -98,6 +98,7 @@ pub struct SetupWizardView {
     // Verification report
     pub(crate) verification_report: Option<SetupVerificationReport>,
     pub(crate) device_preferences_db: PathBuf,
+    pub(super) interface_animations: bool,
     appearance: AppearanceState,
     monitoring_focus: [gpui::FocusHandle; 3],
 }
@@ -219,6 +220,7 @@ impl SetupWizardView {
             server_device_name_input,
             verification_report: None,
             device_preferences_db,
+            interface_animations: false,
             appearance: AppearanceState::default(),
             monitoring_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
@@ -253,6 +255,26 @@ impl SetupWizardView {
                 if let Some(database) = device_preferences_db {
                     view.device_preferences_db = PathBuf::from(database);
                 }
+                let path = view.device_preferences_db.clone();
+                let load = cx.background_executor().spawn(async move {
+                    let path = path.to_str().ok_or("Invalid device preferences path.")?;
+                    crate::app_appearance::load_device_preferences(path)
+                });
+                cx.spawn(async move |wizard, cx| {
+                    let result = load.await;
+                    let _ = wizard.update(cx, |wizard, cx| {
+                        match result {
+                            Ok(preferences) => {
+                                wizard.interface_animations = preferences.animations_enabled
+                            }
+                            Err(_) => {
+                                tracing::warn!("Could not load the wizard's motion preference")
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
                 view
             })
         })
@@ -2261,6 +2283,14 @@ impl Render for SetupWizardView {
                 )
             });
 
+        let page = self.controller.current_page;
+        let body = shellumi_ui::motion::enter(
+            self.render_page_body(cx),
+            page.title(),
+            self.interface_animations
+                && matches!(page, WizardPage::FreshWelcome | WizardPage::Appearance),
+            shellumi_ui::motion::Entrance::Wizard,
+        );
         let mut content_col = div()
             .w(px(col_w))
             .py_6()
@@ -2268,7 +2298,7 @@ impl Render for SetupWizardView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(self.render_page_body(cx));
+            .child(body);
 
         if let Some(banner) = self.render_operation_banner(cx) {
             content_col = content_col.child(banner);

@@ -187,6 +187,64 @@ impl Shellumi {
                             .on_click(cx.listener(|app, _, _, cx| app.open_setup_wizard(cx)))
                             .into_any_element(),
                     ));
+                let tray = crate::system_tray::settings(cx);
+                let tray_icon = if !tray.icon_supported {
+                    muted("Unavailable").into_any_element()
+                } else if tray.saving {
+                    muted("Saving…").into_any_element()
+                } else {
+                    button(
+                        "tray-show-icon",
+                        if tray.preferences.show_icon {
+                            "On"
+                        } else {
+                            "Off"
+                        },
+                    )
+                    .on_click(
+                        cx.listener(|_, _, _, cx| crate::system_tray::change_preference(true, cx)),
+                    )
+                    .into_any_element()
+                };
+                content = content.child(row(
+                    "System tray icon",
+                    "Add Show Shellumi and Quit Shellumi to the system tray or menu bar.".into(),
+                    tray_icon,
+                ));
+                if tray.icon_unavailable {
+                    content = content.child(row("Tray icon unavailable",
+                        "This desktop session did not register a tray icon. Closing windows works as usual.".into(),
+                        button("tray-retry", "Retry").on_click(cx.listener(|_, _, _, cx| crate::system_tray::retry(cx)))
+                            .into_any_element()));
+                }
+                let keep_running = if tray.hide_supported
+                    && tray.preferences.show_icon
+                    && !tray.icon_unavailable
+                    && !tray.saving
+                {
+                    button(
+                        "tray-keep-running",
+                        if tray.preferences.keep_running {
+                            "On"
+                        } else {
+                            "Off"
+                        },
+                    )
+                    .on_click(
+                        cx.listener(|_, _, _, cx| crate::system_tray::change_preference(false, cx)),
+                    )
+                    .into_any_element()
+                } else {
+                    muted(if tray.hide_supported {
+                        "Requires the tray icon"
+                    } else {
+                        "Unavailable on this platform"
+                    })
+                    .into_any_element()
+                };
+                content = content.child(row("Keep running when the last window closes",
+                    "Hide the last window without closing its sessions or drafts. Use the tray menu to show it again or quit.".into(),
+                    keep_running));
             }
             "Appearance" => {
                 content = content
@@ -200,6 +258,17 @@ impl Shellumi {
                         "Color scheme",
                         "Changes application colors across every window. The terminal palette is independent.".into(),
                         self.app_scheme_picker(cx).into_any_element(),
+                    ))
+                    .child(row(
+                        "Interface animations",
+                        "Use subtle transitions in menus, panels, and status indicators. Turn off to reduce motion.".into(),
+                        button("interface-animations-toggle", if prefs.animations_enabled {
+                            "On"
+                        } else {
+                            "Off"
+                        }).on_click(cx.listener(|app, _, _, cx| {
+                            app.change_preference("animations", 0, cx);
+                        })).into_any_element(),
                     ));
             }
             "Terminal" => {
@@ -1228,8 +1297,8 @@ impl Shellumi {
 fn settings_keywords(section: &str) -> &'static str {
     match section {
         "Notifications" => "notifications native os test alerts permissions",
-        "General" => "general startup overview hosts local data setup wizard",
-        "Appearance" => "appearance interface ui font size color scheme theme",
+        "General" => "general startup overview hosts local data setup wizard tray icon background keep running",
+        "Appearance" => "appearance interface ui font size color scheme theme animations reduce motion",
         "Terminal" => "terminal theme dracula nord solarized font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection autocomplete shell integration",
         "Connections" => "connections ssh sshv1 plink legacy algorithms cisco rdp vnc mosh telnet serial open ssh agent forwarding protocol",
         "Files" => "files sftp hidden files browser",

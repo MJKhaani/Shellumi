@@ -78,3 +78,26 @@ Application appearance, sidebar collapse, startup screen, terminal presentation 
 - **Terminal resources (Experimental)** adds a compact, fixed-height bar with three equal-width line graphs above supported SSH terminals. Hover for plain-text CPU, memory, and network details. Each line tracks recent samples from oldest to newest. Missing samples are left blank rather than drawn as zero. Linux and macOS provide CPU, memory and network rates. Cisco IOS and IOS XE resource collection is paused; it does not run any Cisco monitoring commands. For macOS and Linux clients, enable monitoring before opening the saved direct SSH terminal, then connect normally with your password or key. Reconnect an already-open terminal after enabling it. There is no second password prompt, and a normally authorized Keychain may not prompt at all. If the SSH server refuses an extra channel, the terminal stays connected and Shellumi stops its background probes for that terminal. This is not a password failure. Neither RDP/VNC nor jump-only SSH is monitored.
 - **Host reachability (ICMP)** uses the same outline for the OS logo and its protocol fallback in Hosts Grid and List. A green border hugs the OS logo and gives a visible double heartbeat every few seconds while the most recent ping is a reply; amber means no reply, and a neutral outline means no current result. Hover over the icon for the exact status. A missing reply is not proof that the host is offline or that SSH/RDP is unavailable. Hosts behind a jump-only route aren’t checked.
 - All three switches are off by default. Set the resource interval (5–300 seconds, default 5) and the reachability interval (15–600 seconds, default 30) separately. **Reset category** turns them off and restores the intervals.
+
+## System tray and closing windows
+
+In **Settings → General**, turn on **System tray icon** to put **Show Shellumi**
+and **Quit Shellumi** in the Windows notification area, macOS menu bar, or a Linux
+desktop with a StatusNotifierItem tray. On Linux the icon depends on your
+desktop's tray support, which may need to be enabled separately. On Wayland,
+the compositor may decline requests to focus an existing window.
+
+On Windows and macOS, separately turn on **Keep running when the last window
+closes** to hide the final window rather than close it. Background sessions,
+transfers, recordings, and unsaved inspector drafts stay active. This does
+**not** lock the vault; use your operating system's lock screen when you step
+away. The X still closes individual windows when other windows are open. Click
+**Show Shellumi** in the tray to return to the same window, or **Quit Shellumi**
+to exit; if a draft has unsaved changes, Shellumi asks before discarding it.
+Turning off the tray icon also turns off keep-running.
+
+Both options are off by default. Keep-running is unavailable on Linux, and
+Shellumi falls back to normal window closing if it cannot verify that the icon
+is available. If the icon becomes unavailable while the window is hidden,
+Shellumi tries to reveal the window again. Tray preferences are device-local
+and not synchronized.

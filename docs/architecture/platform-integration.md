@@ -18,3 +18,19 @@
 ## Windows executable and workspace window icon
 
 The integrated workspace titlebar uses the hover variant of `shellumi_logo.png` on all platforms. Windows builds must compile `resources/shellumi.ico` as resource ID 1 and link it into `shellumi-app.exe` (not the CLI or test executables). MSVC builds discover the Windows SDK resource compiler or use `RC`; GNU builds use `WINDRES` or `windres`. A missing resource compiler is a build error, not a silently unbranded executable. CI and release packaging use `scripts/verify-windows-icon.py` to validate the actual executable's icon group and extraction. Native workspace windows also receive the embedded icon via `WM_SETICON`. Native Explorer and taskbar appearance still require interactive Windows acceptance; previously published binaries must be rebuilt.
+
+## Status-area integration
+
+The application owns one Rust tray object and dispatches native menu actions to
+GPUI through a bounded channel. The native status-area backend is AppKit on
+macOS, Shell_NotifyIcon on Windows, and StatusNotifierItem over D-Bus on Linux;
+there is no GTK application loop or synchronized preference. Tray entries
+contain only fixed Shellumi labels, never vault names, hostnames or credentials.
+
+The close-to-tray controller intercepts only a final ordinary close when both
+preferences are on and the native icon is registered; it hides the existing
+AppKit or Win32 window rather than destroying it. Linux GPUI cannot reliably
+hide and restore a Wayland toplevel, so the icon never changes close behavior
+there. Explicit application Quit follows the inspector draft guard in every
+window, then uses GPUI quit and session cleanup. Hiding a window is not a security
+lock and does not stop existing activity.

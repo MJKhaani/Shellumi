@@ -376,10 +376,13 @@ impl Shellumi {
             ),
             None => Reachability::Unavailable,
         };
-        let pulse = self
-            .host_reachability
-            .heartbeat_started
-            .map_or(Pulse::Still, Pulse::Inventory);
+        let pulse = if self.desktop.preferences.animations_enabled {
+            self.host_reachability
+                .heartbeat_started
+                .map_or(Pulse::Still, Pulse::Inventory)
+        } else {
+            Pulse::Still
+        };
         heartbeat_icon(host.id, state, pulse, image_size, icon).into_any_element()
     }
 }
@@ -509,7 +512,7 @@ fn heartbeat_icon(
 }
 
 /// Labeled illustration with the same border and heartbeat as Hosts. Never polls.
-pub(crate) fn host_reachability_preview() -> Div {
+pub(crate) fn host_reachability_preview(animations_enabled: bool) -> Div {
     let preview = |id, state, logo, label| {
         let image_size = 24.0;
         div()
@@ -519,7 +522,11 @@ pub(crate) fn host_reachability_preview() -> Div {
             .child(heartbeat_icon(
                 id,
                 state,
-                Pulse::Preview,
+                if animations_enabled {
+                    Pulse::Preview
+                } else {
+                    Pulse::Still
+                },
                 image_size,
                 crate::ui::icon::render_icon(logo, false, image_size),
             ))

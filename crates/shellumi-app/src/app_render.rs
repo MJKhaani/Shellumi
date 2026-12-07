@@ -35,7 +35,7 @@ impl Render for Shellumi {
                     window.remove_window();
                 }
                 PendingWindowAction::QuitApp => {
-                    cx.quit();
+                    cx.defer(crate::system_tray::request_quit);
                 }
             }
         }
@@ -191,15 +191,9 @@ impl Render for Shellumi {
             .on_action(cx.listener(|app, _: &ToggleSidebarCollapse, _, cx| {
                 app.toggle_sidebar_collapsed(cx);
             }))
-            .on_action(cx.listener(|app, _: &Quit, _window, cx| {
-                if !app
-                    .inspector_coordinator
-                    .request_navigation(crate::ui::inspector::NavigationRequest::CloseWindow)
-                {
-                    cx.notify();
-                    return;
-                }
-                cx.quit();
+            .on_action(cx.listener(|_, _: &Quit, _, cx| {
+                cx.stop_propagation();
+                cx.defer(crate::system_tray::request_quit);
             }))
             .on_action(cx.listener(|app, _: &AboutApp, window, cx| {
                 app.navigate_page("About", Some(window), cx);
@@ -1906,19 +1900,22 @@ impl Shellumi {
         primary: gpui::AnyElement,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let mut column = div().flex().flex_col().flex_1().min_w_0().min_h_0().child(
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .overflow_hidden()
-                .child(primary),
-        );
-        if let Some(notice) = self.render_transient_notice(cx) {
-            column = column.child(notice);
-        }
-        column
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(primary),
+            )
+            .child(self.transient_notice_slot(cx))
     }
 
     /// Shared workspace + Unified Inspector composition helper.
@@ -1979,7 +1976,12 @@ impl Shellumi {
             .child(workspace_sensor);
 
         if is_open {
-            let inspector = self.render_unified_inspector(window, cx);
+            let inspector = shellumi_ui::motion::enter(
+                self.render_unified_inspector(window, cx),
+                "inspector-entrance",
+                self.desktop.preferences.animations_enabled,
+                shellumi_ui::motion::Entrance::Inspector,
+            );
             if geom.presentation == crate::ui::layout::InspectorPresentation::FocusedContent {
                 container = container.child(
                     div()
@@ -2013,7 +2015,7 @@ impl Shellumi {
                                 ),
                         )
                         .child(div().flex_1().min_h_0().w_full().child(inspector))
-                        .children(self.render_transient_notice(cx)),
+                        .child(self.transient_notice_slot(cx)),
                 );
             } else {
                 container = container

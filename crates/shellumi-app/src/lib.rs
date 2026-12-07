@@ -45,6 +45,7 @@ mod imported_ssh_acceptance;
 mod imported_ssh_file;
 mod ssh_key_review;
 mod ssh_trust;
+mod system_tray;
 
 mod connection;
 mod data_path;
@@ -2439,6 +2440,9 @@ impl Shellumi {
             std::future::ready(())
         })
         .detach();
+        if let Some(database) = database.clone() {
+            cx.defer(move |cx| system_tray::main_window_ready(database, cx));
+        }
         let entity = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             let Some(entity) = entity.upgrade() else {
@@ -2925,35 +2929,43 @@ impl Shellumi {
                 } else {
                     div().child(glyph).into_any_element()
                 };
-                rail_links = rail_links.child(
-                    div()
-                        .id(gpui::SharedString::from(format!("nav-rail-{page}")))
-                        .w(px(38.0))
-                        .h(px(38.0))
-                        .rounded_lg()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .bg(if is_sel {
-                            rgb(MacTheme::SURFACE_ACTIVE)
-                        } else {
-                            rgba(0x00000000)
-                        })
-                        .text_color(if is_sel {
-                            rgb(MacTheme::ACCENT_BLUE)
-                        } else {
-                            rgb(MacTheme::TEXT_SECONDARY)
-                        })
-                        .hover(|s| {
-                            s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                        })
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.navigate_page(page, Some(window), cx);
-                        }))
-                        .child(icon_element),
-                );
+                let item = div()
+                    .id(gpui::SharedString::from(format!("nav-rail-{page}")))
+                    .w(px(38.0))
+                    .h(px(38.0))
+                    .rounded_lg()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .bg(if is_sel {
+                        rgb(MacTheme::SURFACE_ACTIVE)
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .text_color(if is_sel {
+                        rgb(MacTheme::ACCENT_BLUE)
+                    } else {
+                        rgb(MacTheme::TEXT_SECONDARY)
+                    })
+                    .hover(|s| {
+                        s.bg(rgb(MacTheme::SURFACE_HOVER))
+                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                    })
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.navigate_page(page, Some(window), cx);
+                    }))
+                    .child(icon_element);
+                rail_links = rail_links.child(if is_sel {
+                    shellumi_ui::motion::selection(
+                        item,
+                        gpui::SharedString::from(format!("rail-active-{page}")),
+                        self.desktop.preferences.animations_enabled,
+                        rgb(MacTheme::SURFACE_ACTIVE).into(),
+                    )
+                } else {
+                    item.into_any_element()
+                });
             }
 
             return div()
@@ -3049,47 +3061,55 @@ impl Shellumi {
                     .child(glyph)
                     .into_any_element()
             };
-            nav_links = nav_links.child(
-                div()
-                    .id(gpui::SharedString::from(format!("nav-{page}")))
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .text_xs()
-                    .cursor_pointer()
-                    .bg(if is_sel {
-                        rgb(MacTheme::SURFACE_ACTIVE)
+            let item = div()
+                .id(gpui::SharedString::from(format!("nav-{page}")))
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .text_xs()
+                .cursor_pointer()
+                .bg(if is_sel {
+                    rgb(MacTheme::SURFACE_ACTIVE)
+                } else {
+                    rgba(0x00000000)
+                })
+                .text_color(if is_sel {
+                    rgb(MacTheme::TEXT_PRIMARY)
+                } else {
+                    rgb(MacTheme::TEXT_SECONDARY)
+                })
+                .font_weight(if is_sel {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .hover(|style| {
+                    if !is_sel {
+                        style
+                            .bg(rgb(MacTheme::SURFACE_HOVER))
+                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
                     } else {
-                        rgba(0x00000000)
-                    })
-                    .text_color(if is_sel {
-                        rgb(MacTheme::TEXT_PRIMARY)
-                    } else {
-                        rgb(MacTheme::TEXT_SECONDARY)
-                    })
-                    .font_weight(if is_sel {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .hover(|style| {
-                        if !is_sel {
-                            style
-                                .bg(rgb(MacTheme::SURFACE_HOVER))
-                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                        } else {
-                            style
-                        }
-                    })
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.navigate_page(page, Some(window), cx);
-                    }))
-                    .child(icon_element)
-                    .child(page),
-            );
+                        style
+                    }
+                })
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.navigate_page(page, Some(window), cx);
+                }))
+                .child(icon_element)
+                .child(page);
+            nav_links = nav_links.child(if is_sel {
+                shellumi_ui::motion::selection(
+                    item,
+                    gpui::SharedString::from(format!("nav-active-{page}")),
+                    self.desktop.preferences.animations_enabled,
+                    rgb(MacTheme::SURFACE_ACTIVE).into(),
+                )
+            } else {
+                item.into_any_element()
+            });
         }
 
         div()
@@ -3183,13 +3203,18 @@ impl Shellumi {
     /// inspector navigation guard (`NavigationRequest::CloseWindow`).
     pub(crate) fn handle_window_close_request(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.approved_close_once {
             self.approved_close_once = false;
             self.finalize_all_active_recordings("Window closed", cx);
             return true;
+        }
+        // A hidden window stays alive with its draft, sessions and recordings.
+        // On unsupported hosts or failed native registration, close normally.
+        if system_tray::hide_last_window(window, cx) {
+            return false;
         }
         if !self
             .inspector_coordinator
@@ -3696,7 +3721,16 @@ impl Shellumi {
                         }))
                         .child("✕"),
                 );
-            tabs_row = tabs_row.child(tab_item);
+            tabs_row = tabs_row.child(if is_active {
+                shellumi_ui::motion::selection(
+                    tab_item,
+                    ("topbar-tab-active", tab_id),
+                    self.desktop.preferences.animations_enabled,
+                    rgb(MacTheme::SURFACE_ACTIVE).into(),
+                )
+            } else {
+                tab_item.into_any_element()
+            });
         }
 
         if overflow_count > 0 {
@@ -3980,7 +4014,7 @@ impl Shellumi {
                     window.focus(&app.focus);
                     cx.notify();
                 }))
-                .child(
+                .child(shellumi_ui::motion::enter(
                     div()
                         .id("quick-connect-popover")
                         .absolute()
@@ -4003,7 +4037,10 @@ impl Shellumi {
                                 .text_color(rgb(MacTheme::DANGER))
                                 .child(error.clone())
                         })),
-                ),
+                    "quick-connect-entrance",
+                    self.desktop.preferences.animations_enabled,
+                    shellumi_ui::motion::Entrance::Popover,
+                )),
         )
     }
 
@@ -4028,148 +4065,50 @@ impl Shellumi {
                     app.vault_dropdown_open = false;
                     cx.notify();
                 }))
-                .child({
-                    let local_vaults: Vec<_> = self
-                        .available_vaults
-                        .iter()
-                        .filter(|v| !v.is_remote)
-                        .cloned()
-                        .collect();
-                    let remote_vaults: Vec<_> = self
-                        .available_vaults
-                        .iter()
-                        .filter(|v| v.is_remote)
-                        .cloned()
-                        .collect();
+                .child(shellumi_ui::motion::enter(
+                    {
+                        let local_vaults: Vec<_> = self
+                            .available_vaults
+                            .iter()
+                            .filter(|v| !v.is_remote)
+                            .cloned()
+                            .collect();
+                        let remote_vaults: Vec<_> = self
+                            .available_vaults
+                            .iter()
+                            .filter(|v| v.is_remote)
+                            .cloned()
+                            .collect();
 
-                    let win_size = window.bounds().size;
-                    let placement = crate::ui::components::popover::place_popover_from_trigger(
-                        trigger_bounds,
-                        240.0,
-                        320.0,
-                        win_size.width.to_f64() as f32,
-                        win_size.height.to_f64() as f32,
-                        crate::ui::components::PopoverAnchor::BottomLeft,
-                    );
-                    let mut menu = div()
-                        .id("vault-dropdown-menu")
-                        .absolute()
-                        .top(px(placement.top))
-                        .left(px(placement.left))
-                        .w(px(240.0))
-                        .max_h(px(placement.max_height))
-                        .overflow_y_scroll()
-                        .rounded_lg()
-                        .bg(rgb(MacTheme::SURFACE))
-                        .border_1()
-                        .border_color(rgb(MacTheme::BORDER))
-                        .p_1p5()
-                        .shadow_lg()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.stop_propagation();
-                        }))
-                        .child(
-                            div()
-                                .px_2p5()
-                                .py_1()
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                                .font_weight(FontWeight::BOLD)
-                                .child("LOCAL VAULTS"),
+                        let win_size = window.bounds().size;
+                        let placement = crate::ui::components::popover::place_popover_from_trigger(
+                            trigger_bounds,
+                            240.0,
+                            320.0,
+                            win_size.width.to_f64() as f32,
+                            win_size.height.to_f64() as f32,
+                            crate::ui::components::PopoverAnchor::BottomLeft,
                         );
-
-                    for v in local_vaults {
-                        let is_active = v.id == self.active_vault_id;
-                        let is_locked = v.is_locked;
-                        let v_id = v.id.clone();
-                        let v_name = v.name.clone();
-                        let v_id_win = v.id.clone();
-                        let v_name_win = v.name.clone();
-                        menu = menu.child(
-                            div()
-                                .id(gpui::SharedString::from(format!("vault-opt-{}", v.id)))
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .px_2p5()
-                                .py_1p5()
-                                .rounded_md()
-                                .text_xs()
-                                .cursor_pointer()
-                                .bg(if is_active {
-                                    rgb(MacTheme::SURFACE_ACTIVE)
-                                } else {
-                                    rgba(0x00000000)
-                                })
-                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                                .on_click(cx.listener(move |app, _, window, cx| {
-                                    app.switch_vault(
-                                        v_id.clone(),
-                                        v_name.clone(),
-                                        Some(window),
-                                        cx,
-                                    );
-                                }))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(if is_locked { "🔒" } else { "💻" })
-                                        .child(v.name)
-                                        .children(if is_locked {
-                                            Some(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                                                    .child("(Locked)"),
-                                            )
-                                        } else {
-                                            None
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .id(gpui::SharedString::from(format!(
-                                                    "vault-win-{}",
-                                                    v.id
-                                                )))
-                                                .px_1p5()
-                                                .py_0p5()
-                                                .rounded_md()
-                                                .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                                                .hover(|s| {
-                                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                                })
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    app.vault_dropdown_open = false;
-                                                    app.open_vault_in_new_window(
-                                                        v_id_win.clone(),
-                                                        v_name_win.clone(),
-                                                        cx,
-                                                    );
-                                                    cx.stop_propagation();
-                                                }))
-                                                .child("🗗"),
-                                        )
-                                        .child(if is_active { "✓" } else { "" }),
-                                ),
-                        );
-                    }
-
-                    if !remote_vaults.is_empty() {
-                        menu = menu
-                            .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)).my_1())
+                        let mut menu = div()
+                            .id("vault-dropdown-menu")
+                            .absolute()
+                            .top(px(placement.top))
+                            .left(px(placement.left))
+                            .w(px(240.0))
+                            .max_h(px(placement.max_height))
+                            .overflow_y_scroll()
+                            .rounded_lg()
+                            .bg(rgb(MacTheme::SURFACE))
+                            .border_1()
+                            .border_color(rgb(MacTheme::BORDER))
+                            .p_1p5()
+                            .shadow_lg()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.stop_propagation();
+                            }))
                             .child(
                                 div()
                                     .px_2p5()
@@ -4177,17 +4116,16 @@ impl Shellumi {
                                     .text_xs()
                                     .text_color(rgb(MacTheme::TEXT_TERTIARY))
                                     .font_weight(FontWeight::BOLD)
-                                    .child("REMOTE SERVER VAULTS"),
+                                    .child("LOCAL VAULTS"),
                             );
 
-                        for v in remote_vaults {
+                        for v in local_vaults {
                             let is_active = v.id == self.active_vault_id;
                             let is_locked = v.is_locked;
                             let v_id = v.id.clone();
                             let v_name = v.name.clone();
                             let v_id_win = v.id.clone();
                             let v_name_win = v.name.clone();
-                            let url_hint = v.server_url.clone().unwrap_or_default();
                             menu = menu.child(
                                 div()
                                     .id(gpui::SharedString::from(format!("vault-opt-{}", v.id)))
@@ -4217,38 +4155,20 @@ impl Shellumi {
                                     .child(
                                         div()
                                             .flex()
-                                            .flex_col()
-                                            .gap_0p5()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .child(if is_locked {
-                                                        "🔒"
-                                                    } else {
-                                                        "☁️"
-                                                    })
-                                                    .child(v.name)
-                                                    .children(if is_locked {
-                                                        Some(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(rgb(
-                                                                    MacTheme::TEXT_TERTIARY,
-                                                                ))
-                                                                .child("(Locked)"),
-                                                        )
-                                                    } else {
-                                                        None
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                                                    .child(url_hint),
-                                            ),
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(if is_locked { "🔒" } else { "💻" })
+                                            .child(v.name)
+                                            .children(if is_locked {
+                                                Some(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(MacTheme::TEXT_TERTIARY))
+                                                        .child("(Locked)"),
+                                                )
+                                            } else {
+                                                None
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -4284,81 +4204,207 @@ impl Shellumi {
                                     ),
                             );
                         }
-                    }
 
-                    menu.child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)).my_1())
-                        .child(
-                            div()
-                                .id("vault-opt-new-window")
-                                .px_2p5()
-                                .py_2()
-                                .rounded_md()
-                                .text_xs()
-                                .cursor_pointer()
-                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.vault_dropdown_open = false;
-                                    app.open_vault_in_new_window(
-                                        app.active_vault_id.clone(),
-                                        app.active_vault.clone(),
-                                        cx,
-                                    );
-                                }))
-                                .child("🗗 Open in New Window (Cmd+Shift+N)"),
-                        )
-                        .child(
-                            div()
-                                .id("vault-opt-lock")
-                                .px_2p5()
-                                .py_2()
-                                .rounded_md()
-                                .text_xs()
-                                .cursor_pointer()
-                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.vault_dropdown_open = false;
-                                    app.lock_active_vault(cx);
-                                }))
-                                .child("🔒 Lock Active Vault"),
-                        )
-                        .child(
-                            div()
-                                .id("vault-opt-create")
-                                .px_2p5()
-                                .py_2()
-                                .rounded_md()
-                                .text_xs()
-                                .cursor_pointer()
-                                .text_color(rgb(MacTheme::ACCENT_BLUE))
-                                .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.open_create_vault_modal(cx);
-                                }))
-                                .child("+ Connect Remote Server Vault…"),
-                        )
-                        .child(
-                            div()
-                                .id("vault-opt-manage")
-                                .px_2p5()
-                                .py_2()
-                                .rounded_md()
-                                .text_xs()
-                                .cursor_pointer()
-                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.vault_dropdown_open = false;
-                                    app.open_team_inspector_mode(
-                                        None,
-                                        crate::ui::inspector::InspectorMode::View,
-                                        cx,
-                                    );
-                                }))
-                                .child("👥 Manage Team Vaults…"),
-                        )
-                }),
+                        if !remote_vaults.is_empty() {
+                            menu = menu
+                                .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)).my_1())
+                                .child(
+                                    div()
+                                        .px_2p5()
+                                        .py_1()
+                                        .text_xs()
+                                        .text_color(rgb(MacTheme::TEXT_TERTIARY))
+                                        .font_weight(FontWeight::BOLD)
+                                        .child("REMOTE SERVER VAULTS"),
+                                );
+
+                            for v in remote_vaults {
+                                let is_active = v.id == self.active_vault_id;
+                                let is_locked = v.is_locked;
+                                let v_id = v.id.clone();
+                                let v_name = v.name.clone();
+                                let v_id_win = v.id.clone();
+                                let v_name_win = v.name.clone();
+                                let url_hint = v.server_url.clone().unwrap_or_default();
+                                menu = menu.child(
+                                    div()
+                                        .id(gpui::SharedString::from(format!("vault-opt-{}", v.id)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .bg(if is_active {
+                                            rgb(MacTheme::SURFACE_ACTIVE)
+                                        } else {
+                                            rgba(0x00000000)
+                                        })
+                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                        .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                                        .on_click(cx.listener(move |app, _, window, cx| {
+                                            app.switch_vault(
+                                                v_id.clone(),
+                                                v_name.clone(),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        }))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_0p5()
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(if is_locked {
+                                                            "🔒"
+                                                        } else {
+                                                            "☁️"
+                                                        })
+                                                        .child(v.name)
+                                                        .children(if is_locked {
+                                                            Some(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(rgb(
+                                                                        MacTheme::TEXT_TERTIARY,
+                                                                    ))
+                                                                    .child("(Locked)"),
+                                                            )
+                                                        } else {
+                                                            None
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(MacTheme::TEXT_TERTIARY))
+                                                        .child(url_hint),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .id(gpui::SharedString::from(format!(
+                                                            "vault-win-{}",
+                                                            v.id
+                                                        )))
+                                                        .px_1p5()
+                                                        .py_0p5()
+                                                        .rounded_md()
+                                                        .text_color(rgb(MacTheme::TEXT_TERTIARY))
+                                                        .hover(|s| {
+                                                            s.bg(rgb(MacTheme::SURFACE_HOVER))
+                                                                .text_color(rgb(
+                                                                    MacTheme::TEXT_PRIMARY,
+                                                                ))
+                                                        })
+                                                        .on_click(cx.listener(
+                                                            move |app, _, _, cx| {
+                                                                app.vault_dropdown_open = false;
+                                                                app.open_vault_in_new_window(
+                                                                    v_id_win.clone(),
+                                                                    v_name_win.clone(),
+                                                                    cx,
+                                                                );
+                                                                cx.stop_propagation();
+                                                            },
+                                                        ))
+                                                        .child("🗗"),
+                                                )
+                                                .child(if is_active { "✓" } else { "" }),
+                                        ),
+                                );
+                            }
+                        }
+
+                        menu.child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)).my_1())
+                            .child(
+                                div()
+                                    .id("vault-opt-new-window")
+                                    .px_2p5()
+                                    .py_2()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.vault_dropdown_open = false;
+                                        app.open_vault_in_new_window(
+                                            app.active_vault_id.clone(),
+                                            app.active_vault.clone(),
+                                            cx,
+                                        );
+                                    }))
+                                    .child("🗗 Open in New Window (Cmd+Shift+N)"),
+                            )
+                            .child(
+                                div()
+                                    .id("vault-opt-lock")
+                                    .px_2p5()
+                                    .py_2()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.vault_dropdown_open = false;
+                                        app.lock_active_vault(cx);
+                                    }))
+                                    .child("🔒 Lock Active Vault"),
+                            )
+                            .child(
+                                div()
+                                    .id("vault-opt-create")
+                                    .px_2p5()
+                                    .py_2()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .text_color(rgb(MacTheme::ACCENT_BLUE))
+                                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.open_create_vault_modal(cx);
+                                    }))
+                                    .child("+ Connect Remote Server Vault…"),
+                            )
+                            .child(
+                                div()
+                                    .id("vault-opt-manage")
+                                    .px_2p5()
+                                    .py_2()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.vault_dropdown_open = false;
+                                        app.open_team_inspector_mode(
+                                            None,
+                                            crate::ui::inspector::InspectorMode::View,
+                                            cx,
+                                        );
+                                    }))
+                                    .child("👥 Manage Team Vaults…"),
+                            )
+                    },
+                    "vault-picker-entrance",
+                    self.desktop.preferences.animations_enabled,
+                    shellumi_ui::motion::Entrance::Popover,
+                )),
         )
     }
 
@@ -4483,7 +4529,12 @@ impl Shellumi {
                     app.tab_overflow_menu_open = false;
                     cx.notify();
                 }))
-                .child(list),
+                .child(shellumi_ui::motion::enter(
+                    list,
+                    "tab-overflow-entrance",
+                    self.desktop.preferences.animations_enabled,
+                    shellumi_ui::motion::Entrance::Popover,
+                )),
         )
     }
 }
@@ -4648,13 +4699,14 @@ pub fn run_app() {
         tracing::error!(error = %err, "Data path initialization failed");
     }
     app_appearance::load(database.as_deref());
-    Application::new()
+    system_tray::with_native_reopen(Application::new())
         .with_assets(crate::ui::icon::ShellumiAssetSource::new())
         .run(move |cx: &mut App| {
+            system_tray::initialize(database.as_deref(), cx);
             cx.set_global(log_level);
             terminal_fonts::register(cx);
             cx.on_action(|_: &Quit, cx: &mut App| {
-                cx.quit();
+                cx.defer(system_tray::request_quit);
             });
             cx.on_action(|_: &HideApp, cx: &mut App| {
                 cx.hide();
