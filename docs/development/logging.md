@@ -74,7 +74,7 @@ Shellumi resolves user logging settings in this order:
 
 2. **`RUST_LOG` (Standard Fallback):**
    If `SHELLUMI_LOG` is absent, blank, or invalid, Shellumi checks `RUST_LOG`.
-3. **Desktop preference:** In **Settings → Diagnostics → Log level**, select a level, then quit and reopen the desktop app. The fixed level is stored locally, outside the encrypted vault, and read before the desktop starts logging. It does not configure the CLI, migration worker or credential helper. Both environment variables retain precedence over the saved level, and the dependency/secret-field filter stays enforced.
+3. **Desktop preference:** In **Settings → Diagnostics → Log level**, select a level to save it and update the running desktop filter without restarting. The level is stored locally, outside the encrypted vault, and read before the desktop starts logging. It does not configure the CLI, migration worker or credential helper. Both environment variables retain precedence over the saved level, and the dependency/secret-field filter stays enforced.
 4. **Fallback:** Error on all builds if nothing valid is configured.
 
 **Programmatic configuration (internal):**

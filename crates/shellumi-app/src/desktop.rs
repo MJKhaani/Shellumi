@@ -41,6 +41,7 @@ pub(super) struct DesktopUi {
     pub settings_font_menu: bool,
     pub settings_theme_menu: bool,
     pub settings_scheme_menu: bool,
+    pub settings_log_level_menu: bool,
     pub settings_shell_menu: bool,
     pub about_license_index: usize,
     pub about_license_menu: bool,
@@ -130,6 +131,7 @@ impl DesktopUi {
             settings_font_menu: false,
             settings_theme_menu: false,
             settings_scheme_menu: false,
+            settings_log_level_menu: false,
             settings_shell_menu: false,
             about_license_index: 0,
             about_license_menu: false,
@@ -556,6 +558,7 @@ impl Shellumi {
         self.desktop.settings_font_menu = false;
         self.desktop.settings_theme_menu = false;
         self.desktop.settings_scheme_menu = false;
+        self.desktop.settings_log_level_menu = false;
         self.desktop.settings_shell_menu = false;
         self.desktop.about_license_index = 0;
         self.desktop.about_license_menu = false;

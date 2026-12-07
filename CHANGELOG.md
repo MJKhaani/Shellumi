@@ -3,7 +3,7 @@
 ## Unreleased — next-release
 
 - Use separate centered SSH prompts for an unsaved or mismatched key. Allow a verified replacement of one ordinary per-user known-host entry after a credential-free check. Hide the Windows consoles for background legacy-algorithm checks.
-- Add a device-local log-level picker under Settings → Diagnostics. Error remains the default; restart to apply changes.
+- Add a device-local log-level picker under Settings → Diagnostics. Error remains the default; the dropdown applies changes immediately.
 - Show a verification or error dialog for direct saved SSH hosts with modern and older OpenSSH prompts. Offer a one-time legacy compatibility retry only after a compatible transport negotiation failure, without changing host-key trust.
 
 - Put a searchable Group picker above Username in the Host inspector. Create new groups with the host, reuse matching password identities in the same vault, and allow SSH/Mosh and RDP hosts to inherit a username. Create and select identities directly in the Group inspector. Native interactive acceptance pending.

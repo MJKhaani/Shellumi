@@ -53,6 +53,7 @@ impl Shellumi {
                     app.desktop.settings_font_menu = false;
                     app.desktop.settings_theme_menu = false;
                     app.desktop.settings_scheme_menu = false;
+                    app.desktop.settings_log_level_menu = false;
                     app.desktop.settings_shell_menu = false;
                     cx.notify();
                 })),
@@ -665,40 +666,26 @@ impl Shellumi {
                 }
             }
             "Diagnostics" => {
-                use crate::app_log_level::{AppLogLevel, LogLevel};
-                use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+                use crate::app_log_level::AppLogLevel;
                 use shellumi_ui::components::notice::{notice_card, NoticeKind};
                 if let Some(settings) = cx.try_global::<AppLogLevel>() {
-                    let mut controls = div().flex().flex_wrap().gap_1().w_full();
-                    if settings.can_save() {
-                        controls = controls.children(LogLevel::ALL.map(|level| {
-                            AppButton::control(
-                                gpui::SharedString::from(format!(
-                                    "diagnostic-log-level-{}",
-                                    level.id()
-                                )),
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                                level == settings.saved,
-                            )
-                            .child(level.label())
-                            .on_click(
-                                cx.listener(move |_, _, _, cx| AppLogLevel::change(level, cx)),
-                            )
-                        }));
+                    let status = settings.status();
+                    let can_save = settings.can_save();
+                    let selected = settings.saved;
+                    let saving = settings.saving;
+                    let save_failed = settings.save_failed;
+                    let control = if can_save {
+                        self.log_level_picker(selected, cx).into_any_element()
                     } else {
-                        controls = controls.child(muted(if settings.saving {
+                        muted(if saving {
                             "Saving…"
                         } else {
                             "Settings folder unavailable"
-                        }));
-                    }
-                    content = content.child(row(
-                        "Log level",
-                        settings.status(),
-                        controls.into_any_element(),
-                    ));
-                    if settings.save_failed {
+                        })
+                        .into_any_element()
+                    };
+                    content = content.child(row("Log level", status, control));
+                    if save_failed {
                         content = content.child(notice_card(
                             NoticeKind::Error,
                             None,
@@ -1025,6 +1012,44 @@ impl Shellumi {
                 ));
         }
         body
+    }
+
+    fn log_level_picker(
+        &self,
+        selected: crate::app_log_level::LogLevel,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        use crate::app_log_level::{AppLogLevel, LogLevel};
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        let expanded = self.desktop.settings_log_level_menu;
+        let trigger =
+            combo_box_trigger("diagnostics-log-level-trigger", selected.label(), expanded)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.desktop.settings_log_level_menu = !app.desktop.settings_log_level_menu;
+                    cx.notify();
+                }));
+        let menu = expanded.then(|| {
+            div()
+                .id("diagnostics-log-level-options")
+                .flex()
+                .flex_col()
+                .children(LogLevel::ALL.into_iter().enumerate().map(|(index, level)| {
+                    combo_box_option(
+                        ("diagnostics-log-level-option", index),
+                        level.label(),
+                        selected == level,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.desktop.settings_log_level_menu = false;
+                        cx.notify();
+                        AppLogLevel::change(level, cx);
+                    }))
+                }))
+        });
+        div()
+            .w(px(220.0))
+            .max_w_full()
+            .child(combo_box(trigger, menu, 220.0))
     }
 
     fn app_scheme_picker(&self, cx: &mut Context<Self>) -> gpui::Div {

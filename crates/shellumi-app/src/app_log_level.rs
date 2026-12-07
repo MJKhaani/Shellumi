@@ -1,6 +1,6 @@
 //! Device-local desktop logging preference, independent of encrypted vaults.
 use gpui::{BorrowAppContext, Context, Global};
-use shellumi_core::logging::LoggingConfig;
+use shellumi_core::logging::{DesktopLogFilter, LoggingConfig};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use tracing::level_filters::LevelFilter;
@@ -88,7 +88,9 @@ fn save_level(path: &Path, level: LogLevel) -> Result<(), String> {
 #[derive(Default)]
 pub(crate) struct AppLogLevel {
     path: Option<PathBuf>,
-    startup: LogLevel,
+    effective: LogLevel,
+    live_filter: Option<DesktopLogFilter>,
+    apply_failed: bool,
     pub(crate) saved: LogLevel,
     pub(crate) override_name: Option<&'static str>,
     pub(crate) saving: bool,
@@ -110,7 +112,7 @@ impl AppLogLevel {
         };
         Self {
             path,
-            startup,
+            effective: startup,
             saved: startup,
             override_name: shellumi_core::logging::environment_override_name(),
             load_failed,
@@ -119,7 +121,7 @@ impl AppLogLevel {
     }
 
     pub(crate) fn configure(&self, config: &mut LoggingConfig) {
-        config.default_level = self.startup.filter();
+        config.default_level = self.effective.filter();
     }
 
     pub(crate) fn log_startup_warning(&self) {
@@ -128,20 +130,47 @@ impl AppLogLevel {
         }
     }
 
+    pub(crate) fn set_live_filter(&mut self, handle: Option<DesktopLogFilter>) {
+        self.live_filter = handle;
+    }
+
     pub(crate) fn status(&self) -> String {
         if let Some(source) = self.override_name {
-            format!("{source} overrides the saved level. Unset it and restart to use this setting.")
-        } else if self.saved != self.startup {
             format!(
-                "Running at {}. Restart to apply {}.",
-                self.startup.label(),
-                self.saved.label()
+                "{source} overrides the saved level. Unset it and relaunch to use this preference."
             )
+        } else if self.apply_failed {
+            "Saved for next launch; the running log filter could not be updated.".into()
+        } else if self.live_filter.is_none() {
+            "Live logging is unavailable. The preference is saved for the next launch.".into()
         } else {
             format!(
-                "Running at {}. Changes take effect after restart.",
-                self.startup.label()
+                "Running at {}. Changes apply immediately.",
+                self.effective.label()
             )
+        }
+    }
+
+    fn apply_saved_level(&mut self, level: LogLevel) {
+        self.saved = level;
+        self.load_failed = false;
+        self.apply_failed = false;
+        if self.override_name.is_some() {
+            return;
+        }
+        let Some(filter) = &self.live_filter else {
+            self.apply_failed = true;
+            return;
+        };
+        match filter.set_level(level.filter()) {
+            Ok(()) => {
+                self.effective = level;
+                tracing::info!(level = level.id(), "Applied desktop log level");
+            }
+            Err(_) => {
+                self.apply_failed = true;
+                tracing::error!("Could not update the running desktop log filter");
+            }
         }
     }
 
@@ -153,7 +182,9 @@ impl AppLogLevel {
         let Some(settings) = cx.try_global::<Self>() else {
             return;
         };
-        if !settings.can_save() || (settings.saved == level && !settings.load_failed) {
+        if !settings.can_save()
+            || (settings.saved == level && !settings.load_failed && !settings.apply_failed)
+        {
             return;
         }
         let Some(path) = settings.path.clone() else {
@@ -173,14 +204,7 @@ impl AppLogLevel {
                 cx.update_global::<Self, _>(|settings, _| {
                     settings.saving = false;
                     match result {
-                        Ok(()) => {
-                            settings.saved = level;
-                            settings.load_failed = false;
-                            tracing::info!(
-                                level = level.id(),
-                                "Saved desktop log level for next launch"
-                            );
-                        }
+                        Ok(()) => settings.apply_saved_level(level),
                         Err(error) => {
                             settings.save_failed = true;
                             tracing::error!(%error, "Could not save desktop log level");
@@ -208,7 +232,7 @@ mod tests {
             let startup = read_level(&path).unwrap();
             assert_eq!(startup, level);
             let settings = AppLogLevel {
-                startup,
+                effective: startup,
                 saved: startup,
                 ..AppLogLevel::default()
             };
@@ -233,17 +257,22 @@ mod tests {
     }
 
     #[test]
-    fn gui_log_level_reports_restart_and_environment_precedence() {
+    fn gui_log_level_preserves_environment_precedence_and_reports_unavailable_reload() {
         let mut settings = AppLogLevel {
-            saved: LogLevel::Debug,
+            override_name: Some("SHELLUMI_LOG"),
             ..AppLogLevel::default()
         };
-        assert_eq!(
-            settings.status(),
-            "Running at Error. Restart to apply Debug."
-        );
-        settings.override_name = Some("SHELLUMI_LOG");
-        let text = settings.status();
-        assert!(text.contains("SHELLUMI_LOG overrides the saved level"));
+        settings.apply_saved_level(LogLevel::Debug);
+        assert_eq!(settings.saved, LogLevel::Debug);
+        assert_eq!(settings.effective, LogLevel::Error);
+        assert!(!settings.apply_failed);
+        assert!(settings
+            .status()
+            .contains("SHELLUMI_LOG overrides the saved level"));
+        settings.override_name = None;
+        settings.apply_saved_level(LogLevel::Info);
+        assert!(settings.apply_failed);
+        assert_eq!(settings.effective, LogLevel::Error);
+        assert!(settings.status().contains("could not be updated"));
     }
 }

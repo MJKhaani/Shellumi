@@ -35,6 +35,6 @@ shellumi-cli doctor --json --db ~/vault.db
 
 ## 3. Collecting Safe Logs for Issue Reports
 
-In **Settings → Diagnostics → Log level**, choose **Debug**, then quit and reopen Shellumi. If an environment variable overrides the setting, unset it and restart, or launch with `SHELLUMI_LOG=debug` (higher precedence than `RUST_LOG`). Return to **Error** after troubleshooting. All sensitive fields use `Redacted<T>` / `redact_sensitive` ([Logging Guidelines](../development/logging.md)), but always review logs before attaching them to a public GitHub issue:
+In **Settings → Diagnostics → Log level**, choose **Debug** and reproduce the issue; the new level takes effect immediately. If an environment variable overrides the setting, unset it and restart, or launch with `SHELLUMI_LOG=debug` (higher precedence than `RUST_LOG`). Return to **Error** after troubleshooting. All sensitive fields use `Redacted<T>` / `redact_sensitive` ([Logging Guidelines](../development/logging.md)), but always review logs before attaching them to a public GitHub issue:
 
 - Include: Shellumi version (`v0.0.8-alpha`), OS & architecture, `shellumi-cli doctor --markdown` output (with personal paths/hostnames redacted), and reproduction steps.

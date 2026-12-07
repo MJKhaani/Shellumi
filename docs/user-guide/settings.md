@@ -33,7 +33,7 @@ The following preferences are stored per vault database in `database.with_extens
 - **Appearance & Terminal:** Adjust UI/terminal font sizes, scrollback depth, and theme presentation.
 - **Connections & Security:** Review TOFU host-key policy (always enforced) and OS credential-store status.
 - **Synchronization:** Opt in to personal [Google Drive Sync](../synchronization/google-drive.md) or manage [Shellumi Server](../synchronization/shellumi-server.md) vault connections.
-- **Diagnostics → Log level:** Choose Error (default), Warn, Info, Debug, or Trace, then quit and reopen Shellumi. The preference stays on this device and does not change logging for the CLI or terminal recordings. If `SHELLUMI_LOG` or `RUST_LOG` is overriding it, the page names the variable. Use Debug or Trace only while troubleshooting and review logs before sharing. **Run diagnostics** remains available on the same page.
+- **Diagnostics → Log level:** Choose Error (default), Warn, Info, Debug, or Trace from the dropdown. The new level applies immediately after saving. The preference stays on this device and does not change logging for the CLI or terminal recordings. If `SHELLUMI_LOG` or `RUST_LOG` is overriding it, the page names the variable. Use Debug or Trace only while troubleshooting and review logs before sharing. **Run diagnostics** remains available on the same page.
 
 ## Platform & Environment Overrides
 

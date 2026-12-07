@@ -4474,7 +4474,7 @@ pub fn run_app() {
         std::process::exit(exit_code);
     }
     let askpass_mode = std::env::var("SHELLUMI_ASKPASS_MODE").as_deref() == Ok("1");
-    let log_level = if askpass_mode {
+    let mut log_level = if askpass_mode {
         app_log_level::AppLogLevel::default()
     } else {
         app_log_level::AppLogLevel::load()
@@ -4487,11 +4487,19 @@ pub fn run_app() {
         logging.enable_stderr = false;
         logging.category = "askpass".into();
     }
-    if let Err(e) = shellumi_core::logging::init_logging(&logging) {
-        if askpass_mode {
-            std::process::exit(1);
+    let installed = if askpass_mode {
+        shellumi_core::logging::init_logging(&logging).map(|()| None)
+    } else {
+        shellumi_core::logging::init_desktop_logging(&logging)
+    };
+    match installed {
+        Ok(handle) => log_level.set_live_filter(handle),
+        Err(e) => {
+            if askpass_mode {
+                std::process::exit(1);
+            }
+            eprintln!("Warning: Failed to initialize application logging: {e}");
         }
-        eprintln!("Warning: Failed to initialize application logging: {e}");
     }
     log_level.log_startup_warning();
     tracing::info!(
