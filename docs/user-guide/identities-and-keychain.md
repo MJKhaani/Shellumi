@@ -29,6 +29,10 @@ Shellumi separates **reusable identities** from **host-specific credentials** an
 - **SSH Agent Integration:** Uses Unix `ssh-agent` (`SSH_AUTH_SOCK`) or compatible Windows SSH agents. Agent forwarding is **never** enabled silently and displays a security warning.
 - **Key Generation:** Generate Ed25519 keypairs via the Keychain view or `shellumi-cli keygen [--comment <comment>]`.
 
+### Review detected SSH keys
+
+When Keychain finds supported files under `~/.ssh`, expand **Review new SSH keys** and compare the filenames and public fingerprints. **Use on this device** links the file without changing it or copying its private contents. **Ignore** suppresses the fingerprint on this installation. Already linked identities are not changed. Agent-only keys can still be used with an SSH Agent identity; the app does not import them or hardware-backed private material. Local links are not portable private keys. Encrypted import and restored-key authentication are future work.
+
 ### Editing Existing Credentials: Keep, Replace, and Remove
 
 When editing a host or identity that already has a stored secret:
@@ -59,3 +63,23 @@ When editing a host or identity that already has a stored secret:
 
 - **Linux `secret-tool` Missing or No D-Bus Keyring:** Install `libsecret-tools` (`secret-tool`) and ensure GNOME Keyring or KWallet Secret Service is unlocked, or set `SHELLUMI_CREDENTIAL_VAULT_PASSPHRASE` (>= 12 chars) to enable the `EncryptedFileCredentialStore` fallback at `SHELLUMI_VAULT_PATH` (default `~/.local/share/Shellumi/credentials.enc`).
 - **CLI Status Check:** Run `shellumi-cli keychain status --json` or `shellumi-cli doctor` to inspect active credential-store availability.
+
+## Import a discovered SSH key into the personal vault
+
+In **Keychain → Review new SSH keys**, **Use on this device** links the source
+file without copying it. **Import into vault** is a separate choice for
+supported passphrase-protected OpenSSH Ed25519 or RSA software keys. It leaves
+the original file untouched. Imported identities are available for direct saved
+SSH hosts in the encrypted default personal vault, with standard Drive sync off.
+
+To move an imported key to another device, create an **encrypted credential
+backup** in Google Drive settings, then restore it with the backup code and
+original vault password. The new device still needs the key’s original
+passphrase and its own verified server fingerprint.
+
+Connect in a new direct SSH tab, and enter the key passphrase at the local
+OpenSSH prompt. The app does not inherit custom OpenSSH routes for these keys.
+Recording, collaboration, broadcast input, snippets and monitoring are disabled in this tab. SSH jump
+hosts, workspaces, SFTP, Mosh and tunnels do not yet support imported keys.
+Team vaults, ordinary Drive sync, hardware-backed keys, and unencrypted keys
+are not supported by this import action.

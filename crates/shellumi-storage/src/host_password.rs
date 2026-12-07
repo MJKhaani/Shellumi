@@ -112,7 +112,7 @@ impl HostStore {
             }
             VaultHostPasswordEdit::Replace(key, password) => {
                 if !self.supports_vault_host_passwords().await?
-                    || !matches!(protocol, "rdp" | "vnc")
+                    || !matches!(protocol, "rdp" | "vnc" | "winrm")
                     || password.expose_secret().is_empty()
                     || !self
                         .database_key_fingerprint
@@ -159,6 +159,7 @@ impl HostStore {
     pub(crate) async fn ensure_vault_host_password_export_allowed(
         &self,
     ) -> Result<(), StorageError> {
+        self.ensure_legacy_ssh_key_format_allowed().await?;
         if self
             .has_vault_host_passwords(self.vault_id().as_str())
             .await?

@@ -208,7 +208,7 @@ impl HostStore {
             {
                 return Err(invalid("A credential backup requires the original key of a local default personal vault"));
             }
-            let inventory = self.build_inventory().await?;
+            let inventory = self.build_inventory(true).await?;
             let links = project_links(&inventory)?;
             let credentials = self.collect_portable_credentials(key, credentials).await?;
             let backup = CredentialInventoryBackup::seal(

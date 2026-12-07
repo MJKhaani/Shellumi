@@ -40,6 +40,10 @@ pub(crate) struct InviteScope {
 mod app_render;
 mod askpass;
 mod bell_audio;
+#[cfg(all(test, target_os = "linux"))]
+mod imported_ssh_acceptance;
+mod imported_ssh_file;
+mod ssh_key_review;
 mod ssh_trust;
 
 mod connection;
@@ -113,6 +117,7 @@ use text_input::TextInput;
 use theme::rgb;
 
 mod app_appearance;
+mod app_log_level;
 mod terminal_fonts;
 mod terminal_resources;
 mod terminal_theme;
@@ -1700,6 +1705,7 @@ struct TerminalPane {
     terminal: Terminal,
     scroll: gpui::ScrollHandle,
     session: Option<Session>,
+    imported_ssh_key: Option<imported_ssh_file::ImportedKeyFile>,
     message: Option<String>,
     search_open: bool,
     search_input: Entity<TextInput>,
@@ -1765,10 +1771,28 @@ pub(crate) struct TabCollabState {
     pub(crate) token: String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SessionTabOrigin {
+    Hosts,
+    Page(&'static str),
+    Session,
+}
+
+impl SessionTabOrigin {
+    fn capture(page: Option<&'static str>, active_tab: Option<usize>) -> Self {
+        match (page, active_tab) {
+            (Some(page), _) => Self::Page(page),
+            (None, None) => Self::Hosts,
+            (None, Some(_)) => Self::Session,
+        }
+    }
+}
+
 struct SessionTab {
     id: u64,
     name: String,
     kind: SessionKind,
+    origin: SessionTabOrigin,
     panes: Vec<TerminalPane>,
     active_pane_idx: usize,
     split: Option<SplitDirection>,
@@ -4480,19 +4504,34 @@ pub fn run_app() {
         std::process::exit(exit_code);
     }
     let askpass_mode = std::env::var("SHELLUMI_ASKPASS_MODE").as_deref() == Ok("1");
+    let mut log_level = if askpass_mode {
+        app_log_level::AppLogLevel::default()
+    } else {
+        app_log_level::AppLogLevel::load()
+    };
     let mut logging = shellumi_core::logging::LoggingConfig::for_app();
+    log_level.configure(&mut logging);
     if askpass_mode {
         // OpenSSH treats the helper's streams as a credential protocol. Keep
         // structured diagnostics in the native log even with verbose filters.
         logging.enable_stderr = false;
         logging.category = "askpass".into();
     }
-    if let Err(e) = shellumi_core::logging::init_logging(&logging) {
-        if askpass_mode {
-            std::process::exit(1);
+    let installed = if askpass_mode {
+        shellumi_core::logging::init_logging(&logging).map(|()| None)
+    } else {
+        shellumi_core::logging::init_desktop_logging(&logging)
+    };
+    match installed {
+        Ok(handle) => log_level.set_live_filter(handle),
+        Err(e) => {
+            if askpass_mode {
+                std::process::exit(1);
+            }
+            eprintln!("Warning: Failed to initialize application logging: {e}");
         }
-        eprintln!("Warning: Failed to initialize application logging: {e}");
     }
+    log_level.log_startup_warning();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         git_sha = option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown"),
@@ -4619,6 +4658,7 @@ pub fn run_app() {
     Application::new()
         .with_assets(crate::ui::icon::ShellumiAssetSource::new())
         .run(move |cx: &mut App| {
+            cx.set_global(log_level);
             terminal_fonts::register(cx);
             cx.on_action(|_: &Quit, cx: &mut App| {
                 cx.quit();

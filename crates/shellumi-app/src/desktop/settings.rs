@@ -53,6 +53,7 @@ impl Shellumi {
                     app.desktop.settings_font_menu = false;
                     app.desktop.settings_theme_menu = false;
                     app.desktop.settings_scheme_menu = false;
+                    app.desktop.settings_log_level_menu = false;
                     app.desktop.settings_shell_menu = false;
                     cx.notify();
                 })),
@@ -664,9 +665,45 @@ impl Shellumi {
                     content = content.child(row(name, "".into(), muted(key).into_any_element()));
                 }
             }
-            _ => {
-                content=content.child(button("run-diagnostics-settings","Run diagnostics").on_click(cx.listener(|app,_,_,cx|app.open_diagnostics_modal(cx)))).child(muted("No telemetry. No mandatory account. Credentials are not stored in the host database."));
+            "Diagnostics" => {
+                use crate::app_log_level::AppLogLevel;
+                use shellumi_ui::components::notice::{notice_card, NoticeKind};
+                if let Some(settings) = cx.try_global::<AppLogLevel>() {
+                    let status = settings.status();
+                    let can_save = settings.can_save();
+                    let selected = settings.saved;
+                    let saving = settings.saving;
+                    let save_failed = settings.save_failed;
+                    let control = if can_save {
+                        self.log_level_picker(selected, cx).into_any_element()
+                    } else {
+                        muted(if saving {
+                            "Saving…"
+                        } else {
+                            "Settings folder unavailable"
+                        })
+                        .into_any_element()
+                    };
+                    content = content.child(row("Log level", status, control));
+                    if save_failed {
+                        content = content.child(notice_card(
+                            NoticeKind::Error,
+                            None,
+                            "Couldn't save the log level. Check the Shellumi settings folder and try again.",
+                        ));
+                    }
+                    content = content.child(muted(
+                        "Debug and Trace add diagnostic detail. Review logs before sharing, and return to Error when finished.",
+                    ));
+                }
+                content = content
+                    .child(
+                        button("run-diagnostics-settings", "Run diagnostics")
+                            .on_click(cx.listener(|app, _, _, cx| app.open_diagnostics_modal(cx))),
+                    )
+                    .child(muted("No telemetry. No mandatory account."));
             }
+            _ => {}
         }
         let action_bar = div()
             .id("settings-action-bar")
@@ -977,6 +1014,44 @@ impl Shellumi {
         body
     }
 
+    fn log_level_picker(
+        &self,
+        selected: crate::app_log_level::LogLevel,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        use crate::app_log_level::{AppLogLevel, LogLevel};
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        let expanded = self.desktop.settings_log_level_menu;
+        let trigger =
+            combo_box_trigger("diagnostics-log-level-trigger", selected.label(), expanded)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.desktop.settings_log_level_menu = !app.desktop.settings_log_level_menu;
+                    cx.notify();
+                }));
+        let menu = expanded.then(|| {
+            div()
+                .id("diagnostics-log-level-options")
+                .flex()
+                .flex_col()
+                .children(LogLevel::ALL.into_iter().enumerate().map(|(index, level)| {
+                    combo_box_option(
+                        ("diagnostics-log-level-option", index),
+                        level.label(),
+                        selected == level,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.desktop.settings_log_level_menu = false;
+                        cx.notify();
+                        AppLogLevel::change(level, cx);
+                    }))
+                }))
+        });
+        div()
+            .w(px(220.0))
+            .max_w_full()
+            .child(combo_box(trigger, menu, 220.0))
+    }
+
     fn app_scheme_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
         use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
         use shellumi_ui::theme::AppScheme;
@@ -1164,7 +1239,7 @@ fn settings_keywords(section: &str) -> &'static str {
         "Synchronization" => "synchronization google drive oauth shellumi server websocket vault sharing",
         "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
         "Updates" => "updates software release stable preview download install startup check",
-        "Diagnostics" => "diagnostics logs errors report",
+        "Diagnostics" => "diagnostics log level logs error warn info debug trace report",
         _ => "",
     }
 }

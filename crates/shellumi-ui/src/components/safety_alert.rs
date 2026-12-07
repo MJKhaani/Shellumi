@@ -13,6 +13,90 @@ use gpui::{
     Styled,
 };
 
+/// Theme-compatible GPUI renderer for safety prompts that must not depend on a
+/// platform-native dialog being available. Keep actions explicit: Escape picks
+/// Cancel (or closes a one-button notice), and Enter never approves by default.
+pub fn safety_prompt_renderer(
+    level: gpui::PromptLevel,
+    message: &str,
+    detail: Option<&str>,
+    actions: &[gpui::PromptButton],
+    handle: gpui::PromptHandle,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> gpui::RenderablePromptHandle {
+    use gpui::AppContext as _;
+    let view = cx.new(|cx| SafetyPrompt {
+        title: message.to_owned(),
+        details: detail.unwrap_or_default().to_owned(),
+        critical: matches!(level, gpui::PromptLevel::Critical),
+        actions: actions.to_vec(),
+        focus: cx.focus_handle(),
+    });
+    handle.with_view(view, window, cx)
+}
+
+struct SafetyPrompt {
+    title: String,
+    details: String,
+    critical: bool,
+    actions: Vec<gpui::PromptButton>,
+    focus: gpui::FocusHandle,
+}
+
+impl gpui::EventEmitter<gpui::PromptResponse> for SafetyPrompt {}
+impl gpui::Focusable for SafetyPrompt {
+    fn focus_handle(&self, _: &gpui::App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl gpui::Render for SafetyPrompt {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        use gpui::prelude::*;
+        let dismiss = self
+            .actions
+            .iter()
+            .position(|button| matches!(button, gpui::PromptButton::Cancel(_)))
+            .or_else(|| (self.actions.len() == 1).then_some(0));
+        let controls = div().flex().flex_wrap().justify_end().gap_2().children(
+            self.actions.iter().enumerate().map(|(index, button)| {
+                let style = match button {
+                    gpui::PromptButton::Cancel(_) => ButtonVariant::Secondary,
+                    gpui::PromptButton::Other(_) if self.critical => ButtonVariant::Danger,
+                    _ => ButtonVariant::Primary,
+                };
+                AppButton::new(
+                    ("safety-prompt-button", index),
+                    button.label().clone(),
+                    style,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(gpui::PromptResponse(index))))
+            }),
+        );
+        div()
+            .size_full()
+            .relative()
+            .occlude()
+            .child(alert_backdrop(alert_dialog(
+                self.title.clone(),
+                self.details.clone(),
+                None,
+                self.critical,
+                controls,
+            )))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(move |_, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    if let Some(index) = dismiss {
+                        cx.stop_propagation();
+                        cx.emit(gpui::PromptResponse(index));
+                    }
+                }
+            }))
+    }
+}
+
 /// The standard blocking modal backdrop.
 pub fn alert_backdrop(content: impl IntoElement) -> Div {
     div()

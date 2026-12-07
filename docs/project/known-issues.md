@@ -8,15 +8,19 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ---
 
+## SSH: Windows and older OpenSSH host prompts
+
+Some direct saved hosts reported an unsupported host-key prompt without a visible explanation. The desktop controller supports modern and older known first-contact formats and uses the centered shared safety alert for trust prompts. Background legacy capability queries no longer request a Windows console. Native Windows acceptance against the reported legacy RSA host and confirmation that no windows flash remain unverified. Proxy and jump host flows are unchanged.
+
 ## Confirmed Defects
 
 ### `SSH-001` — Saved SSH trust prompts outside direct terminal sessions (open)
 
-The new in-app fingerprint check is limited to direct saved SSH terminals using saved credentials. Jump hosts, SFTP and tunnels still require separately established trust on saved-credential paths. An old fingerprint from custom/system known-host files may not appear in the warning; inspect the matching OpenSSH known-host files or consult the administrator.
+The new in-app fingerprint check is limited to direct saved SSH terminals using saved credentials. Jump hosts, SFTP and tunnels still require separately established trust on saved-credential paths. An old fingerprint from custom/system known-host files may not appear in the warning. Only a single literal entry in the standard per-user file can be replaced in-app; consult OpenSSH or the administrator for other entries.
 
 ### `AUTH-VAULT-01` — Host passwords are not portable
 
-The encrypted default personal vault can opt in to local-only RDP/VNC host passwords. Google Drive and Shellumi Server do not carry these passwords. Legacy snapshot export/import stops rather than omitting them. SSH/SFTP need a session-bound AskPass transport for vault secrets before the same local storage option can be enabled there. An explicit credential backup/restore draft uses a separate Drive namespace for an encrypted default personal vault. It does not migrate existing history, continuously sync credentials, or share them via Shellumi Server. Key-file identities and crash-atomic cross-store restore are still pending. See [Credential storage](../security/credential-storage.md).
+The encrypted default personal vault can opt in to local-only RDP/VNC host passwords. Google Drive and Shellumi Server do not carry these passwords. Legacy snapshot export/import stops rather than omitting them. SSH/SFTP need a session-bound AskPass transport for vault secrets before the same local storage option can be enabled there. An explicit credential backup/restore draft uses a separate Drive namespace for an encrypted default personal vault. It does not migrate existing history, continuously sync credentials, or share them via Shellumi Server. Passphrase-protected default-vault SSH imports have a separate direct connection path; team sharing, custom routes, hardware-backed or unencrypted keys, SFTP/workspaces and crash-atomic cross-store restore are still pending. See [Credential storage](../security/credential-storage.md).
 
 
 ### `MON-001` — Terminal resource platform limits (native acceptance pending)
@@ -188,6 +192,6 @@ synchronization architecture.
 ### WinRM login and Windows metrics
 
 The experimental CLI checks only a configured HTTPS listener. The Windows
-desktop adds an authenticated HTTPS PowerShell command console with a fresh
-password prompt. Live Windows listener acceptance, vault-backed WinRM
-credentials, non-Windows clients, and opt-in Windows metrics remain open in [issue #17](https://github.com/MJKhaani/Shellumi/issues/17).
+desktop adds an authenticated HTTPS PowerShell command console, optional
+personal-vault password, and opt-in Windows metrics. Live Windows listener
+acceptance, shared-vault WinRM credentials and non-Windows clients remain open in [issue #17](https://github.com/MJKhaani/Shellumi/issues/17).

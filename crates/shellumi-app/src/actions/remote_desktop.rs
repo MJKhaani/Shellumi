@@ -249,6 +249,7 @@ impl Shellumi {
             scroll: gpui::ScrollHandle::new(),
             terminal: Terminal::new(24, 80),
             session: None,
+            imported_ssh_key: None,
             message: None,
             search_open: false,
             search_input,
@@ -451,6 +452,7 @@ impl Shellumi {
         };
 
         self.tabs.push(SessionTab {
+            origin: crate::SessionTabOrigin::capture(self.page, self.active_tab_idx),
             id: tab_id,
             name: host.name.clone(),
             kind: SessionKind::RemoteDesktop,
@@ -725,6 +727,7 @@ impl Shellumi {
             scroll: gpui::ScrollHandle::new(),
             terminal: Terminal::new(24, 80),
             session: None,
+            imported_ssh_key: None,
             message: None,
             search_open: false,
             search_input,
@@ -831,6 +834,7 @@ impl Shellumi {
         };
 
         self.tabs.push(SessionTab {
+            origin: crate::SessionTabOrigin::capture(self.page, self.active_tab_idx),
             id: tab_id,
             name: display_name,
             kind: SessionKind::RemoteDesktop,

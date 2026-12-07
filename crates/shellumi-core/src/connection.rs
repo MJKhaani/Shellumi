@@ -204,10 +204,15 @@ impl ConnectionPlan {
 /// an unavailable algorithm to OpenSSH: even one unknown name can abort a connection.
 pub fn supported_legacy_ssh_options() -> Vec<(String, String)> {
     legacy_ssh_options(|query| {
-        let output = std::process::Command::new("ssh")
-            .args(["-Q", query])
-            .output()
-            .ok()?;
+        let mut command = std::process::Command::new("ssh");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // The desktop caller is a GUI process. These are background
+            // capability queries, not the interactive PTY session.
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let output = command.args(["-Q", query]).output().ok()?;
         output.status.success().then(|| {
             String::from_utf8_lossy(&output.stdout)
                 .lines()

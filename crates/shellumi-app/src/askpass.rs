@@ -72,12 +72,16 @@ pub(super) fn command(
 }
 pub(super) fn run() -> i32 {
     fn invoke() -> Result<(), String> {
-        let prompt = std::env::args().nth(1).ok_or("Missing askpass prompt.")?;
         let env = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
         if let Some(report) = env("SHELLUMI_ASKPASS_TRUST_REPORT") {
+            // Some Win32 argument conversions split the multiline public
+            // prompt. Do not apply this normalization to credential prompts.
+            let parts: Vec<_> = std::env::args().skip(1).collect();
+            let prompt = parts.join(" ");
             return super::ssh_trust::answer_probe(&prompt, std::path::Path::new(&report))
                 .map_err(str::to_owned);
         }
+        let prompt = std::env::args().nth(1).ok_or("Missing askpass prompt.")?;
         let target = env("SHELLUMI_ASKPASS_TARGET").ok_or("Missing authentication target.")?;
         let key = env("SHELLUMI_ASKPASS_KEY");
         let password = env("SHELLUMI_ASKPASS_PASSWORD_REF");

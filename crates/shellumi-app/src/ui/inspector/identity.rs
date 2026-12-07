@@ -53,10 +53,15 @@ impl Shellumi {
         let id_val = identity.id;
         let id_name = identity.name.clone();
         let username_str = identity.username.clone();
-        let key_path_str = identity
-            .key_path
-            .clone()
-            .unwrap_or_else(|| "— (None/Agent)".into());
+        let imported = identity.is_imported_ssh_key();
+        let key_path_str = if imported {
+            "Encrypted in the personal vault".into()
+        } else {
+            identity
+                .key_path
+                .clone()
+                .unwrap_or_else(|| "— (None/Agent)".into())
+        };
         let tags_str = if identity.tags.is_empty() {
             "—".into()
         } else {
@@ -71,7 +76,7 @@ impl Shellumi {
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(MacTheme::ACCENT_BLUE))
-            .child("Key");
+            .child(if imported { "Vault SSH key" } else { "Key" });
 
         let edit_btn = div()
             .id("inspector-edit-identity-btn")
@@ -104,17 +109,16 @@ impl Shellumi {
             id_name.clone(),
             Some(format!("User: {}", username_str)),
             Some(badge.into_any_element()),
-            Some(edit_btn.into_any_element()),
+            (!imported).then(|| edit_btn.into_any_element()),
             Some(close_btn),
         );
 
         let mut body = div().flex().flex_col().gap_4();
 
         // Action buttons
-        let actions_row = div()
-            .flex()
-            .gap_2()
-            .child(
+        let mut actions_row = div().flex().gap_2();
+        if !imported {
+            actions_row = actions_row.child(
                 AppButton::new(
                     "identity-view-edit-btn",
                     "Edit Key",
@@ -123,22 +127,23 @@ impl Shellumi {
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.open_identity_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
                 })),
-            )
-            .child(
-                AppButton::new(
-                    "identity-view-delete-btn",
-                    "Delete Identity",
-                    ButtonVariant::Danger,
-                )
-                .on_click({
-                    let id_name_del = id_name.clone();
-                    cx.listener(move |app, _, _, cx| {
-                        app.delete_confirm =
-                            Some(crate::DeleteTarget::Identity(id_val, id_name_del.clone()));
-                        cx.notify();
-                    })
-                }),
             );
+        }
+        let actions_row = actions_row.child(
+            AppButton::new(
+                "identity-view-delete-btn",
+                "Delete Identity",
+                ButtonVariant::Danger,
+            )
+            .on_click({
+                let id_name_del = id_name.clone();
+                cx.listener(move |app, _, _, cx| {
+                    app.delete_confirm =
+                        Some(crate::DeleteTarget::Identity(id_val, id_name_del.clone()));
+                    cx.notify();
+                })
+            }),
+        );
         body = body.child(actions_row);
 
         // Details section
@@ -264,6 +269,15 @@ impl Shellumi {
         mode: InspectorMode,
         cx: &mut Context<Self>,
     ) {
+        let mode = if identity_id.is_some_and(|id| {
+            self.identities
+                .iter()
+                .any(|identity| identity.id == id && identity.is_imported_ssh_key())
+        }) {
+            InspectorMode::View
+        } else {
+            mode
+        };
         let vault_id = self.active_vault_id.clone();
         let target = InspectorTarget::Identity(identity_id);
         if self

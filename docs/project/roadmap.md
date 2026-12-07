@@ -26,6 +26,12 @@ The `next-release` branch starts from the group integrity and CI correction. See
 
 The updater must not request elevation automatically or overwrite package-managed installations. Windows experimental installation is explicitly opt-in and requires a pinned signing key and signed package. Keep it disabled in production until native acceptance; do not enable unattended installation or package-manager elevation.
 
+## Portable SSH private keys (planned)
+
+Keychain review only links a local file or remembers an ignore decision. The next increment needs a versioned, vault-bound encrypted private-key record and a safe database upgrade. Keep the public fingerprint and stable identity ID authenticated with the encrypted record; old readers must reject the new credential-bearing backup format rather than silently omit keys.
+
+Start with explicitly selected, passphrase-protected software OpenSSH keys in personal vaults, manual encrypted Drive backup and restore, and a direct saved SSH session on a fresh device with the original file absent. OpenSSH may read an owner-private temporary copy only if it still contains the independently encrypted OpenSSH file. Never persist plaintext or record its passphrase. Ship shared vault support only when capability negotiation, enrolled-device authorization, explicit sharing consent and shared SSH launch are tested end to end. Agent-only and hardware-backed private material stays local.
+
 ## Settings redesign (incremental)
 
 The first increment introduces terminal family/line-height preferences, category search and scoped reset. It does not complete the approved settings redesign. Track each remaining setting with a typed model, validation, persistence scope, effective value resolver, runtime consumer and tests. Never expose a placeholder control as functional.

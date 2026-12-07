@@ -2,7 +2,15 @@
 
 ## Unreleased — next-release
 
-- Add an experimental WinRM HTTPS host entry and authenticated PowerShell command window on Windows, with a password prompt per connection. Live Windows listener testing is pending.
+- Add WinRM HTTPS hosts and authenticated PowerShell commands on Windows, with optional encrypted personal-vault passwords and experimental CPU, RAM, and network graphs. Live Windows listener acceptance is pending.
+- Add an experimental encrypted personal-vault import for passphrase-protected OpenSSH Ed25519 and RSA keys, manual credential backup and restore, and a protected direct SSH session. Preserve the encrypted pre-upgrade vault when moving to schema 37. Standard sync and team sharing do not carry these keys.
+- Reuse the open vault and check saved SSH hosts in parallel when opening a workspace. Closing an active session tab started from an inventory returns to that view without closing other tabs.
+- Match the Workspaces view toggle to other inventory toolbars, remove the desktop Duplicate action, and apply legacy SSH compatibility when reopening workspaces. Saved SSH panes use the same host-key checks as individual hosts.
+- Review detected local OpenSSH keys in Keychain before creating identities. Link a file on this device or ignore its public fingerprint. Existing identities are preserved.
+
+- Use separate centered SSH prompts for an unsaved or mismatched key. Allow a verified replacement of one ordinary per-user known-host entry after a credential-free check. Hide the Windows consoles for background legacy-algorithm checks.
+- Add a device-local log-level picker under Settings → Diagnostics. Error remains the default; the dropdown applies changes immediately.
+- Show a verification or error dialog for direct saved SSH hosts with modern and older OpenSSH prompts. Offer a one-time legacy compatibility retry only after a compatible transport negotiation failure, without changing host-key trust.
 
 - Put a searchable Group picker above Username in the Host inspector. Create new groups with the host, reuse matching password identities in the same vault, and allow SSH/Mosh and RDP hosts to inherit a username. Create and select identities directly in the Group inspector. Native interactive acceptance pending.
 - Show hosts from all nested subgroups when opening a group in Grid, List, or the group inspector. Group host counts include the entire subtree.

@@ -1419,10 +1419,14 @@ fn resources_bar(history: &VecDeque<Reading>, now: &Reading, status: Option<Stri
     let total = bytes(now.memory_total as f64, false);
     let net_details = match now.network {
         Some((rx, tx)) => format!(
-            "Interface traffic: ↓ {} ↑ {} · {} non-loopback interfaces · chart shows total RX + TX",
+            "Interface traffic: ↓ {} ↑ {} · {} · chart shows total RX + TX",
             bytes(rx, true),
             bytes(tx, true),
-            now.interfaces,
+            if now.interfaces == 0 {
+                "Windows active adapters".into()
+            } else {
+                format!("{} non-loopback interfaces", now.interfaces)
+            },
         ),
         None => "No network rate available for this sample.".into(),
     };
@@ -1477,6 +1481,33 @@ fn resources_bar(history: &VecDeque<Reading>, now: &Reading, status: Option<Stri
             net_scale,
             stale,
         ))
+}
+
+pub(crate) fn winrm_resources_bar(
+    samples: &VecDeque<(
+        shellumi_core::winrm::session::WinRmMetrics,
+        Option<(f64, f64)>,
+    )>,
+    status: Option<&str>,
+) -> Div {
+    let history: VecDeque<_> = samples
+        .iter()
+        .map(|(metrics, network)| Reading {
+            cpu: Some(metrics.cpu_percent),
+            cores: 0,
+            memory_used: metrics
+                .total_memory_bytes
+                .saturating_sub(metrics.available_memory_bytes),
+            memory_total: metrics.total_memory_bytes,
+            network: *network,
+            interfaces: 0,
+        })
+        .collect();
+    if let Some(latest) = history.back() {
+        resources_bar(&history, latest, status.map(str::to_owned))
+    } else {
+        empty_bar(status.unwrap_or("Waiting for Windows resources…").into())
+    }
 }
 
 pub(crate) fn terminal_resources_preview() -> Div {

@@ -1,4 +1,5 @@
 //! Credential records shared by manual recovery and a future capability-gated Drive revision.
+use crate::portable_ssh_keys::{is_portable_ssh_identity, PortableSshKeyRecord};
 use crate::{
     group_backup::Inventory, host_password, HostStore, SavedHost, SavedIdentity, StorageError,
 };
@@ -39,6 +40,8 @@ pub(crate) struct PortableCredentialRecords {
     // restoring the inventory while silently dropping saved SSH credentials.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     ssh_hosts: BTreeMap<String, EncryptedEnvelope>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ssh_key_identities: BTreeMap<String, PortableSshKeyRecord>,
     identities: BTreeMap<String, EncryptedEnvelope>,
 }
 
@@ -197,11 +200,12 @@ impl HostStore {
                 continue;
             }
             let ssh = host.protocol == "ssh" && reference.is_some() && !vault_password;
-            let desktop = matches!(host.protocol.as_str(), "rdp" | "vnc")
-                && !(vault_password && reference.is_some());
+            let desktop = (matches!(host.protocol.as_str(), "rdp" | "vnc")
+                && !(vault_password && reference.is_some()))
+                || (host.protocol == "winrm" && vault_password && reference.is_none());
             if !(ssh || desktop) || host.identity_id.is_some() {
                 return Err(invalid(
-                    "Direct portable host passwords require an unambiguous SSH, RDP or VNC profile.",
+                    "Direct portable host passwords require an unambiguous SSH, RDP, VNC or WinRM profile.",
                 ));
             }
             let secret = if let Some(reference) = reference {
@@ -233,6 +237,19 @@ impl HostStore {
         }
         let identity_ids = self.backup_ids("identities").await?;
         for identity in self.list_identities().await? {
+            if is_portable_ssh_identity(&identity) {
+                let (stable, record) = self.portable_ssh_record(&identity).await?;
+                // Authenticate the stored blob before publishing a backup.
+                let _ = record.open(&cipher, stable)?;
+                if records
+                    .ssh_key_identities
+                    .insert(stable.to_string(), record)
+                    .is_some()
+                {
+                    return Err(invalid("Duplicate portable SSH identity ID."));
+                }
+                continue;
+            }
             if identity.key_path.is_some()
                 || identity.certificate_path.is_some()
                 || identity.passphrase_secret_ref.is_some()
@@ -284,7 +301,7 @@ impl HostStore {
         let result = async {
             self.ensure_credential_backup_key(key).await?;
             let payload = CredentialInventory {
-                inventory: self.build_inventory().await?,
+                inventory: self.build_inventory(true).await?,
                 credentials: self.collect_portable_credentials(key, credentials).await?,
             };
             CredentialInventoryBackup::seal(self.vault_id(), key, payload)
@@ -341,7 +358,7 @@ impl HostStore {
         let mut staged_refs = Vec::new();
         let result = async {
             self.ensure_credential_backup_key(key).await?;
-            self.restore_inventory(payload.inventory).await?;
+            self.restore_inventory(payload.inventory, true).await?;
             self.install_portable_credentials(key, &secrets, payload.credentials, &mut staged_refs)
                 .await
         }
@@ -378,7 +395,7 @@ impl HostStore {
             };
             if host.identity_id.is_some()
                 || (ssh && host.protocol != "ssh")
-                || (!ssh && !matches!(host.protocol.as_str(), "rdp" | "vnc"))
+                || (!ssh && !matches!(host.protocol.as_str(), "rdp" | "vnc" | "winrm"))
             {
                 return Err(invalid(
                     "Restored host password does not match its credential role or protocol.",
@@ -429,6 +446,18 @@ impl HostStore {
             let id = identity_ids
                 .get(&identity.id)
                 .ok_or_else(|| invalid("Missing restored identity ID."))?;
+            if is_portable_ssh_identity(&identity) {
+                let record = records
+                    .ssh_key_identities
+                    .remove(id)
+                    .ok_or_else(|| invalid("Missing portable SSH key record."))?;
+                let stable = uuid::Uuid::parse_str(id)
+                    .map_err(|_| invalid("Invalid portable SSH identity ID."))?;
+                let _ = record.open(&cipher, stable)?;
+                self.insert_portable_ssh_record(identity.id, stable, &record)
+                    .await?;
+                continue;
+            }
             let Some(envelope) = records.identities.remove(id) else {
                 continue;
             };
@@ -449,6 +478,7 @@ impl HostStore {
         if !records.hosts.is_empty()
             || !records.ssh_hosts.is_empty()
             || !records.identities.is_empty()
+            || !records.ssh_key_identities.is_empty()
         {
             return Err(invalid(
                 "Credential backup contains unresolved inventory records.",
@@ -514,6 +544,180 @@ mod tests {
     use super::*;
     use crate::{desktop, VaultHostPasswordEdit, LEGACY_LOCAL_VAULT_ID};
     use shellumi_core::{EphemeralCredentialStore, NewIdentity, SshDestination};
+
+    #[tokio::test]
+    async fn portable_ssh_record_restores_without_original_path_and_rejects_missing_envelope() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use shellumi_core::{
+            identity::encode_openssh_public_key, vault_ssh_key::inspect_encrypted_ssh_key,
+        };
+
+        fn push(out: &mut Vec<u8>, value: &[u8]) {
+            out.extend((value.len() as u32).to_be_bytes());
+            out.extend(value);
+        }
+        let mut bytes = b"openssh-key-v1\0".to_vec();
+        push(&mut bytes, b"aes256-ctr");
+        push(&mut bytes, b"bcrypt");
+        let mut params = Vec::new();
+        push(&mut params, &[2; 16]);
+        params.extend(16u32.to_be_bytes());
+        push(&mut bytes, &params);
+        bytes.extend(1u32.to_be_bytes());
+        push(
+            &mut bytes,
+            &encode_openssh_public_key("ssh-ed25519", &[7; 32]),
+        );
+        // Synthetic encryption payload exercises storage, not real SSH login.
+        push(&mut bytes, &[3; 96]);
+        let armor = format!(
+            "-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n",
+            STANDARD
+                .encode(bytes)
+                .as_bytes()
+                .chunks(70)
+                .map(|line| std::str::from_utf8(line).unwrap())
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let fingerprint = inspect_encrypted_ssh_key(armor.as_bytes())
+            .unwrap()
+            .fingerprint;
+        let dir = tempfile::tempdir().unwrap();
+        let key = VaultKey::generate().unwrap();
+        let creds = EphemeralCredentialStore::new();
+        let mut source =
+            HostStore::open_with_key(dir.path().join("source.db").to_str().unwrap(), Some(&key))
+                .await
+                .unwrap();
+        let mut target =
+            HostStore::open_with_key(dir.path().join("target.db").to_str().unwrap(), Some(&key))
+                .await
+                .unwrap();
+        source
+            .import_encrypted_ssh_identity(
+                &key,
+                "Switch identity",
+                "operator",
+                &fingerprint,
+                armor.as_bytes(),
+            )
+            .await
+            .unwrap();
+        assert!(source
+            .ensure_vault_host_password_export_allowed()
+            .await
+            .is_err());
+        assert!(source
+            .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
+            .await
+            .is_err());
+        let ordinary = NewIdentity::new("Switch identity", "operator", AuthMethod::Agent).unwrap();
+        let imported = source
+            .get_identity_by_name("Switch identity")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(source
+            .update_identity(imported.id, &ordinary)
+            .await
+            .is_err());
+        let forged = NewIdentity::new("Forged", "operator", imported.auth_method).unwrap();
+        assert!(source.create_identity(&forged).await.is_err());
+        let saved_destination = SshDestination::new("shellumi-ssh.test", "operator", 22).unwrap();
+        source
+            .add_full(
+                "Switch terminal",
+                &saved_destination,
+                None,
+                &[],
+                None,
+                None,
+                "ssh",
+                None,
+                Some(imported.id),
+            )
+            .await
+            .unwrap();
+        let backup = source
+            .export_credential_inventory(&key, &creds)
+            .await
+            .unwrap();
+        let mut missing = backup.open(source.vault_id(), &key).unwrap();
+        missing.credentials.ssh_key_identities.clear();
+        let broken = CredentialInventoryBackup::seal(source.vault_id(), &key, missing).unwrap();
+        assert!(target
+            .restore_credential_inventory(&key, &creds, &broken)
+            .await
+            .is_err());
+        assert!(target.list_identities().await.unwrap().is_empty());
+        drop(source);
+        target
+            .restore_credential_inventory(&key, &creds, &backup)
+            .await
+            .unwrap();
+        let identity = target
+            .get_identity_by_name("Switch identity")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(identity.key_path.is_none());
+        let restored = target
+            .read_encrypted_ssh_identity(&key, identity.id)
+            .await
+            .unwrap();
+        assert_eq!(restored.as_slice(), armor.as_bytes());
+        let restored_host = target.list().await.unwrap().pop().unwrap();
+        let scoped_db = dir.path().join("target.db");
+        let target_path = scoped_db.to_str().unwrap();
+        assert!(crate::desktop::resolve_connection_with_key(
+            target_path,
+            restored_host.id,
+            Some(crate::LEGACY_LOCAL_VAULT_ID),
+            Some(&key)
+        )
+        .await
+        .unwrap_err()
+        .contains("directly"));
+        let launch = crate::desktop::resolve_interactive_saved_ssh(
+            target_path,
+            restored_host.id,
+            crate::LEGACY_LOCAL_VAULT_ID,
+            Some(&key),
+        )
+        .await
+        .unwrap();
+        let crate::desktop::SavedSshLaunch::Imported(imported) = launch else {
+            panic!("restored host did not resolve its imported identity");
+        };
+        let route = imported
+            .prepare(|ciphertext| {
+                assert_eq!(ciphertext, armor.as_bytes());
+                Ok(dir
+                    .path()
+                    .join("synthetic-unused-key-path")
+                    .display()
+                    .to_string())
+            })
+            .unwrap();
+        assert!(route
+            .identity_file
+            .as_deref()
+            .unwrap()
+            .ends_with("synthetic-unused-key-path"));
+        assert!(route.password_ref.is_none() && route.passphrase_ref.is_none());
+
+        let wrong_key = VaultKey::generate().unwrap();
+        assert!(target
+            .read_encrypted_ssh_identity(&wrong_key, identity.id)
+            .await
+            .is_err());
+        assert!(target.delete_identity(identity.id).await.unwrap());
+        assert!(target
+            .ensure_vault_host_password_export_allowed()
+            .await
+            .is_ok());
+    }
 
     #[tokio::test]
     async fn restores_ciphertext_inventory_and_credentials_to_a_fresh_device() {
@@ -855,5 +1059,80 @@ mod tests {
             .export_credential_inventory(&key, &source_credentials)
             .await
             .is_err());
+    }
+}
+
+#[cfg(test)]
+mod winrm_backup_tests {
+    use super::*;
+    use shellumi_core::{EphemeralCredentialStore, SshDestination};
+
+    #[tokio::test]
+    async fn winrm_personal_password_round_trips_and_is_bound_to_the_saved_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_path = directory.path().join("source.db");
+        let target_path = directory.path().join("restored.db");
+        let key = VaultKey::generate().unwrap();
+        let mut source = HostStore::open_with_key(source_path.to_str().unwrap(), Some(&key))
+            .await
+            .unwrap();
+        let destination =
+            SshDestination::new("winrm.example.invalid", "DOMAIN\\operator", 5986).unwrap();
+        let password = SecretString::new(" synthetic WinRM fixture ".into());
+        let (id, _) = source
+            .save_host_with_vault_password_and_journal_tx(
+                None,
+                "WinRM fixture",
+                &destination,
+                None,
+                &[],
+                None,
+                None,
+                "winrm",
+                Some(r#"{"vault_host_password":true}"#),
+                None,
+                None,
+                None,
+                false,
+                crate::VaultHostPasswordEdit::Replace(&key, &password),
+            )
+            .await
+            .unwrap();
+        let source_host = source.get_host(id).await.unwrap().unwrap();
+        assert_eq!(
+            source
+                .resolve_vault_host_password(&source_host, Some(&key))
+                .await
+                .unwrap(),
+            Some(password.clone())
+        );
+        let mut forged = source_host.clone();
+        forged.destination =
+            SshDestination::new("other.example.invalid", "DOMAIN\\operator", 5986).unwrap();
+        assert!(source
+            .resolve_vault_host_password(&forged, Some(&key))
+            .await
+            .is_err());
+        let backup = source
+            .export_credential_inventory(&key, &EphemeralCredentialStore::new())
+            .await
+            .unwrap();
+        let mut restored = HostStore::open_with_key(target_path.to_str().unwrap(), Some(&key))
+            .await
+            .unwrap();
+        restored
+            .restore_credential_inventory(&key, &EphemeralCredentialStore::new(), &backup)
+            .await
+            .unwrap();
+        let host = restored.list().await.unwrap().pop().unwrap();
+        assert_eq!(host.destination, destination);
+        assert_eq!(host.protocol(), shellumi_core::ConnectionProtocol::WinRm);
+        assert_eq!(
+            restored
+                .resolve_vault_host_password(&host, Some(&key))
+                .await
+                .unwrap(),
+            Some(password)
+        );
     }
 }

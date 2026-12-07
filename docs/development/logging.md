@@ -27,7 +27,7 @@ Shellumi uses a unified, asynchronous, non-blocking logging architecture built o
 +---------------------------------------------------------------------------------+
 |                        tracing::subscriber::Registry                            |
 |                 +---------------------------------------------+                 |
-|                 | EnvFilter (Default: ERROR or SHELLUMI_LOG)  |                 |
+|                 | EnvFilter (environment, saved level or ERROR)  |                 |
 |                 +----------------------+----------------------+                 |
 |                                        |                                        |
 |             +--------------------------+--------------------------+             |
@@ -58,7 +58,7 @@ By default across **all builds** (both debug and release), Shellumi filters logg
 - **Maximum privacy** by preventing unnecessary operational telemetry from entering OS event logs.
 
 ### Overriding the Log Level
-Users and developers can override the filtering behavior using environment variables:
+Shellumi resolves user logging settings in this order:
 
 1. **`SHELLUMI_LOG` (Primary):**
    ```bash
@@ -73,9 +73,11 @@ Users and developers can override the filtering behavior using environment varia
    ```
 
 2. **`RUST_LOG` (Standard Fallback):**
-   If `SHELLUMI_LOG` is unset, Shellumi checks `RUST_LOG` before falling back to `error`.
+   If `SHELLUMI_LOG` is absent, blank, or invalid, Shellumi checks `RUST_LOG`.
+3. **Desktop preference:** In **Settings → Diagnostics → Log level**, select a level to save it and update the running desktop filter without restarting. The level is stored locally, outside the encrypted vault, and read before the desktop starts logging. It does not configure the CLI, migration worker or credential helper. Both environment variables retain precedence over the saved level, and the dependency/secret-field filter stays enforced.
+4. **Fallback:** Error on all builds if nothing valid is configured.
 
-3. **Programmatic Configuration:**
+**Programmatic configuration (internal):**
    Using [`shellumi_core::logging::LoggingConfig`]:
    ```rust
    let mut config = shellumi_core::logging::LoggingConfig::for_app();

@@ -178,6 +178,7 @@ impl Render for Shellumi {
             }))
             .on_action(cx.listener(|app, _: &GoToKeychain, _, cx| {
                 app.page = Some("Keychain");
+                app.load_identities(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &GoToPortForwarding, _, cx| {

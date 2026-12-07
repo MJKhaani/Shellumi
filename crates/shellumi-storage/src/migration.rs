@@ -2108,6 +2108,7 @@ impl MigrationEngine {
             )
             .await?;
         let mut has_vault_host_password_table = false;
+        let mut has_portable_ssh_key_table = false;
         while let Some(row) = catalog.next().await? {
             let name: String = row.get(0)?;
             let kind: String = row.get(1)?;
@@ -2118,6 +2119,10 @@ impl MigrationEngine {
             }
             if name == "vault_host_passwords" {
                 has_vault_host_password_table = true;
+                continue;
+            }
+            if name == "vault_ssh_key_envelopes" {
+                has_portable_ssh_key_table = true;
                 continue;
             }
             let internal_sequence = name
@@ -2140,6 +2145,19 @@ impl MigrationEngine {
             if rows.next().await?.is_some() {
                 return Err(failure(
                     "Legacy source contains local vault-backed host passwords; migration stopped without changing source",
+                ));
+            }
+        }
+        if has_portable_ssh_key_table {
+            // These envelopes are bound to the original vault key and stable
+            // identity. Never drop them or attempt to copy them into a new vault.
+            let mut rows = source
+                .connection
+                .query("SELECT 1 FROM vault_ssh_key_envelopes LIMIT 1", ())
+                .await?;
+            if rows.next().await?.is_some() {
+                return Err(failure(
+                    "Legacy source contains portable SSH key envelopes; migration stopped without changing source. Recover the original vault or use an encrypted credential backup.",
                 ));
             }
         }

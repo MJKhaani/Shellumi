@@ -66,6 +66,52 @@ struct Packet {
     value: String,
 }
 
+/// Bounded, read-only host-wide counters returned by the WinRM worker.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WinRmMetrics {
+    pub cpu_percent: f64,
+    pub total_memory_bytes: u64,
+    pub available_memory_bytes: u64,
+    pub received_bytes: Option<u64>,
+    pub sent_bytes: Option<u64>,
+}
+
+impl WinRmMetrics {
+    fn parse(payload: &str) -> Result<Self, &'static str> {
+        if payload.len() > 1024 {
+            return Err("Windows returned oversized resource metrics.");
+        }
+        let metrics: Self = serde_json::from_str(payload)
+            .map_err(|_| "Windows returned invalid resource metrics.")?;
+        if !metrics.cpu_percent.is_finite()
+            || !(0.0..=100.0).contains(&metrics.cpu_percent)
+            || metrics.total_memory_bytes == 0
+            || metrics.available_memory_bytes > metrics.total_memory_bytes
+            || metrics.received_bytes.is_some() != metrics.sent_bytes.is_some()
+        {
+            return Err("Windows returned invalid resource metrics.");
+        }
+        Ok(metrics)
+    }
+
+    pub fn memory_percent(self) -> f64 {
+        100.0 * (self.total_memory_bytes - self.available_memory_bytes) as f64
+            / self.total_memory_bytes as f64
+    }
+
+    pub fn network_rates(self, previous: Self, elapsed: std::time::Duration) -> Option<(f64, f64)> {
+        let seconds = elapsed.as_secs_f64();
+        if seconds < 0.1 || seconds > 900.0 {
+            return None;
+        }
+        Some((
+            self.received_bytes?.checked_sub(previous.received_bytes?)? as f64 / seconds,
+            self.sent_bytes?.checked_sub(previous.sent_bytes?)? as f64 / seconds,
+        ))
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn trusted_powershell() -> Result<PathBuf, &'static str> {
     use std::os::windows::ffi::OsStringExt;
@@ -185,11 +231,26 @@ impl WinRmSession {
         {
             return Err("Enter one nonempty PowerShell command (up to 8 KiB).");
         }
-        self.write_line(command.as_bytes())?;
+        let request =
+            serde_json::to_vec(&serde_json::json!({ "kind": "invoke", "command": command }))
+                .map_err(|_| "Could not format the WinRM command.")?;
+        self.write_line(&request)?;
         let packet = self.read_response()?;
         match packet.kind.as_str() {
             "output" => Ok(packet.value),
             "command_error" => Ok("PowerShell could not run that command.".into()),
+            _ => Err("The remote PowerShell session closed."),
+        }
+    }
+
+    pub fn sample_resources(&mut self) -> Result<Option<WinRmMetrics>, &'static str> {
+        // This frame selects an internal, fixed collector. User text is never
+        // evaluated as part of the collection operation.
+        self.write_line(br#"{"kind":"metrics"}"#)?;
+        let packet = self.read_response()?;
+        match packet.kind.as_str() {
+            "metrics" => WinRmMetrics::parse(&packet.value).map(Some),
+            "metrics_unavailable" => Ok(None),
             _ => Err("The remote PowerShell session closed."),
         }
     }
@@ -246,5 +307,29 @@ mod tests {
         let reply = transport.read_response().expect("read bridge response");
         assert_eq!(reply.kind, "connect_error");
         assert_eq!(reply.value, "");
+    }
+}
+
+#[cfg(test)]
+mod metrics_tests {
+    use super::*;
+    #[test]
+    fn winrm_metrics_validate_bounds_and_network_counter_resets() {
+        let initial = WinRmMetrics::parse(r#"{"cpu_percent":23.5,"total_memory_bytes":200,"available_memory_bytes":50,"received_bytes":10,"sent_bytes":20}"#).unwrap();
+        assert_eq!(initial.memory_percent(), 75.0);
+        let later = WinRmMetrics {
+            received_bytes: Some(50),
+            sent_bytes: Some(60),
+            ..initial
+        };
+        assert_eq!(
+            later.network_rates(initial, std::time::Duration::from_secs(2)),
+            Some((20.0, 20.0))
+        );
+        assert_eq!(
+            initial.network_rates(later, std::time::Duration::from_secs(2)),
+            None
+        );
+        assert!(WinRmMetrics::parse(r#"{"cpu_percent":101,"total_memory_bytes":2,"available_memory_bytes":0,"received_bytes":null,"sent_bytes":null}"#).is_err());
     }
 }

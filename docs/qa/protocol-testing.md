@@ -6,7 +6,7 @@ This document describes how Shellumi verifies each remote protocol and synchroni
 
 ## SSH & SFTP
 
-- **Saved SSH host trust:** Unit cases cover parsing a first-contact SHA-256 challenge, rejecting a different existing key type, and removing credential options while preserving legacy algorithms. Native acceptance remains **NOT TESTED** for this prompt: check first use, cancellation, repeated trusted connection, mismatch, and a key change between approval and retry on macOS, Windows and Linux. Verify the known-host file and that saved credentials are not requested on cancellation or mismatch.
+- **Saved SSH host trust:** Unit cases cover parsing a first-contact SHA-256 challenge, rejecting a different existing key type, recognizing Windows-style CRLF/flattened input and the older yes/no format, and removing credential options while preserving legacy algorithms. Packaged helper fixtures exercise exact approval and refusal without broadcasting credential prompts. Rotation tests check exact entry and port scope and require unrelated bytes to be preserved. Native acceptance must check **Save key and connect**, cancel, **Replace verified key and connect**, blocked shared/hashed and revoked cases, and that no console flashes during Windows background queries. Check that the **Try once** prompt appears only for compatible negotiation failures, retries without changing Settings, and never approves the host key. Native acceptance remains **NOT TESTED** for this prompt: check first use, cancellation, repeated trusted connection, mismatch, and a key change between approval and retry on macOS, Windows and Linux. Verify the known-host file and that saved credentials are not requested on cancellation or mismatch.
 
 - **Unit & Integration:** Destination/IPv6/port validation (`shellumi-core`), SFTP protocol framing, directory listing, and remote editor dirty-state/save over cross-platform loopback TCP sockets (`crates/shellumi-core/src/sftp/tests.rs`).
 - **Live `sshd` Verification:** Opt-in live SSH/SFTP integration tests against an `sshd` container or local daemon verify real key exchange, TOFU `known_hosts` enforcement, password/key/agent auth, and port forwarding. Run manually when an `sshd` target is configured.
@@ -46,5 +46,9 @@ Verify the result is from the remote host. Repeat with a wrong password, a
 hostname mismatch and an untrusted certificate: none should reach Connected.
 Verify closing the session, locking its vault, and switching to another vault
 close the window during connection and after login. Confirm no credential
-appears in process arguments, logs or the saved host. The fixture tests and
+appears in process arguments, logs or the saved host metadata. Repeat using
+**Save in Vault** and an encrypted credential backup restored into a clean
+personal vault. Enable monitoring only after confirming the initial
+connection: observe CPU, RAM, and conditional network traffic and verify
+sampling stops on disconnect. The fixture tests and
 Windows runner bridge checks do not replace this live acceptance.

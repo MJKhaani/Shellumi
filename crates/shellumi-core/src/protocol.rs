@@ -1645,7 +1645,7 @@ impl ProtocolCapabilities {
                 allows_ask_on_connect: true,
                 allows_group_inheritance: false,
                 allows_no_auth: false,
-                supported_credentials: &[CredentialKind::Interactive],
+                supported_credentials: &[CredentialKind::Password],
                 cleartext_warning: None,
             },
             ConnectionProtocol::Telnet => Self {

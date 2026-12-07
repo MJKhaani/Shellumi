@@ -74,6 +74,7 @@ impl Shellumi {
             self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID)
         };
         self.hosts = HostState::Loading;
+        self.desktop.key_review = Default::default();
         cx.notify();
         let task = cx.background_executor().spawn(async move {
             let base_path = std::path::Path::new(&base_db);
@@ -141,11 +142,6 @@ impl Shellumi {
                     .list_workspaces()
                     .await
                     .map_err(|error| error.to_string())?;
-                // Import device-local keys automatically only into the default
-                // vault. Other vaults retain the existing explicit Keychain path.
-                if active_vault_id_task == shellumi_storage::LEGACY_LOCAL_VAULT_ID {
-                    discover_local_ssh_identities(&mut store).await;
-                }
                 let identities = store
                     .list_identities()
                     .await
@@ -239,6 +235,7 @@ impl Shellumi {
                         app.snippets = snippets;
                         app.workspaces = workspaces;
                         app.identities = identities;
+                        app.scan_local_keys(cx);
                         app.tunnels = tunnels;
                         app.cloud_providers = cloud_providers;
                         match groups {
@@ -354,7 +351,6 @@ impl Shellumi {
                 if let Ok(vid) = shellumi_core::VaultId::new(&active_vault_id_task) {
                     store.set_vault_id(vid);
                 }
-                discover_local_ssh_identities(&mut store).await;
                 store.list_identities().await.map_err(|e| e.to_string())
             })
         });
@@ -364,6 +360,9 @@ impl Shellumi {
                 if app.active_vault_id == active_vault_id && app.vault_load_generation == gen {
                     if let Ok(ids) = res {
                         app.identities = ids;
+                        if app.page == Some("Keychain") {
+                            app.scan_local_keys(cx);
+                        }
                         cx.notify();
                     }
                 }
@@ -480,106 +479,5 @@ impl Shellumi {
             });
         })
         .detach();
-    }
-}
-
-/// Inspect only a bounded header and never log private key bytes or paths.
-fn is_openssh_private_key(path: &std::path::Path) -> bool {
-    use std::io::Read;
-    use zeroize::Zeroize;
-    if !path.is_file() {
-        return false;
-    }
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
-    let mut prefix = [0u8; 80];
-    let length = file.read(&mut prefix).unwrap_or(0);
-    let valid = [
-        b"-----BEGIN OPENSSH PRIVATE KEY-----".as_slice(),
-        b"-----BEGIN RSA PRIVATE KEY-----".as_slice(),
-        b"-----BEGIN EC PRIVATE KEY-----".as_slice(),
-        b"-----BEGIN DSA PRIVATE KEY-----".as_slice(),
-        b"-----BEGIN PRIVATE KEY-----".as_slice(),
-        b"-----BEGIN ENCRYPTED PRIVATE KEY-----".as_slice(),
-    ]
-    .iter()
-    .any(|header| prefix[..length].starts_with(header));
-    prefix.zeroize();
-    valid
-}
-
-async fn discover_local_ssh_identities(store: &mut HostStore) {
-    let (Some(home), Some(user)) = (
-        crate::data_path::user_home_dir(),
-        crate::data_path::user_login_name(),
-    ) else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(home.join(".ssh")) else {
-        return;
-    };
-    let Ok(mut existing) = store.list_identities().await else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "pub") {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        let Some(key_path) = path.to_str() else {
-            continue;
-        };
-        if existing.iter().any(|identity| {
-            identity.name == name
-                || identity.key_path.as_deref().is_some_and(|saved| {
-                    if cfg!(windows) {
-                        saved.eq_ignore_ascii_case(key_path)
-                    } else {
-                        saved == key_path
-                    }
-                })
-        }) || !is_openssh_private_key(&path)
-        {
-            continue;
-        }
-        let Ok(mut identity) = shellumi_core::NewIdentity::new(
-            name,
-            &user,
-            shellumi_core::AuthMethod::PublicKey {
-                key_name: name.to_string(),
-            },
-        ) else {
-            continue;
-        };
-        identity.key_path = Some(key_path.to_owned());
-        identity.comment = Some("Auto-discovered from the local .ssh directory".into());
-        match store.create_identity(&identity).await {
-            Ok(id) => {
-                if let Ok(Some(saved)) = store.get_identity(id).await {
-                    existing.push(saved);
-                }
-            }
-            Err(_) => tracing::warn!("Could not register a detected local SSH identity"),
-        }
-    }
-}
-
-#[cfg(test)]
-mod private_key_discovery_tests {
-    use super::*;
-    #[test]
-    fn recognizes_private_key_header_without_public_sidecar() {
-        let dir = tempfile::tempdir().unwrap();
-        let private = dir.path().join("id_test");
-        std::fs::write(&private, b"-----BEGIN OPENSSH PRIVATE KEY-----\nfixture").unwrap();
-        assert!(is_openssh_private_key(&private));
-        let public = dir.path().join("id_test.pub");
-        std::fs::write(&public, b"ssh-ed25519 fixture").unwrap();
-        assert!(!is_openssh_private_key(&public));
-        assert!(!is_openssh_private_key(dir.path()));
     }
 }

@@ -2,6 +2,26 @@
 use super::*;
 use shellumi_core::workspace::WorkspaceSplitTree;
 
+enum PreparedWorkspacePane {
+    Command(TerminalCommand),
+    SavedSsh {
+        host_id: i64,
+        plan: Box<shellumi_core::connection::ConnectionPlan>,
+    },
+}
+
+const WORKSPACE_SSH_CHECK_LIMIT: usize = 4;
+const WORKSPACE_LOADING: &str = "Loading workspace…";
+const WORKSPACE_CHECKING_SSH: &str = "Checking workspace SSH hosts…";
+
+enum RunningWorkspacePane {
+    Command(TerminalCommand),
+    SavedSsh {
+        host_id: i64,
+        check: Box<gpui::Task<Result<crate::connection::SavedSshPrecheck, String>>>,
+    },
+}
+
 impl Shellumi {
     pub(crate) fn load_workspaces(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.active_vault_db_path() else {
@@ -175,6 +195,8 @@ impl Shellumi {
                 return;
             }
         }
+        // Save the page at invocation, not after async SSH checks and prompts.
+        let origin = crate::SessionTabOrigin::capture(self.page, self.active_tab_idx);
         let scope = self.current_vault_scope();
         let active_vault_id = self.active_vault_id.clone();
         let active_key = self.active_vault_key();
@@ -182,7 +204,22 @@ impl Shellumi {
         let local_shell =
             TerminalCommand::configured_local_shell(&self.desktop.preferences.local_shell);
         let handle = window.window_handle();
-        self.desktop.message = Some("Resolving workspace identities…".into());
+        let allow_legacy = self.desktop.preferences.allow_legacy_ssh_algorithms;
+        let mut ssh_ops = std::collections::BTreeMap::new();
+        for host_id in ws.sessions.iter().filter_map(|session| {
+            (session.kind == WorkspaceSessionKind::Ssh)
+                .then_some(session.host_id)
+                .flatten()
+        }) {
+            ssh_ops
+                .entry(host_id)
+                .or_insert_with(|| self.register_connection_op(host_id, window, None, None, 0));
+        }
+        self.desktop.message = Some(WORKSPACE_LOADING.into());
+        cx.notify();
+        let supported_legacy = std::sync::Arc::new(std::sync::OnceLock::new());
+        let manual_options = supported_legacy.clone();
+        let launch_started = std::time::Instant::now();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
@@ -196,17 +233,16 @@ impl Shellumi {
                         .map_err(|error| error.to_string())?,
                 );
                 let hosts = store.list().await.map_err(|error| error.to_string())?;
-                drop(store);
-                let mut commands = Vec::new();
+                let mut panes = Vec::with_capacity(prepared.sessions.len());
                 for session in &prepared.sessions {
                     if session.kind == WorkspaceSessionKind::Local {
-                        commands.push(local_shell.clone());
+                        panes.push(PreparedWorkspacePane::Command(local_shell.clone()));
                         continue;
                     }
                     if session.kind == WorkspaceSessionKind::Vnc
                         || session.kind == WorkspaceSessionKind::Rdp
                     {
-                        commands.push(TerminalCommand::new(""));
+                        panes.push(PreparedWorkspacePane::Command(TerminalCommand::new("")));
                         continue;
                     }
                     let host = if let Some(id) = session.host_id {
@@ -237,8 +273,9 @@ impl Shellumi {
                                 )
                                 .unwrap_or_default()
                             });
-                        commands
-                            .push(TerminalCommand::new("telnet").args(config.build_arguments()));
+                        panes.push(PreparedWorkspacePane::Command(
+                            TerminalCommand::new("telnet").args(config.build_arguments()),
+                        ));
                         continue;
                     }
                     if session.kind == WorkspaceSessionKind::Serial {
@@ -251,18 +288,13 @@ impl Shellumi {
                                 SerialConfig::new(host.destination.host(), 115200)
                                     .unwrap_or_default()
                             });
-                        commands
-                            .push(TerminalCommand::new("screen").args(config.build_arguments()));
+                        panes.push(PreparedWorkspacePane::Command(
+                            TerminalCommand::new("screen").args(config.build_arguments()),
+                        ));
                         continue;
                     }
-                    let plan = if let Some(id) = session.host_id {
-                        shellumi_storage::desktop::resolve_connection_with_key(
-                            &database,
-                            id,
-                            Some(&active_vault_id),
-                            active_key.as_ref(),
-                        )
-                        .await?
+                    let mut plan = if let Some(host) = host {
+                        shellumi_storage::desktop::resolve_ssh_for_saved_host(&store, host).await?
                     } else {
                         shellumi_core::connection::ConnectionPlan::new(
                             session
@@ -280,37 +312,165 @@ impl Shellumi {
                             .as_deref()
                             .and_then(|json| serde_json::from_str::<MoshConfig>(json).ok())
                             .unwrap_or_default();
-                        commands.push(super::terminal::build_mosh_terminal_command(
-                            &plan,
-                            &config,
-                            |plan| {
+                        panes.push(PreparedWorkspacePane::Command(
+                            super::terminal::build_mosh_terminal_command(&plan, &config, |plan| {
                                 crate::askpass::environment(plan).map_err(|error| error.to_string())
-                            },
-                        )?);
+                            })?,
+                        ));
                         continue;
+                    }
+                    if let Some(host_id) = session
+                        .host_id
+                        .filter(|_| session.kind == WorkspaceSessionKind::Ssh)
+                    {
+                        panes.push(PreparedWorkspacePane::SavedSsh {
+                            host_id,
+                            plan: Box::new(plan),
+                        });
+                        continue;
+                    }
+                    // Destination-only SSH panes carry no saved credentials.
+                    // Preserve OpenSSH's terminal trust prompt, but honor the
+                    // same explicit device-wide legacy option as saved hosts.
+                    if allow_legacy && session.kind == WorkspaceSessionKind::Ssh {
+                        shellumi_core::connection::append_legacy_ssh_options(
+                            &mut plan.ssh_arguments,
+                            manual_options.get_or_init(
+                                shellumi_core::connection::supported_legacy_ssh_options,
+                            ),
+                        );
                     }
                     let (program, args) = if session.kind == WorkspaceSessionKind::Sftp {
                         ("sftp", plan.sftp_arguments.clone())
                     } else {
                         ("ssh", plan.ssh_arguments.clone())
                     };
-                    commands.push(askpass::command(program, args, &plan)?);
+                    panes.push(PreparedWorkspacePane::Command(askpass::command(
+                        program, args, &plan,
+                    )?));
                 }
-                Ok::<_, String>(commands)
+                Ok::<_, String>(panes)
             })
         });
         cx.spawn(async move |app, cx| {
-            let result = task.await;
+            let result = async {
+                let panes = task.await?;
+                let count = panes
+                    .iter()
+                    .filter(|pane| matches!(pane, PreparedWorkspacePane::SavedSsh { .. }))
+                    .count();
+                tracing::debug!(
+                    pane_count = panes.len(),
+                    saved_ssh_count = count,
+                    elapsed_ms = launch_started.elapsed().as_millis() as u64,
+                    "Resolved workspace session plans"
+                );
+                if count > 0 {
+                    let current = app
+                        .update(cx, |app, cx| {
+                            if app.current_vault_scope() != scope {
+                                return false;
+                            }
+                            if app.desktop.message.as_deref() == Some(WORKSPACE_LOADING) {
+                                app.desktop.message = Some(WORKSPACE_CHECKING_SSH.into());
+                                cx.notify();
+                            }
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !current {
+                        return Err(crate::connection::CANCELED.into());
+                    }
+                }
+                let mut commands = Vec::with_capacity(panes.len());
+                let mut remaining = panes.into_iter();
+                loop {
+                    // Start up to four credential-free checks before waiting on
+                    // any. Keep prompt delivery in the saved pane order.
+                    let mut running = Vec::new();
+                    for pane in remaining.by_ref().take(WORKSPACE_SSH_CHECK_LIMIT) {
+                        running.push(match pane {
+                            PreparedWorkspacePane::Command(command) => {
+                                RunningWorkspacePane::Command(command)
+                            }
+                            PreparedWorkspacePane::SavedSsh { host_id, plan } => {
+                                let op = ssh_ops
+                                    .get(&host_id)
+                                    .ok_or("Missing saved SSH connection scope.")?;
+                                if !crate::connection::saved_ssh_prompt_current(
+                                    &handle, &app, op, cx,
+                                ) {
+                                    return Err(crate::connection::CANCELED.into());
+                                }
+                                let options = supported_legacy.clone();
+                                let check = cx.background_executor().spawn(async move {
+                                    crate::connection::precheck_workspace_ssh_plan(
+                                        *plan,
+                                        allow_legacy,
+                                        &options,
+                                    )
+                                });
+                                RunningWorkspacePane::SavedSsh {
+                                    host_id,
+                                    check: Box::new(check),
+                                }
+                            }
+                        });
+                    }
+                    if running.is_empty() {
+                        break;
+                    }
+                    for pane in running {
+                        match pane {
+                            RunningWorkspacePane::Command(command) => commands.push(command),
+                            RunningWorkspacePane::SavedSsh { host_id, check } => {
+                                let op = ssh_ops
+                                    .get(&host_id)
+                                    .ok_or("Missing saved SSH connection scope.")?;
+                                let prechecked = (*check).await?;
+                                if !crate::connection::saved_ssh_prompt_current(
+                                    &handle, &app, op, cx,
+                                ) {
+                                    return Err(crate::connection::CANCELED.into());
+                                }
+                                let plan = crate::connection::approve_saved_ssh_plan(
+                                    prechecked, &handle, &app, op, cx,
+                                )
+                                .await?;
+                                let args = plan.ssh_arguments.clone();
+                                commands.push(askpass::command("ssh", args, &plan)?);
+                            }
+                        }
+                    }
+                }
+                tracing::debug!(
+                    pane_count = commands.len(),
+                    elapsed_ms = launch_started.elapsed().as_millis() as u64,
+                    "Workspace checks completed"
+                );
+                Ok::<_, String>(commands)
+            }
+            .await;
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = app.update(cx, |app, cx| {
-                    if app.current_vault_scope() != scope {
+                    let mut ssh_ops_current = true;
+                    for op in ssh_ops.values() {
+                        if let Err(reason) = app.authorize_and_consume_connection_op(
+                            op,
+                            Some(window.window_handle().window_id()),
+                        ) {
+                            tracing::warn!(%reason, "Discarded stale saved SSH pane launch");
+                            ssh_ops_current = false;
+                        }
+                    }
+                    if app.current_vault_scope() != scope || !ssh_ops_current {
                         tracing::warn!("Discarded stale workspace launch");
                         return;
                     }
                     match result {
                         Ok(commands) => {
                             app.desktop.message = None;
-                            app.start_workspace(ws, commands, window, cx);
+                            app.start_workspace(ws, commands, origin, window, cx);
                         }
                         Err(error) => {
                             app.desktop.message =
@@ -328,6 +488,7 @@ impl Shellumi {
         &mut self,
         ws: SavedWorkspace,
         commands: Vec<TerminalCommand>,
+        origin: crate::SessionTabOrigin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -584,6 +745,7 @@ impl Shellumi {
                     terminal
                 },
                 session,
+                imported_ssh_key: None,
                 message: None,
                 search_open: false,
                 search_input,
@@ -637,6 +799,7 @@ impl Shellumi {
             id: tab_id,
             name: ws.name,
             kind: panes.first().map(|p| p.kind).unwrap_or(SessionKind::Local),
+            origin,
             panes,
             active_pane_idx: 0,
             split,

@@ -34,7 +34,60 @@ try {
     while ($null -ne ($line = [Console]::ReadLine())) {
         if (!$line) { continue }
         try {
-            $command = [ScriptBlock]::Create($line)
+            $packet = $line | ConvertFrom-Json
+            if ($packet.kind -ceq 'metrics') {
+                try {
+                    $sample = Invoke-Command -Session $session -ScriptBlock {
+                        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+                        $cpu = Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop |
+                            Measure-Object -Property LoadPercentage -Average
+                        if ($null -eq $cpu.Average -or !$os.TotalVisibleMemorySize) { throw 'Metrics unavailable' }
+                        $received = $null
+                        $sent = $null
+                        try {
+                            $active = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' })
+                            if ($active.Length) {
+                                $stats = @($active | Get-NetAdapterStatistics -ErrorAction Stop)
+                                if ($stats.Length) {
+                                    $received = [uint64]0
+                                    $sent = [uint64]0
+                                    foreach ($adapter in $stats) {
+                                        $received += [uint64]$adapter.ReceivedBytes
+                                        $sent += [uint64]$adapter.SentBytes
+                                    }
+                                }
+                            }
+                        } catch { $received = $null; $sent = $null }
+                        [pscustomobject]@{
+                            cpu_percent = [double]$cpu.Average
+                            total_memory_bytes = [uint64]$os.TotalVisibleMemorySize * 1024
+                            available_memory_bytes = [uint64]$os.FreePhysicalMemory * 1024
+                            received_bytes = $received
+                            sent_bytes = $sent
+                        }
+                    } -ErrorAction Stop
+                    $json = @{
+                        cpu_percent = $sample.cpu_percent
+                        total_memory_bytes = $sample.total_memory_bytes
+                        available_memory_bytes = $sample.available_memory_bytes
+                        received_bytes = $sample.received_bytes
+                        sent_bytes = $sample.sent_bytes
+                    } | ConvertTo-Json -Compress
+                    Send-Response 'metrics' $json
+                } catch {
+                    if ($session.State -ne 'Opened') {
+                        Send-Response 'disconnected' ''
+                        exit 1
+                    }
+                    Send-Response 'metrics_unavailable' ''
+                }
+                continue
+            }
+            if ($packet.kind -cne 'invoke' -or $packet.command -isnot [string]) {
+                Send-Response 'command_error' ''
+                continue
+            }
+            $command = [ScriptBlock]::Create($packet.command)
             $output = [System.Text.StringBuilder]::new()
             Invoke-Command -Session $session -ScriptBlock $command -ErrorAction Continue *>&1 |
                 Out-String -Stream | ForEach-Object {

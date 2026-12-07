@@ -194,6 +194,7 @@ impl Shellumi {
                                     SessionEvent::Error(error) => {
                                         pane.message = Some(format!("Session error: {error}"));
                                         pane.session = None;
+                                        pane.imported_ssh_key = None;
                                         if pane.terminal.is_recording() {
                                             app.finalize_pane_recording(
                                                 pane_id,
@@ -205,6 +206,7 @@ impl Shellumi {
                                     SessionEvent::Closed => {
                                         pane.message = Some("Session ended.".into());
                                         pane.session = None;
+                                        pane.imported_ssh_key = None;
                                         if pane.terminal.is_recording() {
                                             app.finalize_pane_recording(
                                                 pane_id,
@@ -313,6 +315,7 @@ impl Shellumi {
                 terminal
             },
             session: Some(session),
+            imported_ssh_key: None,
             message: initial_message,
             search_open: false,
             search_input,
@@ -372,6 +375,7 @@ impl Shellumi {
         };
 
         self.tabs.push(SessionTab {
+            origin: crate::SessionTabOrigin::capture(self.page, self.active_tab_idx),
             id: tab_id,
             name,
             kind,
@@ -533,6 +537,7 @@ impl Shellumi {
                 terminal
             },
             session: Some(session),
+            imported_ssh_key: None,
             message: startup_snippet_name.map(|name| format!("Startup snippet '{name}' was not run automatically; run it manually after authentication.")),
             search_open: false,
             search_input,
@@ -1018,17 +1023,10 @@ impl Shellumi {
                     input.update(cx, |input, cx| input.clear_secret(cx));
                 }
             }
-            self.tabs.remove(pos);
+            let origin = self.tabs.remove(pos).origin;
             self.invalidate_layout();
-            if self.tabs.is_empty() {
-                self.active_tab_idx = None;
-            } else if let Some(active) = self.active_tab_idx {
-                if active == pos {
-                    self.active_tab_idx = Some(pos.min(self.tabs.len() - 1));
-                } else if active > pos {
-                    self.active_tab_idx = Some(active - 1);
-                }
-            }
+            (self.page, self.active_tab_idx) =
+                tab_close_destination(self.page, self.active_tab_idx, pos, self.tabs.len(), origin);
             window.focus(&self.focus);
             cx.notify();
         }
@@ -1349,9 +1347,82 @@ pub(crate) fn build_mosh_terminal_command(
     Ok(command)
 }
 
+// A background close must not undo navigation the user already performed.
+// An active workspace returns to its originating page without closing other tabs.
+fn tab_close_destination(
+    page: Option<&'static str>,
+    active: Option<usize>,
+    removed: usize,
+    remaining: usize,
+    origin: crate::SessionTabOrigin,
+) -> (Option<&'static str>, Option<usize>) {
+    if page.is_none() && active == Some(removed) {
+        match origin {
+            crate::SessionTabOrigin::Page(page) => return (Some(page), None),
+            crate::SessionTabOrigin::Hosts => return (None, None),
+            crate::SessionTabOrigin::Session => {}
+        }
+    }
+    let next = if remaining == 0 {
+        None
+    } else {
+        active.map(|active| {
+            if active == removed {
+                removed.min(remaining - 1)
+            } else if active > removed {
+                active - 1
+            } else {
+                active
+            }
+        })
+    };
+    (page, next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_active_session_returns_to_launch_view_even_with_other_tabs() {
+        use crate::SessionTabOrigin as Origin;
+        for page in [
+            "Workspaces",
+            "Overview",
+            "Keychain",
+            "Port Forwarding",
+            "Settings",
+            "SFTP Files",
+        ] {
+            let origin = Origin::capture(Some(page), Some(1));
+            for remaining in [0, 1, 3] {
+                assert_eq!(
+                    tab_close_destination(None, Some(0), 0, remaining, origin),
+                    (Some(page), None)
+                );
+            }
+        }
+        assert_eq!(
+            tab_close_destination(None, Some(1), 1, 1, Origin::capture(None, None)),
+            (None, None)
+        );
+        assert_eq!(
+            tab_close_destination(None, Some(0), 0, 1, Origin::capture(None, Some(0))),
+            (None, Some(0))
+        );
+        assert_eq!(
+            tab_close_destination(Some("Settings"), None, 0, 1, Origin::Page("Workspaces")),
+            (Some("Settings"), None)
+        );
+        assert_eq!(
+            tab_close_destination(None, Some(1), 0, 1, Origin::Page("Workspaces")),
+            (None, Some(0))
+        );
+        assert_eq!(
+            tab_close_destination(None, Some(0), 0, 0, Origin::Session),
+            (None, None)
+        );
+    }
 
     fn sample_mosh_plan() -> shellumi_core::connection::ConnectionPlan {
         shellumi_core::connection::ConnectionPlan {

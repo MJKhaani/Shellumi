@@ -17,6 +17,7 @@ pub(super) struct DesktopUi {
     pub file_path: Entity<TextInput>,
     pub groups: Vec<shellumi_core::HostGroup>,
     pub preferences: Preferences,
+    pub(crate) key_review: crate::ssh_key_review::KeyReview,
     pub public_records: Vec<shellumi_storage::desktop::PublicSshRecord>,
     pub public_selected: usize,
     pub keychain_list: bool,
@@ -41,6 +42,7 @@ pub(super) struct DesktopUi {
     pub settings_font_menu: bool,
     pub settings_theme_menu: bool,
     pub settings_scheme_menu: bool,
+    pub settings_log_level_menu: bool,
     pub settings_shell_menu: bool,
     pub about_license_index: usize,
     pub about_license_menu: bool,
@@ -107,6 +109,7 @@ impl DesktopUi {
             groups: Vec::new(),
             preferences: Preferences::default(),
             public_records: Vec::new(),
+            key_review: Default::default(),
             public_selected: 0,
             keychain_list: false,
             known_hosts_list: false,
@@ -130,6 +133,7 @@ impl DesktopUi {
             settings_font_menu: false,
             settings_theme_menu: false,
             settings_scheme_menu: false,
+            settings_log_level_menu: false,
             settings_shell_menu: false,
             about_license_index: 0,
             about_license_menu: false,
@@ -553,9 +557,11 @@ impl Shellumi {
         self.desktop.editor = None;
         self.desktop.confirm = None;
         self.desktop.message = None;
+        self.desktop.key_review = Default::default();
         self.desktop.settings_font_menu = false;
         self.desktop.settings_theme_menu = false;
         self.desktop.settings_scheme_menu = false;
+        self.desktop.settings_log_level_menu = false;
         self.desktop.settings_shell_menu = false;
         self.desktop.about_license_index = 0;
         self.desktop.about_license_menu = false;

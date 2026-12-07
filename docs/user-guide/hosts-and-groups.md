@@ -105,7 +105,7 @@ Select a group to open its inspector. The inspector displays the parent, direct 
 
 ### Local OpenSSH key discovery
 
-The default vault discovers OpenSSH/PEM private-key files in the OS user profile's `.ssh` directory. Windows uses `USERPROFILE` (or home drive/path) and `USERNAME`; macOS/Linux use `HOME` and the login username. A matching `.pub` file is no longer required. The Keychain refresh also discovers keys in the active vault. Discovery registers the file path only, not the private key contents, and never overwrites an existing identity. PuTTY PPK conversion, SSH-agent-only keys and arbitrary key directories are not automatically discovered. Native Windows acceptance pending.
+Open **Keychain → Review new SSH keys** to see unlinked OpenSSH-format key files from your OS user's `.ssh` folder. Shellumi reads the public fingerprint without unlocking the private key or needing a matching `.pub` file. **Use on this device** creates an identity in the current vault pointing to the existing file. **Ignore** remembers that fingerprint on this device, including if the file is renamed. Shellumi no longer creates identities automatically, and existing identities are unchanged. Neither choice copies or synchronizes the private key. Use **New Identity** to point to a key elsewhere or use an SSH agent. PEM-only and PuTTY files do not appear in automatic review. Encrypted cross-device private-key import is not yet available.
 
 Click the body of a group card to inspect it. Use its **Open group** icon button to browse all hosts in the group and its subgroups without opening an inspector. Only direct child groups are shown as navigation entries. Click a host card or list row to inspect it, or use its **Connect to host** icon button to connect directly through the normal protocol-specific authentication pipeline. Double-click is not required. Unsaved inspector edits remain protected; resolve a dirty draft and retry a connection if necessary. The inspector's View group hosts action follows the same group navigation path.
 
@@ -129,8 +129,10 @@ On a fresh installation, sign into the same Google account, then choose **Restor
 In the Windows desktop app, choose **Hosts → New host → Connection Type → WinRM (HTTPS)**.
 Enter the Windows hostname that matches its certificate, the HTTPS listener
 port (default **5986**), and a Windows username. Save the host, then choose
-**Connect to host**. Enter the account password in the WinRM window;
-Shellumi does not save it or reuse an SSH or RDP identity. The Windows host
+**Connect to host**. Choose **Ask on Connect**, or choose **Enter Credentials**
+to store the WinRM password in the encrypted default personal vault. The
+manual encrypted credential backup can restore that password on another
+device. Shellumi never reuses an SSH or RDP identity. The Windows host
 must have WinRM HTTPS configured at `/wsman`, a certificate trusted by the
 Windows client, and a PowerShell remoting endpoint accessible to that account.
 
@@ -143,7 +145,15 @@ Locking or switching the originating vault closes its WinRM windows.
 
 The authenticated session requires Windows PowerShell 5.1 on the Windows
 client. macOS and Linux can keep the host profile but cannot open the session
-in this version. Quick Connect, bulk group connect, session splitting, WinRM password storage,
-shared-vault WinRM credentials, and Windows resource metrics are not included.
+in this version. Quick Connect, bulk group connect, session splitting, and
+shared-vault WinRM credentials are not included.
+
+After connecting, select **Monitor Windows resources (Experimental)** to
+sample CPU, memory, and network through the already authenticated WinRM
+session. It defaults off for each session and uses the interval under
+**Settings → Monitoring**. The graphs show Windows host counters, not
+RDP traffic. Network samples report bytes per second across active
+adapters and may be absent on endpoints without those counters. Sampling
+yields to commands and stops on disconnect.
 The [CLI probe](../reference/cli.md#winrm-https-endpoint-check-experimental)
 remains a separate, credential-free listener check.

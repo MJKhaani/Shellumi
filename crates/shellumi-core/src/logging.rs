@@ -12,7 +12,9 @@
 //! and minimal noise unless explicitly overridden via:
 //! 1. `SHELLUMI_LOG` environment variable (e.g., `SHELLUMI_LOG=info`, `SHELLUMI_LOG=shellumi_rdp=debug,error`)
 //! 2. `RUST_LOG` environment variable (fallback if `SHELLUMI_LOG` is unset)
-//! 3. Explicit programmatic configuration via [`LoggingConfig`].
+//! 3. A saved desktop log level, supplied as the desktop fallback.
+//!
+//! Internal callers may separately set an explicit filter via [`LoggingConfig`].
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,7 +78,8 @@ impl<T> fmt::Display for Redacted<T> {
 #[derive(Debug, Clone)]
 pub struct LoggingConfig {
     /// Default log level when neither `SHELLUMI_LOG` nor `RUST_LOG` is specified.
-    /// Non-negotiable default is `LevelFilter::ERROR`.
+    /// Use `LevelFilter::ERROR` except when deliberately configuring a fallback,
+    /// such as the desktop user preference.
     pub default_level: LevelFilter,
     /// Optional programmatic override filter directive (e.g., `"info"`, `"shellumi_vnc=debug"`).
     pub env_filter: Option<String>,
@@ -138,27 +141,11 @@ impl LoggingConfig {
             }
         }
 
-        // 2. SHELLUMI_LOG environment variable
-        if let Some(env_val) = shellumi_log {
-            let trimmed = env_val.trim();
-            if !trimmed.is_empty() {
-                if let Ok(filter) = EnvFilter::try_new(trimmed) {
-                    return filter;
-                }
-            }
+        if let Some((_, filter)) = environment_filter(shellumi_log, rust_log) {
+            return filter;
         }
 
-        // 3. RUST_LOG environment variable fallback
-        if let Some(env_val) = rust_log {
-            let trimmed = env_val.trim();
-            if !trimmed.is_empty() {
-                if let Ok(filter) = EnvFilter::try_new(trimmed) {
-                    return filter;
-                }
-            }
-        }
-
-        // 4. Fallback default level with quiet Turso page/WAL/SQL diagnostics
+        // Fallback default level with quiet Turso page/WAL/SQL diagnostics
         // when default_level is more verbose than WARN (explicit SHELLUMI_LOG or RUST_LOG overrides).
         let mut filter = EnvFilter::default().add_directive(self.default_level.into());
         if self.default_level > tracing::Level::WARN {
@@ -170,6 +157,29 @@ impl LoggingConfig {
         }
         filter
     }
+}
+
+fn environment_filter(
+    shellumi_log: Option<&str>,
+    rust_log: Option<&str>,
+) -> Option<(&'static str, EnvFilter)> {
+    [("SHELLUMI_LOG", shellumi_log), ("RUST_LOG", rust_log)]
+        .into_iter()
+        .find_map(|(name, value)| {
+            let value = value?.trim();
+            if value.is_empty() {
+                return None;
+            }
+            EnvFilter::try_new(value).ok().map(|filter| (name, filter))
+        })
+}
+
+/// Name of the valid environment directive that overrides desktop preferences,
+/// without exposing the directive's contents in the UI or logs.
+pub fn environment_override_name() -> Option<&'static str> {
+    let shellumi_log = std::env::var("SHELLUMI_LOG").ok();
+    let rust_log = std::env::var("RUST_LOG").ok();
+    environment_filter(shellumi_log.as_deref(), rust_log.as_deref()).map(|(name, _)| name)
 }
 
 /// Error type returned during logging initialization failure.
@@ -221,19 +231,81 @@ fn safe_dependency_log(metadata: &tracing::Metadata<'_>) -> bool {
     })
 }
 
-/// Initializes the global logging system with the specified configuration.
-///
-/// Thread-safe and idempotent: subsequent calls will return `Ok(())` without panicking,
-/// allowing multiple integration tests and component initializations to succeed.
+/// A handle to the desktop process's fallback log filter. Environment and
+/// programmatic overrides never expose a reload handle.
+pub struct DesktopLogFilter {
+    handle: tracing_subscriber::reload::Handle<EnvFilter, tracing_subscriber::Registry>,
+    config: LoggingConfig,
+}
+
+impl DesktopLogFilter {
+    /// Apply a new fallback level without replacing any logging sink or safety filter.
+    pub fn set_level(&self, level: LevelFilter) -> Result<(), LoggingInitError> {
+        let mut config = self.config.clone();
+        config.default_level = level;
+        self.handle
+            .reload(config.resolve_filter(None, None))
+            .map_err(|error| LoggingInitError::SubscriberError(error.to_string()))
+    }
+}
+
+/// Initializes global logging with a fixed filter for CLI, worker and helper processes.
+/// Subsequent calls leave the installed subscriber unchanged.
 pub fn init_logging(config: &LoggingConfig) -> Result<(), LoggingInitError> {
+    install_logging(config, false).map(|_| ())
+}
+
+/// Initializes logging for the interactive desktop, returning a reload handle
+/// only when its saved fallback preference controls the filter.
+pub fn init_desktop_logging(
+    config: &LoggingConfig,
+) -> Result<Option<DesktopLogFilter>, LoggingInitError> {
+    install_logging(config, true)
+}
+
+fn install_logging(
+    config: &LoggingConfig,
+    desktop: bool,
+) -> Result<Option<DesktopLogFilter>, LoggingInitError> {
     if LOGGING_INITIALIZED.load(Ordering::Acquire) {
-        return Ok(());
+        return if desktop {
+            Err(LoggingInitError::AlreadyInitialized)
+        } else {
+            Ok(None)
+        };
     }
 
-    let mut result = Ok(());
+    let mut result = if desktop {
+        Err(LoggingInitError::AlreadyInitialized)
+    } else {
+        Ok(None)
+    };
 
     INIT_ONCE.call_once(|| {
-        let filter = config.resolve_env_filter();
+        let shellumi_log = std::env::var("SHELLUMI_LOG").ok();
+        let rust_log = std::env::var("RUST_LOG").ok();
+        let filter = config.resolve_filter(shellumi_log.as_deref(), rust_log.as_deref());
+        let reload_allowed = desktop
+            && config
+                .env_filter
+                .as_deref()
+                .is_none_or(|value| EnvFilter::try_new(value).is_err())
+            && environment_filter(shellumi_log.as_deref(), rust_log.as_deref()).is_none();
+        let (filter, live_filter): (
+            Box<dyn Layer<tracing_subscriber::Registry> + Send + Sync>,
+            _,
+        ) = if reload_allowed {
+            let (layer, handle) = tracing_subscriber::reload::Layer::new(filter);
+            (
+                Box::new(layer),
+                Some(DesktopLogFilter {
+                    handle,
+                    config: config.clone(),
+                }),
+            )
+        } else {
+            (Box::new(filter), None)
+        };
 
         // 1. Native OS Layer (Apple Unified Logging / journald / Windows Event Log)
         // Handled gracefully: returns None if the backend is unavailable.
@@ -272,6 +344,7 @@ pub fn init_logging(config: &LoggingConfig) -> Result<(), LoggingInitError> {
             result = Err(LoggingInitError::SubscriberError(e.to_string()));
         } else {
             LOGGING_INITIALIZED.store(true, Ordering::Release);
+            result = Ok(live_filter);
         }
     });
 
@@ -338,6 +411,53 @@ mod tests {
     }
 
     #[test]
+    fn desktop_log_level_reloads_existing_callsites_without_weakening_redaction() {
+        use std::sync::{Arc, Mutex};
+        struct Probe(Arc<Mutex<Vec<&'static str>>>);
+        impl<S: tracing::Subscriber> Layer<S> for Probe {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                self.0.lock().unwrap().push(event.metadata().target());
+            }
+        }
+        let config = LoggingConfig::for_app();
+        let (filter, handle) =
+            tracing_subscriber::reload::Layer::new(config.resolve_filter(None, None));
+        let running = DesktopLogFilter { handle, config };
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(filter).with(
+            Probe(observed.clone())
+                .with_filter(tracing_subscriber::filter::filter_fn(safe_dependency_log)),
+        );
+        let emit = || {
+            tracing::debug!(target: "shellumi_app::live_filter_debug", "safe debug");
+            tracing::trace!(target: "shellumi_app::live_filter_trace", "safe trace");
+            tracing::error!(target: "sspi", "synthetic dependency secret");
+            tracing::error!(target: "shellumi_app", password = "synthetic", "unsafe field");
+        };
+        tracing::subscriber::with_default(subscriber, || {
+            emit();
+            running.set_level(LevelFilter::DEBUG).unwrap();
+            emit();
+            running.set_level(LevelFilter::TRACE).unwrap();
+            emit();
+            running.set_level(LevelFilter::ERROR).unwrap();
+            emit();
+        });
+        assert_eq!(
+            *observed.lock().unwrap(),
+            vec![
+                "shellumi_app::live_filter_debug",
+                "shellumi_app::live_filter_debug",
+                "shellumi_app::live_filter_trace",
+            ]
+        );
+    }
+
+    #[test]
     fn test_default_log_level_is_error() {
         let config = LoggingConfig::default();
         assert_eq!(config.default_level, LevelFilter::ERROR);
@@ -375,6 +495,21 @@ mod tests {
                 .to_string(),
             "error"
         );
+    }
+
+    #[test]
+    fn diagnostics_override_name_follows_the_effective_filter() {
+        assert_eq!(
+            environment_filter(Some("shellumi_app=debug"), Some("trace"))
+                .map(|(source, filter)| (source, filter.to_string())),
+            Some(("SHELLUMI_LOG", "shellumi_app=debug".into())),
+        );
+        assert_eq!(
+            environment_filter(Some("[invalid"), Some("warn"))
+                .map(|(source, filter)| (source, filter.to_string())),
+            Some(("RUST_LOG", "warn".into())),
+        );
+        assert!(environment_filter(Some(" "), None).is_none());
     }
 
     #[test]

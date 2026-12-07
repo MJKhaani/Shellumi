@@ -32,6 +32,9 @@ and explicit Negotiate authentication over HTTPS, and retains the native
 certificate-chain and hostname checks. It does not enable HTTP, redirection,
 certificate exceptions, credential delegation, or proxy use. The password
 is supplied on the child's private input pipe for that connection only,
-never on its command line or in its environment, logs, or saved profile.
-Commands entered in the window run in the authenticated remote session, not
+never on its command line or in its environment and logs. A host-specific
+password explicitly saved in the personal vault is encrypted and bound to
+that WinRM target and username; the app reopens the vault and rechecks the
+saved host before using it. Monitoring uses a fixed read-only command on
+the authenticated session only after opt-in. Commands entered in the window run in the authenticated remote session, not
 in the local helper; output is bounded and not added to recordings.

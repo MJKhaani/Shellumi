@@ -91,7 +91,10 @@ impl HostStore {
         Ok(ids)
     }
 
-    pub(crate) async fn build_inventory(&self) -> Result<Inventory, StorageError> {
+    pub(crate) async fn build_inventory(
+        &self,
+        include_ssh_keys: bool,
+    ) -> Result<Inventory, StorageError> {
         self.backup_scope_supported().await?;
         let graph = self.export_group_graph().await?;
         let identity_ids = self.backup_ids("identities").await?;
@@ -99,6 +102,11 @@ impl HostStore {
         let mut identities = Vec::new();
         let mut identity_names = BTreeSet::new();
         for identity in self.list_identities().await? {
+            if !include_ssh_keys && crate::portable_ssh_keys::is_portable_ssh_identity(&identity) {
+                return Err(invalid(
+                    "Use encrypted credential backup for vault SSH keys.",
+                ));
+            }
             if !identity_names.insert(identity.name.clone()) {
                 return Err(invalid("Duplicate identity name."));
             }
@@ -212,7 +220,7 @@ impl HostStore {
         self.connection.execute("BEGIN", ()).await?;
         let result = async {
             self.ensure_vault_host_password_export_allowed().await?;
-            self.build_inventory().await
+            self.build_inventory(false).await
         }
         .await;
         let inventory = match result {
@@ -260,7 +268,7 @@ impl HostStore {
         }
 
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
-        let result = self.restore_inventory(inventory).await;
+        let result = self.restore_inventory(inventory, false).await;
         match result {
             Ok(()) => {
                 self.connection.execute("COMMIT", ()).await?;
@@ -277,6 +285,7 @@ impl HostStore {
     pub(crate) async fn restore_inventory(
         &mut self,
         inventory: Inventory,
+        include_ssh_keys: bool,
     ) -> Result<(), StorageError> {
         self.backup_scope_supported().await?;
         // Never replace an unrelated existing inventory or a cloud revision.
@@ -295,6 +304,13 @@ impl HostStore {
         let mut ids = BTreeMap::new();
         let mut names = BTreeSet::new();
         for identity in inventory.identities {
+            if !include_ssh_keys
+                && crate::portable_ssh_keys::is_portable_ssh_method(&identity.auth_method)
+            {
+                return Err(invalid(
+                    "Portable SSH keys require an encrypted credential backup.",
+                ));
+            }
             let sync_id = portable_id(identity.sync_id.as_deref())?;
             if ids.contains_key(sync_id) || !names.insert(identity.name.trim().to_owned()) {
                 return Err(invalid("Duplicate portable identity."));
@@ -315,7 +331,13 @@ impl HostStore {
             )?;
             new_identity.tags = identity.tags;
             new_identity.comment = identity.comment;
-            let id = self.create_identity(&new_identity).await?;
+            let id = if crate::portable_ssh_keys::is_portable_ssh_method(&new_identity.auth_method)
+            {
+                // Credential restore runs this and authenticated key installation in one transaction.
+                self.insert_identity(&new_identity).await?
+            } else {
+                self.create_identity(&new_identity).await?
+            };
             self.connection
                 .execute(
                     "UPDATE identities SET sync_id = ?1 WHERE id = ?2 AND vault_id = ?3",
