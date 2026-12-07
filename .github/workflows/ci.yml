@@ -24,6 +24,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python scripts/verify-ui-architecture.py
+      - run: python scripts/verify-schema-upgrade.py
       - run: python scripts/test-gpui-supervisor.py
 
   verify-macos:

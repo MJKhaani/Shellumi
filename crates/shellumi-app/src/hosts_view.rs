@@ -899,7 +899,7 @@ impl Shellumi {
         }
 
         let empty_message = filtered.is_empty().then(|| match &self.hosts {
-            HostState::Loading => "Loading hosts…".to_string(),
+            HostState::Loading => "Opening vault and checking for database upgrades…".to_string(),
             HostState::MigrationRequired(msg) => {
                 format!(
                     "Legacy data detected: {msg}. Please complete migration to access your vaults."

@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Verify a local encrypted recovery copy before upgrading an existing vault. Newer vault schemas now tell you to open them in a compatible build rather than reset the vault.
+
 - Put a searchable Group picker above Username in the Host inspector. Create new groups with the host, reuse matching password identities in the same vault, and allow SSH/Mosh and RDP hosts to inherit a username. Create and select identities directly in the Group inspector. Native interactive acceptance pending.
 - Show hosts from all nested subgroups when opening a group in Grid, List, or the group inspector. Group host counts include the entire subtree.
 - Add credential-free SSH fingerprint verification before direct saved SSH sessions. First use asks for explicit approval; changed host keys are blocked without sending saved credentials.
