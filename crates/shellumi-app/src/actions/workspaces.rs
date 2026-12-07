@@ -22,7 +22,21 @@ enum RunningWorkspacePane {
     },
 }
 
+// Keep legacy records in the vault and backups, but only offer multi-pane
+// arrangements in desktop navigation.
+fn desktop_workspace_inventory(
+    workspaces: &[SavedWorkspace],
+) -> impl Iterator<Item = &SavedWorkspace> {
+    workspaces
+        .iter()
+        .filter(|workspace| workspace.sessions.len() >= 2)
+}
+
 impl Shellumi {
+    pub(crate) fn desktop_workspaces(&self) -> impl Iterator<Item = &SavedWorkspace> {
+        desktop_workspace_inventory(&self.workspaces)
+    }
+
     pub(crate) fn load_workspaces(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.active_vault_db_path() else {
             return;
@@ -71,6 +85,13 @@ impl Shellumi {
         let Some(tab) = self.active_tab_idx.and_then(|index| self.tabs.get(index)) else {
             return;
         };
+        if tab.panes.len() < 2 {
+            self.desktop.message = Some(
+                "Split the terminal into at least two panes before saving a workspace.".into(),
+            );
+            cx.notify();
+            return;
+        }
         if self.active_vault_db_path().is_none() {
             self.desktop.message =
                 Some("Unlock the active vault before saving a workspace.".into());
@@ -157,8 +178,7 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) {
         let Some(mut ws) = self
-            .workspaces
-            .iter()
+            .desktop_workspaces()
             .find(|w| w.id == workspace_id)
             .cloned()
         else {
@@ -167,13 +187,6 @@ impl Shellumi {
         let Some(database) = self.active_vault_db_path() else {
             return;
         };
-        if ws.sessions.is_empty() {
-            self.desktop.message = Some(
-                "This workspace has no saved sessions. Edit it and add terminal panes.".into(),
-            );
-            cx.notify();
-            return;
-        }
         match WorkspaceSplitTree::decode(&ws.layout, ws.sessions.len()) {
             Ok(Some(_)) => {
                 ws.sessions.sort_by_key(|session| session.pane_index);
@@ -841,7 +854,10 @@ pub(crate) fn workspace_protocol_matches(
     )
 }
 
-fn capture_split_tree(tree: &SplitNode, pane_ids: &[u64]) -> Result<WorkspaceSplitTree, String> {
+pub(crate) fn capture_split_tree(
+    tree: &SplitNode,
+    pane_ids: &[u64],
+) -> Result<WorkspaceSplitTree, String> {
     match tree {
         SplitNode::Leaf(id) => {
             let index = pane_ids
@@ -888,5 +904,55 @@ fn restore_split_tree(tree: &WorkspaceSplitTree, pane_ids: &[u64]) -> SplitNode 
             first: Box::new(restore_split_tree(first, pane_ids)),
             second: Box::new(restore_split_tree(second, pane_ids)),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_inventory_hides_single_pane_without_deleting_it() {
+        let saved: Vec<_> = (0..=3)
+            .map(|count| SavedWorkspace {
+                id: count as i64,
+                name: format!("Workspace {count}"),
+                description: None,
+                layout: "vertical".to_owned(),
+                sessions: (0..count)
+                    .map(|index| WorkspaceSession::new("Pane", WorkspaceSessionKind::Local, index))
+                    .collect(),
+                tags: Vec::new(),
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .collect();
+        let visible_ids: Vec<_> = desktop_workspace_inventory(&saved).map(|w| w.id).collect();
+        assert_eq!(visible_ids, [2, 3]);
+        assert_eq!(saved[1].sessions.len(), 1);
+    }
+
+    #[test]
+    fn captured_three_pane_nested_layout_reopens_with_new_pane_ids() {
+        fn layout(panes: [u64; 3]) -> SplitNode {
+            SplitNode::Split {
+                direction: SplitDirection::Horizontal,
+                ratio: 0.62,
+                first: Box::new(SplitNode::Leaf(panes[0])),
+                second: Box::new(SplitNode::Split {
+                    direction: SplitDirection::Vertical,
+                    ratio: 0.44,
+                    first: Box::new(SplitNode::Leaf(panes[1])),
+                    second: Box::new(SplitNode::Leaf(panes[2])),
+                }),
+            }
+        }
+        let original_ids = [84, 23, 109];
+        let saved = capture_split_tree(&layout(original_ids), &original_ids)
+            .unwrap()
+            .encode(original_ids.len())
+            .unwrap();
+        let tree = WorkspaceSplitTree::decode(&saved, 3).unwrap().unwrap();
+        assert_eq!(restore_split_tree(&tree, &[2, 19, 14]), layout([2, 19, 14]));
     }
 }

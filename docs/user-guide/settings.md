@@ -101,3 +101,15 @@ Shellumi falls back to normal window closing if it cannot verify that the icon
 is available. If the icon becomes unavailable while the window is hidden,
 Shellumi tries to reveal the window again. Tray preferences are device-local
 and not synchronized.
+
+## What's New after updating
+
+After updating an existing installation, Shellumi opens **What's New** once
+for the new version, after your vault opens successfully. The same applies
+to a manually installed update. Click **Done** to return to your normal
+startup view, or reopen the notes from **About Shellumi → What's New**.
+A fresh setup does not open the page automatically.
+
+Release notes are bundled and work offline. Builds without a matching
+version section show the bundled Unreleased notes, labeled as such. The
+version receipt stays on this device and does not change or sync your vault.

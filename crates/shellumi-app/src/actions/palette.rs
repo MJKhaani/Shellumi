@@ -75,7 +75,7 @@ impl Shellumi {
         }
 
         // 4. Saved workspaces
-        for w in &self.workspaces {
+        for w in self.desktop_workspaces() {
             registry.register(
                 PaletteCommand::workspace_from_saved(w.id, &w.name, w.layout.as_str())
                     .with_keywords(w.tags.clone()),

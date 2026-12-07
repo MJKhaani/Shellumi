@@ -4,7 +4,7 @@
 
 ---
 
-Workspaces save multi-session arrangements—associated hosts, split layouts (`single`, `vertical`, `horizontal`, `grid`), tab names, descriptions, and tags—so you can reopen an entire operational environment in one action inside the active vault.
+Workspaces save multi-session arrangements—associated hosts, preset or nested split layouts, tab names, descriptions, and tags—so you can reopen an entire operational environment in one action inside the active vault.
 
 ## Prerequisites & Access
 
@@ -18,8 +18,8 @@ Workspaces save multi-session arrangements—associated hosts, split layouts (`s
 ## Step-by-Step: Creating & Opening a Workspace
 
 1. Open **Workspaces** and click **New Workspace**.
-2. Enter **Name** (e.g., `incident-triage`), **Layout** (`single`, `vertical`, `horizontal`, or `grid`) and optional **Description**.
-3. Add saved SSH hosts or local shells to the ordered terminal session list, configure broadcast exclusions, and click **Save**. Existing tags are preserved on edit. New workspace membership supports SSH and local shells; exact arbitrary split trees and other terminal protocols are not yet guaranteed.
+2. Enter **Name** (e.g., `incident-triage`), a **Layout Preset** (vertical, horizontal, or grid) and optional **Description**.
+3. Add two to eight terminal panes, configure broadcast exclusions, and click **Save**. Two panes can use the same host. For one pane, connect from **Hosts** or open a local terminal. Older one-pane workspaces are hidden in the desktop inventory and Command Palette. Their vault records are preserved; connect to the host from **Hosts** instead. Existing tags are preserved on edit.
 4. Click **Open** on the workspace to launch it. Use **Edit** to change the saved layout or **Delete** to remove it after confirmation.
 
 ### Saved Layout vs. Live Remote Processes
@@ -58,6 +58,6 @@ Workspaces save multi-session arrangements—associated hosts, split layouts (`s
 
 ### Save a live terminal layout by name
 
-Split an active terminal vertically or horizontally, select another saved terminal connection or local shell in the split picker, and choose **Save workspace** in the terminal toolbar (or Command Palette). A workspace inspector opens with the captured panes, layout and broadcast exclusions. Enter a name, optionally add a description, and save without leaving the terminal tab. Nested layouts retain their split directions and ratios using versioned pane-index trees. Preset grids retain their preset. The live capture form asks for a name and optional description only, with a read-only summary of the captured layout and membership. To change the arrangement, cancel and adjust the live terminal panes before capturing again. The separate workspace library editor retains layout presets. New captures support saved SSH, Mosh, Telnet and Serial hosts plus local shells; unsaved quick connections must first be saved as hosts. Restore requires the relevant local protocol tools. No terminal output, credentials or running remote processes are stored by this capture. Older clients do not understand custom tree layouts; cross-version sync/restore remains unverified. Native acceptance pending.
+Split an active terminal vertically or horizontally, select another saved terminal connection or local shell in the split picker, and choose **Save workspace** in the terminal toolbar (or Command Palette). For example, split horizontally, select the bottom pane, and split it vertically: the saved workspace opens with one pane above two side-by-side panes. **Workspaces → Grid** shows the actual arrangement and pane names in a compact diagram; **List** shows the layout type and pane count. A workspace inspector opens with the captured panes, layout and broadcast exclusions. Enter a name, optionally add a description, and save without leaving the terminal tab. Nested layouts retain their split directions and ratios using versioned pane-index trees. Preset grids retain their preset. The live capture form asks for a name and optional description only, with a read-only summary of the captured layout and membership. To change the arrangement, cancel and adjust the live terminal panes before capturing again. The separate workspace library editor retains layout presets. New captures support saved SSH, Mosh, Telnet and Serial hosts plus local shells; unsaved quick connections must first be saved as hosts. Restore requires the relevant local protocol tools. No terminal output, credentials or running remote processes are stored by this capture. Older clients do not understand custom tree layouts; cross-version sync/restore remains unverified. Native acceptance pending.
 
 The responsive terminal toolbar uses shared icon controls with tooltips; narrower windows use icon-only controls. Keychain and Known Hosts now have independent list/grid and alphabetical sorting state, with a direct inventory text filter and a separate refresh action.

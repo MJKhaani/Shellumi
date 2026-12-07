@@ -28,7 +28,7 @@ pub(crate) fn load(database: Option<&str>) {
     }
 }
 
-fn save_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn save_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = target
         .parent()
         .filter(|path| !path.as_os_str().is_empty())

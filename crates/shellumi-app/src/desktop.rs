@@ -10,6 +10,7 @@ mod sessions;
 mod settings;
 mod settings_drive;
 mod snippets;
+mod whats_new;
 mod workspaces;
 
 pub(super) struct DesktopUi {
@@ -47,6 +48,8 @@ pub(super) struct DesktopUi {
     pub settings_shell_menu: bool,
     pub about_license_index: usize,
     pub about_license_menu: bool,
+    pub(crate) whats_new_existing_install: Option<bool>,
+    whats_new_return_page: &'static str,
     pub drive_client_id: Entity<TextInput>,
     pub drive_client_secret: Entity<TextInput>,
     pub drive_advanced: bool,
@@ -139,6 +142,8 @@ impl DesktopUi {
             settings_shell_menu: false,
             about_license_index: 0,
             about_license_menu: false,
+            whats_new_existing_install: None,
+            whats_new_return_page: "About",
             drive_client_id: cx.new(|cx| TextInput::new(cx, "", "Google Desktop OAuth client ID")),
             drive_client_secret: cx.new(|cx| TextInput::new(cx, "", "Client secret").masked()),
             drive_advanced: false,
@@ -1095,6 +1100,7 @@ impl Shellumi {
             "Snippets" => (self.snippets_page(cx), true),
             "Settings" => (self.settings_page(cx), true),
             "About" => (self.about_page(cx), false),
+            "What's New" => (self.whats_new_page(cx), true),
             "Workspaces" => (self.workspaces_page(cx), true),
             "Port Forwarding" | "Session Logs" => (self.tools_page(page, cx), true),
             "Overview" => (self.overview_page(cx), false),

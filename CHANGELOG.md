@@ -2,6 +2,9 @@
 
 ## Unreleased — next-release
 
+- Preview custom terminal splits in Workspaces and save new workspaces only when they have more than one pane. Older single-pane workspaces are hidden in the desktop app without deleting their vault records.
+- Identify groups that contain subgroups with a compact folder icon, without a subgroup count.
+- Show a dismissible What’s New view with bundled release notes after an update.
 - Add WinRM HTTPS hosts and authenticated PowerShell commands on Windows, with optional encrypted personal-vault passwords and experimental CPU, RAM, and network graphs. Live Windows listener acceptance is pending.
 - Add subtle menu, inspector, notice, selection and wizard transitions without animating terminal or remote-desktop content. Turn off interface motion in Settings → Appearance.
 - Add an optional system tray icon and a separate keep-running option for the final window on Windows and macOS. Linux supports the icon on StatusNotifierItem desktops, without changing window closing.

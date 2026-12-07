@@ -42,7 +42,7 @@ impl Shellumi {
         workspace_id: Option<i64>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let ws = workspace_id.and_then(|id| self.workspaces.iter().find(|w| w.id == id));
+        let ws = workspace_id.and_then(|id| self.desktop_workspaces().find(|w| w.id == id));
 
         let Some(ws) = ws else {
             return InspectorShell::new(
@@ -243,15 +243,12 @@ impl Shellumi {
                 ));
             }
             let mut layout_selector = div().flex().flex_wrap().gap_1p5().py_1();
-            for (idx, (l_id, label)) in [
-                ("single", "Single"),
+            let presets = [
                 ("vertical", "Vertical"),
                 ("horizontal", "Horizontal"),
                 ("grid", "4-Grid"),
-            ]
-            .iter()
-            .enumerate()
-            {
+            ];
+            for (idx, (l_id, label)) in presets.iter().enumerate() {
                 let is_sel =
                     WorkspaceLayout::parse(&current_layout) == WorkspaceLayout::parse(l_id);
                 let l_val = l_id.to_string();
@@ -418,6 +415,11 @@ impl Shellumi {
                 }
             }
         }
+        if form.sessions.len() < 2 {
+            sessions = sessions.child(div().text_sm().text_color(text_secondary()).child(
+                "Add at least two terminal panes. To open just one host, connect from Hosts.",
+            ));
+        }
         body = body.child(simple_section("Terminal sessions", sessions));
 
         let is_saving = form.saving;
@@ -465,6 +467,9 @@ impl Shellumi {
         mode: InspectorMode,
         cx: &mut Context<Self>,
     ) {
+        if workspace_id.is_some_and(|id| !self.desktop_workspaces().any(|w| w.id == id)) {
+            return;
+        }
         let vault_id = self.active_vault_id.clone();
         let target = InspectorTarget::Workspace(workspace_id);
         if self
@@ -473,14 +478,14 @@ impl Shellumi {
         {
             if mode == InspectorMode::Edit || mode == InspectorMode::Create {
                 let existing =
-                    workspace_id.and_then(|id| self.workspaces.iter().find(|w| w.id == id));
+                    workspace_id.and_then(|id| self.desktop_workspaces().find(|w| w.id == id));
                 let name_val = existing.map(|w| w.name.as_str()).unwrap_or("");
                 let desc_val = existing
                     .and_then(|w| w.description.as_deref())
                     .unwrap_or("");
                 let layout_val = existing
                     .map(|w| w.layout.clone())
-                    .unwrap_or_else(|| "single".into());
+                    .unwrap_or_else(|| WorkspaceLayout::SplitVertical.as_str().into());
 
                 let name = cx.new(|cx| TextInput::new(cx, name_val, "Workspace name"));
                 let description =
@@ -766,25 +771,26 @@ impl Shellumi {
 }
 
 // Existing unsupported session kinds are preserved rather than silently converted.
-// New membership is limited to SSH and local terminal sessions by the picker.
 fn prepare_workspace_sessions(
     layout: &str,
     sessions: &[WorkspaceSession],
 ) -> Result<Vec<WorkspaceSession>, String> {
     let count = sessions.len();
-    if !(1..=8).contains(&count) {
-        return Err("A workspace must contain one to eight terminal panes.".into());
+    if !(2..=8).contains(&count) {
+        return Err("A workspace must contain two to eight terminal panes.".into());
     }
     let custom = WorkspaceSplitTree::decode(layout, count)?.is_some();
     let valid = custom
-        || match WorkspaceLayout::parse(layout) {
-            Some(WorkspaceLayout::Single) => count == 1,
-            Some(WorkspaceLayout::SplitVertical | WorkspaceLayout::SplitHorizontal) => count >= 2,
-            Some(WorkspaceLayout::DualGrid) => count >= 2,
-            None => false,
-        };
+        || matches!(
+            WorkspaceLayout::parse(layout),
+            Some(
+                WorkspaceLayout::SplitVertical
+                    | WorkspaceLayout::SplitHorizontal
+                    | WorkspaceLayout::DualGrid
+            )
+        );
     if !valid {
-        return Err("Add terminal sessions matching the selected layout (one for Single, at least two for splits or grid).".into());
+        return Err("Add terminal panes matching the selected layout preset.".into());
     }
     let mut result = sessions.to_vec();
     for (index, session) in result.iter_mut().enumerate() {
@@ -796,6 +802,16 @@ fn prepare_workspace_sessions(
 #[cfg(test)]
 mod membership_tests {
     use super::*;
+
+    #[test]
+    fn rejects_single_panes_but_preserves_repeated_hosts() {
+        let session = WorkspaceSession::new("Router", WorkspaceSessionKind::Ssh, 0).with_host(5);
+        assert!(prepare_workspace_sessions("single", std::slice::from_ref(&session)).is_err());
+        assert!(prepare_workspace_sessions("vertical", std::slice::from_ref(&session)).is_err());
+        let panes = prepare_workspace_sessions("vertical", &[session.clone(), session]).unwrap();
+        assert_eq!(panes[0].host_id, panes[1].host_id);
+        assert_eq!(panes[1].pane_index, 1);
+    }
 
     #[test]
     fn captured_layout_validates_without_selecting_a_preset() {

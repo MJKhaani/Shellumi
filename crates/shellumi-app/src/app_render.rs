@@ -514,19 +514,22 @@ impl Render for Shellumi {
                                                     )
                                                 })),
                                             )
-                                            .child(
-                                                AppButton::responsive_toolbar(
-                                                    "save-terminal-workspace",
-                                                    Icon::new(IconName::NewWorkspace).size(18.0),
-                                                    "Save workspace",
-                                                    ButtonVariant::Secondary,
-                                                    false,
-                                                    compact_toolbar,
+                                            .when(tab.panes.len() >= 2, |toolbar| {
+                                                toolbar.child(
+                                                    AppButton::responsive_toolbar(
+                                                        "save-terminal-workspace",
+                                                        Icon::new(IconName::NewWorkspace)
+                                                            .size(18.0),
+                                                        "Save workspace",
+                                                        ButtonVariant::Secondary,
+                                                        false,
+                                                        compact_toolbar,
+                                                    )
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.save_current_layout_as_workspace(cx);
+                                                    })),
                                                 )
-                                                .on_click(cx.listener(|app, _, _, cx| {
-                                                    app.save_current_layout_as_workspace(cx);
-                                                })),
-                                            )
+                                            })
                                             .child(
                                                 AppButton::responsive_toolbar(
                                                     "toggle-snippets",

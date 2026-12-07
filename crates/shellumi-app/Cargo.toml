@@ -14,6 +14,7 @@ gpui = "=0.2.2"
 shellumi-ui = { path = "../shellumi-ui", version = "=0.0.4-alpha" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+semver = "1.0"
 shellumi-storage = { path = "../shellumi-storage", version = "=0.0.4-alpha" }
 shellumi-core = { path = "../shellumi-core", version = "=0.0.4-alpha" }
 shellumi-terminal = { path = "../shellumi-terminal", version = "=0.0.4-alpha" }

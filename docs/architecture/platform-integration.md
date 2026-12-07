@@ -34,3 +34,18 @@ hide and restore a Wayland toplevel, so the icon never changes close behavior
 there. Explicit application Quit follows the inspector draft guard in every
 window, then uses GPUI quit and session cleanup. Hiding a window is not a security
 lock and does not stop existing activity.
+
+## Offline release notes
+
+The primary desktop launch records the highest successfully opened application
+version in an atomically replaced, device-local receipt. It does this only
+after storage initialization succeeds, including any required schema recovery
+or migration. Onboarding records the version without opening a page. An
+existing installation without a receipt can see the page once when first
+running a version with this feature. Additional vault windows do not claim
+the launch receipt. The version record is not a vault schema change and
+does not participate in backups or synchronization.
+
+The page reads the application version's section of the compiled-in
+changelog (or labeled Unreleased notes if unavailable). It has no network
+client and is independent of update discovery and package verification.

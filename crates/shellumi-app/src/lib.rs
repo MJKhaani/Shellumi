@@ -73,6 +73,7 @@ mod text_input;
 mod theme;
 mod ui;
 mod vault_rotation;
+mod whats_new;
 
 pub use theme::{caption, card, glyph_badge, heading, item, pill, subheader, MacTheme};
 
@@ -4919,6 +4920,7 @@ pub fn run_app() {
                                     }
                                     cx.notify();
                                 } else {
+                                    app.desktop.whats_new_existing_install = Some(!should_run_wizard);
                                     app.startup_ready_tx = startup_ready_tx;
                                     app.start_storage(create_parent, cx);
                                 }

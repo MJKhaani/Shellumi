@@ -293,6 +293,7 @@ impl Shellumi {
                             if app.page.is_none() && app.tabs.is_empty() {
                                 app.page = app.desktop.preferences.startup_overview.then_some("Overview");
                             }
+                            app.maybe_show_whats_new_at_startup(cx);
                         }
                         let mut recover_enrollment = replacement_pending;
                         match team {

@@ -27,7 +27,7 @@ mod terminal_input;
 mod tunnels;
 mod vault_creation;
 mod vault_lock;
-mod workspaces;
+pub(crate) mod workspaces;
 
 pub(crate) mod setup_wizard;
 pub(crate) mod setup_wizard_controller;

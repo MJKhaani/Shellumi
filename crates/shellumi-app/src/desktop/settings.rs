@@ -904,6 +904,14 @@ impl Shellumi {
                                     },
                                 )),
                             )
+                            .child(
+                                button("about-whats-new", "What's New").on_click(cx.listener(
+                                    |app, _, window, cx| {
+                                        app.desktop.whats_new_return_page = "About";
+                                        app.navigate_page("What's New", Some(window), cx);
+                                    },
+                                )),
+                            )
                             .child(button("about-website", "Website").on_click(cx.listener(
                                 |_, _, _, cx| cx.open_url("https://mjkhaani.github.io/Shellumi/"),
                             ))),

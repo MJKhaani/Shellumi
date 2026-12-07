@@ -3,6 +3,7 @@ use super::*;
 use crate::ui::icon::{Icon, IconName};
 use shellumi_core::HostGroup;
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use shellumi_ui::components::status::nested_groups_indicator;
 use std::collections::{HashMap, HashSet};
 
 /// Browse-time index for group links in the active vault. It does not change
@@ -23,6 +24,10 @@ impl<'a> GroupTree<'a> {
             }
         }
         Self { children }
+    }
+
+    fn has_subgroups(&self, name: &str) -> bool {
+        self.children.contains_key(name)
     }
 
     pub(crate) fn subtree(&self, root: &'a str) -> HashSet<&'a str> {
@@ -73,6 +78,26 @@ pub(crate) fn visible_inventory_hosts<'a>(
 
 #[cfg(feature = "monitoring-acceptance")]
 pub(crate) mod acceptance;
+
+fn inventory_group_name(name: &str, has_subgroups: bool) -> gpui::Div {
+    let name = gpui::SharedString::from(name.to_owned());
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(
+            div()
+                .min_w_0()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                .truncate()
+                .child(name),
+        )
+        .children(has_subgroups.then(|| nested_groups_indicator("nested-groups")))
+}
 
 fn host_grid_caption(
     id: i64,
@@ -611,7 +636,6 @@ impl Shellumi {
                             .border_color(rgb(MacTheme::BORDER))
                             .child(div().flex_1().min_w_0().child("NAME"))
                             .child(div().w(px(72.0)).flex_shrink_0().child("HOSTS"))
-                            .child(div().w(px(80.0)).flex_shrink_0().child("GROUPS"))
                             .child(div().w(px(40.0)).flex_shrink_0()),
                     )
             } else {
@@ -629,8 +653,8 @@ impl Shellumi {
                     .iter()
                     .filter_map(|name| direct_host_counts.get(name))
                     .sum();
+                let has_subgroups = group_tree.has_subgroups(group);
                 if list_mode {
-                    let child_count = group_tree.children.get(group).map_or(0, Vec::len);
                     grid = grid.child(
                         div()
                             .id(("group-table-row", idx))
@@ -661,16 +685,7 @@ impl Shellumi {
                                             .flex_shrink_0()
                                             .child(Icon::new(IconName::Groups).size(22.0)),
                                     )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                            .truncate()
-                                            .child(group.to_string()),
-                                    ),
+                                    .child(inventory_group_name(group, has_subgroups)),
                             )
                             .child(
                                 div()
@@ -679,14 +694,6 @@ impl Shellumi {
                                     .text_xs()
                                     .text_color(rgb(MacTheme::TEXT_SECONDARY))
                                     .child(count.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(80.0))
-                                    .flex_shrink_0()
-                                    .text_xs()
-                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                    .child(child_count.to_string()),
                             )
                             .child(
                                 div()
@@ -778,14 +785,7 @@ impl Shellumi {
                                     .flex()
                                     .flex_col()
                                     .gap_0p5()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                            .truncate()
-                                            .child(group.to_string()),
-                                    )
+                                    .child(inventory_group_name(group, has_subgroups))
                                     .child(
                                         div()
                                             .text_xs()
@@ -1306,6 +1306,23 @@ mod inventory_tests {
         assert_eq!(ids(Some("Production"), None, "building a"), vec![3]);
         assert_eq!(ids(None, None, ""), vec![1, 2, 3, 4, 5, 6, 7]);
         assert!(ids(Some("missing"), None, "").is_empty());
+    }
+
+    #[test]
+    fn subgroup_indicator_requires_a_child_group_even_when_the_child_is_empty() {
+        let groups = [
+            group("Company", None),
+            group("Production", Some("Company")),
+            group("Empty child", Some("Production")),
+            group("Standalone", None),
+        ];
+        let tree = GroupTree::new(&groups);
+
+        assert!(tree.has_subgroups("Company"));
+        assert!(tree.has_subgroups("Production"));
+        assert!(!tree.has_subgroups("Empty child"));
+        assert!(!tree.has_subgroups("Standalone"));
+        assert!(!tree.has_subgroups("Host-only legacy group"));
     }
 
     #[test]

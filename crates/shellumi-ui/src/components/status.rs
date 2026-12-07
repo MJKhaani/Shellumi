@@ -1,8 +1,12 @@
 #![allow(dead_code)]
 //! Status indicators, empty states, and error presentations.
 
-use crate::theme::{danger, rgb, success, text_primary, text_secondary, warning, ShellumiTheme};
-use gpui::{div, px, AnyElement, Div, IntoElement, ParentElement, SharedString, Styled};
+use crate::components::button::AppTooltip;
+use crate::theme::{
+    danger, rgb, success, surface, text_primary, text_secondary, text_tertiary, warning,
+    ShellumiTheme,
+};
+use gpui::{div, prelude::*, px, AnyElement, Div, ElementId, SharedString, Stateful};
 
 /// Categorized status state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +38,50 @@ pub fn status_indicator(kind: StatusKind, label: Option<impl Into<SharedString>>
     }
 
     row
+}
+
+/// Show that a group has child groups without showing a count or making it a control.
+pub fn nested_groups_indicator(id: impl Into<ElementId>) -> Stateful<Div> {
+    let folder = |x, y| {
+        let color = text_tertiary();
+        div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(10.0))
+            .h(px(10.0))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(5.0))
+                    .h(px(4.0))
+                    .rounded(px(1.0))
+                    .bg(color),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(2.0))
+                    .w_full()
+                    .h(px(8.0))
+                    .rounded(px(1.0))
+                    .border_1()
+                    .border_color(color)
+                    .bg(surface()),
+            )
+    };
+
+    div()
+        .id(id)
+        .relative()
+        .size(px(16.0))
+        .flex_shrink_0()
+        .tooltip(|_, cx| cx.new(|_| AppTooltip("Contains subgroups".into())).into())
+        .child(folder(5.0, 1.0))
+        .child(folder(1.0, 4.0))
 }
 
 /// A friendly empty state message when a list, section, or search has no items.

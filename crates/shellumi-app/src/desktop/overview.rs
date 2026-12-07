@@ -24,7 +24,7 @@ impl Shellumi {
             ("Open sessions", active, "●", 0x1a3a2a, MacTheme::SUCCESS),
             (
                 "Saved workspaces",
-                self.workspaces.len(),
+                self.desktop_workspaces().count(),
                 "▣",
                 MacTheme::BADGE_DEEP_BLUE,
                 MacTheme::ACCENT_BLUE,
