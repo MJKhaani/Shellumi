@@ -30,6 +30,10 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+#[path = "setup_wizard_appearance.rs"]
+pub(crate) mod appearance;
+use appearance::AppearanceState;
+
 pub(crate) type CompletionCallback =
     Arc<dyn Fn(HashMap<String, VaultKey>, u64, &mut App) + Send + Sync + 'static>;
 type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static>;
@@ -77,6 +81,7 @@ pub struct SetupWizardView {
     pub cloud_vaults: Vec<CloudVaultSummary>,
     pub(crate) selected_cloud_vault_id: Option<String>,
     pub(crate) cloud_vault_password_input: Entity<TextInput>,
+    pub(crate) cloud_credential_backup_code: Entity<TextInput>,
     pub(crate) sync_default_opt_in: bool,
 
     // Additional vaults & server enrollment
@@ -92,6 +97,9 @@ pub struct SetupWizardView {
 
     // Verification report
     pub(crate) verification_report: Option<SetupVerificationReport>,
+    pub(crate) device_preferences_db: PathBuf,
+    appearance: AppearanceState,
+    monitoring_focus: [gpui::FocusHandle; 3],
 }
 
 impl SetupWizardView {
@@ -155,6 +163,7 @@ impl SetupWizardView {
             Ok(Some(s)) if s.google_drive_connected
         );
 
+        let device_preferences_db = base_dir.join("vaults/default.db");
         Self {
             base_dir,
             explicit_reentry,
@@ -196,6 +205,8 @@ impl SetupWizardView {
             cloud_vaults: Vec::new(),
             selected_cloud_vault_id: None,
             cloud_vault_password_input,
+            cloud_credential_backup_code: cx
+                .new(|cx| TextInput::new(cx, "", "Credential backup code")),
             sync_default_opt_in: false,
             additional_tab_server: false,
             sec_vault_name_input,
@@ -207,12 +218,16 @@ impl SetupWizardView {
             server_pass_input,
             server_device_name_input,
             verification_report: None,
+            device_preferences_db,
+            appearance: AppearanceState::default(),
+            monitoring_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
     }
 
     /// Opens the dedicated SetupWizardView window with responsive bounds and safe chrome.
     pub(crate) fn open_window(
         base_dir: PathBuf,
+        device_preferences_db: Option<String>,
         explicit_reentry: bool,
         on_complete: Option<CompletionCallback>,
         cx: &mut App,
@@ -233,7 +248,13 @@ impl SetupWizardView {
         };
 
         cx.open_window(opts, |_window, cx| {
-            cx.new(|cx| Self::new(base_dir, explicit_reentry, on_complete, cx))
+            cx.new(|cx| {
+                let mut view = Self::new(base_dir, explicit_reentry, on_complete, cx);
+                if let Some(database) = device_preferences_db {
+                    view.device_preferences_db = PathBuf::from(database);
+                }
+                view
+            })
         })
         .ok()
     }
@@ -246,6 +267,7 @@ impl SetupWizardView {
                 (WizardPage::RecoveryCode, "Recovery Code"),
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
+                (WizardPage::Appearance, "Personalize"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
             OnboardingRoute::InterruptedMigration => vec![
@@ -253,12 +275,16 @@ impl SetupWizardView {
                 (WizardPage::RecoveryCode, "Recovery Code"),
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
+                (WizardPage::Appearance, "Personalize"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
             OnboardingRoute::InterruptedDiscard => vec![
                 (WizardPage::InterruptedDiscard, "Resume Removal"),
                 (WizardPage::VaultPassword, "Secure Vault"),
                 (WizardPage::RecoveryCode, "Recovery Code"),
+                (WizardPage::GoogleDrive, "Google Drive"),
+                (WizardPage::AdditionalVaults, "More Vaults"),
+                (WizardPage::Appearance, "Personalize"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
             OnboardingRoute::InconsistentInstallation { .. } => {
@@ -270,6 +296,7 @@ impl SetupWizardView {
                 (WizardPage::LocalUnlock, "Unlock Vault"),
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
+                (WizardPage::Appearance, "Personalize"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
             _ => {
@@ -279,6 +306,7 @@ impl SetupWizardView {
                         (WizardPage::GoogleDrive, "Google Drive"),
                         (WizardPage::CloudRestore, "Restore Backup"),
                         (WizardPage::AdditionalVaults, "More Vaults"),
+                        (WizardPage::Appearance, "Personalize"),
                         (WizardPage::ReviewAndFinish, "Finish"),
                     ]
                 } else {
@@ -288,6 +316,7 @@ impl SetupWizardView {
                         (WizardPage::RecoveryCode, "Recovery Code"),
                         (WizardPage::GoogleDrive, "Google Drive"),
                         (WizardPage::AdditionalVaults, "More Vaults"),
+                        (WizardPage::Appearance, "Personalize"),
                         (WizardPage::ReviewAndFinish, "Finish"),
                     ]
                 }
@@ -508,6 +537,7 @@ impl SetupWizardView {
             WizardPage::GoogleDrive => self.render_google_drive(cx),
             WizardPage::CloudRestore => self.render_cloud_restore(cx),
             WizardPage::AdditionalVaults => self.render_additional_vaults(cx),
+            WizardPage::Appearance => self.render_appearance_step(cx),
             WizardPage::ReviewAndFinish => self.render_review_and_finish(cx),
         }
     }
@@ -1651,17 +1681,35 @@ impl SetupWizardView {
             .when(self.cloud_vaults.is_empty(), |d| {
                 d.child(inline_notice(
                     None,
-                    "No encrypted vault backups were found in Google Drive AppData.",
+                    "No standard sync snapshots were found. You can still restore a credential backup by code.",
                     false,
                 ))
             })
             .child(list)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child("Restore a credential backup")
+                    .child(self.cloud_credential_backup_code.clone())
+                    .child(PasswordField::new(
+                        "Vault or backup password",
+                        self.cloud_vault_password_input.clone(),
+                    ))
+                    .child(
+                        AppButton::new(
+                            "cloud-restore-credentials-btn",
+                            "Restore credential backup",
+                            ButtonVariant::Secondary,
+                        )
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.restore_cloud_credential_backup(cx)),
+                        ),
+                    ),
+            )
             .when_some(selected_id, |d, vid| {
-                d.child(PasswordField::new(
-                    "Vault password for restoration",
-                    self.cloud_vault_password_input.clone(),
-                ))
-                .child(
+                d.child(
                     AppButton::new(
                         "cloud-restore-selected-btn",
                         "Restore Selected Vault",
@@ -1833,7 +1881,8 @@ impl SetupWizardView {
                         }
                     ))
                     .child(format!("Google Drive Sync: {sync_label}"))
-                    .child(format!("Total Vaults: {}", self.inventory.vaults.len())),
+                    .child(format!("Total Vaults: {}", self.inventory.vaults.len()))
+                    .child(self.appearance_summary()),
             )
     }
 
@@ -2081,10 +2130,29 @@ impl SetupWizardView {
                     ButtonVariant::Primary,
                     !is_busy,
                     Box::new(cx.listener(|this, _, _, cx| {
-                        this.controller.navigate_to(WizardPage::ReviewAndFinish);
-                        cx.notify();
+                        this.open_appearance_step(cx);
                     })),
                 ));
+            }
+            WizardPage::Appearance => {
+                right = right
+                    .child(btn_or_disabled(
+                        "wizard-appearance-skip",
+                        "Keep current settings",
+                        ButtonVariant::Secondary,
+                        !is_busy && !self.appearance_loading(),
+                        Box::new(cx.listener(|this, _, _, cx| this.skip_appearance(cx))),
+                    ))
+                    .child(btn_or_disabled(
+                        "wizard-appearance-next",
+                        "Continue",
+                        ButtonVariant::Primary,
+                        !is_busy && !self.appearance_loading(),
+                        Box::new(cx.listener(|this, _, _, cx| {
+                            this.controller.navigate_to(WizardPage::ReviewAndFinish);
+                            cx.notify();
+                        })),
+                    ));
             }
             WizardPage::ReviewAndFinish => {
                 let is_launch_failed =
@@ -2128,7 +2196,11 @@ impl SetupWizardView {
                 ButtonVariant::Secondary,
                 can_back && !is_busy,
                 Box::new(cx.listener(|this, _, _, cx| {
-                    this.controller.go_back();
+                    if this.controller.go_back()
+                        && this.controller.current_page == WizardPage::Appearance
+                    {
+                        this.open_appearance_step(cx);
+                    }
                     cx.notify();
                 })),
             ))
@@ -2138,6 +2210,10 @@ impl SetupWizardView {
 
 impl Render for SetupWizardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        shellumi_ui::theme::AppScheme::set_system_light(matches!(
+            cx.window_appearance(),
+            gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight
+        ));
         let chrome = ChromeMetrics::from_window(window);
         let viewport_w = f32::from(window.bounds().size.width);
         let show_sidebar = viewport_w >= 820.0;

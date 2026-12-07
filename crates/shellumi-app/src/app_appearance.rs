@@ -208,6 +208,68 @@ pub(crate) fn save_device_preferences(database: &str, prefs: &Preferences) -> Re
     save_bytes(&preferences_path(database), &bytes)
 }
 
+/// Changes selected by the user in onboarding. Untouched values are never
+/// rewritten on a rerun; the current device preferences are merged at save time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SetupAppearanceChanges {
+    pub scheme: Option<AppScheme>,
+    pub terminal: Option<shellumi_storage::desktop::TerminalTheme>,
+    pub legacy_ssh: Option<bool>,
+    pub terminal_resources: Option<bool>,
+    pub host_reachability: Option<bool>,
+    pub host_logo_detection: Option<bool>,
+}
+
+pub(crate) fn save_setup_appearance(
+    database: &Path,
+    changes: SetupAppearanceChanges,
+) -> Result<(), String> {
+    if changes == SetupAppearanceChanges::default() {
+        return Ok(());
+    }
+    let database = database
+        .to_str()
+        .ok_or("The device preferences path is not valid UTF-8.")?;
+    if changes.terminal.is_some()
+        || changes.legacy_ssh.is_some()
+        || changes.terminal_resources.is_some()
+        || changes.host_reachability.is_some()
+        || changes.host_logo_detection.is_some()
+    {
+        let mut prefs = load_device_preferences(database)?;
+        if let Some(terminal) = changes.terminal {
+            prefs.terminal_theme = terminal;
+        }
+        if let Some(legacy) = changes.legacy_ssh {
+            prefs.allow_legacy_ssh_algorithms = legacy;
+        }
+        if let Some(enabled) = changes.terminal_resources {
+            prefs.terminal_resources_enabled = enabled;
+        }
+        if let Some(enabled) = changes.host_reachability {
+            prefs.host_reachability_enabled = enabled;
+        }
+        if let Some(enabled) = changes.host_logo_detection {
+            prefs.host_logo_detection_enabled = enabled;
+        }
+        // The SSHv1/Plink setting and all other device preferences are untouched.
+        save_device_preferences(database, &prefs)?;
+    }
+    if let Some(scheme) = changes.scheme {
+        save(&path(database), scheme)?;
+    }
+    tracing::info!(
+        application_theme_changed = changes.scheme.is_some(),
+        terminal_theme_changed = changes.terminal.is_some(),
+        legacy_ssh_changed = changes.legacy_ssh.is_some(),
+        terminal_resources_changed = changes.terminal_resources.is_some(),
+        host_reachability_changed = changes.host_reachability.is_some(),
+        host_logo_detection_changed = changes.host_logo_detection.is_some(),
+        "Saved onboarding device preferences"
+    );
+    Ok(())
+}
+
 pub(crate) fn merge_vault_policy(device: &mut Preferences, vault: &Preferences) {
     device.record_input_enabled = vault.record_input_enabled;
     device.osc52_policy.clone_from(&vault.osc52_policy);
@@ -259,6 +321,59 @@ impl Shellumi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_appearance_merges_only_explicitly_changed_device_settings() {
+        use shellumi_storage::desktop::TerminalTheme;
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("vaults/default.db");
+        let base = database.to_str().unwrap();
+        let current = Preferences {
+            allow_ssh_v1: true,
+            terminal_font_size: 19,
+            host_reachability_seconds: 75,
+            ..Preferences::default()
+        };
+        save_device_preferences(base, &current).unwrap();
+        save_setup_appearance(&database, SetupAppearanceChanges::default()).unwrap();
+        assert_eq!(load_device_preferences(base).unwrap(), current);
+        assert!(!path(base).exists());
+        save_setup_appearance(
+            &database,
+            SetupAppearanceChanges {
+                scheme: Some(AppScheme::Midnight),
+                terminal: Some(TerminalTheme::Nord),
+                legacy_ssh: Some(true),
+                terminal_resources: Some(true),
+                host_reachability: Some(true),
+                host_logo_detection: Some(true),
+            },
+        )
+        .unwrap();
+        let saved = load_device_preferences(base).unwrap();
+        assert_eq!(saved.terminal_theme, TerminalTheme::Nord);
+        assert!(saved.allow_legacy_ssh_algorithms);
+        assert!(saved.allow_ssh_v1);
+        assert!(saved.terminal_resources_enabled);
+        assert!(saved.host_reachability_enabled);
+        assert!(saved.host_logo_detection_enabled);
+        assert_eq!(saved.host_reachability_seconds, 75);
+        assert_eq!(saved.terminal_font_size, 19);
+        assert_eq!(std::fs::read_to_string(path(base)).unwrap(), "midnight");
+        save_setup_appearance(
+            &database,
+            SetupAppearanceChanges {
+                legacy_ssh: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            !load_device_preferences(base)
+                .unwrap()
+                .allow_legacy_ssh_algorithms
+        );
+    }
 
     #[test]
     fn application_preferences_and_sidebar_are_independent_of_vault() {

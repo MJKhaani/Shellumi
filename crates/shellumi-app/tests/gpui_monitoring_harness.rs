@@ -1,0 +1,22 @@
+mod common;
+
+fn main() {
+    common::run_harness("gpui_monitoring_harness", |cx, ledger| {
+        assert_eq!(ledger.mode, common::HarnessMode::Graphical);
+        ledger.start_case("wizard_monitoring_keyboard_and_persistence");
+        shellumi_app::verify_monitoring_wizard(cx);
+        ledger.pass_case("wizard_monitoring_keyboard_and_persistence");
+        ledger.start_case("host_logo_heartbeat_paint");
+        shellumi_app::verify_host_logo_heartbeat(cx);
+        ledger.pass_case("host_logo_heartbeat_paint");
+        ledger.start_case("host_grid_labels_keep_text");
+        shellumi_app::verify_host_grid_labels(cx);
+        ledger.pass_case("host_grid_labels_keep_text");
+        ledger.start_case("terminal_resource_line_graphs");
+        shellumi_app::verify_terminal_resource_line_graphs(cx);
+        ledger.pass_case("terminal_resource_line_graphs");
+        ledger.mark_assertions_completed(4);
+        ledger.mark_cleanup_completed();
+        ledger.mark_quit_requested();
+    });
+}

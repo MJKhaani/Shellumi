@@ -14,6 +14,7 @@ pub mod diagnostics;
 pub mod ffi;
 pub mod group;
 pub mod group_sync;
+pub mod host_logo;
 pub mod identity;
 pub mod infrastructure;
 pub mod known_hosts;
@@ -39,6 +40,7 @@ pub mod vault_directory;
 pub mod vault_key;
 pub mod vault_manifest;
 pub mod vault_policy;
+pub mod winrm;
 pub mod workspace;
 
 pub use server::{
@@ -208,19 +210,19 @@ pub use sync::{
     build_update_file_request, decrypt_entity, derive_argon2id_key, determine_sync_action,
     diff_sync_records, diff_sync_records_with_passphrase, encrypt_entity,
     encrypt_entity_with_iterations, execute_cloud_vault_sync, execute_cloud_vault_sync_bound,
-    execute_sync_cycle, format_record_summary, generate_nonce, generate_pkce_challenge,
-    generate_salt, parse_download_file_response, parse_list_files_response,
-    parse_oauth_callback_request, parse_raw_http_response, parse_token_exchange_response,
-    parse_token_refresh_response, parse_upload_file_response, plan_sync_cycle,
-    resolve_record_conflict, url_encode, validate_vault_password, CloudConflictResolution,
-    CloudState, ConflictItemView, ConflictResolutionChoice, DiffStatus, DriveFileMetadata,
-    EncryptedEnvelope, GoogleDriveSyncClient, HttpRequest, HttpResponse, HttpTransport,
-    OAuthCallbackListener, OAuthTokenBundle, PkceChallenge, RecordDiffSummary, RevisionHistory,
-    SyncAction, SyncBackoff, SyncCycleResult, SyncEntityType, SyncError, SyncExecutionReport,
-    SyncPlan, SyncRecord, SyncScheduler, SyncTrigger, SyncVault, SystemHttpTransport,
-    DEFAULT_ARGON2_M_COST, DEFAULT_ARGON2_P_COST, DEFAULT_ARGON2_T_COST, DEFAULT_KDF_ITERATIONS,
-    DRIVE_APPDATA_FILENAME, KEY_LEN, MIN_PASSPHRASE_LENGTH, OAUTH_TOKEN_ACCOUNT,
-    OAUTH_TOKEN_SERVICE, SALT_LEN,
+    execute_cloud_vault_sync_bound_checked, execute_cloud_vault_sync_checked, execute_sync_cycle,
+    format_record_summary, generate_nonce, generate_pkce_challenge, generate_salt,
+    parse_download_file_response, parse_list_files_response, parse_oauth_callback_request,
+    parse_raw_http_response, parse_token_exchange_response, parse_token_refresh_response,
+    parse_upload_file_response, plan_sync_cycle, resolve_record_conflict, url_encode,
+    validate_vault_password, CloudConflictResolution, CloudState, ConflictItemView,
+    ConflictResolutionChoice, DiffStatus, DriveFileMetadata, EncryptedEnvelope,
+    GoogleDriveSyncClient, HttpRequest, HttpResponse, HttpTransport, OAuthCallbackListener,
+    OAuthTokenBundle, PkceChallenge, RecordDiffSummary, RevisionHistory, SyncAction, SyncBackoff,
+    SyncCycleResult, SyncEntityType, SyncError, SyncExecutionReport, SyncPlan, SyncRecord,
+    SyncScheduler, SyncTrigger, SyncVault, SystemHttpTransport, DEFAULT_ARGON2_M_COST,
+    DEFAULT_ARGON2_P_COST, DEFAULT_ARGON2_T_COST, DEFAULT_KDF_ITERATIONS, DRIVE_APPDATA_FILENAME,
+    KEY_LEN, MIN_PASSPHRASE_LENGTH, OAUTH_TOKEN_ACCOUNT, OAUTH_TOKEN_SERVICE, SALT_LEN,
 };
 pub use tunnel::{
     build_ssh_tunnel_command, validate_jump_host, ActiveTunnelState, ActiveTunnelStatus,

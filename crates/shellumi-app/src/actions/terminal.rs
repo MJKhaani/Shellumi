@@ -654,7 +654,7 @@ impl Shellumi {
                     .hover(|style| style.bg(rgb(MacTheme::SURFACE_HOVER)))
                     .cursor_pointer()
                     .child(crate::ui::icon::render_icon(
-                        resolve_host_os_icon(host),
+                        self.saved_host_logo(host).unwrap_or("server"),
                         false,
                         26.0,
                     ))
@@ -997,6 +997,8 @@ impl Shellumi {
             self.rd_input_controllers.remove(&id);
             self.rd_focus_handles.remove(&id);
             self.rd_credential_edit_gen.remove(&id);
+            self.cancel_shared_rdp(id);
+            self.shared_rdp_selections.remove(&id);
             self.connection_ops.cancel_for_tab(id);
             if let Some(rd) = &mut self.tabs[pos].remote_desktop_state {
                 if let Some(ui_handle) = &rd.ui_handle {

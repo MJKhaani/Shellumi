@@ -470,6 +470,26 @@ impl Shellumi {
                         .child(modal.vault_passphrase_input.clone()),
                 );
 
+                form = form.child(
+                    shellumi_ui::components::form::checkbox_control(
+                        "new-shared-team-vault",
+                        modal.new_shared_team_vault,
+                        "Create a new shared team vault (experimental)",
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| app.toggle_new_shared_team_vault(cx))),
+                );
+                if modal.new_shared_team_vault {
+                    form = form.child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .child("Requires a compatible HTTPS server. Sets up this owner device only. Invite and approve other devices separately in Manage Team & Keys."));
+                }
+
+                if !modal.new_shared_team_vault {
+                    form = form.child(div().flex().flex_col().gap_1()
+                        .child("Join a shared team vault (optional)")
+                        .child(modal.shared_team_invite_input.clone())
+                        .child("Use the one-time invitation, or the vault UUID if you already accepted it."));
+                }
+
                 // Footer Actions
                 let is_testing = modal.is_testing;
                 let is_submitting = modal.is_submitting;
@@ -543,6 +563,8 @@ impl Shellumi {
                                     }))
                                     .child(if is_submitting {
                                         "Connecting & Enrolling… ⏳"
+                                    } else if modal.new_shared_team_vault {
+                                        "Create Shared Team Vault"
                                     } else {
                                         "Connect & Create Vault"
                                     }),

@@ -361,6 +361,10 @@ impl Shellumi {
         );
 
         let mut form_body = div().flex().flex_col().gap_3();
+        if let Some(limitation) = self.extended_group_sync_limitation() {
+            use shellumi_ui::components::notice::{notice_card, NoticeKind};
+            form_body = form_body.child(notice_card(NoticeKind::Info, None, limitation));
+        }
 
         form_body = form_body
             .child(crate::ui::components::form::required_field(

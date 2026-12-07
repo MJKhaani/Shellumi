@@ -15,3 +15,12 @@ Authoritative security guarantees, cryptographic specifications, trust boundarie
 | [**Device Trust & Transport**](device-trust.md) | SSH host-key TOFU, RDP/VNC TLS pinning, Ed25519/X25519 enrollment |
 | [**Recovery & Rotation**](recovery.md) | Recovery codes, `vault_rotation`, quarantine, and `credential_operations` recovery |
 | [**Known Limitations**](known-limitations.md) | Open security boundaries, unverified runtime checks, and sync caveats |
+
+## WinRM endpoint identification (Experimental)
+
+The [WinRM CLI probe](../reference/cli.md#winrm-https-endpoint-check-experimental)
+uses TLS 1.2 or greater and Rustls verification against native trust roots.
+It rejects HTTP, redirects and URL credentials, and does not use the environment
+proxy, authenticate, or print remote payloads. The request has a total timeout
+and the response is bounded before XML parsing. There is no certificate or
+hostname exception.
