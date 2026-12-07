@@ -2,6 +2,7 @@
 
 ## Unreleased — next-release
 
+- Show hosts from all nested subgroups when opening a group in Grid, List, or the group inspector. Group host counts include the entire subtree.
 - Add credential-free SSH fingerprint verification before direct saved SSH sessions. First use asks for explicit approval; changed host keys are blocked without sending saved credentials.
 
 - Experimental new shared team vault setup on the enrolled owner device, with restart-safe encrypted key submission and verified readback. A guarded shared editor writes nested groups, Password identities and RDP hosts using the current enrolled device.

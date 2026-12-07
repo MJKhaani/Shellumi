@@ -28,15 +28,6 @@ fn escape_dismisses_an_idle_editor_but_preserves_one_while_saving() {
     assert!(!super::dismiss_editor(&mut editor, false));
 }
 
-#[test]
-fn collection_filter_matches_only_the_selected_group() {
-    assert!(super::group_matches(Some("Production"), None));
-    assert!(super::group_matches(None, None));
-    assert!(super::group_matches(Some("Production"), Some("Production")));
-    assert!(!super::group_matches(Some("Production"), Some("Staging")));
-    assert!(!super::group_matches(None, Some("Production")));
-}
-
 use super::{format_endpoint, is_paste_keystroke, key_bytes, render_terminal_spans, SavedHost};
 use gpui::Keystroke;
 use shellumi_core::PlaybackSpeed;
