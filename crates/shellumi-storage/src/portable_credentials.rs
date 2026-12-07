@@ -200,11 +200,12 @@ impl HostStore {
                 continue;
             }
             let ssh = host.protocol == "ssh" && reference.is_some() && !vault_password;
-            let desktop = matches!(host.protocol.as_str(), "rdp" | "vnc")
-                && !(vault_password && reference.is_some());
+            let desktop = (matches!(host.protocol.as_str(), "rdp" | "vnc")
+                && !(vault_password && reference.is_some()))
+                || (host.protocol == "winrm" && vault_password && reference.is_none());
             if !(ssh || desktop) || host.identity_id.is_some() {
                 return Err(invalid(
-                    "Direct portable host passwords require an unambiguous SSH, RDP or VNC profile.",
+                    "Direct portable host passwords require an unambiguous SSH, RDP, VNC or WinRM profile.",
                 ));
             }
             let secret = if let Some(reference) = reference {
@@ -394,7 +395,7 @@ impl HostStore {
             };
             if host.identity_id.is_some()
                 || (ssh && host.protocol != "ssh")
-                || (!ssh && !matches!(host.protocol.as_str(), "rdp" | "vnc"))
+                || (!ssh && !matches!(host.protocol.as_str(), "rdp" | "vnc" | "winrm"))
             {
                 return Err(invalid(
                     "Restored host password does not match its credential role or protocol.",
@@ -1058,5 +1059,80 @@ mod tests {
             .export_credential_inventory(&key, &source_credentials)
             .await
             .is_err());
+    }
+}
+
+#[cfg(test)]
+mod winrm_backup_tests {
+    use super::*;
+    use shellumi_core::{EphemeralCredentialStore, SshDestination};
+
+    #[tokio::test]
+    async fn winrm_personal_password_round_trips_and_is_bound_to_the_saved_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_path = directory.path().join("source.db");
+        let target_path = directory.path().join("restored.db");
+        let key = VaultKey::generate().unwrap();
+        let mut source = HostStore::open_with_key(source_path.to_str().unwrap(), Some(&key))
+            .await
+            .unwrap();
+        let destination =
+            SshDestination::new("winrm.example.invalid", "DOMAIN\\operator", 5986).unwrap();
+        let password = SecretString::new(" synthetic WinRM fixture ".into());
+        let (id, _) = source
+            .save_host_with_vault_password_and_journal_tx(
+                None,
+                "WinRM fixture",
+                &destination,
+                None,
+                &[],
+                None,
+                None,
+                "winrm",
+                Some(r#"{"vault_host_password":true}"#),
+                None,
+                None,
+                None,
+                false,
+                crate::VaultHostPasswordEdit::Replace(&key, &password),
+            )
+            .await
+            .unwrap();
+        let source_host = source.get_host(id).await.unwrap().unwrap();
+        assert_eq!(
+            source
+                .resolve_vault_host_password(&source_host, Some(&key))
+                .await
+                .unwrap(),
+            Some(password.clone())
+        );
+        let mut forged = source_host.clone();
+        forged.destination =
+            SshDestination::new("other.example.invalid", "DOMAIN\\operator", 5986).unwrap();
+        assert!(source
+            .resolve_vault_host_password(&forged, Some(&key))
+            .await
+            .is_err());
+        let backup = source
+            .export_credential_inventory(&key, &EphemeralCredentialStore::new())
+            .await
+            .unwrap();
+        let mut restored = HostStore::open_with_key(target_path.to_str().unwrap(), Some(&key))
+            .await
+            .unwrap();
+        restored
+            .restore_credential_inventory(&key, &EphemeralCredentialStore::new(), &backup)
+            .await
+            .unwrap();
+        let host = restored.list().await.unwrap().pop().unwrap();
+        assert_eq!(host.destination, destination);
+        assert_eq!(host.protocol(), shellumi_core::ConnectionProtocol::WinRm);
+        assert_eq!(
+            restored
+                .resolve_vault_host_password(&host, Some(&key))
+                .await
+                .unwrap(),
+            Some(password)
+        );
     }
 }

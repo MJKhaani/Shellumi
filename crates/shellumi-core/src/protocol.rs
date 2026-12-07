@@ -13,6 +13,8 @@ pub enum ConnectionProtocol {
     Local,
     Vnc,
     Rdp,
+    #[serde(rename = "winrm")]
+    WinRm,
 }
 
 impl ConnectionProtocol {
@@ -25,6 +27,7 @@ impl ConnectionProtocol {
             Self::Local => "local",
             Self::Vnc => "vnc",
             Self::Rdp => "rdp",
+            Self::WinRm => "winrm",
         }
     }
 
@@ -37,6 +40,7 @@ impl ConnectionProtocol {
             "local" => Some(Self::Local),
             "vnc" | "rfb" => Some(Self::Vnc),
             "rdp" => Some(Self::Rdp),
+            "winrm" => Some(Self::WinRm),
             _ => None,
         }
     }
@@ -50,6 +54,7 @@ impl ConnectionProtocol {
             Self::Local => "Local Terminal",
             Self::Vnc => "VNC",
             Self::Rdp => "RDP",
+            Self::WinRm => "WinRM (HTTPS)",
         }
     }
 
@@ -61,14 +66,14 @@ impl ConnectionProtocol {
             Self::Serial => "🔌",
             Self::Local => "💻",
             Self::Vnc => "🖥️",
-            Self::Rdp => "🪟",
+            Self::Rdp | Self::WinRm => "🪟",
         }
     }
 
     /// Whether data transmitted over this protocol is cryptographically encrypted.
     pub fn is_encrypted(&self) -> bool {
         match self {
-            Self::Ssh | Self::Mosh | Self::Local | Self::Rdp => true,
+            Self::Ssh | Self::Mosh | Self::Local | Self::Rdp | Self::WinRm => true,
             Self::Telnet | Self::Serial | Self::Vnc => false,
         }
     }
@@ -110,6 +115,7 @@ impl ConnectionProtocol {
             Self::Telnet => Some(23),
             Self::Vnc => Some(5900),
             Self::Rdp => Some(3389),
+            Self::WinRm => Some(5986),
             Self::Mosh | Self::Serial | Self::Local => None,
         }
     }
@@ -118,7 +124,7 @@ impl ConnectionProtocol {
     pub fn requires_network_destination(&self) -> bool {
         matches!(
             self,
-            Self::Ssh | Self::Mosh | Self::Telnet | Self::Vnc | Self::Rdp
+            Self::Ssh | Self::Mosh | Self::Telnet | Self::Vnc | Self::Rdp | Self::WinRm
         )
     }
 }
@@ -1622,6 +1628,26 @@ impl ProtocolCapabilities {
                 ],
                 cleartext_warning: None,
             },
+            ConnectionProtocol::WinRm => Self {
+                protocol,
+                default_port: Some(5986),
+                uses_network_host: true,
+                uses_network_port: true,
+                supports_username: true,
+                supports_domain: false,
+                supports_jump_host: false,
+                supports_startup_snippet: false,
+                supports_display_options: false,
+                supports_tls_strict: false,
+                supports_audio_mic: false,
+                supports_serial_options: false,
+                allows_saved_identity: false,
+                allows_ask_on_connect: true,
+                allows_group_inheritance: false,
+                allows_no_auth: false,
+                supported_credentials: &[CredentialKind::Password],
+                cleartext_warning: None,
+            },
             ConnectionProtocol::Telnet => Self {
                 protocol,
                 default_port: Some(23),
@@ -1697,9 +1723,10 @@ impl ProtocolCapabilities {
             ConnectionProtocol::Rdp | ConnectionProtocol::Vnc => {
                 matches!(method, crate::AuthMethod::Password)
             }
-            ConnectionProtocol::Telnet | ConnectionProtocol::Serial | ConnectionProtocol::Local => {
-                false
-            }
+            ConnectionProtocol::Telnet
+            | ConnectionProtocol::Serial
+            | ConnectionProtocol::Local
+            | ConnectionProtocol::WinRm => false,
         }
     }
 
@@ -1709,6 +1736,7 @@ impl ProtocolCapabilities {
             Some(23) => "23",
             Some(3389) => "3389",
             Some(5900) => "5900",
+            Some(5986) => "5986",
             _ => "",
         }
     }

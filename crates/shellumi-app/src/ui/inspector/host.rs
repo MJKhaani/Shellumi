@@ -576,6 +576,13 @@ impl Shellumi {
             }
         }
 
+        if proto == ConnectionProtocol::WinRm {
+            form_body = form_body.child(inline_notice(
+                None,
+                "WinRM opens a remote PowerShell command session over trusted HTTPS. Connect from the Windows app with an explicit password prompt or the password saved to this personal vault.",
+                false,
+            ));
+        }
         if caps.allows_saved_identity
             || caps.allows_ask_on_connect
             || caps.supports_domain
@@ -1016,6 +1023,7 @@ impl Shellumi {
             for protocol in [
                 ConnectionProtocol::Ssh,
                 ConnectionProtocol::Rdp,
+                ConnectionProtocol::WinRm,
                 ConnectionProtocol::Vnc,
                 ConnectionProtocol::Serial,
                 ConnectionProtocol::Telnet,
@@ -1088,6 +1096,13 @@ impl Shellumi {
                 crate::HostAuthSourceKind::ExistingIdentity,
                 "Existing Identity",
             ));
+        }
+        if caps.allows_saved_identity
+            || (form.protocol == ConnectionProtocol::WinRm
+                && self.active_vault_id == shellumi_storage::LEGACY_LOCAL_VAULT_ID
+                && !self.is_active_vault_remote()
+                && !matches!(&self.drive_consent, Some((id, true)) if id == &self.active_vault_id))
+        {
             sources.push((
                 crate::HostAuthSourceKind::EnterCredentials,
                 "Enter Credentials",
@@ -1415,7 +1430,7 @@ impl Shellumi {
                 let mut persist_row = div().flex().flex_wrap().gap_1p5();
                 let can_offer_vault_password = matches!(
                     form.protocol,
-                    ConnectionProtocol::Rdp | ConnectionProtocol::Vnc
+                    ConnectionProtocol::Rdp | ConnectionProtocol::Vnc | ConnectionProtocol::WinRm
                 ) && self.active_vault_id
                     == shellumi_storage::LEGACY_LOCAL_VAULT_ID
                     && !self.is_active_vault_remote()
@@ -1438,6 +1453,11 @@ impl Shellumi {
                 .into_iter()
                 .enumerate()
                 {
+                    if form.protocol == ConnectionProtocol::WinRm
+                        && choice != crate::HostPersistenceChoice::SaveInLocalVault
+                    {
+                        continue;
+                    }
                     if choice == crate::HostPersistenceChoice::SaveInLocalVault
                         && !can_offer_vault_password
                     {

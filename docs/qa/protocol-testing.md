@@ -35,3 +35,20 @@ This document describes how Shellumi verifies each remote protocol and synchroni
 
 - **Deterministic Tests:** Transaction atomicity, mutation queue replay, cross-device object-identifier resolution, and conflict-resolution tests in `crates/shellumi-storage/src/server_sync.rs`.
 - **Live Shellumi Server Verification:** `NOT TESTED` in automated CI against a live Shellumi Server instance; see [Known Issues](../project/known-issues.md) for remaining multi-device edge cases.
+
+
+### Desktop WinRM HTTPS (manual, not tested)
+
+On a disposable Windows listener, configure a certificate trusted and matching
+the hostname on the test Windows client. Save a WinRM host in the Host
+inspector, connect with a test account, and run a harmless hostname query.
+Verify the result is from the remote host. Repeat with a wrong password, a
+hostname mismatch and an untrusted certificate: none should reach Connected.
+Verify closing the session, locking its vault, and switching to another vault
+close the window during connection and after login. Confirm no credential
+appears in process arguments, logs or the saved host metadata. Repeat using
+**Save in Vault** and an encrypted credential backup restored into a clean
+personal vault. Enable monitoring only after confirming the initial
+connection: observe CPU, RAM, and conditional network traffic and verify
+sampling stops on disconnect. The fixture tests and
+Windows runner bridge checks do not replace this live acceptance.

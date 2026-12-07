@@ -31,6 +31,7 @@ impl Render for Shellumi {
                 }
                 PendingWindowAction::CloseWindow => {
                     self.inspector_coordinator.close();
+                    self.close_all_winrm_windows(cx);
                     self.approved_close_once = true;
                     window.remove_window();
                 }

@@ -112,7 +112,7 @@ impl HostStore {
             }
             VaultHostPasswordEdit::Replace(key, password) => {
                 if !self.supports_vault_host_passwords().await?
-                    || !matches!(protocol, "rdp" | "vnc")
+                    || !matches!(protocol, "rdp" | "vnc" | "winrm")
                     || password.expose_secret().is_empty()
                     || !self
                         .database_key_fingerprint

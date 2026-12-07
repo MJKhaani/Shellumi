@@ -458,6 +458,12 @@ impl Shellumi {
             HostEditEvent::SetAuthSource(source) => {
                 form.auth_source_explicit = true;
                 form.auth_source_kind = source;
+                if form.protocol == ConnectionProtocol::WinRm
+                    && source == HostAuthSourceKind::EnterCredentials
+                {
+                    form.persistence_choice = HostPersistenceChoice::SaveInLocalVault;
+                    form.credential_kind = shellumi_core::CredentialKind::Password;
+                }
                 form.identity_picker_open = false;
                 if source != HostAuthSourceKind::ExistingIdentity {
                     form.identity_id = None;
@@ -833,6 +839,20 @@ impl Shellumi {
             }
         };
 
+        if proto == ConnectionProtocol::WinRm
+            && shellumi_core::winrm::WinRmEndpoint::from_saved_host(
+                destination.host(),
+                destination.port().get(),
+            )
+            .is_err()
+        {
+            let msg = "Enter a WinRM hostname or IP address, not a URL.".to_owned();
+            self.form_error = Some(msg.clone());
+            self.inspector_coordinator.fail_save(&active_vid, gen, msg);
+            cx.notify();
+            return;
+        }
+
         if name.trim().is_empty() || name.chars().any(char::is_control) {
             self.form_error = Some("Enter a display name without control characters.".into());
             self.inspector_coordinator.fail_save(
@@ -1062,6 +1082,19 @@ impl Shellumi {
             );
         let wants_vault_password =
             wants_host_secret && persistence_choice == HostPersistenceChoice::SaveInLocalVault;
+        if proto == ConnectionProtocol::WinRm
+            && auth_source_kind == HostAuthSourceKind::EnterCredentials
+            && !wants_vault_password
+        {
+            self.saving = false;
+            let message = "For WinRM, choose Save in Vault or Ask on Connect.".to_owned();
+            self.form_error = Some(message.clone());
+            self.inspector_coordinator
+                .fail_save(&active_vid, gen, message);
+            cx.notify();
+            return;
+        }
+
         let auth_mode_str = match auth_source_kind {
             HostAuthSourceKind::NoAuthentication => Some("no_auth".to_string()),
             HostAuthSourceKind::AskOnConnect => Some("ask".to_string()),
@@ -1175,13 +1208,13 @@ impl Shellumi {
 
                 use shellumi_storage::VaultHostPasswordEdit;
                 let vault_password_allowed = !is_remote
-                    && matches!(proto, ConnectionProtocol::Rdp | ConnectionProtocol::Vnc)
+                    && matches!(proto, ConnectionProtocol::Rdp | ConnectionProtocol::Vnc | ConnectionProtocol::WinRm)
                     && store
                         .supports_vault_host_passwords()
                         .await
                         .map_err(|e| e.to_string())?;
                 if wants_vault_password && !vault_password_allowed {
-                    return Err("Vault-backed passwords require the encrypted personal default vault with Google Drive turned off, and an RDP or VNC host.".into());
+                    return Err("Vault-backed passwords require the encrypted personal default vault with Google Drive turned off, and an RDP, VNC or WinRM host.".into());
                 }
                 if wants_host_secret && secret_update_action != shellumi_core::SecretUpdateAction::Remove
                     && raw_password.is_empty() && (existing_vault_password != wants_vault_password)

@@ -24,3 +24,17 @@ It rejects HTTP, redirects and URL credentials, and does not use the environment
 proxy, authenticate, or print remote payloads. The request has a total timeout
 and the response is bounded before XML parsing. There is no certificate or
 hostname exception.
+
+
+The Windows desktop WinRM session is separate from the probe. It launches
+Windows PowerShell from the OS system directory, uses a fixed helper script
+and explicit Negotiate authentication over HTTPS, and retains the native
+certificate-chain and hostname checks. It does not enable HTTP, redirection,
+certificate exceptions, credential delegation, or proxy use. The password
+is supplied on the child's private input pipe for that connection only,
+never on its command line or in its environment and logs. A host-specific
+password explicitly saved in the personal vault is encrypted and bound to
+that WinRM target and username; the app reopens the vault and rechecks the
+saved host before using it. Monitoring uses a fixed read-only command on
+the authenticated session only after opt-in. Commands entered in the window run in the authenticated remote session, not
+in the local helper; output is bounded and not added to recordings.

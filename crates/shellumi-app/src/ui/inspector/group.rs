@@ -89,11 +89,14 @@ impl Shellumi {
         let member_hosts =
             crate::hosts_view::visible_inventory_hosts(hosts, Some(&scope), None, "");
         let member_count = member_hosts.len();
-        // Browsing is recursive, but bulk connection keeps its existing direct scope.
+        // Bulk connection stays direct and never opens individual WinRM prompts.
         let hosts_to_connect: Vec<SavedHost> = member_hosts
             .iter()
             .copied()
-            .filter(|host| host.group_name.as_deref() == Some(name_str.as_str()))
+            .filter(|host| {
+                host.group_name.as_deref() == Some(name_str.as_str())
+                    && host.protocol() != crate::ConnectionProtocol::WinRm
+            })
             .cloned()
             .collect();
         let name_for_edit = name_str.clone();
@@ -246,6 +249,7 @@ impl Shellumi {
                     .filter(|group| group.as_str() != name_str.as_str());
                 let proto_icon = match host.protocol() {
                     crate::ConnectionProtocol::Ssh => IconName::Ssh,
+                    crate::ConnectionProtocol::WinRm => IconName::Terminal,
                     crate::ConnectionProtocol::Rdp => IconName::Rdp,
                     crate::ConnectionProtocol::Vnc => IconName::Vnc,
                     crate::ConnectionProtocol::Mosh => IconName::Mosh,

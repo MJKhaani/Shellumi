@@ -1,0 +1,335 @@
+//! Windows-only, credential-scoped PowerShell remoting worker.
+use super::WinRmEndpoint;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Deserialize;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    path::PathBuf,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::{Arc, Mutex},
+};
+use zeroize::Zeroizing;
+
+const BRIDGE: &str = include_str!("bridge.ps1");
+const MAX_FRAME: u64 = 65_536;
+const MAX_INPUT: usize = 8_192;
+
+#[derive(Clone, Default)]
+pub struct WinRmCancellation(Arc<Mutex<(bool, Option<Child>)>>);
+
+impl WinRmCancellation {
+    pub fn cancel(&self) {
+        self.finish(false);
+    }
+
+    fn finish(&self, graceful: bool) {
+        if let Ok(mut state) = self.0.lock() {
+            state.0 = true;
+            if let Some(mut child) = state.1.take() {
+                std::thread::spawn(move || {
+                    if graceful {
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_secs(2);
+                        while std::time::Instant::now() < deadline {
+                            match child.try_wait() {
+                                Ok(Some(_)) => return,
+                                Ok(None) => {
+                                    std::thread::sleep(std::time::Duration::from_millis(25))
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                    if child.kill().is_err() {
+                        tracing::debug!(
+                            "WinRM helper was already stopped or could not be signaled"
+                        );
+                    }
+                    if child.wait().is_err() {
+                        tracing::warn!("Could not reap WinRM helper");
+                    }
+                });
+            }
+        }
+    }
+}
+
+pub struct WinRmSession {
+    stdin: Option<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+    cancellation: WinRmCancellation,
+}
+
+#[derive(Deserialize)]
+struct Packet {
+    kind: String,
+    value: String,
+}
+
+/// Bounded, read-only host-wide counters returned by the WinRM worker.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WinRmMetrics {
+    pub cpu_percent: f64,
+    pub total_memory_bytes: u64,
+    pub available_memory_bytes: u64,
+    pub received_bytes: Option<u64>,
+    pub sent_bytes: Option<u64>,
+}
+
+impl WinRmMetrics {
+    fn parse(payload: &str) -> Result<Self, &'static str> {
+        if payload.len() > 1024 {
+            return Err("Windows returned oversized resource metrics.");
+        }
+        let metrics: Self = serde_json::from_str(payload)
+            .map_err(|_| "Windows returned invalid resource metrics.")?;
+        if !metrics.cpu_percent.is_finite()
+            || !(0.0..=100.0).contains(&metrics.cpu_percent)
+            || metrics.total_memory_bytes == 0
+            || metrics.available_memory_bytes > metrics.total_memory_bytes
+            || metrics.received_bytes.is_some() != metrics.sent_bytes.is_some()
+        {
+            return Err("Windows returned invalid resource metrics.");
+        }
+        Ok(metrics)
+    }
+
+    pub fn memory_percent(self) -> f64 {
+        100.0 * (self.total_memory_bytes - self.available_memory_bytes) as f64
+            / self.total_memory_bytes as f64
+    }
+
+    pub fn network_rates(self, previous: Self, elapsed: std::time::Duration) -> Option<(f64, f64)> {
+        let seconds = elapsed.as_secs_f64();
+        if seconds < 0.1 || seconds > 900.0 {
+            return None;
+        }
+        Some((
+            self.received_bytes?.checked_sub(previous.received_bytes?)? as f64 / seconds,
+            self.sent_bytes?.checked_sub(previous.sent_bytes?)? as f64 / seconds,
+        ))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn trusted_powershell() -> Result<PathBuf, &'static str> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buffer = vec![0_u16; 32_768];
+    // SAFETY: the UTF-16 output buffer is writable for exactly the requested capacity.
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return Err("Could not locate the trusted Windows PowerShell executable.");
+    }
+    let system = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length]));
+    if !system.is_absolute() {
+        return Err("Could not locate the trusted Windows PowerShell executable.");
+    }
+    Ok(system
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe"))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn trusted_powershell() -> Result<PathBuf, &'static str> {
+    Err("WinRM PowerShell sessions are available from the Windows desktop app only.")
+}
+
+fn start_worker() -> Result<Child, &'static str> {
+    let bytes: Vec<u8> = BRIDGE.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let executable = trusted_powershell()?;
+    let mut worker = Command::new(executable);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        worker.creation_flags(0x0800_0000);
+    }
+    worker
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+        ])
+        .arg(STANDARD.encode(bytes))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not start Windows PowerShell.")
+}
+
+impl WinRmSession {
+    pub fn connect(
+        endpoint: WinRmEndpoint,
+        username: String,
+        password: Zeroizing<String>,
+        cancellation: WinRmCancellation,
+    ) -> Result<Self, &'static str> {
+        if endpoint.0.path() != "/wsman" {
+            return Err("The WinRM desktop endpoint must use /wsman.");
+        }
+        if username.is_empty()
+            || username.len() > 256
+            || username.chars().any(char::is_control)
+            || password.is_empty()
+            || password.len() > 4096
+        {
+            return Err("Enter a valid WinRM account and password.");
+        }
+        let mut state = cancellation.0.lock().map_err(|_| "WinRM startup failed.")?;
+        if state.0 || state.1.is_some() {
+            return Err("WinRM connection was canceled.");
+        }
+        let mut child = start_worker()?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        state.1 = Some(child);
+        drop(state);
+        let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
+            cancellation.cancel();
+            return Err("Could not open private WinRM transport pipes.");
+        };
+        let mut transport = Self {
+            stdin: Some(stdin),
+            stdout: BufReader::new(stdout),
+            cancellation,
+        };
+        #[derive(serde::Serialize)]
+        struct Request<'a> {
+            uri: &'a str,
+            user: &'a str,
+            password: &'a str,
+        }
+        let mut request = Zeroizing::new(Vec::new());
+        serde_json::to_writer(
+            &mut *request,
+            &Request {
+                uri: endpoint.0.as_str(),
+                user: &username,
+                password: &password,
+            },
+        )
+        .map_err(|_| "Could not format the WinRM connection request.")?;
+        transport.write_line(&request)?;
+        drop(request);
+        drop(password);
+        let packet = transport.read_response()?;
+        if packet.kind != "ready" {
+            return Err("WinRM authentication or connection failed. Check HTTPS, certificate trust, and account permissions.");
+        }
+        tracing::debug!("Windows PowerShell established a WinRM session");
+        Ok(transport)
+    }
+
+    pub fn invoke(&mut self, command: &str) -> Result<String, &'static str> {
+        if command.trim().is_empty()
+            || command.len() > MAX_INPUT
+            || command.chars().any(|c| c == '\r' || c == '\n' || c == '\0')
+        {
+            return Err("Enter one nonempty PowerShell command (up to 8 KiB).");
+        }
+        let request =
+            serde_json::to_vec(&serde_json::json!({ "kind": "invoke", "command": command }))
+                .map_err(|_| "Could not format the WinRM command.")?;
+        self.write_line(&request)?;
+        let packet = self.read_response()?;
+        match packet.kind.as_str() {
+            "output" => Ok(packet.value),
+            "command_error" => Ok("PowerShell could not run that command.".into()),
+            _ => Err("The remote PowerShell session closed."),
+        }
+    }
+
+    pub fn sample_resources(&mut self) -> Result<Option<WinRmMetrics>, &'static str> {
+        // This frame selects an internal, fixed collector. User text is never
+        // evaluated as part of the collection operation.
+        self.write_line(br#"{"kind":"metrics"}"#)?;
+        let packet = self.read_response()?;
+        match packet.kind.as_str() {
+            "metrics" => WinRmMetrics::parse(&packet.value).map(Some),
+            "metrics_unavailable" => Ok(None),
+            _ => Err("The remote PowerShell session closed."),
+        }
+    }
+
+    fn write_line(&mut self, line: &[u8]) -> Result<(), &'static str> {
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or("The WinRM worker closed its input.")?;
+        stdin
+            .write_all(line)
+            .and_then(|()| stdin.write_all(b"\n"))
+            .and_then(|()| stdin.flush())
+            .map_err(|_| "The WinRM worker closed its input.")
+    }
+
+    fn read_response(&mut self) -> Result<Packet, &'static str> {
+        let mut frame = Vec::new();
+        (&mut self.stdout)
+            .take(MAX_FRAME)
+            .read_until(b'\n', &mut frame)
+            .map_err(|_| "The WinRM worker closed its output.")?;
+        if frame.last() != Some(&b'\n') {
+            return Err("The WinRM worker closed or returned an oversized response.");
+        }
+        serde_json::from_slice(&frame).map_err(|_| "The WinRM worker returned an invalid response.")
+    }
+}
+
+impl Drop for WinRmSession {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        self.cancellation.finish(true);
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn winrm_packaged_bridge_rejects_cleartext_before_connecting() {
+        let cancel = WinRmCancellation::default();
+        let mut child = start_worker().expect("launch trusted Windows PowerShell");
+        let stdin = child.stdin.take().expect("private worker input");
+        let stdout = child.stdout.take().expect("private worker output");
+        cancel.0.lock().unwrap().1 = Some(child);
+        let mut transport = WinRmSession {
+            stdin: Some(stdin),
+            stdout: BufReader::new(stdout),
+            cancellation: cancel,
+        };
+        transport.write_line(br#"{"uri":"http://127.0.0.1:1/wsman","user":"synthetic","password":"never-echo-credential"}"#).expect("write fixture");
+        let reply = transport.read_response().expect("read bridge response");
+        assert_eq!(reply.kind, "connect_error");
+        assert_eq!(reply.value, "");
+    }
+}
+
+#[cfg(test)]
+mod metrics_tests {
+    use super::*;
+    #[test]
+    fn winrm_metrics_validate_bounds_and_network_counter_resets() {
+        let initial = WinRmMetrics::parse(r#"{"cpu_percent":23.5,"total_memory_bytes":200,"available_memory_bytes":50,"received_bytes":10,"sent_bytes":20}"#).unwrap();
+        assert_eq!(initial.memory_percent(), 75.0);
+        let later = WinRmMetrics {
+            received_bytes: Some(50),
+            sent_bytes: Some(60),
+            ..initial
+        };
+        assert_eq!(
+            later.network_rates(initial, std::time::Duration::from_secs(2)),
+            Some((20.0, 20.0))
+        );
+        assert_eq!(
+            initial.network_rates(later, std::time::Duration::from_secs(2)),
+            None
+        );
+        assert!(WinRmMetrics::parse(r#"{"cpu_percent":101,"total_memory_bytes":2,"available_memory_bytes":0,"received_bytes":null,"sent_bytes":null}"#).is_err());
+    }
+}

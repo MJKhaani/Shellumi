@@ -2,6 +2,7 @@
 
 ## Unreleased — next-release
 
+- Add WinRM HTTPS hosts and authenticated PowerShell commands on Windows, with optional encrypted personal-vault passwords and experimental CPU, RAM, and network graphs. Live Windows listener acceptance is pending.
 - Add subtle menu, inspector, notice, selection and wizard transitions without animating terminal or remote-desktop content. Turn off interface motion in Settings → Appearance.
 - Add an optional system tray icon and a separate keep-running option for the final window on Windows and macOS. Linux supports the icon on StatusNotifierItem desktops, without changing window closing.
 - Add an experimental encrypted personal-vault import for passphrase-protected OpenSSH Ed25519 and RSA keys, manual credential backup and restore, and a protected direct SSH session. Preserve the encrypted pre-upgrade vault when moving to schema 37. Standard sync and team sharing do not carry these keys.
