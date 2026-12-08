@@ -10,6 +10,7 @@ mod portable_ssh_keys;
 pub use portable_credentials::CredentialInventoryBackup;
 mod group_portability;
 pub mod migration;
+pub mod mobile_vault;
 mod schema_upgrade;
 pub mod server_sync;
 use base64::Engine;
