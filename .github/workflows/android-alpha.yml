@@ -66,9 +66,9 @@ jobs:
             android/app/build/outputs/apk/debug/BUILD-INFO.txt
           if-no-files-found: error
           retention-days: 30
-      - name: Android unit tests and lint
+      - name: Android unit tests, instrumentation APK compilation and lint
         working-directory: android
-        run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:lintDebug
       - name: Native tests
         working-directory: android
         run: cargo test --manifest-path native/Cargo.toml
