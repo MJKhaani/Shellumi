@@ -273,14 +273,22 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
     }
 
     BackHandler(selected != null) { selected = null }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Shellumi", style = MaterialTheme.typography.headlineMedium)
-            if (selected != null) TextButton(onClick = { selected = null }) { Text("Hosts") }
-            else TextButton(onClick = { editor = Host(name = "", target = "", pin = "", groupId = groupFilter) },
-                enabled = loaded && !saving) { Text("+ Host") }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(if (selected == null) 12.dp else 4.dp)) {
+        val activeTab = tabs.firstOrNull { it.id == selected }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            if (activeTab == null) {
+                Text("Shellumi", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                TextButton(onClick = { editor = Host(name = "", target = "", pin = "", groupId = groupFilter) },
+                    enabled = loaded && !saving) { Text("+ Host") }
+            } else {
+                Text(activeTab.label, modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                TextButton(onClick = { selected = null }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Hosts") }
+                TextButton(onClick = { close(activeTab.id) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Close") }
+            }
         }
-        if (tabs.isNotEmpty()) {
+        if (tabs.isNotEmpty() && (selected == null || tabs.size > 1)) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 tabs.forEach { tab ->
@@ -292,10 +300,6 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
         selected?.let { id ->
             val tab = tabs.firstOrNull { it.id == id }
             if (tab != null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(tab.target, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-                    TextButton(onClick = { close(id) }) { Text("Close session") }
-                }
                 key(id) {
                     val status = statuses[id] ?: SessionStatus("connecting", "Negotiating SSH")
                     if (tab.sftp) SftpScreen(id, status, onPicking) else TerminalScreen(id, status)
