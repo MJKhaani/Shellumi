@@ -195,6 +195,11 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
     var search by remember { mutableStateOf("") }
     var editor by remember { mutableStateOf<Host?>(null) }
     var connect by remember { mutableStateOf<Host?>(null) }
+    var connectSftp by remember { mutableStateOf(false) }
+    fun openConnection(host: Host, sftp: Boolean = false) {
+        connectSftp = sftp
+        connect = host
+    }
     var deleting by remember { mutableStateOf<Host?>(null) }
     var tabs by remember { mutableStateOf(emptyList<SessionTab>()) }
     var selected by remember { mutableStateOf<Long?>(null) }
@@ -318,8 +323,12 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
             Text(notice, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
             if (!loaded) TextButton(onClick = { localVersion++ }) { Text("Retry loading") }
         }
-        Button(onClick = { connect = Host(name = "Quick Connect", target = "", pin = "") },
-            enabled = tabs.size < MAX_SESSIONS, modifier = Modifier.fillMaxWidth()) { Text("Quick connect") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { openConnection(Host(name = "Quick Connect", target = "", pin = "")) },
+                enabled = tabs.size < MAX_SESSIONS, modifier = Modifier.weight(1f)) { Text("Quick SSH") }
+            OutlinedButton(onClick = { openConnection(Host(name = "Quick Connect", target = "", pin = ""), true) },
+                enabled = tabs.size < MAX_SESSIONS, modifier = Modifier.weight(1f)) { Text("Quick SFTP") }
+        }
         if (tabs.size >= MAX_SESSIONS) Text("Session limit reached. Close a tab to connect again.")
         OutlinedTextField(search, { search = it }, label = { Text("Search hosts or groups") },
             singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -368,7 +377,8 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
                                 Text(if (host.pin.isBlank()) "Host key not configured" else "Pinned host key",
                                     style = MaterialTheme.typography.labelSmall)
                                 Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                    TextButton(enabled = tabs.size < MAX_SESSIONS, onClick = { connect = host }) { Text("Connect") }
+                                    TextButton(enabled = tabs.size < MAX_SESSIONS, onClick = { openConnection(host) }) { Text("SSH") }
+                                    TextButton(enabled = tabs.size < MAX_SESSIONS, onClick = { openConnection(host, true) }) { Text("SFTP") }
                                     TextButton(enabled = !saving, onClick = { editor = host }) { Text("Edit") }
                                     TextButton(enabled = !saving, onClick = { deleting = host }) { Text("Delete") }
                                 }
@@ -424,7 +434,7 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
             dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
     }
     connect?.let { host ->
-        ConnectDialog(host, identities, inventory.inheritedIdentity(host), onPicking = onPicking, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
+        ConnectDialog(host, identities, inventory.inheritedIdentity(host), initialSftp = connectSftp, onPicking = onPicking, onDismiss = { connect = null }) { target, pin, password, privateKey, sftp ->
             val bytes = password.toByteArray(Charsets.UTF_8)
             val id = try { NativeBridge.start(target, pin, bytes, privateKey, sftp, 80, 24) } finally { bytes.fill(0) }
             if (id > 0) {
@@ -486,6 +496,7 @@ private fun ConnectDialog(
     host: Host,
     identities: IdentityStore,
     preferredIdentity: String?,
+    initialSftp: Boolean,
     onPicking: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     start: (String, String, String, ByteArray, Boolean) -> Boolean
@@ -494,7 +505,7 @@ private fun ConnectDialog(
     var pin by remember { mutableStateOf(host.pin) }
     var password by remember { mutableStateOf("") }
     var keyMode by remember { mutableStateOf(preferredIdentity != null) }
-    var sftp by remember { mutableStateOf(false) }
+    var sftp by remember { mutableStateOf(initialSftp) }
     var privateKey by remember { mutableStateOf(ByteArray(0)) }
     var savedLabel by remember { mutableStateOf<IdentityLabel?>(null) }
     var preferredPending by remember { mutableStateOf(preferredIdentity != null) }
@@ -576,7 +587,7 @@ private fun ConnectDialog(
         }
     }
     fun dismiss() { password = ""; clearKey(); onDismiss() }
-    AlertDialog(onDismissRequest = { if (!loading) dismiss() }, title = { Text("SSH connection") }, text = {
+    AlertDialog(onDismissRequest = { if (!loading) dismiss() }, title = { Text(if (sftp) "SFTP connection" else "SSH connection") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = !sftp, onClick = { sftp = false }, label = { Text("Terminal") })
