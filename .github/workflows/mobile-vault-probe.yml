@@ -1,0 +1,41 @@
+name: Mobile vault compatibility
+on:
+  push:
+    branches: [core/mobile-vault-bridge]
+permissions:
+  contents: read
+jobs:
+  desktop-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check formatting
+        run: rustfmt --edition 2021 --check crates/shellumi-storage/src/mobile_vault.rs
+      - name: Test shared vault round trip and no-overwrite guarantees
+        run: cargo test --locked -p shellumi-storage mobile_vault
+  android-portability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Install NDK
+        run: |
+          sdkmanager_bin=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)
+          test -x "$sdkmanager_bin"
+          set +o pipefail
+          yes | "$sdkmanager_bin" --licenses >/dev/null
+          set -o pipefail
+          "$sdkmanager_bin" --install 'ndk;28.1.13356709'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
+          echo "CARGO_NDK_PLATFORM=26" >> "$GITHUB_ENV"
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Compile actual desktop vault storage for Android ABIs
+        run: cargo ndk -t arm64-v8a -t x86_64 build --locked -p shellumi-storage --lib
