@@ -79,10 +79,7 @@ impl MobileLocalVault {
         if password.chars().count() < 12 || password.len() > 1024 {
             return Err(MobileVaultError::InvalidPassword);
         }
-        if name.trim().is_empty()
-            || name.len() > 128
-            || name.chars().any(char::is_control)
-        {
+        if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
             return Err(MobileVaultError::InvalidName);
         }
         if default_vault_state(root)? != LocalVaultState::Missing {
@@ -122,10 +119,7 @@ impl MobileLocalVault {
 
     /// Existing vault only. Never create a database or replace a manifest if
     /// the password is wrong or either file is missing.
-    pub async fn unlock_default(
-        root: &Path,
-        password: &str,
-    ) -> Result<Self, MobileVaultError> {
+    pub async fn unlock_default(root: &Path, password: &str) -> Result<Self, MobileVaultError> {
         if password.is_empty() || password.len() > 1024 {
             return Err(MobileVaultError::InvalidPassword);
         }
