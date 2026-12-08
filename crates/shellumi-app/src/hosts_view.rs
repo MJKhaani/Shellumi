@@ -3,6 +3,7 @@ use super::*;
 use crate::ui::icon::{Icon, IconName};
 use shellumi_core::HostGroup;
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use shellumi_ui::components::inventory_toolbar::{action_group, inventory_toolbar};
 use shellumi_ui::components::status::nested_groups_indicator;
 use std::collections::{HashMap, HashSet};
 
@@ -281,203 +282,110 @@ impl Shellumi {
 
         let profile_menu = self.render_hosts_profile_menu(cx);
 
-        let action_bar = div()
-            .id("hosts-action-bar")
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px_6()
-            .py_3()
-            .border_b_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        AppButton::control(
-                            "add-host",
-                            ButtonVariant::Primary,
-                            ButtonSize::Md,
-                            false,
-                        )
+        let tag_filter_active = self.active_tag_filter.is_some() || self.tag_filter_popover_open;
+        let action_bar = inventory_toolbar(
+            "hosts-action-bar",
+            action_group()
+                .child(
+                    AppButton::control("add-host", ButtonVariant::Primary, ButtonSize::Md, false)
                         .on_click(cx.listener(|app, _, _, cx| app.inspector_new_host(cx)))
-                        .child(if let Some(p) = resolve_icon_path("add_host", false, 48) {
-                            div()
-                                .w(px(20.0))
-                                .h(px(20.0))
-                                .child(gpui::img(p).size_full())
-                                .into_any_element()
-                        } else {
-                            div().into_any_element()
-                        })
+                        .child(crate::ui::icon::render_icon("add_host", false, 20.0))
                         .child("New host"),
+                )
+                .child(
+                    AppButton::control(
+                        "add-group",
+                        ButtonVariant::Secondary,
+                        ButtonSize::Md,
+                        false,
                     )
-                    .child(
-                        AppButton::control(
-                            "add-group",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Md,
-                            false,
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| app.inspector_new_group(cx)))
-                        .child(Icon::new(IconName::Groups).size(20.0))
-                        .child("New group"),
+                    .on_click(cx.listener(|app, _, _, cx| app.inspector_new_group(cx)))
+                    .child(Icon::new(IconName::Groups).size(20.0))
+                    .child("New group"),
+                )
+                .child(self.host_library_actions(cx)),
+            action_group()
+                .child(
+                    AppButton::responsive_toolbar(
+                        "hosts-view-mode",
+                        Icon::new(if self.view_mode == HostViewMode::Grid {
+                            IconName::GridView
+                        } else {
+                            IconName::ListView
+                        })
+                        .size(20.0)
+                        .active(self.view_mode_menu_open),
+                        "View options",
+                        ButtonVariant::Secondary,
+                        self.view_mode_menu_open,
+                        true,
                     )
-                    .child(self.host_library_actions(cx)),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        AppButton::control(
-                            "hosts-view-mode",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Md,
-                            self.view_mode_menu_open,
-                        )
-                        .w(px(32.0))
-                        .px_0()
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.view_mode_menu_open = !app.view_mode_menu_open;
-                            app.tag_filter_popover_open = false;
-                            app.sort_menu_open = false;
-                            app.profile_menu_open = false;
-                            cx.notify();
-                        }))
-                        .child(
-                            if let Some(p) = resolve_icon_path(
-                                if self.view_mode == HostViewMode::Grid {
-                                    "grid_view"
-                                } else {
-                                    "list_view"
-                                },
-                                self.view_mode_menu_open,
-                                48,
-                            ) {
-                                div()
-                                    .w(px(20.0))
-                                    .h(px(20.0))
-                                    .child(gpui::img(p).size_full())
-                                    .into_any_element()
-                            } else {
-                                div()
-                                    .child(if self.view_mode == HostViewMode::Grid {
-                                        "▦"
-                                    } else {
-                                        "≡"
-                                    })
-                                    .into_any_element()
-                            },
-                        ),
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.view_mode_menu_open = !app.view_mode_menu_open;
+                        app.tag_filter_popover_open = false;
+                        app.sort_menu_open = false;
+                        app.profile_menu_open = false;
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    AppButton::responsive_toolbar(
+                        "hosts-tags-filter",
+                        Icon::new(IconName::Tag)
+                            .size(20.0)
+                            .active(tag_filter_active),
+                        "Filter by tag",
+                        ButtonVariant::Secondary,
+                        tag_filter_active,
+                        true,
                     )
-                    .child(
-                        AppButton::control(
-                            "hosts-tags-filter",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Md,
-                            self.active_tag_filter.is_some() || self.tag_filter_popover_open,
-                        )
-                        .w(px(32.0))
-                        .px_0()
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.tag_filter_popover_open = !app.tag_filter_popover_open;
-                            app.view_mode_menu_open = false;
-                            app.sort_menu_open = false;
-                            app.profile_menu_open = false;
-                            cx.notify();
-                        }))
-                        .child(
-                            if let Some(p) = resolve_icon_path(
-                                "tag",
-                                self.active_tag_filter.is_some() || self.tag_filter_popover_open,
-                                48,
-                            ) {
-                                div()
-                                    .w(px(20.0))
-                                    .h(px(20.0))
-                                    .child(gpui::img(p).size_full())
-                                    .into_any_element()
-                            } else {
-                                crate::ui::icon::Icon::new(crate::ui::icon::IconName::Tag)
-                                    .size(20.0)
-                                    .active(self.tag_filter_popover_open)
-                                    .into_any_element()
-                            },
-                        ),
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.tag_filter_popover_open = !app.tag_filter_popover_open;
+                        app.view_mode_menu_open = false;
+                        app.sort_menu_open = false;
+                        app.profile_menu_open = false;
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    AppButton::responsive_toolbar(
+                        "hosts-sort",
+                        Icon::new(IconName::CalendarSort)
+                            .size(20.0)
+                            .active(self.sort_menu_open),
+                        "Sort hosts",
+                        ButtonVariant::Secondary,
+                        self.sort_menu_open,
+                        true,
                     )
-                    .child(
-                        AppButton::control(
-                            "hosts-sort",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Md,
-                            self.sort_menu_open,
-                        )
-                        .w(px(32.0))
-                        .px_0()
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.sort_menu_open = !app.sort_menu_open;
-                            app.view_mode_menu_open = false;
-                            app.tag_filter_popover_open = false;
-                            app.profile_menu_open = false;
-                            cx.notify();
-                        }))
-                        .child(
-                            if let Some(p) =
-                                resolve_icon_path("calendar_sort", self.sort_menu_open, 48)
-                            {
-                                div()
-                                    .w(px(20.0))
-                                    .h(px(20.0))
-                                    .child(gpui::img(p).size_full())
-                                    .into_any_element()
-                            } else {
-                                crate::ui::icon::Icon::new(crate::ui::icon::IconName::CalendarSort)
-                                    .size(20.0)
-                                    .active(self.sort_menu_open)
-                                    .into_any_element()
-                            },
-                        ),
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.sort_menu_open = !app.sort_menu_open;
+                        app.view_mode_menu_open = false;
+                        app.tag_filter_popover_open = false;
+                        app.profile_menu_open = false;
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    AppButton::responsive_toolbar(
+                        "hosts-team-invite",
+                        Icon::new(IconName::Profile)
+                            .size(22.0)
+                            .active(self.profile_menu_open),
+                        "Team and profile options",
+                        ButtonVariant::Secondary,
+                        self.profile_menu_open,
+                        true,
                     )
-                    .child(
-                        AppButton::control(
-                            "hosts-team-invite",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Md,
-                            self.profile_menu_open,
-                        )
-                        .w(px(32.0))
-                        .px_0()
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.profile_menu_open = !app.profile_menu_open;
-                            app.view_mode_menu_open = false;
-                            app.tag_filter_popover_open = false;
-                            app.sort_menu_open = false;
-                            cx.notify();
-                        }))
-                        .child(
-                            if let Some(p) =
-                                resolve_icon_path("profile", self.profile_menu_open, 48)
-                            {
-                                div()
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .child(gpui::img(p).size_full())
-                                    .into_any_element()
-                            } else {
-                                crate::ui::icon::Icon::new(crate::ui::icon::IconName::Profile)
-                                    .size(22.0)
-                                    .active(self.profile_menu_open)
-                                    .into_any_element()
-                            },
-                        ),
-                    ),
-            );
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.profile_menu_open = !app.profile_menu_open;
+                        app.view_mode_menu_open = false;
+                        app.tag_filter_popover_open = false;
+                        app.sort_menu_open = false;
+                        cx.notify();
+                    })),
+                ),
+        );
 
         // Breadcrumbs if a group is currently filtered
         let breadcrumbs = if let Some(selected_grp) = &self.selected_group {
@@ -1127,7 +1035,15 @@ impl Shellumi {
         let main_hosts_area =
             self.compose_workspace_with_inspector(content_scroll.into_any_element(), window, cx);
 
-        let mut body = div()
+        let mut content = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(main_hosts_area);
+        let body = div()
             .id("shellumi")
             .relative()
             .track_focus(&self.focus)
@@ -1150,8 +1066,7 @@ impl Shellumi {
             .flex_col()
             .overflow_hidden()
             .bg(rgb(MacTheme::CONTENT_BG))
-            .child(action_bar)
-            .child(main_hosts_area);
+            .child(action_bar);
 
         if self.view_mode_menu_open
             || self.tag_filter_popover_open
@@ -1169,18 +1084,18 @@ impl Shellumi {
                     app.profile_menu_open = false;
                     cx.notify();
                 }));
-            body = body.child(backdrop);
+            content = content.child(backdrop);
             if let Some(menu) = view_mode_menu {
-                body = body.child(menu);
+                content = content.child(menu);
             }
             if let Some(menu) = tags_filter_menu {
-                body = body.child(menu);
+                content = content.child(menu);
             }
             if let Some(menu) = sort_menu {
-                body = body.child(menu);
+                content = content.child(menu);
             }
             if let Some(menu) = profile_menu {
-                body = body.child(menu);
+                content = content.child(menu);
             }
         }
 
@@ -1189,7 +1104,7 @@ impl Shellumi {
         if self.sidebar_visible {
             row = row.child(sidebar);
         }
-        let mut result = root.child(row.child(body));
+        let mut result = root.child(row.child(body.child(content)));
         if let Some(popover) = self.render_quick_connect_popover(window, cx) {
             result = result.child(popover);
         }

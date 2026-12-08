@@ -90,149 +90,112 @@ impl Shellumi {
             identities.reverse();
         }
 
-        let inventory_controls = {
-            use crate::ui::icon::{Icon, IconName};
-            use shellumi_ui::components::button::{AppButton, ButtonVariant};
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    AppButton::responsive_toolbar(
-                        if keys {
-                            "keychain-grid-btn"
-                        } else {
-                            "known-hosts-grid-btn"
-                        },
-                        Icon::new(if list_mode {
-                            IconName::ListView
-                        } else {
-                            IconName::GridView
-                        })
-                        .size(18.0),
-                        if list_mode {
-                            "List view (switch to grid)"
-                        } else {
-                            "Grid view (switch to list)"
-                        },
-                        ButtonVariant::Secondary,
-                        list_mode,
-                        true,
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        use crate::app_appearance::InventorySection;
-                        let (section, list) = if keys {
-                            (InventorySection::Keychain, !app.desktop.keychain_list)
-                        } else {
-                            (InventorySection::KnownHosts, !app.desktop.known_hosts_list)
-                        };
-                        app.set_inventory_list(section, list, cx);
-                    })),
-                )
-                .child(
-                    AppButton::responsive_toolbar(
-                        if keys {
-                            "keychain-sort-btn"
-                        } else {
-                            "known-hosts-sort-btn"
-                        },
-                        Icon::new(IconName::CalendarSort).size(18.0),
-                        if descending {
-                            "Name: Z–A (switch to A–Z)"
-                        } else {
-                            "Name: A–Z (switch to Z–A)"
-                        },
-                        ButtonVariant::Secondary,
-                        descending,
-                        true,
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if keys {
-                            app.desktop.keychain_descending = !app.desktop.keychain_descending;
-                        } else {
-                            app.desktop.known_hosts_descending =
-                                !app.desktop.known_hosts_descending;
-                        }
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    AppButton::responsive_toolbar(
-                        if keys {
-                            "keychain-refresh-btn"
-                        } else {
-                            "known-hosts-refresh-btn"
-                        },
-                        Icon::new(IconName::Refresh).size(18.0),
-                        "Refresh inventory",
-                        ButtonVariant::Secondary,
-                        false,
-                        true,
-                    )
-                    .on_click(cx.listener(|app, _, _, cx| app.refresh_public_inventory(cx))),
-                )
+        use crate::{
+            app_appearance::InventorySection,
+            ui::icon::{Icon, IconName},
         };
-        if keys {
-            let action_bar = div()
-                .id("keychain-action-bar")
-                .flex()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
-                .px_6()
-                .py_3()
-                .border_b_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            button_icon("generate-ssh-key", "private_key", "+ New key")
-                                .bg(rgb(MacTheme::ACCENT_BLUE))
-                                .border_color(rgb(MacTheme::ACCENT_BLUE))
-                                .text_color(rgb(0xffffff))
-                                .on_click(
-                                    cx.listener(|app, _, window, cx| {
-                                        app.start_session(
-                                            "Generate SSH identity".into(),
-                                            SessionKind::Local,
-                                            TerminalCommand::new("ssh-keygen").args(["-t", "ed25519"]),
-                                            window,
-                                            cx,
-                                        )
-                                    }),
-                                ),
-                        )
-                        .child(
-                            button_icon("new-identity-btn", "identity_card", "+ New Identity").on_click(
-                                cx.listener(|app, _, _, cx| {
-                                    app.open_identity_inspector_mode(
-                                        None,
-                                        crate::ui::inspector::InspectorMode::Create,
-                                        cx,
-                                    );
-                                }),
-                            ),
-                        )
-                        .child(
-                            button_icon("cert-btn", "certificate", "Certificate").on_click(cx.listener(|app, _, _, cx| {
-                                app.desktop.message = Some("Certificate management: add certificates to identities or OpenSSH config.".into());
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            button_icon("fido2-btn", "fido2", "FIDO2").on_click(cx.listener(|app, _, _, cx| {
-                                app.desktop.message = Some("FIDO2 hardware keys supported via OpenSSH sk-ecdsa/sk-ed25519 keys.".into());
-                                cx.notify();
-                            })),
-                        ),
+        use shellumi_ui::components::button::{AppButton, ButtonVariant};
+
+        let inventory_controls = action_group()
+            .child(inventory_view_toggle(
+                if keys {
+                    "keychain-grid-btn"
+                } else {
+                    "known-hosts-grid-btn"
+                },
+                list_mode,
+                if keys {
+                    InventorySection::Keychain
+                } else {
+                    InventorySection::KnownHosts
+                },
+                cx,
+            ))
+            .child(
+                AppButton::responsive_toolbar(
+                    if keys {
+                        "keychain-sort-btn"
+                    } else {
+                        "known-hosts-sort-btn"
+                    },
+                    Icon::new(IconName::CalendarSort).size(18.0),
+                    if descending {
+                        "Name: Z–A (switch to A–Z)"
+                    } else {
+                        "Name: A–Z (switch to Z–A)"
+                    },
+                    ButtonVariant::Secondary,
+                    descending,
+                    true,
                 )
-                .child(inventory_controls);
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if keys {
+                        app.desktop.keychain_descending = !app.desktop.keychain_descending;
+                    } else {
+                        app.desktop.known_hosts_descending = !app.desktop.known_hosts_descending;
+                    }
+                    cx.notify();
+                })),
+            )
+            .child(
+                AppButton::responsive_toolbar(
+                    if keys {
+                        "keychain-refresh-btn"
+                    } else {
+                        "known-hosts-refresh-btn"
+                    },
+                    Icon::new(IconName::Refresh).size(18.0),
+                    "Refresh inventory",
+                    ButtonVariant::Secondary,
+                    false,
+                    true,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.refresh_public_inventory(cx))),
+            );
+        if keys {
+            let action_bar = inventory_toolbar(
+                "keychain-action-bar",
+                action_group()
+                    .child(
+                        AppButton::responsive_toolbar(
+                            "generate-ssh-key",
+                            Icon::new(IconName::PrivateKey).size(20.0),
+                            "New key",
+                            ButtonVariant::Primary,
+                            false,
+                            false,
+                        )
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.start_session(
+                                "Generate SSH identity".into(),
+                                SessionKind::Local,
+                                TerminalCommand::new("ssh-keygen").args(["-t", "ed25519"]),
+                                window,
+                                cx,
+                            )
+                        })),
+                    )
+                    .child(
+                        button_icon("new-identity-btn", "identity_card", "New identity").on_click(
+                            cx.listener(|app, _, _, cx| {
+                                app.open_identity_inspector_mode(
+                                    None,
+                                    crate::ui::inspector::InspectorMode::Create,
+                                    cx,
+                                );
+                            }),
+                        ),
+                    ),
+                inventory_controls
+                    .child(icon_button("cert-btn", "certificate", "Certificate information").on_click(cx.listener(|app, _, _, cx| {
+                        app.desktop.message = Some("Certificate management: add certificates to identities or OpenSSH config.".into());
+                        cx.notify();
+                    })))
+                    .child(icon_button("fido2-btn", "fido2", "FIDO2 information").on_click(cx.listener(|app, _, _, cx| {
+                        app.desktop.message = Some("FIDO2 hardware keys supported via OpenSSH sk-ecdsa/sk-ed25519 keys.".into());
+                        cx.notify();
+                    }))),
+            );
 
             let mut keys_grid = if list_mode {
                 inventory_table(&["NAME", "KEY TYPE"])
@@ -616,25 +579,12 @@ impl Shellumi {
                 .child(content_scroll)
         } else {
             // Known Hosts view
-            let action_bar = div()
-                .id("known-hosts-action-bar")
-                .flex()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
-                .px_6()
-                .py_3()
-                .border_b_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .child(
-                    button_icon("import-known-hosts", "import", "Import").on_click(cx.listener(
-                        |app, _, _, cx| {
-                            app.refresh_public_inventory(cx);
-                        },
-                    )),
-                )
-                .child(inventory_controls);
+            let action_bar = inventory_toolbar(
+                "known-hosts-action-bar",
+                button_icon("import-known-hosts", "import", "Import")
+                    .on_click(cx.listener(|app, _, _, cx| app.refresh_public_inventory(cx))),
+                inventory_controls,
+            );
 
             let mut hosts_grid = if list_mode {
                 inventory_table(&["HOSTNAME", "KEY TYPE"])

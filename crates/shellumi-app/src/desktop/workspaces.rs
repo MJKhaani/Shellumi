@@ -110,62 +110,30 @@ impl Shellumi {
                 "Add two or more terminal panes, or split a live terminal and choose Save workspace. Opening a workspace starts fresh sessions.",
             ));
         }
-        let action_bar = div()
-            .id("workspaces-action-bar")
-            .flex()
-            .items_center()
-            .justify_between()
-            .flex_wrap()
-            .gap_2()
-            .px_6()
-            .py_3()
-            .border_b_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .child(heading("Saved workspaces"))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        AppButton::responsive_toolbar(
-                            "workspaces-view-toggle",
-                            Icon::new(if list_mode {
-                                IconName::ListView
-                            } else {
-                                IconName::GridView
-                            })
-                            .size(18.0),
-                            if list_mode {
-                                "List view (switch to grid)"
-                            } else {
-                                "Grid view (switch to list)"
-                            },
-                            ButtonVariant::Secondary,
-                            false,
-                            true,
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.set_inventory_list(
-                                crate::app_appearance::InventorySection::Workspaces,
-                                !app.desktop.workspaces_list,
-                                cx,
-                            );
-                        })),
-                    )
-                    .child(
-                        primary("new-workspace", "+ New workspace").on_click(cx.listener(
-                            |app, _, _, cx| {
-                                app.open_workspace_inspector_mode(
-                                    None,
-                                    crate::ui::inspector::InspectorMode::Create,
-                                    cx,
-                                );
-                            },
-                        )),
-                    ),
-            );
+        let action_bar = inventory_toolbar(
+            "workspaces-action-bar",
+            AppButton::responsive_toolbar(
+                "new-workspace",
+                Icon::new(IconName::Workspaces).size(20.0),
+                "New workspace",
+                ButtonVariant::Primary,
+                false,
+                false,
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.open_workspace_inspector_mode(
+                    None,
+                    crate::ui::inspector::InspectorMode::Create,
+                    cx,
+                );
+            })),
+            inventory_view_toggle(
+                "workspaces-view-toggle",
+                list_mode,
+                crate::app_appearance::InventorySection::Workspaces,
+                cx,
+            ),
+        );
 
         let content_scroll = div()
             .id("workspaces-content-scroll")

@@ -80,3 +80,64 @@ pub fn verify_host_grid_labels(cx: &mut App) {
         })
         .unwrap();
 }
+
+type ToolbarBounds = [[Option<Bounds<gpui::Pixels>>; 2]; 2];
+
+#[derive(Default)]
+struct InventoryToolbarFixture {
+    bounds: std::rc::Rc<std::cell::RefCell<ToolbarBounds>>,
+}
+
+impl Render for InventoryToolbarFixture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let mut app = div().size_full().flex().flex_col();
+        for (row, width) in [640.0, 320.0].into_iter().enumerate() {
+            let marker = |index: usize, width: f32| {
+                let all_bounds = self.bounds.clone();
+                gpui::canvas(
+                    move |bounds, _, _| all_bounds.borrow_mut()[row][index] = Some(bounds),
+                    |_, (), _, _| {},
+                )
+                .w(px(width))
+                .h(px(32.0))
+            };
+            app = app.child(div().w(px(width)).child(inventory_toolbar(
+                ("test-inventory-toolbar", row),
+                marker(0, 200.0),
+                marker(1, 116.0),
+            )));
+        }
+        app
+    }
+}
+
+pub fn verify_inventory_toolbar_layout(cx: &mut App) {
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(700.0), px(260.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| InventoryToolbarFixture::default()),
+        )
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |fixture, window, _| {
+            let [[left, right], [narrow_left, narrow_right]] =
+                fixture.bounds.borrow().map(|row| row.map(Option::unwrap));
+            assert_eq!(left.origin.y, right.origin.y);
+            assert!(left.right() + px(100.0) < right.origin.x);
+            assert_eq!(left.origin.x, narrow_left.origin.x);
+            assert!(narrow_left.bottom() <= narrow_right.origin.y);
+            // The width drops by 320px; the right edge tracks that change.
+            assert_eq!(right.right() - narrow_right.right(), px(320.0));
+            window.remove_window();
+        })
+        .unwrap();
+}

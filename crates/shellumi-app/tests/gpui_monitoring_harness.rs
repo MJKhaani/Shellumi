@@ -15,7 +15,10 @@ fn main() {
         ledger.start_case("terminal_resource_line_graphs");
         shellumi_app::verify_terminal_resource_line_graphs(cx);
         ledger.pass_case("terminal_resource_line_graphs");
-        ledger.mark_assertions_completed(4);
+        ledger.start_case("inventory_toolbar_aligns_and_wraps");
+        shellumi_app::verify_inventory_toolbar_layout(cx);
+        ledger.pass_case("inventory_toolbar_aligns_and_wraps");
+        ledger.mark_assertions_completed(5);
         ledger.mark_cleanup_completed();
         ledger.mark_quit_requested();
     });

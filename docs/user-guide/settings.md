@@ -108,7 +108,8 @@ After updating an existing installation, Shellumi opens **What's New** once
 for the new version, after your vault opens successfully. The same applies
 to a manually installed update. Click **Done** to return to your normal
 startup view, or reopen the notes from **About Shellumi → What's New**.
-A fresh setup does not open the page automatically.
+A fresh setup does not open the page automatically. On this page, scroll the
+notes independently; **Done** stays visible above them.
 
 Release notes are bundled and work offline. Builds without a matching
 version section show the bundled Unreleased notes, labeled as such. The

@@ -17,6 +17,10 @@ Shellumi is a native GPUI (`0.2.2`) desktop application organized into four coor
 
 ---
 
+## Inventory toolbars
+
+In Hosts, Keychain, Port Forwarding, Snippets, Workspaces and Known Hosts, use the left side for creation or the primary library action. View, filter, sort and other secondary controls are compact on the right. Hover over an icon to see its action; the List/Grid toggle also tells you which view is active. SFTP and Active Transfers keep their own controls.
+
 ## Navigation, Draft Guards & Dialogs
 
 - **Unsaved-Draft Guard:** Navigating to another host, switching tabs/pages, changing vaults, or closing a window with unsaved Inspector edits triggers a **Save / Discard / Keep Editing** confirmation dialog (`INS-008`..`010`).

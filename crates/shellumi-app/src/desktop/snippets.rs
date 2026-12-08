@@ -8,58 +8,41 @@ impl Shellumi {
             inventory_text_cell,
         };
         let list_mode = self.desktop.snippets_list;
-        let action_bar = div()
-            .id("snippets-action-bar")
-            .flex()
-            .items_center()
-            .justify_between()
-            .flex_wrap()
-            .gap_2()
-            .px_6()
-            .py_3()
-            .border_b_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .child(heading("Command snippets"))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(
-                        button_icon(
-                            "snippets-view-toggle",
-                            if list_mode { "list_view" } else { "grid_view" },
-                            if list_mode { "List view" } else { "Grid view" },
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.set_inventory_list(
-                                crate::app_appearance::InventorySection::Snippets,
-                                !app.desktop.snippets_list,
-                                cx,
-                            );
-                        })),
-                    )
-                    .child(
-                        button_icon("import-snippets", "import", "Import package").on_click(
-                            cx.listener(|app, _, _, cx| {
-                                app.edit_library_item(EditorKind::Import, None, cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        button_icon("new-snippet", "edit", "+ New snippet")
-                            .bg(rgb(MacTheme::ACCENT_BLUE))
-                            .border_color(rgb(MacTheme::ACCENT_BLUE))
-                            .text_color(rgb(0xffffff))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.open_snippet_inspector_mode(
-                                    None,
-                                    crate::ui::inspector::InspectorMode::Create,
-                                    cx,
-                                );
-                            })),
+        use crate::ui::icon::{Icon, IconName};
+        use shellumi_ui::components::button::{AppButton, ButtonVariant};
+
+        let action_bar = inventory_toolbar(
+            "snippets-action-bar",
+            AppButton::responsive_toolbar(
+                "new-snippet",
+                Icon::new(IconName::Snippets).size(20.0),
+                "New snippet",
+                ButtonVariant::Primary,
+                false,
+                false,
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.open_snippet_inspector_mode(
+                    None,
+                    crate::ui::inspector::InspectorMode::Create,
+                    cx,
+                );
+            })),
+            action_group()
+                .child(
+                    icon_button("import-snippets", "import", "Import snippet package").on_click(
+                        cx.listener(|app, _, _, cx| {
+                            app.edit_library_item(EditorKind::Import, None, cx)
+                        }),
                     ),
-            );
+                )
+                .child(inventory_view_toggle(
+                    "snippets-view-toggle",
+                    list_mode,
+                    crate::app_appearance::InventorySection::Snippets,
+                    cx,
+                )),
+        );
         let mut packages = panel()
             .w(px(150.0))
             .min_w(px(110.0))

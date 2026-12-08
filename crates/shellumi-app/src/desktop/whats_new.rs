@@ -2,6 +2,8 @@
 use super::*;
 use crate::whats_new::{record_startup, section, CHANGELOG, VERSION};
 
+const NOTES_MAX_WIDTH: f32 = 760.0;
+
 impl Shellumi {
     pub(crate) fn maybe_show_whats_new_at_startup(&mut self, cx: &mut Context<Self>) {
         let (Some(existing), Some(database)) = (
@@ -54,8 +56,8 @@ impl Shellumi {
                     div()
                         .flex()
                         .gap_2()
-                        .child(muted("•"))
-                        .child(div().min_w_0().text_sm().child(plain_text(item))),
+                        .child(muted("•").flex_shrink_0())
+                        .child(div().flex_1().min_w_0().text_sm().child(plain_text(item))),
                 )
             } else {
                 notes.child(muted(plain_text(line)))
@@ -65,7 +67,6 @@ impl Shellumi {
         div()
             .flex()
             .flex_col()
-            .gap_4()
             .flex_1()
             .min_h_0()
             .min_w_0()
@@ -74,53 +75,77 @@ impl Shellumi {
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .flex_shrink_0()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
-                    .max_w(px(760.0))
-                    .justify_between()
-                    .gap_3()
+                    .max_w(px(NOTES_MAX_WIDTH))
+                    .gap_4()
                     .child(
                         div()
-                            .min_w_0()
                             .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(heading("What's New").text_xl())
-                            .child(muted(if exact {
+                            .items_start()
+                            .flex_shrink_0()
+                            .gap_3()
+                            .child(release_notes_title(if exact {
                                 format!("Shellumi {VERSION}")
                             } else {
                                 format!(
                                     "Shellumi {VERSION} · Unreleased notes bundled with this build"
                                 )
-                            })),
+                            }))
+                            .child(
+                                shellumi_ui::components::button::AppButton::new(
+                                    "whats-new-done",
+                                    "Done",
+                                    shellumi_ui::components::button::ButtonVariant::Primary,
+                                )
+                                .on_click(cx.listener(move |app, _, window, cx| {
+                                    app.navigate_page(return_page, Some(window), cx);
+                                }))
+                                .flex_shrink_0(),
+                            ),
                     )
                     .child(
-                        shellumi_ui::components::button::AppButton::new(
-                            "whats-new-done",
-                            "Done",
-                            shellumi_ui::components::button::ButtonVariant::Primary,
-                        )
-                        .on_click(cx.listener(
-                            move |app, _, window, cx| {
-                                app.navigate_page(return_page, Some(window), cx);
-                            },
-                        )),
+                        div()
+                            .id("whats-new-notes")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(notes),
                     ),
-            )
-            .child(
-                div()
-                    .id("whats-new-notes")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .max_w(px(760.0))
-                    .overflow_y_scroll()
-                    .child(notes),
             )
     }
 }
 
+fn release_notes_title(version_label: String) -> gpui::Div {
+    // GPUI measures unconstrained text at its minimum width inside this row.
+    // Assign the title the space left by Done before its text wraps.
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(heading("What's New").text_xl())
+        .child(muted(version_label))
+}
+
 fn plain_text(line: &str) -> String {
     line.replace('`', "").replace("**", "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_notes_title_takes_remaining_header_width() {
+        let mut title = release_notes_title(
+            "Shellumi 0.0.4-alpha · Unreleased notes bundled with this build".into(),
+        );
+        let style = title.style();
+        assert_eq!(style.flex_grow, Some(1.0));
+        assert_eq!(style.flex_shrink, Some(1.0));
+    }
 }

@@ -1,6 +1,7 @@
 //! Desktop pages and editors; persistence is delegated to shellumi-storage.
 use super::*;
 use shellumi_storage::desktop::{Command, Preferences, TerminalFont, TerminalTheme};
+use shellumi_ui::components::inventory_toolbar::{action_group, inventory_toolbar};
 
 mod backup;
 mod files;
@@ -228,6 +229,22 @@ fn primary(
     )
     .justify_start()
 }
+fn inventory_view_toggle(
+    id: &'static str,
+    list_mode: bool,
+    section: crate::app_appearance::InventorySection,
+    cx: &mut Context<Shellumi>,
+) -> gpui::Stateful<gpui::Div> {
+    let (icon, tooltip) = if list_mode {
+        ("list_view", "List view (switch to grid)")
+    } else {
+        ("grid_view", "Grid view (switch to list)")
+    };
+    icon_button(id, icon, tooltip).on_click(cx.listener(move |app, _, _, cx| {
+        app.set_inventory_list(section, !list_mode, cx);
+    }))
+}
+
 fn empty(title: &str, text: &str) -> gpui::Div {
     panel()
         .flex_1()
@@ -1239,45 +1256,31 @@ impl Shellumi {
                     inventory_text_cell,
                 };
                 let list_mode = self.desktop.tunnels_list;
-                let action_bar = div()
-                    .id("port-forwarding-action-bar")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_6()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .flex_wrap()
-                    .gap_2()
-                    .child(heading("Port Forwarding"))
-                    .child(
-                        button_icon(
-                            "tunnel-view-toggle",
-                            if list_mode { "list_view" } else { "grid_view" },
-                            if list_mode { "List view" } else { "Grid view" },
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.set_inventory_list(
-                                crate::app_appearance::InventorySection::Tunnels,
-                                !app.desktop.tunnels_list,
-                                cx,
-                            );
-                        })),
+                let action_bar = inventory_toolbar(
+                    "port-forwarding-action-bar",
+                    shellumi_ui::components::button::AppButton::responsive_toolbar(
+                        "new-tunnel-btn",
+                        crate::ui::icon::Icon::new(crate::ui::icon::IconName::PortForwarding)
+                            .size(20.0),
+                        "New tunnel",
+                        shellumi_ui::components::button::ButtonVariant::Primary,
+                        false,
+                        false,
                     )
-                    .child(
-                        button_icon("new-tunnel-btn", "port_forwarding", "+ New Tunnel")
-                            .bg(rgb(MacTheme::ACCENT_BLUE))
-                            .border_color(rgb(MacTheme::ACCENT_BLUE))
-                            .text_color(rgb(0xffffff))
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.open_tunnel_inspector_mode(
-                                    None,
-                                    crate::ui::inspector::InspectorMode::Create,
-                                    cx,
-                                );
-                            })),
-                    );
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.open_tunnel_inspector_mode(
+                            None,
+                            crate::ui::inspector::InspectorMode::Create,
+                            cx,
+                        );
+                    })),
+                    inventory_view_toggle(
+                        "tunnel-view-toggle",
+                        list_mode,
+                        crate::app_appearance::InventorySection::Tunnels,
+                        cx,
+                    ),
+                );
                 let content_scroll = if self.tunnels.is_empty() {
                     div()
                         .id("port-forwarding-content-scroll")
@@ -1285,23 +1288,10 @@ impl Shellumi {
                         .min_h_0()
                         .overflow_y_scroll()
                         .p_6()
-                        .child(
-                            empty(
-                                "Port forwarding",
-                                "Create and manage saved SSH tunnel rules.",
-                            )
-                            .child(
-                                primary("new-tunnel-empty-btn", "+ New Tunnel").on_click(
-                                    cx.listener(|app, _, _, cx| {
-                                        app.open_tunnel_inspector_mode(
-                                            None,
-                                            crate::ui::inspector::InspectorMode::Create,
-                                            cx,
-                                        );
-                                    }),
-                                ),
-                            ),
-                        )
+                        .child(empty(
+                            "Port forwarding",
+                            "Create and manage saved SSH tunnel rules with New tunnel above.",
+                        ))
                 } else {
                     let mut list = if list_mode {
                         inventory_table(&["NAME", "ENDPOINTS", "STATUS", "ACTIONS"])
