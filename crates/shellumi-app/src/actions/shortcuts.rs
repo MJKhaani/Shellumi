@@ -10,7 +10,7 @@ impl Shellumi {
             return;
         }
         if self.command_palette.is_some() {
-            self.dismiss_command_palette(cx);
+            self.dismiss_command_palette(window, cx);
             return;
         }
         if self.page.is_some() {
@@ -132,14 +132,22 @@ impl Shellumi {
         }
     }
 
+    pub(crate) fn broadcast_pane_count(&self) -> Option<usize> {
+        let tab = self.active_tab_idx.and_then(|i| self.tabs.get(i))?;
+        (self.page.is_none()
+            && tab.panes.len() >= 2
+            && !matches!(tab.kind, SessionKind::RemoteDesktop | SessionKind::Sftp))
+        .then_some(tab.panes.len())
+    }
+
     pub(crate) fn toggle_broadcast_mode(&mut self, cx: &mut Context<Self>) {
-        let total = self
-            .active_tab_idx
-            .and_then(|i| self.tabs.get(i))
-            .map(|t| t.panes.len())
-            .unwrap_or(0);
+        let Some(total) = self.broadcast_pane_count() else {
+            return;
+        };
         self.broadcast_manager.set_total_panes(total);
-        self.broadcast_manager.toggle();
+        if !self.broadcast_manager.toggle() {
+            self.broadcast_warning = None;
+        }
         cx.notify();
     }
 
@@ -180,8 +188,10 @@ impl Shellumi {
     }
 
     pub(crate) fn trigger_quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.page = None;
         self.select_tab(None, window, cx);
+        if self.page.is_some() || self.active_tab_idx.is_some() {
+            return;
+        }
         self.quick_connect_popover_open = self.quick_connect_is_compact(window);
         // The compact input is mounted by the next render.
         cx.on_next_frame(window, |app, window, cx| {
@@ -491,7 +501,6 @@ impl Shellumi {
             || self.diagnostics_modal.take().is_some()
             || self.infra_modal.take().is_some()
             || self.team_modal.take().is_some()
-            || self.command_palette.take().is_some()
             || self.batch_modal.take().is_some()
             || self.snippet_modal.take().is_some()
             || self.conflict_modal.take().is_some()
@@ -517,37 +526,41 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.key == "escape" && self.dismiss_top_dialog(cx) {
+        if self.handle_open_palette_key(event, window, cx)
+            || (event.keystroke.key == "escape" && self.dismiss_top_dialog(cx))
+            || self.handle_app_shortcut(&event.keystroke, window, cx)
+        {
             cx.stop_propagation();
-            return;
         }
+    }
+
+    pub(crate) fn handle_open_palette_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.command_palette.is_some() {
             match event.keystroke.key.as_str() {
                 "escape" => {
-                    self.dismiss_command_palette(cx);
-                    cx.stop_propagation();
-                    return;
+                    self.dismiss_command_palette(window, cx);
+                    return true;
                 }
                 "down" => {
                     self.command_palette_select_next(cx);
-                    cx.stop_propagation();
-                    return;
+                    return true;
                 }
                 "up" => {
                     self.command_palette_select_prev(cx);
-                    cx.stop_propagation();
-                    return;
+                    return true;
                 }
                 "enter" => {
                     self.execute_command_palette_selected(window, cx);
-                    cx.stop_propagation();
-                    return;
+                    return true;
                 }
                 _ => {}
             }
         }
-        if self.handle_app_shortcut(&event.keystroke, window, cx) {
-            cx.stop_propagation();
-        }
+        false
     }
 }

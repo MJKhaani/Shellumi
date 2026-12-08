@@ -4,13 +4,13 @@
 
 ---
 
-All shortcuts below are extracted directly from registered GPUI `KeyBinding`s in `crates/shellumi-app/src/main.rs` and `text_input.rs`.
+All shortcuts below are extracted directly from registered GPUI `KeyBinding`s and shortcut handlers in `crates/shellumi-app/src`.
 
 ## Global & Navigation
 
 | Action | macOS | Windows / Linux |
 | :--- | :--- | :--- |
-| **Command Palette** | `Cmd + K` | `Ctrl + K` |
+| **Command Palette** | `Cmd + K` | `Ctrl + K` (inventory), `Ctrl + Shift + K` (terminal focus) |
 | **Quick Connect** | `Cmd + O` | `Ctrl + O` |
 | **New Host** | `Cmd + N` | `Ctrl + N` |
 | **Refresh Inventory** | `Cmd + R` | `Ctrl + R` |
@@ -42,7 +42,7 @@ All shortcuts below are extracted directly from registered GPUI `KeyBinding`s in
 | **Focus Next / Previous Pane** | `Cmd + ]` / `Cmd + [` | `Alt + Right` / `Alt + Left` |
 | **Close Active Pane** | `Cmd + Shift + W` | `Ctrl + Shift + W` |
 | **Toggle Focus Mode** | `Cmd + Shift + M` | `Ctrl + Alt + M` |
-| **Toggle Broadcast Input** | `Cmd + B` / `Cmd + Shift + B` | `Ctrl + Alt + B` |
+| **Toggle Broadcast Input** (active split terminal only) | `Cmd + B` / `Cmd + Shift + B` | `Ctrl + Alt + B` |
 
 ## Terminal Tools
 

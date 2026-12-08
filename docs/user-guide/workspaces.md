@@ -9,7 +9,7 @@ Workspaces save multi-session arrangements—associated hosts, preset or nested 
 ## Prerequisites & Access
 
 - An unlocked local or remote vault.
-- Open **Workspaces** via the Command Palette or `Cmd+Shift+K` (macOS) / `Ctrl+Shift+K` (Linux/Windows).
+- Open **Workspaces** from the navigation rail, or search the Command Palette for a saved workspace by name.
 - Use the view icon beside **New workspace** to switch between Grid and List. Shellumi remembers your choice on this device.
 - Click **New workspace** to create a layout in the Inspector, or use **Open**, **Edit**, or **Delete** on a saved workspace.
 

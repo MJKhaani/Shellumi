@@ -14,6 +14,10 @@ Some direct saved hosts reported an unsupported host-key prompt without a visibl
 
 ## Confirmed Defects
 
+### `PALETTE-001` — Shortcut stops reopening after Escape (fixed; native acceptance pending)
+
+Closing the palette now restores focus to its previous control or to the application root. Broadcast and other terminal commands are filtered to applicable views. Verify shortcut → Escape → shortcut from Hosts and an active terminal; the graphical regression exercises the real application keyboard path.
+
 ### `SERIAL-001` — Serial adapter hardware acceptance (open)
 
 Desktop and CLI use native serial connections instead of `screen`, validate device and framing and report open errors. Hardware acceptance on Windows COM, macOS callout devices, and Linux tty devices is pending. Reconnect refuses an adapter without a verifiable identity; select it again manually. Verify non-default framing, busy ports, permission errors, unplug and reopening the same adapter.

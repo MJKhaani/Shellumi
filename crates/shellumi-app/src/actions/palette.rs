@@ -1,8 +1,113 @@
 //! Palette actions.
 use super::*;
 
+#[derive(Default)]
+struct PaletteContext {
+    active_tab: bool,
+    terminal: bool,
+    can_split: bool,
+    can_broadcast: bool,
+    can_save_workspace: bool,
+    can_run_snippet: bool,
+    can_run_batch: bool,
+    vault_unlocked: bool,
+    vault_locked: bool,
+    can_sync: bool,
+}
+
+impl PaletteContext {
+    fn allows(&self, action: &PaletteAction) -> bool {
+        match action {
+            PaletteAction::CloseActiveTab => self.active_tab,
+            PaletteAction::SplitVertical | PaletteAction::SplitHorizontal => self.can_split,
+            PaletteAction::ToggleBroadcastInput => self.can_broadcast,
+            PaletteAction::SaveCurrentLayoutAsWorkspace => self.can_save_workspace,
+            PaletteAction::OpenSnippetsDrawer => self.terminal,
+            PaletteAction::ExecuteSnippet { .. } => self.can_run_snippet,
+            PaletteAction::ExecuteBatchSnippet { .. } => self.can_run_batch,
+            PaletteAction::ConnectHost { .. }
+            | PaletteAction::ConnectSftp { .. }
+            | PaletteAction::LoadWorkspace { .. }
+            | PaletteAction::AddNewHost
+            | PaletteAction::AddNewSnippet
+            | PaletteAction::AddNewTunnel
+            | PaletteAction::LockActiveVault => self.vault_unlocked,
+            PaletteAction::UnlockActiveVault => self.vault_locked,
+            PaletteAction::TriggerSync => self.can_sync,
+            // These entries don't have an independent desktop action matching
+            // their labels. Keep them out of the palette until they do.
+            PaletteAction::OpenConflictResolver
+            | PaletteAction::SyncCloudInfrastructure
+            | PaletteAction::ToggleMultiplayerCollaboration => false,
+            PaletteAction::QuickConnect
+            | PaletteAction::NewLocalTerminal
+            | PaletteAction::NavigateToHosts
+            | PaletteAction::SwitchToTab(_)
+            | PaletteAction::OpenTeamCollaboration
+            | PaletteAction::OpenInfrastructureManager
+            | PaletteAction::ImportAnsibleInventory
+            | PaletteAction::ExportAnsibleInventory
+            | PaletteAction::RunDiagnostics
+            | PaletteAction::RunBenchmarks
+            | PaletteAction::OpenMobileSimulator
+            | PaletteAction::OpenShellIntegrationModal
+            | PaletteAction::OpenSessionRecordings
+            | PaletteAction::OpenVaultInNewWindow { .. } => true,
+        }
+    }
+}
+
 impl Shellumi {
+    fn palette_context(&self) -> PaletteContext {
+        let tab = if self.page.is_none() {
+            self.active_tab_idx.and_then(|index| self.tabs.get(index))
+        } else {
+            None
+        };
+        let terminal = tab.filter(|tab| {
+            !tab.panes.is_empty()
+                && !matches!(tab.kind, SessionKind::RemoteDesktop | SessionKind::Sftp)
+        });
+        let vault_configured = self.active_vault_db_path().is_some();
+        let vault_locked = vault_configured
+            && (self.unlock_vault_modal.is_some()
+                || self
+                    .available_vaults
+                    .iter()
+                    .any(|vault| vault.id == self.active_vault_id && vault.is_locked));
+        let vault_unlocked = vault_configured && !vault_locked;
+        let can_sync = vault_unlocked
+            && !self.drive_sync_in_progress
+            && !matches!(self.sync_status, AppSyncStatus::Syncing)
+            && (self.is_active_vault_remote()
+                || self
+                    .drive_consent
+                    .as_ref()
+                    .is_some_and(|(id, enabled)| id == &self.active_vault_id && *enabled));
+        PaletteContext {
+            active_tab: tab.is_some(),
+            terminal: terminal.is_some(),
+            can_split: terminal.is_some_and(|tab| tab.panes.len() < 8)
+                && self.unlock_vault_modal.is_none()
+                && matches!(self.hosts, HostState::Loaded(_)),
+            can_broadcast: self.broadcast_pane_count().is_some(),
+            can_save_workspace: vault_unlocked && terminal.is_some_and(|tab| tab.panes.len() >= 2),
+            can_run_snippet: terminal
+                .and_then(|tab| tab.panes.get(tab.active_pane_idx))
+                .is_some_and(|pane| pane.session.is_some() && pane.imported_ssh_key.is_none()),
+            can_run_batch: vault_unlocked
+                && matches!(&self.hosts, HostState::Loaded(hosts) if hosts.iter().any(|h| h.protocol() == ConnectionProtocol::Ssh)),
+            vault_unlocked,
+            vault_locked,
+            can_sync,
+        }
+    }
+
     pub(crate) fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.command_palette.is_some() {
+            return;
+        }
+        let return_focus = window.focused(cx);
         let mut registry = PaletteRegistry::with_static_actions();
 
         // 1. Saved hosts
@@ -142,27 +247,59 @@ impl Shellumi {
             PaletteAction::UnlockActiveVault,
         ));
 
+        registry.register(PaletteCommand::new(
+            "action:add_snippet",
+            "Add New Snippet",
+            "Create a saved snippet in the inspector",
+            PaletteCategory::Snippet,
+            PaletteAction::AddNewSnippet,
+        ));
+        let context = self.palette_context();
+        let mut available = PaletteRegistry::new();
+        for command in registry.commands() {
+            if context.allows(&command.action) {
+                available.register(command.clone());
+            }
+        }
+
         let input =
             cx.new(|cx| TextInput::new(cx, "", "Type a command, host, snippet, or action…"));
         // Observe edits so search results follow typing without a separate click.
-        cx.observe(&input, |_, _, cx| cx.notify()).detach();
+        cx.observe(&input, |app, input, cx| {
+            if let Some(palette) = &mut app.command_palette {
+                if palette.input == input {
+                    palette.selected_idx = 0;
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
         window.focus(&input.read(cx).focus_handle(cx));
         self.command_palette = Some(CommandPaletteState {
             input,
-            registry,
+            registry: available,
             selected_idx: 0,
+            return_focus,
         });
         cx.notify();
     }
 
-    pub(crate) fn dismiss_command_palette(&mut self, cx: &mut Context<Self>) {
-        self.command_palette = None;
-        cx.notify();
+    pub(crate) fn dismiss_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = self.command_palette.take() {
+            // GPUI routes shortcuts through the current focus path. Do not leave
+            // focus on the palette input after its element is unmounted.
+            let target = palette
+                .return_focus
+                .as_ref()
+                .filter(|target| self.focus == **target || self.focus.contains(target, window));
+            window.focus(target.unwrap_or(&self.focus));
+            cx.notify();
+        }
     }
 
     pub(crate) fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.command_palette.is_some() {
-            self.dismiss_command_palette(cx);
+            self.dismiss_command_palette(window, cx);
         } else {
             self.open_command_palette(window, cx);
         }
@@ -202,7 +339,7 @@ impl Shellumi {
         if let Some(action) = action {
             self.execute_palette_action(action, window, cx);
         } else {
-            self.dismiss_command_palette(cx);
+            self.dismiss_command_palette(window, cx);
         }
     }
 
@@ -212,8 +349,11 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.command_palette = None;
-        cx.notify();
+        self.dismiss_command_palette(window, cx);
+        if !self.palette_context().allows(&action) {
+            tracing::debug!("Palette action is no longer available in the current view");
+            return;
+        }
 
         match action {
             PaletteAction::ConnectHost { host_id, .. } => {
@@ -236,17 +376,8 @@ impl Shellumi {
             PaletteAction::ExecuteBatchSnippet { snippet_id, .. } => {
                 self.open_batch_modal(snippet_id, cx);
             }
-            PaletteAction::QuickConnect => {
-                self.active_tab_idx = None;
-                window.focus(&self.focus);
-                cx.notify();
-            }
-            PaletteAction::TriggerSync => {
-                self.trigger_sync(cx);
-            }
-            PaletteAction::OpenConflictResolver => {
-                self.trigger_sync(cx);
-            }
+            PaletteAction::QuickConnect => self.trigger_quick_connect(window, cx),
+            PaletteAction::TriggerSync => self.trigger_sync(cx),
             PaletteAction::NewLocalTerminal => {
                 self.open_local_terminal(window, cx);
             }
@@ -264,19 +395,7 @@ impl Shellumi {
                     }
                 }
             }
-            PaletteAction::ToggleBroadcastInput => {
-                let total = self
-                    .active_tab_idx
-                    .and_then(|idx| self.tabs.get(idx))
-                    .map(|t| t.panes.len())
-                    .unwrap_or(0);
-                self.broadcast_manager.set_total_panes(total);
-                let on = self.broadcast_manager.toggle();
-                if !on {
-                    self.broadcast_warning = None;
-                }
-                cx.notify();
-            }
+            PaletteAction::ToggleBroadcastInput => self.toggle_broadcast_mode(cx),
             PaletteAction::SaveCurrentLayoutAsWorkspace => {
                 self.save_current_layout_as_workspace(cx);
             }
@@ -288,12 +407,17 @@ impl Shellumi {
                 cx.notify();
             }
             PaletteAction::AddNewHost => {
-                self.active_tab_idx = None;
-                self.inspector_new_host(cx);
+                self.navigate_page("Hosts", Some(window), cx);
+                if self.page.is_none() && self.active_tab_idx.is_none() {
+                    self.inspector_new_host(cx);
+                }
             }
             PaletteAction::AddNewSnippet => {
-                self.snippets_panel_open = true;
-                cx.notify();
+                self.open_snippet_inspector_mode(
+                    None,
+                    crate::ui::inspector::InspectorMode::Create,
+                    cx,
+                );
             }
             PaletteAction::AddNewTunnel => {
                 self.open_tunnel_inspector_mode(
@@ -303,31 +427,18 @@ impl Shellumi {
                 );
             }
             PaletteAction::NavigateToHosts => {
-                self.active_tab_idx = None;
-                cx.notify();
+                self.navigate_page("Hosts", Some(window), cx);
             }
             PaletteAction::SwitchToTab(tab_idx) => {
                 if tab_idx < self.tabs.len() {
                     self.select_tab(Some(tab_idx), window, cx);
                 }
             }
-            PaletteAction::OpenTeamCollaboration => {
-                self.open_team_inspector_mode(
-                    None,
-                    crate::ui::inspector::InspectorMode::Create,
-                    cx,
-                );
-            }
-            PaletteAction::ToggleMultiplayerCollaboration => {
-                self.toggle_multiplayer_on_active_tab(cx);
-            }
-            PaletteAction::OpenInfrastructureManager | PaletteAction::SyncCloudInfrastructure => {
-                self.open_provider_inspector_mode(
-                    None,
-                    crate::ui::inspector::InspectorMode::Create,
-                    cx,
-                );
-            }
+            PaletteAction::OpenTeamCollaboration => self.open_team_modal(cx),
+            PaletteAction::OpenConflictResolver
+            | PaletteAction::SyncCloudInfrastructure
+            | PaletteAction::ToggleMultiplayerCollaboration => {}
+            PaletteAction::OpenInfrastructureManager => self.open_infra_modal(cx),
             PaletteAction::ImportAnsibleInventory => {
                 self.open_infra_modal(cx);
                 if let Some(ref mut m) = self.infra_modal {
@@ -367,5 +478,52 @@ impl Shellumi {
                 self.open_unlock_vault_modal(vid, vname, cx);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_palette_only_offers_actions_for_the_current_context() {
+        let hosts = PaletteContext {
+            vault_unlocked: true,
+            ..Default::default()
+        };
+        assert!(!hosts.allows(&PaletteAction::ToggleBroadcastInput));
+        assert!(!hosts.allows(&PaletteAction::SplitVertical));
+        assert!(!hosts.allows(&PaletteAction::SaveCurrentLayoutAsWorkspace));
+        assert!(!hosts.allows(&PaletteAction::CloseActiveTab));
+        assert!(!hosts.allows(&PaletteAction::OpenSnippetsDrawer));
+        assert!(hosts.allows(&PaletteAction::QuickConnect));
+        assert!(hosts.allows(&PaletteAction::AddNewSnippet));
+        assert!(hosts.allows(&PaletteAction::LoadWorkspace {
+            workspace_id: 42,
+            workspace_name: "Lab".to_owned(),
+        }));
+
+        let remote_desktop = PaletteContext {
+            active_tab: true,
+            ..hosts
+        };
+        assert!(remote_desktop.allows(&PaletteAction::CloseActiveTab));
+        assert!(!remote_desktop.allows(&PaletteAction::SplitHorizontal));
+        let single = PaletteContext {
+            terminal: true,
+            can_split: true,
+            can_run_snippet: true,
+            ..remote_desktop
+        };
+        assert!(single.allows(&PaletteAction::OpenSnippetsDrawer));
+        assert!(single.allows(&PaletteAction::SplitHorizontal));
+        assert!(!single.allows(&PaletteAction::ToggleBroadcastInput));
+        let split = PaletteContext {
+            can_broadcast: true,
+            can_save_workspace: true,
+            ..single
+        };
+        assert!(split.allows(&PaletteAction::ToggleBroadcastInput));
+        assert!(split.allows(&PaletteAction::SaveCurrentLayoutAsWorkspace));
     }
 }

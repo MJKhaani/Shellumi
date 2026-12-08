@@ -25,7 +25,7 @@ In Hosts, Keychain, Port Forwarding, Snippets, Workspaces and Known Hosts, use t
 
 - **Unsaved-Draft Guard:** Navigating to another host, switching tabs/pages, changing vaults, or closing a window with unsaved Inspector edits triggers a **Save / Discard / Keep Editing** confirmation dialog (`INS-008`..`010`).
 - **Multi-Window Vault Binding:** Each window binds independently to its own `VaultId`; closing one window closes only that window without terminating unrelated windows or sessions.
-- **Command Palette:** Open with `Cmd+K` / `Ctrl+K` / `Cmd+Shift+P` (see [Keyboard Shortcuts](../reference/keyboard-shortcuts.md)) to search hosts, launch connections, switch vaults/pages, and discover shortcuts.
+- **Command Palette:** Open with `Cmd+K` on macOS, or `Ctrl+K` on Windows/Linux (`Ctrl+Shift+K` when a terminal has focus). Press Escape to close it and return focus to where you were. The palette shows commands you can use from the current view: for example, **Toggle Broadcast Input** mirrors typing across terminal panes and only appears with an active split terminal. You can still search for and open saved hosts or workspaces from inventory views. See [Keyboard Shortcuts](../reference/keyboard-shortcuts.md).
 
 ## Accessibility & Platform Notes
 

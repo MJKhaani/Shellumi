@@ -601,10 +601,6 @@ impl Render for Shellumi {
                                                 )
                                                 .on_click(cx.listener(|app, _, _, cx| {
                                                     app.toggle_broadcast_mode(cx);
-                                                    if !app.broadcast_manager.is_enabled() {
-                                                        app.broadcast_warning = None;
-                                                    }
-                                                    cx.notify();
                                                 })),
                                             );
                                     }

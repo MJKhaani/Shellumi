@@ -135,9 +135,78 @@ pub fn verify_inventory_toolbar_layout(cx: &mut App) {
             assert!(left.right() + px(100.0) < right.origin.x);
             assert_eq!(left.origin.x, narrow_left.origin.x);
             assert!(narrow_left.bottom() <= narrow_right.origin.y);
-            // The width drops by 320px; the right edge tracks that change.
-            assert_eq!(right.right() - narrow_right.right(), px(320.0));
+            // The wrapped line can place its auto margin one flex gap
+            // differently. Both sets of controls must hug the padded right
+            // edge rather than follow the creation group to the left.
+            for (controls, width) in [(right, px(640.0)), (narrow_right, px(320.0))] {
+                let inset = width - controls.right();
+                assert!(
+                    (px(16.0)..=px(32.0)).contains(&inset),
+                    "right controls should align within one gap of the 24px padding: {inset:?}"
+                );
+            }
             window.remove_window();
         })
+        .unwrap();
+}
+
+/// Exercise focus routing through the actual desktop root and palette elements.
+pub fn verify_command_palette_keyboard(cx: &mut App) {
+    use gpui::{KeyBinding, Keystroke};
+    let shortcut = if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    };
+    crate::text_input::bind_keys(cx);
+    cx.bind_keys([KeyBinding::new(shortcut, crate::ToggleCommandPalette, None)]);
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1000.0), px(720.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.draw(cx).clear();
+            assert!(window.dispatch_keystroke(Keystroke::parse(shortcut).unwrap(), cx));
+            window.draw(cx).clear();
+        })
+        .unwrap();
+        handle
+            .update(cx, |app, window, cx| {
+                let palette = app
+                    .command_palette
+                    .as_ref()
+                    .expect("shortcut opens palette");
+                assert!(palette.input.read(cx).focus_handle(cx).is_focused(window));
+                assert!(palette.registry.search("toggle broadcast input").is_empty());
+                assert!(palette.registry.search("split terminal").is_empty());
+                assert!(!palette.registry.search("quick connect").is_empty());
+            })
+            .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| {
+            assert!(window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx));
+            window.draw(cx).clear();
+        })
+        .unwrap();
+        handle
+            .update(cx, |app, window, cx| {
+                assert!(app.command_palette.is_none());
+                assert!(app.focus.is_focused(window));
+                app.toggle_broadcast_mode(cx);
+                assert!(!app.broadcast_manager.is_enabled());
+            })
+            .unwrap();
+    }
+    handle
+        .update(cx, |_, window, _| window.remove_window())
         .unwrap();
 }

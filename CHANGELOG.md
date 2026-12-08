@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Restore keyboard focus when closing the Command Palette, and hide terminal actions when no compatible session is active.
+
 - Match inventory toolbars to Hosts: creation actions on the left, compact view controls with tooltips on the right.
 - Use native serial connections on desktop and CLI, apply all saved framing, discover local devices, and reconnect only to a verified adapter.
 - Preview custom terminal splits in Workspaces and save new workspaces only when they have more than one pane. Older single-pane workspaces are hidden in the desktop app without deleting their vault records.

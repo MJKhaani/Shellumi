@@ -92,7 +92,9 @@ impl Shellumi {
                     .text_xs()
                     .text_color(rgb(MacTheme::TEXT_SECONDARY))
                     .cursor_pointer()
-                    .on_click(cx.listener(|app, _, _, cx| app.dismiss_command_palette(cx)))
+                    .on_click(
+                        cx.listener(|app, _, window, cx| app.dismiss_command_palette(window, cx)),
+                    )
                     .child("Esc"),
             );
         modal_box = modal_box.child(search_header);

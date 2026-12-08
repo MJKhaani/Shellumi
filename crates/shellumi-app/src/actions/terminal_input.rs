@@ -18,38 +18,12 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.key == "escape" && self.dismiss_top_dialog(cx) {
+        if self.handle_open_palette_key(event, window, cx)
+            || (event.keystroke.key == "escape" && self.dismiss_top_dialog(cx))
+            || self.pending_terminal_split.is_some()
+        {
             cx.stop_propagation();
             return;
-        }
-        if self.pending_terminal_split.is_some() {
-            cx.stop_propagation();
-            return;
-        }
-        if self.command_palette.is_some() {
-            match event.keystroke.key.as_str() {
-                "escape" => {
-                    self.dismiss_command_palette(cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                "down" => {
-                    self.command_palette_select_next(cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                "up" => {
-                    self.command_palette_select_prev(cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                "enter" => {
-                    self.execute_command_palette_selected(window, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                _ => {}
-            }
         }
         if event.keystroke.key == "tab" {
             if let Some(form) = &self.form {

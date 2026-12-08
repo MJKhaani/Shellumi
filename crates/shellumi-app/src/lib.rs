@@ -6,7 +6,9 @@ pub use actions::setup_wizard_controller::inspect_onboarding;
 pub use host_reachability::acceptance::verify_host_logo_heartbeat;
 #[cfg(feature = "monitoring-acceptance")]
 #[doc(hidden)]
-pub use hosts_view::acceptance::{verify_host_grid_labels, verify_inventory_toolbar_layout};
+pub use hosts_view::acceptance::{
+    verify_command_palette_keyboard, verify_host_grid_labels, verify_inventory_toolbar_layout,
+};
 pub use shellumi_core::{
     OnboardingRoute, OperationPhase, OperationState, SetupState, SetupStep, SetupWizardMode,
     WizardPage,
@@ -503,6 +505,7 @@ struct CommandPaletteState {
     input: Entity<TextInput>,
     registry: PaletteRegistry,
     selected_idx: usize,
+    return_focus: Option<gpui::FocusHandle>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
