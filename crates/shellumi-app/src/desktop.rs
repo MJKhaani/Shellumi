@@ -7,6 +7,7 @@ mod backup;
 mod files;
 mod overview;
 mod public_inventory;
+mod session_logs;
 mod sessions;
 mod settings;
 mod settings_drive;
@@ -27,6 +28,8 @@ pub(super) struct DesktopUi {
     pub workspaces_list: bool,
     pub snippets_list: bool,
     pub tunnels_list: bool,
+    pub recordings_list: bool,
+    pub recording_search: Entity<TextInput>,
     pub keychain_descending: bool,
     pub known_hosts_descending: bool,
     pub inventory_search: Entity<TextInput>,
@@ -93,6 +96,9 @@ impl DesktopUi {
     pub fn new(cx: &mut Context<Shellumi>) -> Self {
         let search = cx.new(|cx| TextInput::new(cx, "", "Search snippets…"));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let recording_search = cx.new(|cx| TextInput::new(cx, "", "Search session recordings…"));
+        cx.observe(&recording_search, |_, _, cx| cx.notify())
+            .detach();
         let inventory_search =
             cx.new(|cx| TextInput::new(cx, "", "Filter keys, identities or known hosts…"));
         cx.observe(&inventory_search, |_, _, cx| cx.notify())
@@ -121,6 +127,8 @@ impl DesktopUi {
             workspaces_list: false,
             snippets_list: false,
             tunnels_list: false,
+            recordings_list: false,
+            recording_search,
             keychain_descending: false,
             known_hosts_descending: false,
             inventory_search,
@@ -1119,7 +1127,8 @@ impl Shellumi {
             "About" => (self.about_page(cx), false),
             "What's New" => (self.whats_new_page(cx), true),
             "Workspaces" => (self.workspaces_page(cx), true),
-            "Port Forwarding" | "Session Logs" => (self.tools_page(page, cx), true),
+            "Port Forwarding" => (self.tools_page(page, cx), true),
+            "Session Logs" => (self.session_logs_page(cx), true),
             "Overview" => (self.overview_page(cx), false),
             "Terminal" => (self.sessions_page(false, cx), false),
             _ => (self.tools_page(page, cx), false),
@@ -1509,26 +1518,6 @@ impl Shellumi {
                     .child(action_bar)
                     .child(content_scroll)
             }
-            "Session Logs" => {
-                if let Some(viewer) = &self.session_replay_modal {
-                    return div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .child(self.render_session_replay_modal(viewer, cx));
-                }
-                // Locking clears all decrypted replay state. Never show a stale
-                // recording or try to reopen a locked vault during rendering.
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .p_6()
-                    .child(heading("Session Recordings & Logs"))
-                    .child(muted(
-                        "Unlock the active vault to access session recordings.",
-                    ))
-            }
             _ => empty("Workspace", "Select a section from the navigation."),
         }
     }
@@ -1857,11 +1846,6 @@ impl Shellumi {
         }
         if let Some(modal) = &self.shell_integration_modal {
             root = root.child(self.render_shell_integration_modal(modal, cx));
-        }
-        if let Some(modal) = &self.session_replay_modal {
-            if self.page != Some("Session Logs") {
-                root = root.child(self.render_session_replay_modal(modal, cx));
-            }
         }
         if let Some(modal) = &self.tunnel_modal {
             if self.page != Some("Port Forwarding") {

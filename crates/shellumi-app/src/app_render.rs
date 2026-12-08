@@ -235,18 +235,22 @@ impl Render for Shellumi {
 
         if let Some(page) = self.page {
             let body = self.render_desktop_page(page, cx);
+            let replay_canvas = page == "Session Logs"
+                && self
+                    .session_replay_modal
+                    .as_ref()
+                    .is_some_and(|state| state.active_tab == SessionReplayTab::ReplayPlayer);
+            let body = self.inventory_route_entrance(body, page, replay_canvas);
             let mut container = div().flex().flex_1().min_h_0().overflow_hidden();
             let show_sidebar = self.sidebar_visible && page != "SFTP Files";
             if show_sidebar {
                 container = container.child(self.workspace_sidebar(page, cx));
             }
             if self.inspector_coordinator.is_open() && page != "Hosts" {
-                let workspace =
-                    self.compose_workspace_with_inspector(body.into_any_element(), window, cx);
+                let workspace = self.compose_workspace_with_inspector(body, window, cx);
                 container = container.child(workspace);
             } else {
-                container =
-                    container.child(self.workspace_with_notice(body.into_any_element(), cx));
+                container = container.child(self.workspace_with_notice(body, cx));
             }
             let mut result = root.child(container);
             if let Some(dropdown) = self.render_vault_dropdown_overlay(window, cx) {
@@ -1890,9 +1894,6 @@ impl Render for Shellumi {
                 if let Some(modal) = &self.shell_integration_modal {
                     result = result.child(self.render_shell_integration_modal(modal, cx));
                 }
-                if let Some(modal) = &self.session_replay_modal {
-                    result = result.child(self.render_session_replay_modal(modal, cx));
-                }
                 if let Some(modal) = &self.create_vault_modal {
                     result = result.child(self.render_create_vault_modal(modal, cx));
                 }
@@ -1918,7 +1919,46 @@ impl Render for Shellumi {
     }
 }
 
+fn inventory_route_has_motion(page: &str, playback: bool) -> bool {
+    !playback
+        && matches!(
+            page,
+            "Overview"
+                | "Hosts"
+                | "Workspaces"
+                | "Keychain"
+                | "Known Hosts"
+                | "Port Forwarding"
+                | "Snippets"
+                | "Session Logs"
+                | "Settings"
+        )
+}
+
 impl Shellumi {
+    pub(crate) fn inventory_route_entrance<E>(
+        &self,
+        content: E,
+        page: &'static str,
+        playback: bool,
+    ) -> gpui::AnyElement
+    where
+        E: gpui::Styled + gpui::IntoElement + 'static,
+    {
+        // Route-scoped state: filtering and ordinary rerenders don't restart
+        // the animation. Keep the sidebar, chrome and live canvases steady.
+        shellumi_ui::motion::enter(
+            content,
+            (
+                gpui::ElementId::from("inventory-route-motion"),
+                gpui::SharedString::from(page),
+            ),
+            self.desktop.preferences.animations_enabled
+                && inventory_route_has_motion(page, playback),
+            shellumi_ui::motion::Entrance::Inventory,
+        )
+    }
+
     pub(crate) fn workspace_with_notice(
         &self,
         primary: gpui::AnyElement,
@@ -2286,5 +2326,32 @@ fn assemble_split_node(
                     .into_any_element(),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::inventory_route_has_motion;
+
+    #[test]
+    fn inventory_navigation_animates_without_animating_live_surfaces() {
+        for page in [
+            "Hosts",
+            "Overview",
+            "Keychain",
+            "Session Logs",
+            "Workspaces",
+        ] {
+            assert!(inventory_route_has_motion(page, false));
+        }
+        for page in [
+            "Terminal",
+            "SFTP Files",
+            "Remote Desktop",
+            "Active Transfers",
+        ] {
+            assert!(!inventory_route_has_motion(page, false));
+        }
+        assert!(!inventory_route_has_motion("Session Logs", true));
     }
 }

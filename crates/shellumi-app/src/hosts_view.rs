@@ -1032,8 +1032,8 @@ impl Shellumi {
                     .child(hosts_display),
             );
 
-        let main_hosts_area =
-            self.compose_workspace_with_inspector(content_scroll.into_any_element(), window, cx);
+        let hosts_content = self.inventory_route_entrance(content_scroll, "Hosts", false);
+        let main_hosts_area = self.compose_workspace_with_inspector(hosts_content, window, cx);
 
         let mut content = div()
             .relative()
@@ -1137,9 +1137,6 @@ impl Shellumi {
         }
         if let Some(modal) = &self.shell_integration_modal {
             result = result.child(self.render_shell_integration_modal(modal, cx));
-        }
-        if let Some(modal) = &self.session_replay_modal {
-            result = result.child(self.render_session_replay_modal(modal, cx));
         }
         if let Some(modal) = &self.create_vault_modal {
             result = result.child(self.render_create_vault_modal(modal, cx));

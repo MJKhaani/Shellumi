@@ -83,6 +83,7 @@ pub(crate) enum InventorySection {
     Snippets,
     Workspaces,
     Tunnels,
+    Recordings,
 }
 
 impl InventorySection {
@@ -94,6 +95,7 @@ impl InventorySection {
             Self::Snippets => "snippets",
             Self::Workspaces => "workspaces",
             Self::Tunnels => "port-forwarding",
+            Self::Recordings => "session-logs",
         }
     }
 }
@@ -158,6 +160,7 @@ impl Shellumi {
             InventorySection::Snippets => self.desktop.snippets_list = list,
             InventorySection::Workspaces => self.desktop.workspaces_list = list,
             InventorySection::Tunnels => self.desktop.tunnels_list = list,
+            InventorySection::Recordings => self.desktop.recordings_list = list,
         }
         // Tiny atomic write on explicit user input, using the same durable
         // device-local save primitive as sidebar preferences.
@@ -408,7 +411,9 @@ mod tests {
         let second = dir.path().join("vaults/second.db");
         let first = first.to_str().unwrap();
         let second = second.to_str().unwrap();
-        let sections = [Hosts, Keychain, KnownHosts, Snippets, Workspaces, Tunnels];
+        let sections = [
+            Hosts, Keychain, KnownHosts, Snippets, Workspaces, Tunnels, Recordings,
+        ];
 
         for section in sections {
             assert!(!load_inventory_list(Some(first), section));
@@ -422,6 +427,7 @@ mod tests {
         assert!(load_inventory_list(Some(first), KnownHosts));
         assert!(load_inventory_list(Some(first), Workspaces));
         assert!(load_inventory_list(Some(first), Tunnels));
+        assert!(load_inventory_list(Some(first), Recordings));
         assert!(!load_inventory_list(None, Hosts));
 
         std::fs::write(inventory_view_path(first, Hosts), "invalid").unwrap();

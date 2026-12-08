@@ -1250,6 +1250,9 @@ impl Shellumi {
                 }
             }
         }
+        if self.page == Some("Session Logs") {
+            self.session_replay_modal = None;
+        }
         self.page = None;
         self.active_tab_idx = idx;
         self.pending_terminal_split = None;

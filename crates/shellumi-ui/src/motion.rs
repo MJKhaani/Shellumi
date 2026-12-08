@@ -10,25 +10,36 @@ pub enum Entrance {
     Inspector,
     Notice,
     Wizard,
+    Inventory,
 }
 
 impl Entrance {
     fn duration(self) -> Duration {
         Duration::from_millis(match self {
-            Self::Popover => 110,
-            Self::Inspector => 150,
-            Self::Notice => 120,
-            Self::Wizard => 160,
+            Self::Popover => 155,
+            Self::Inspector => 185,
+            Self::Notice => 145,
+            Self::Wizard => 180,
+            Self::Inventory => 205,
         })
     }
 
     fn opacity(self, progress: f32) -> f32 {
         let start = match self {
-            Self::Popover | Self::Notice => 0.60,
-            Self::Inspector | Self::Wizard => 0.72,
+            Self::Popover | Self::Notice => 0.58,
+            Self::Inspector | Self::Wizard => 0.62,
+            Self::Inventory => 0.50,
         };
         start + (1.0 - start) * progress.clamp(0.0, 1.0)
     }
+}
+
+// A quadratic ease-out gives the early frames enough contrast to be visible
+// at ordinary refresh rates. Quintic easing reached near-full opacity almost
+// immediately, making the intended motion hard to see.
+fn entrance_ease(progress: f32) -> f32 {
+    let remaining = 1.0 - progress.clamp(0.0, 1.0);
+    1.0 - remaining * remaining
 }
 
 pub fn enter<E>(element: E, id: impl Into<ElementId>, enabled: bool, kind: Entrance) -> AnyElement
@@ -41,7 +52,7 @@ where
     element
         .with_animation(
             id,
-            Animation::new(kind.duration()).with_easing(gpui::ease_out_quint()),
+            Animation::new(kind.duration()).with_easing(entrance_ease),
             move |element, progress| element.opacity(kind.opacity(progress)),
         )
         .into_any_element()
@@ -59,7 +70,7 @@ where
     element
         .with_animation(
             id,
-            Animation::new(Duration::from_millis(95)).with_easing(gpui::ease_out_quint()),
+            Animation::new(Duration::from_millis(150)).with_easing(entrance_ease),
             move |element, progress| element.bg(color.opacity(0.35 + 0.65 * progress)),
         )
         .into_any_element()
@@ -90,11 +101,20 @@ mod tests {
             Entrance::Inspector,
             Entrance::Notice,
             Entrance::Wizard,
+            Entrance::Inventory,
         ] {
-            assert!(kind.duration() <= Duration::from_millis(170));
-            assert!(kind.opacity(0.0) >= 0.6);
+            assert!(kind.duration() <= Duration::from_millis(220));
+            assert!(kind.opacity(0.0) >= 0.5);
             assert!(kind.opacity(0.5) > kind.opacity(0.0));
             assert_eq!(kind.opacity(1.0), 1.0);
         }
+    }
+
+    #[test]
+    fn inventory_motion_remains_visible_through_early_frames() {
+        let opacity = |progress| Entrance::Inventory.opacity(entrance_ease(progress));
+        assert!(opacity(0.25) < 0.75);
+        assert!(opacity(0.5) > opacity(0.25));
+        assert_eq!(opacity(1.0), 1.0);
     }
 }

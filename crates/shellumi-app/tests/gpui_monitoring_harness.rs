@@ -21,7 +21,10 @@ fn main() {
         ledger.start_case("command_palette_reopens_after_escape");
         shellumi_app::verify_command_palette_keyboard(cx);
         ledger.pass_case("command_palette_reopens_after_escape");
-        ledger.mark_assertions_completed(6);
+        ledger.start_case("session_logs_inventory_replay_returns_to_list");
+        shellumi_app::verify_session_logs_inventory(cx);
+        ledger.pass_case("session_logs_inventory_replay_returns_to_list");
+        ledger.mark_assertions_completed(7);
         ledger.mark_cleanup_completed();
         ledger.mark_quit_requested();
     });

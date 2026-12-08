@@ -461,7 +461,8 @@ impl Shellumi {
                 self.open_shell_integration_modal(cx);
             }
             PaletteAction::OpenSessionRecordings => {
-                self.open_session_replay_modal(cx);
+                self.navigate_page("Session Logs", Some(window), cx);
+                window.focus(&self.focus);
             }
             PaletteAction::OpenVaultInNewWindow {
                 vault_id,

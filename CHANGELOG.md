@@ -2,6 +2,9 @@
 
 ## Unreleased — next-release
 
+- Use the standard inventory layout for Session Logs, with searchable Grid and List views and a replay-only Back action in the top toolbar.
+- Make inventory navigation transitions, menus and inspectors more visible without animating live session surfaces; reduce motion in Settings → Appearance.
+
 - Restore keyboard focus when closing the Command Palette, and hide terminal actions when no compatible session is active.
 
 - Match inventory toolbars to Hosts: creation actions on the left, compact view controls with tooltips on the right.

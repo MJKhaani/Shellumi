@@ -14,6 +14,10 @@ Some direct saved hosts reported an unsupported host-key prompt without a visibl
 
 ## Confirmed Defects
 
+### `LOGS-UI-001` — Session Logs used replay-dialog layout (fixed; native acceptance pending)
+
+Session Logs now uses the standard inventory background, searchable List and Grid views, and a replay-only Back action in the top toolbar. The legacy bottom strip and empty Replay Viewer tab were removed. Verify focus, playback and inventory layout at the minimum window size on a native desktop.
+
 ### `PALETTE-001` — Shortcut stops reopening after Escape (fixed; native acceptance pending)
 
 Closing the palette now restores focus to its previous control or to the application root. Broadcast and other terminal commands are filtered to applicable views. Verify shortcut → Escape → shortcut from Hosts and an active terminal; the graphical regression exercises the real application keyboard path.

@@ -8,6 +8,7 @@ pub use host_reachability::acceptance::verify_host_logo_heartbeat;
 #[doc(hidden)]
 pub use hosts_view::acceptance::{
     verify_command_palette_keyboard, verify_host_grid_labels, verify_inventory_toolbar_layout,
+    verify_session_logs_inventory,
 };
 pub use shellumi_core::{
     OnboardingRoute, OperationPhase, OperationState, SetupState, SetupStep, SetupWizardMode,
@@ -738,7 +739,7 @@ struct SessionReplayModalState {
     replay_generation: u64,
     screen_output_buffer: String,
     status_notification: Option<String>,
-    search_query: String,
+    list_loading: bool,
 }
 
 struct TunnelModalState {
@@ -2495,6 +2496,7 @@ impl Shellumi {
         desktop.snippets_list = load_list(InventorySection::Snippets);
         desktop.workspaces_list = load_list(InventorySection::Workspaces);
         desktop.tunnels_list = load_list(InventorySection::Tunnels);
+        desktop.recordings_list = load_list(InventorySection::Recordings);
         let view_mode = if load_list(InventorySection::Hosts) {
             HostViewMode::List
         } else {

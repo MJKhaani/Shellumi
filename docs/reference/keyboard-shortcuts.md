@@ -11,6 +11,7 @@ All shortcuts below are extracted directly from registered GPUI `KeyBinding`s an
 | Action | macOS | Windows / Linux |
 | :--- | :--- | :--- |
 | **Command Palette** | `Cmd + K` | `Ctrl + K` (inventory), `Ctrl + Shift + K` (terminal focus) |
+| **Back from Session Logs replay** | `Esc` | `Esc` |
 | **Quick Connect** | `Cmd + O` | `Ctrl + O` |
 | **New Host** | `Cmd + N` | `Ctrl + N` |
 | **Refresh Inventory** | `Cmd + R` | `Ctrl + R` |

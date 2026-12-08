@@ -1686,7 +1686,7 @@ fn verifies_session_replay_modal_and_recording_integration() {
         replay_generation: 0,
         screen_output_buffer: screen_buffer,
         status_notification: None,
-        search_query: String::new(),
+        list_loading: false,
     };
 
     assert_eq!(modal.active_tab, SessionReplayTab::RecordingsList);

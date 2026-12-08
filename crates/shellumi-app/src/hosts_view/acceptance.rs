@@ -210,3 +210,97 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
 }
+
+/// Exercise the production Session Logs route at a narrow width with a
+/// synthetic recording. The fixture never opens a vault or log file.
+pub fn verify_session_logs_inventory(cx: &mut App) {
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(560.0), px(520.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+        )
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            app.navigate_page("Session Logs", Some(window), cx);
+            assert!(app.session_replay_modal.is_none(), "locked/absent vault");
+            app.session_replay_modal = Some(crate::SessionReplayModalState {
+                modal_instance_id: 1,
+                active_tab: crate::SessionReplayTab::RecordingsList,
+                recordings: Vec::new(),
+                selected_recording_id: None,
+                current_recording: None,
+                playback_engine: None,
+                replay_terminal: None,
+                replay_generation: 0,
+                screen_output_buffer: String::new(),
+                status_notification: None,
+                list_loading: false,
+            });
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    for list in [false, true] {
+        handle
+            .update(cx, |app, _, cx| {
+                let viewer = app.session_replay_modal.as_mut().unwrap();
+                viewer.recordings = vec![shellumi_core::SessionRecordingSummary {
+                    id: "recording-fixture".to_owned(),
+                    session_id: "session-fixture".to_owned(),
+                    host_id: None,
+                    title: LONG.to_owned(),
+                    duration_secs: 12.0,
+                    event_count: 3,
+                    byte_size: 42,
+                    recorded_at: "2026-12-08T07:00:00Z".to_owned(),
+                }];
+                app.set_inventory_list(
+                    crate::app_appearance::InventorySection::Recordings,
+                    list,
+                    cx,
+                );
+            })
+            .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+    }
+
+    handle
+        .update(cx, |app, window, cx| {
+            let viewer = app.session_replay_modal.as_mut().unwrap();
+            viewer.active_tab = crate::SessionReplayTab::ReplayPlayer;
+            viewer.selected_recording_id = Some("recording-fixture".into());
+            viewer.screen_output_buffer = "Only visible in replay".into();
+            window.focus(&app.focus);
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        assert!(window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx));
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, window, _| {
+            assert_eq!(app.page, Some("Session Logs"));
+            assert!(app.desktop.recordings_list);
+            let viewer = app.session_replay_modal.as_ref().unwrap();
+            assert_eq!(viewer.active_tab, crate::SessionReplayTab::RecordingsList);
+            assert!(viewer.selected_recording_id.is_none());
+            assert!(viewer.screen_output_buffer.is_empty());
+            assert_eq!(viewer.recordings.len(), 1);
+            assert_eq!(viewer.replay_generation, 1);
+            window.remove_window();
+        })
+        .unwrap();
+}

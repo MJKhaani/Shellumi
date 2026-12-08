@@ -3,6 +3,11 @@ use super::*;
 
 impl Shellumi {
     pub(crate) fn open_session_replay_modal(&mut self, cx: &mut Context<Self>) {
+        if self.active_vault_db_path().is_none() || self.active_vault_key().is_none() {
+            self.session_replay_modal = None;
+            cx.notify();
+            return;
+        }
         self.next_replay_modal_id = self.next_replay_modal_id.wrapping_add(1);
         let modal_id = self.next_replay_modal_id;
         self.session_replay_modal = Some(SessionReplayModalState {
@@ -16,33 +21,45 @@ impl Shellumi {
             replay_generation: 0,
             screen_output_buffer: String::new(),
             status_notification: None,
-            search_query: String::new(),
+            list_loading: false,
         });
-        if self.active_vault_key().is_none() {
-            if let Some(viewer) = &mut self.session_replay_modal {
-                viewer.status_notification =
-                    Some("Unlock the active vault to access recordings.".into());
-            }
-        } else {
-            self.recover_pending_journals_for_active_vault(cx);
+        self.recover_pending_journals_for_active_vault(cx);
+        self.load_session_recordings(cx);
+        cx.notify();
+    }
+
+    /// Return to the recording inventory, invalidate pending playback, and discard decoded data.
+    pub(crate) fn return_to_recordings(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.page != Some("Session Logs") {
+            return false;
+        }
+        let Some(viewer) = &mut self.session_replay_modal else {
+            return false;
+        };
+        if viewer.active_tab != SessionReplayTab::ReplayPlayer {
+            return false;
+        }
+        viewer.active_tab = SessionReplayTab::RecordingsList;
+        viewer.replay_generation = viewer.replay_generation.wrapping_add(1);
+        viewer.selected_recording_id = None;
+        viewer.current_recording = None;
+        viewer.playback_engine = None;
+        viewer.replay_terminal = None;
+        viewer.screen_output_buffer.clear();
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn refresh_session_recordings(&mut self, cx: &mut Context<Self>) {
+        if self.page == Some("Session Logs")
+            && self
+                .session_replay_modal
+                .as_ref()
+                .is_some_and(|viewer| !viewer.list_loading)
+            && self.active_vault_key().is_some()
+        {
             self.load_session_recordings(cx);
         }
-        cx.notify();
-    }
-
-    pub(crate) fn dismiss_session_replay_modal(&mut self, cx: &mut Context<Self>) {
-        if self.page == Some("Session Logs") {
-            return;
-        }
-        self.session_replay_modal = None;
-        cx.notify();
-    }
-
-    pub(crate) fn set_session_replay_tab(&mut self, tab: SessionReplayTab, cx: &mut Context<Self>) {
-        if let Some(ref mut m) = self.session_replay_modal {
-            m.active_tab = tab;
-        }
-        cx.notify();
     }
 
     fn recording_recovery_journal(&self) -> Option<shellumi_core::RecordingRecoveryJournal> {
@@ -768,18 +785,17 @@ impl Shellumi {
     }
 
     fn load_session_recordings(&mut self, cx: &mut Context<Self>) {
-        let Some(modal_id) = self
-            .session_replay_modal
-            .as_ref()
-            .map(|m| m.modal_instance_id)
-        else {
-            return;
-        };
         let active_vault = self.active_vault_id.clone();
         let Some(path) = self.vault_db_path(&active_vault) else {
             return;
         };
+        let Some(viewer) = self.session_replay_modal.as_mut() else {
+            return;
+        };
+        viewer.list_loading = true;
+        let modal_id = viewer.modal_instance_id;
         let vault_key = self.vault_key_for(&active_vault);
+        cx.notify();
         let expected_gen = self.vault_load_generation;
         self.replay_list_request_id = self.replay_list_request_id.wrapping_add(1);
         let req_id = self.replay_list_request_id;
@@ -812,9 +828,19 @@ impl Shellumi {
                     if m.modal_instance_id != modal_id {
                         return;
                     }
+                    m.list_loading = false;
                     match result {
-                        Ok(recordings) => m.recordings = recordings,
+                        Ok(recordings) => {
+                            m.recordings = recordings;
+                            if m.status_notification
+                                .as_ref()
+                                .is_some_and(|text| text.starts_with("Failed to load recordings:"))
+                            {
+                                m.status_notification = None;
+                            }
+                        }
                         Err(err) => {
+                            tracing::warn!("Could not load session recordings");
                             m.status_notification =
                                 Some(format!("Failed to load recordings: {err}"));
                         }
@@ -832,6 +858,12 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) {
         if let Some(path) = self.active_vault_db_path() {
+            let Some(viewer) = self.session_replay_modal.as_mut() else {
+                return;
+            };
+            viewer.replay_generation = viewer.replay_generation.wrapping_add(1);
+            let generation = viewer.replay_generation;
+            let viewer_id = viewer.modal_instance_id;
             let id_clone = rec_id.clone();
             let vault_key = self.active_vault_key();
             let expected_vault = self.active_vault_id.clone();
@@ -858,25 +890,40 @@ impl Shellumi {
                     {
                         return;
                     }
-                    if let Ok(Some(record)) = result {
-                        if let Some(ref mut m) = app.session_replay_modal {
-                            if let Ok(mut engine) =
-                                CastPlaybackEngine::from_asciicast_v2(&record.cast_data)
-                            {
-                                m.replay_generation = m.replay_generation.wrapping_add(1);
-                                m.selected_recording_id = Some(rec_id.clone());
-                                let initial_frames = engine.seek(0.0);
-                                let term =
-                                    rebuild_replay_terminal(&record.cast_data, &initial_frames);
-                                m.screen_output_buffer = term.screen_to_string();
-                                m.replay_terminal = Some(term);
-                                m.current_recording = Some(record);
-                                m.active_tab = SessionReplayTab::ReplayPlayer;
-                                m.playback_engine = Some(engine);
-                            }
-                        }
-                        cx.notify();
+                    let Some(m) = app.session_replay_modal.as_mut() else {
+                        return;
+                    };
+                    if app.page != Some("Session Logs")
+                        || m.modal_instance_id != viewer_id
+                        || m.replay_generation != generation
+                    {
+                        return;
                     }
+                    let playback = result
+                        .and_then(|record| record.ok_or_else(|| "Recording not found.".into()))
+                        .and_then(|record| {
+                            CastPlaybackEngine::from_asciicast_v2(&record.cast_data)
+                                .map(|engine| (record, engine))
+                        });
+                    match playback {
+                        Ok((record, mut engine)) => {
+                            m.status_notification = None;
+                            m.selected_recording_id = Some(rec_id.clone());
+                            let initial_frames = engine.seek(0.0);
+                            let term = rebuild_replay_terminal(&record.cast_data, &initial_frames);
+                            m.screen_output_buffer = term.screen_to_string();
+                            m.replay_terminal = Some(term);
+                            m.current_recording = Some(record);
+                            m.active_tab = SessionReplayTab::ReplayPlayer;
+                            m.playback_engine = Some(engine);
+                        }
+                        Err(_) => {
+                            tracing::warn!("Could not open selected session recording for replay");
+                            m.status_notification =
+                                Some("Could not open this recording for replay.".into());
+                        }
+                    }
+                    cx.notify();
                 });
             })
             .detach();
@@ -911,6 +958,7 @@ impl Shellumi {
         let Some(ref m) = self.session_replay_modal else {
             return;
         };
+        let viewer_id = m.modal_instance_id;
         let gen = m.replay_generation;
         let expected_vault = self.active_vault_id.clone();
         let expected_vault_gen = self.vault_load_generation;
@@ -934,7 +982,10 @@ impl Shellumi {
                     let Some(ref mut m) = app.session_replay_modal else {
                         return;
                     };
-                    if m.replay_generation != gen {
+                    if app.page != Some("Session Logs")
+                        || m.modal_instance_id != viewer_id
+                        || m.replay_generation != gen
+                    {
                         return;
                     }
                     let Some(ref mut engine) = m.playback_engine else {

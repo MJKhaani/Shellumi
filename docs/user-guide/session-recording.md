@@ -8,7 +8,7 @@ Shellumi records and plays back terminal sessions in asciicast (`.cast`) format 
 
 ## Prerequisites & Access
 
-- **GUI:** Open **Session Logs** from the left navigation rail to browse recorded sessions in the active vault.
+- **GUI:** Open **Session Logs** from the left navigation rail or the Command Palette to browse recordings in the unlocked active vault. Use the toolbar’s view icon to switch between Grid and List, and search by recording title or ID. Shellumi remembers the selected view on this device. Choose **Play** on a recording, then use **Back to recordings** at the top or press Escape to return to the same list without leaving Session Logs.
 - **CLI:** Use `shellumi-cli <database-path> session ...` for full import, playback, export, and deletion workflows.
 
 ---
@@ -20,9 +20,9 @@ Shellumi records and plays back terminal sessions in asciicast (`.cast`) format 
 | **Browse / List Recordings** | **Session Logs** view (filtered by active vault) | `session list [--host-id <id>]` |
 | **Inspect Metadata** | Recording entry details | `session show <id>` |
 | **Playback (`.cast`)** | Isolated terminal emulator playback with 60ms scheduler, seek/step/speed | `session play <id> [--speed <multiplier>] [--raw]` |
-| **Import `.cast` File** | File picker (`import_session_recording_ui`) with mandatory redaction | `session import <cast-file> --title <title> [--host-id <id>] [--redact]` |
+| **Import `.cast` File** | Not exposed in the desktop inventory | `session import <cast-file> --title <title> [--host-id <id>] [--redact]` |
 | **Export `.cast` File** | Save dialog (`export_session_recording_ui`) with atomic `0600` write | `session export <id> [--out <path>]` |
-| **Delete Recording** | CLI / vault management | `session delete <id>` |
+| **Delete Recording** | Delete action on a recording | `session delete <id>` |
 
 ### Practical CLI Examples
 

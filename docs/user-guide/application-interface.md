@@ -19,7 +19,7 @@ Shellumi is a native GPUI (`0.2.2`) desktop application organized into four coor
 
 ## Inventory toolbars
 
-In Hosts, Keychain, Port Forwarding, Snippets, Workspaces and Known Hosts, use the left side for creation or the primary library action. View, filter, sort and other secondary controls are compact on the right. Hover over an icon to see its action; the List/Grid toggle also tells you which view is active. SFTP and Active Transfers keep their own controls.
+In Hosts, Keychain, Port Forwarding, Snippets, Workspaces, Known Hosts and Session Logs, use the left side for creation or the primary library action. View, filter, sort and other secondary controls are compact on the right. Hover over an icon to see its action; the List/Grid toggle also tells you which view is active. Session Logs opens directly to the recordings library; playback has a Back control above the replay instead of a footer. SFTP and Active Transfers keep their own controls.
 
 ## Navigation, Draft Guards & Dialogs
 

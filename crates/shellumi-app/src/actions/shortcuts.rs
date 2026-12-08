@@ -208,7 +208,6 @@ impl Shellumi {
             || self.page.is_some()
             || self.snippet_modal.is_some()
             || self.batch_modal.is_some()
-            || self.session_replay_modal.is_some()
             || self.shell_integration_modal.is_some()
             || self.tunnel_modal.is_some()
             || self.create_vault_modal.is_some()
@@ -495,7 +494,6 @@ impl Shellumi {
             || self.invite_modal.take().is_some()
             || self.sftp_modal.take().is_some()
             || self.tunnel_modal.take().is_some()
-            || (self.page != Some("Session Logs") && self.session_replay_modal.take().is_some())
             || self.shell_integration_modal.take().is_some()
             || self.mobile_modal.take().is_some()
             || self.diagnostics_modal.take().is_some()
@@ -527,7 +525,8 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) {
         if self.handle_open_palette_key(event, window, cx)
-            || (event.keystroke.key == "escape" && self.dismiss_top_dialog(cx))
+            || (event.keystroke.key == "escape"
+                && (self.dismiss_top_dialog(cx) || self.return_to_recordings(cx)))
             || self.handle_app_shortcut(&event.keystroke, window, cx)
         {
             cx.stop_propagation();
