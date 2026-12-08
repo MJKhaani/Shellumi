@@ -21,11 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -701,39 +696,33 @@ private fun ConnectDialog(
 
 @Composable
 private fun ColumnScope.TerminalScreen(id: Long, status: SessionStatus) {
-    var input by remember { mutableStateOf(TextFieldValue("")) }
     var inputError by remember { mutableStateOf("") }
-    var hidden by remember { mutableStateOf(true) }
-    var live by remember { mutableStateOf(true) }
     var ctrl by remember { mutableStateOf(false) }
     var alt by remember { mutableStateOf(false) }
-    var history by remember { mutableStateOf(false) }
     var confirmPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
+    var terminal by remember { mutableStateOf<InteractiveTerminalView?>(null) }
     val clipboard = LocalClipboardManager.current
     val connected = status.state == "connected"
     LaunchedEffect(connected) {
-        if (!connected) { input = TextFieldValue(""); ctrl = false; alt = false; pasteText = ""; confirmPaste = false }
+        if (!connected) { ctrl = false; alt = false; pasteText = ""; confirmPaste = false }
     }
     fun result(ok: Boolean): Boolean {
         inputError = if (ok) "" else "Input not sent. Session busy or closed."
         return ok
     }
-    fun send(bytes: ByteArray): Boolean {
-        return try { result(NativeBridge.send(id, bytes)) } finally { bytes.fill(0) }
-    }
-    fun key(name: String): Boolean {
-        val mods = (if (ctrl) 1 else 0) or (if (alt) 2 else 0)
+    fun key(name: String, hardwareMods: Int = 0): Boolean {
+        if (!connected) return false
+        val mods = hardwareMods or (if (ctrl) 1 else 0) or (if (alt) 2 else 0)
         val ok = result(NativeBridge.key(id, name, mods))
         if (ok) { ctrl = false; alt = false }
+        terminal?.live()
         return ok
     }
     fun sendText(text: String): Boolean {
+        if (!connected) return false
         if (text.isEmpty()) return true
-        if (text.any { it.isISOControl() }) {
-            inputError = "Use Paste to confirm text containing line breaks or control characters."
-            return false
-        }
+        if (text.any { it.isISOControl() }) return false
         if (ctrl || alt) {
             if (text.length != 1 || text[0].code > 127) {
                 inputError = "Use one ASCII character with Ctrl or Alt."
@@ -741,87 +730,60 @@ private fun ColumnScope.TerminalScreen(id: Long, status: SessionStatus) {
             }
             return key(text)
         }
-        return send(text.toByteArray())
+        val bytes = text.toByteArray()
+        return try { result(NativeBridge.send(id, bytes)) } finally { bytes.fill(0) }
     }
-    Text(status.message, color = if (status.state == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-    if (!connected && status.fingerprint.isNotBlank()) {
-        Text("Observed " + status.hostKeyType + " fingerprint (not automatically trusted):", style = MaterialTheme.typography.labelMedium)
-        Text(status.fingerprint, fontFamily = FontFamily.Monospace)
-        TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(status.fingerprint)) }) { Text("Copy fingerprint") }
+    fun requestPaste(value: String? = null) {
+        if (!connected) return
+        val text = value ?: clipboard.getText()?.text.orEmpty()
+        if (text.toByteArray().size > 8192) {
+            inputError = "Clipboard exceeds the 8 KiB paste limit."
+        } else if (text.isNotEmpty()) {
+            pasteText = text
+            confirmPaste = true
+        } else inputError = "Clipboard is empty."
     }
-    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
-        val metrics = terminalMetrics()
-        val cols = ((maxWidth.value - 12) / metrics.cellWidthDp).toInt().coerceIn(20, 200)
-        val rows = ((maxHeight.value - 12) / metrics.lineHeightDp).toInt().coerceIn(5, 100)
-        LaunchedEffect(cols, rows, connected) {
-            if (connected) {
-                delay(120)
+    if (!connected) {
+        Text(status.message, color = if (status.state == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        if (status.fingerprint.isNotBlank()) {
+            Text("Observed " + status.hostKeyType + " fingerprint (not automatically trusted):", style = MaterialTheme.typography.labelMedium)
+            Text(status.fingerprint, fontFamily = FontFamily.Monospace)
+            TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(status.fingerprint)) }) { Text("Copy fingerprint") }
+        }
+    }
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { context -> InteractiveTerminalView(context).also { terminal = it } },
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+        update = { view ->
+            view.onText = { sendText(it) }
+            view.onKey = { name, mods -> key(name, mods) }
+            view.onPaste = { requestPaste(it) }
+            view.onResize = { cols, rows ->
                 if (!NativeBridge.resize(id, cols, rows)) inputError = "Terminal resize not queued."
             }
+            view.update(status.frame, connected)
         }
-        TerminalViewport(status.frame, history, metrics, Modifier.fillMaxSize())
-    }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    )
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        TextButton(enabled = connected, onClick = { terminal?.showKeyboard() },
+            contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Keyboard") }
+        TextButton(enabled = connected, onClick = { requestPaste() },
+            contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Paste") }
+        TextButton(onClick = { terminal?.live() },
+            contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Live ↓") }
         FilterChip(selected = ctrl, onClick = { ctrl = !ctrl }, enabled = connected, label = { Text("Ctrl") })
         FilterChip(selected = alt, onClick = { alt = !alt }, enabled = connected, label = { Text("Alt") })
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         listOf("Esc" to "esc", "Tab" to "tab", "↑" to "up", "↓" to "down", "←" to "left",
             "→" to "right", "Home" to "home", "End" to "end", "PgUp" to "pgup", "PgDn" to "pgdn",
-            "Del" to "delete", "⌫" to "backspace", "Enter" to "enter", "|" to "|", "~" to "~").forEach { (label, name) ->
-            OutlinedButton(enabled = connected, onClick = { key(name) }) { Text(label) }
+            "Del" to "delete", "⌫" to "backspace", "Enter" to "enter", "|" to "|", "~" to "~",
+            "F1" to "f1", "F2" to "f2", "F3" to "f3", "F4" to "f4").forEach { (label, name) ->
+            TextButton(enabled = connected, onClick = { key(name) },
+                contentPadding = PaddingValues(horizontal = 6.dp)) { Text(label) }
         }
-    }
-    OutlinedTextField(input, { next ->
-        if (next.text.length <= 2048) {
-            if (next.composition == null && next.text.any { it.isISOControl() }) {
-                pasteText = next.text
-                confirmPaste = true
-                input = TextFieldValue("")
-            } else {
-            input = next
-            if (live && next.composition == null && next.text.isNotEmpty() && sendText(next.text)) input = TextFieldValue("")
-            }
-        }
-    }, modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
-        if (!connected || event.type != KeyEventType.KeyDown) false
-        else {
-            val name = when (event.key) {
-                Key.Enter -> "enter"
-                Key.Tab -> "tab"
-                Key.Escape -> "esc"
-                Key.DirectionUp -> "up"
-                Key.DirectionDown -> "down"
-                Key.DirectionLeft -> "left"
-                Key.DirectionRight -> "right"
-                Key.Backspace -> if (input.text.isEmpty()) "backspace" else null
-                else -> null
-            }
-            if (name != null) {
-                if (name == "enter" && input.text.isNotEmpty()) {
-                    if (sendText(input.text)) { input = TextFieldValue(""); key("enter") }
-                } else key(name)
-                true
-            } else false
-        }
-    }, enabled = connected, singleLine = true,
-        label = { Text(if (live) "Live keyboard" else "Buffered terminal input") },
-        visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = if (hidden) KeyboardType.Password else KeyboardType.Text,
-            imeAction = ImeAction.Send),
-        keyboardActions = KeyboardActions(onSend = {
-            if (sendText(input.text)) { input = TextFieldValue(""); key("enter") }
-        }))
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        FilterChip(selected = live, onClick = { live = !live }, label = { Text(if (live) "Live" else "Buffered") })
-        FilterChip(selected = history, onClick = { history = !history }, label = { Text("History") })
-        TextButton(onClick = { hidden = !hidden }) { Text(if (hidden) "Show input" else "Hide input") }
-        TextButton(enabled = connected && input.text.isNotEmpty(), onClick = {
-            if (sendText(input.text)) input = TextFieldValue("")
-        }) { Text("Send") }
-        TextButton(enabled = connected, onClick = {
-            pasteText = clipboard.getText()?.text.orEmpty()
-            if (pasteText.toByteArray().size > 8192) { pasteText = ""; inputError = "Clipboard exceeds the 8 KiB paste limit." }
-            else if (pasteText.isNotEmpty()) confirmPaste = true else inputError = "Clipboard is empty."
-        }) { Text("Paste") }
     }
     if (confirmPaste) {
         AlertDialog(onDismissRequest = { confirmPaste = false; pasteText = "" },
@@ -832,7 +794,8 @@ private fun ColumnScope.TerminalScreen(id: Long, status: SessionStatus) {
             } },
             confirmButton = { TextButton(onClick = {
                 val bytes = pasteText.toByteArray()
-                try { result(NativeBridge.paste(id, bytes)) } finally { bytes.fill(0); pasteText = ""; confirmPaste = false }
+                try { result(NativeBridge.paste(id, bytes)); terminal?.live() }
+                finally { bytes.fill(0); pasteText = ""; confirmPaste = false }
             }) { Text("Paste") } },
             dismissButton = { TextButton(onClick = { confirmPaste = false; pasteText = "" }) { Text("Cancel") } })
     }
