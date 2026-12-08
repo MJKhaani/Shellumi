@@ -51,3 +51,22 @@ Desktop is the functional reference, not its GPUI layout. Android should adapt w
 | Delivery | Stable development signing, locked dependencies, build artifacts per push, emulator and physical-device acceptance | Build workflow exists; stable signing and device automation pending |
 
 Next core milestones must use separately reviewed branches and current desktop contracts: storage/vault first, then credential integration and sync. Validate interoperability using non-production test vaults before enabling access to real data. Do not merge the entire desktop branch blindly.
+
+## Product requirement: equivalent desktop client
+
+Android is a first-class Shellumi client, not an independent SSH product. The current local-only inventory is a prototype and must not be treated as the final vault model. The current main branch is the functional reference; its storage schema and sync contracts must be verified before integration.
+
+### Required onboarding and interoperability gates
+
+1. Start on a clean installation, resume an interrupted wizard, or unlock an existing vault without recreating it. Use the actual shared encrypted database, portable manifest and random DEK. Support a local-only setup, optional Google Drive restore/connect, and optional corporate server enrollment. Never force cloud sign-in.
+2. Implement the platform Android Keystore credential backend and vault lifecycle; default vault metadata describes other vaults, each remote vault syncs independently with its own authenticated provider. Locking must clear derived UI state and fence sessions. Preserve prototype inventory during explicit migration and validate rollback.
+3. Verify desktop-to-Android and Android-to-desktop encrypted vault restore, host/group/identity/snippet/workspace compatibility, conflicts, offline state, stale devices, revocation and credential recovery before production enablement.
+4. Complete real SSH, SFTP, Telnet, Mosh, USB serial, local terminal, RDP and VNC connections. Native Android USB permission and USB serial drivers replace desktop device-file assumptions; Mosh must implement actual roaming transport, not label SSH as Mosh. No unsupported protocol is presented as working.
+5. Complete transfers/editor, saved passwords, Windows and SSH identity inheritance, tunnels, jump hosts, snippets, workspaces, recording, settings, notifications and update handling. Use mobile-first navigation and tablet layouts, not a desktop layout screenshot.
+6. Verify real physical-device interaction and network integration; CI compilation is not equivalent to full acceptance.
+
+### Current implementation increment
+
+- Dedicated Quick SSH and Quick SFTP actions and per-host SFTP entry point added on android-client; existing SFTP still has the documented transfer and editing limits.
+- The separate `core/mobile-vault-bridge` branch starts from current main, with a shared `MobileLocalVault` adapter over desktop `HostStore`, `VaultManifest` and `VaultKey`. It provides create-only default-vault provisioning, password unlock and scoped storage access. The compatibility workflow tests desktop round-trip and compiles storage for Android ARM64/x86_64. This is not yet wired to Android UI or sync.
+- Do not ship a second vault format, silently migrate schema-33 data using an older engine, or merge desktop changes without verification. Add Android JNI bindings, a real setup/unlock wizard, and explicit prototype migration after the portability gate. Keep the older prototype readable until a verified migration has completed.
