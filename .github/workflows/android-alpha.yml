@@ -2,18 +2,11 @@ name: Android alpha build
 
 on:
   push:
-    branches: [ci/android-build]
-    paths:
-      - 'android/**'
-      - '.github/workflows/android-alpha.yml'
+    branches: [android-client]
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: android-alpha-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   android:
@@ -56,12 +49,13 @@ jobs:
           unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/libshellumi_android.so
           unzip -Z1 "$apk" | grep -Fx lib/x86_64/libshellumi_android.so
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
       - name: Generate APK checksum and build metadata
         working-directory: android
         run: |
           cd app/build/outputs/apk/debug
           sha256sum app-debug.apk > SHA256SUMS
-          printf 'Integration commit: %s\nAndroid source: 7227f8748d2b271e5202315227704079a28de2b9\n' "$GITHUB_SHA" > BUILD-INFO.txt
+          printf 'Source commit: %s\nBranch: %s\nRun: %s\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" > BUILD-INFO.txt
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -71,7 +65,7 @@ jobs:
             android/app/build/outputs/apk/debug/SHA256SUMS
             android/app/build/outputs/apk/debug/BUILD-INFO.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
       - name: Android unit tests and lint
         working-directory: android
         run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug
