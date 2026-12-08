@@ -214,12 +214,13 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
 /// Exercise the production Session Logs route at a narrow width with a
 /// synthetic recording. The fixture never opens a vault or log file.
 pub fn verify_session_logs_inventory(cx: &mut App) {
+    crate::terminal_fonts::verify_bundled_prompt_glyphs(cx);
     let handle = cx
         .open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(560.0), px(520.0)),
+                    size(px(560.0), px(760.0)),
                     cx,
                 ))),
                 ..Default::default()
@@ -279,11 +280,69 @@ pub fn verify_session_logs_inventory(cx: &mut App) {
             let viewer = app.session_replay_modal.as_mut().unwrap();
             viewer.active_tab = crate::SessionReplayTab::ReplayPlayer;
             viewer.selected_recording_id = Some("recording-fixture".into());
+            const CAST: &str = concat!(
+                "{\"version\":2,\"width\":32,\"height\":7}\n",
+                "[0,\"o\",\"ready\"]\n",
+                "[4,\"o\",\" \\u001b[32mstarted\"]\n",
+                "[12,\"o\",\" done\"]\n",
+            );
+            let mut engine = crate::CastPlaybackEngine::from_asciicast_v2(CAST).unwrap();
+            viewer.replay_terminal = Some(crate::actions::recordings::rebuild_replay_terminal(
+                CAST,
+                &engine.seek(0.0),
+            ));
+            engine.play();
+            viewer.playback_engine = Some(engine);
+            viewer.current_recording = Some(crate::SessionRecordingRecord {
+                id: "recording-fixture".to_owned(),
+                session_id: "session-fixture".to_owned(),
+                host_id: None,
+                title: LONG.to_owned(),
+                duration_secs: 12.0,
+                event_count: 3,
+                byte_size: CAST.len(),
+                cast_data: CAST.to_owned(),
+                recorded_at: "2026-12-08T07:00:00Z".to_owned(),
+                created_at: "2026-12-08T07:00:00Z".to_owned(),
+            });
             viewer.screen_output_buffer = "Only visible in replay".into();
             window.focus(&app.focus);
             cx.notify();
         })
         .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, _| {
+            let height = app.replay_screen_scroll.bounds().size.height;
+            let viewport = window.viewport_size().height;
+            assert!(
+                height > viewport * 0.48,
+                "replay terminal did not fill the view: {height:?}"
+            );
+            window.focus(&app.replay_timeline_focus);
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        assert!(window.dispatch_keystroke(gpui::Keystroke::parse("right").unwrap(), cx));
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, _, _| {
+            let viewer = app.session_replay_modal.as_ref().unwrap();
+            assert_eq!(
+                viewer.playback_engine.as_ref().unwrap().current_time_secs(),
+                5.0
+            );
+            assert_eq!(
+                viewer.playback_engine.as_ref().unwrap().status(),
+                shellumi_core::PlaybackStatus::Playing
+            );
+            assert!(viewer.screen_output_buffer.contains("started"));
+        })
+        .unwrap();
+
     cx.update_window(handle.into(), |_, window, cx| {
         window.draw(cx).clear();
         assert!(window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx));
@@ -299,7 +358,7 @@ pub fn verify_session_logs_inventory(cx: &mut App) {
             assert!(viewer.selected_recording_id.is_none());
             assert!(viewer.screen_output_buffer.is_empty());
             assert_eq!(viewer.recordings.len(), 1);
-            assert_eq!(viewer.replay_generation, 1);
+            assert_eq!(viewer.replay_generation, 2);
             window.remove_window();
         })
         .unwrap();

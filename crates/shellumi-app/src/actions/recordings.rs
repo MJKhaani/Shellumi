@@ -914,6 +914,7 @@ impl Shellumi {
                             m.screen_output_buffer = term.screen_to_string();
                             m.replay_terminal = Some(term);
                             m.current_recording = Some(record);
+                            app.replay_screen_scroll = gpui::ScrollHandle::new();
                             m.active_tab = SessionReplayTab::ReplayPlayer;
                             m.playback_engine = Some(engine);
                         }
@@ -1013,34 +1014,47 @@ impl Shellumi {
     }
 
     pub(crate) fn seek_modal_playback(&mut self, fraction: f32, cx: &mut Context<Self>) {
-        if let Some(ref mut m) = self.session_replay_modal {
-            m.replay_generation = m.replay_generation.wrapping_add(1);
-            if let Some(ref mut engine) = m.playback_engine {
-                let target = fraction as f64 * engine.duration_secs();
-                let frames = engine.seek(target);
-                if let Some(ref rec) = m.current_recording {
-                    let term = rebuild_replay_terminal(&rec.cast_data, &frames);
-                    m.screen_output_buffer = term.screen_to_string();
-                    m.replay_terminal = Some(term);
-                }
-            }
+        if fraction.is_finite() {
+            self.seek_recording(cx, |engine| {
+                f64::from(fraction.clamp(0.0, 1.0)) * engine.duration_secs()
+            });
         }
-        cx.notify();
     }
 
     pub(crate) fn step_modal_playback(&mut self, delta_secs: f64, cx: &mut Context<Self>) {
-        if let Some(ref mut m) = self.session_replay_modal {
-            m.replay_generation = m.replay_generation.wrapping_add(1);
-            if let Some(ref mut engine) = m.playback_engine {
-                let target =
-                    (engine.current_time_secs() + delta_secs).clamp(0.0, engine.duration_secs());
-                let frames = engine.seek(target);
-                if let Some(ref rec) = m.current_recording {
-                    let term = rebuild_replay_terminal(&rec.cast_data, &frames);
-                    m.screen_output_buffer = term.screen_to_string();
-                    m.replay_terminal = Some(term);
-                }
-            }
+        if delta_secs.is_finite() {
+            self.seek_recording(cx, |engine| engine.current_time_secs() + delta_secs);
+        }
+    }
+
+    fn seek_recording(
+        &mut self,
+        cx: &mut Context<Self>,
+        target: impl FnOnce(&CastPlaybackEngine) -> f64,
+    ) {
+        if self.page != Some("Session Logs") {
+            return;
+        }
+        let Some(viewer) = &mut self.session_replay_modal else {
+            return;
+        };
+        if viewer.active_tab != SessionReplayTab::ReplayPlayer {
+            return;
+        }
+        let (Some(engine), Some(recording)) =
+            (&mut viewer.playback_engine, &viewer.current_recording)
+        else {
+            return;
+        };
+        viewer.replay_generation = viewer.replay_generation.wrapping_add(1);
+        let frames = engine.seek(target(engine));
+        let term = rebuild_replay_terminal(&recording.cast_data, &frames);
+        viewer.screen_output_buffer = term.screen_to_string();
+        viewer.replay_terminal = Some(term);
+        // Seeking invalidates the old scheduler. Keep playing if the user
+        // sought while playing, but never restart a paused or completed run.
+        if engine.status() == PlaybackStatus::Playing {
+            self.start_replay_scheduler(cx);
         }
         cx.notify();
     }

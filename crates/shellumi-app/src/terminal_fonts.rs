@@ -39,3 +39,21 @@ pub(crate) fn effective(font: TerminalFont) -> &'static str {
         crate::MONOSPACE_FONT
     }
 }
+
+#[cfg(feature = "monitoring-acceptance")]
+pub(crate) fn verify_bundled_prompt_glyphs(cx: &gpui::App) {
+    if FONTS.is_empty() {
+        return;
+    }
+    register(cx);
+    let font = effective(TerminalFont::JetBrainsMono);
+    assert_eq!(font, TerminalFont::JetBrainsMono.label());
+    let text = cx.text_system();
+    let font_id = text.resolve_font(&gpui::font(font));
+    for glyph in ['\u{e0b0}', '\u{f07b}'] {
+        assert!(
+            text.advance(font_id, gpui::px(14.0), glyph).is_ok(),
+            "the bundled JetBrains Mono font must resolve a Powerline separator and a folder glyph"
+        );
+    }
+}

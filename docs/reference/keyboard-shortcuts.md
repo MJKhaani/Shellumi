@@ -12,6 +12,7 @@ All shortcuts below are extracted directly from registered GPUI `KeyBinding`s an
 | :--- | :--- | :--- |
 | **Command Palette** | `Cmd + K` | `Ctrl + K` (inventory), `Ctrl + Shift + K` (terminal focus) |
 | **Back from Session Logs replay** | `Esc` | `Esc` |
+| **Replay timeline focused** | `←` / `→` skip 5 s; `Home` / `End` seek; `Space` play/pause | Same |
 | **Quick Connect** | `Cmd + O` | `Ctrl + O` |
 | **New Host** | `Cmd + N` | `Ctrl + N` |
 | **Refresh Inventory** | `Cmd + R` | `Ctrl + R` |

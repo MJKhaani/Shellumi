@@ -1019,6 +1019,8 @@ struct Shellumi {
     pub(crate) bell_audio: bell_audio::BellAudioService,
     pub(crate) next_replay_modal_id: u64,
     pub(crate) replay_list_request_id: u64,
+    replay_timeline_focus: gpui::FocusHandle,
+    replay_screen_scroll: gpui::ScrollHandle,
     pub(crate) rd_keyboard_menu_open: bool,
     pub(crate) rd_more_menu_open: bool,
     pub(crate) snippet_form: Option<SnippetFormState>,
@@ -2032,6 +2034,7 @@ fn format_endpoint(username: &str, hostname: &str, port: u16) -> String {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn render_terminal_spans(spans: Vec<StyledSpan>, line_height: f32) -> gpui::Div {
     render_themed_terminal_spans(spans, line_height, terminal_theme::Palette::default())
 }
@@ -2667,6 +2670,8 @@ impl Shellumi {
             bell_audio: bell_audio::BellAudioService::new(),
             next_replay_modal_id: 0,
             replay_list_request_id: 0,
+            replay_timeline_focus: cx.focus_handle().tab_stop(true),
+            replay_screen_scroll: gpui::ScrollHandle::new(),
         }
     }
 

@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Fill the available Replay area with the terminal, honor terminal appearance settings, and replace percentage buttons with a clickable, keyboard-accessible timeline.
+
 - Use the standard inventory layout for Session Logs, with searchable Grid and List views and a replay-only Back action in the top toolbar.
 - Make inventory navigation transitions, menus and inspectors more visible without animating live session surfaces; reduce motion in Settings → Appearance.
 

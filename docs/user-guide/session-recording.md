@@ -8,7 +8,7 @@ Shellumi records and plays back terminal sessions in asciicast (`.cast`) format 
 
 ## Prerequisites & Access
 
-- **GUI:** Open **Session Logs** from the left navigation rail or the Command Palette to browse recordings in the unlocked active vault. Use the toolbar’s view icon to switch between Grid and List, and search by recording title or ID. Shellumi remembers the selected view on this device. Choose **Play** on a recording, then use **Back to recordings** at the top or press Escape to return to the same list without leaving Session Logs.
+- **GUI:** Open **Session Logs** from the left navigation rail or the Command Palette to browse recordings in the unlocked active vault. Use the toolbar’s view icon to switch between Grid and List, and search by recording title or ID. Shellumi remembers the selected view on this device. Choose **Play** on a recording, then use **Back to recordings** at the top or press Escape to return to the same list without leaving Session Logs. Replay fills the available space and uses your configured terminal font and color scheme. Click anywhere on the timeline to seek; when the timeline has keyboard focus, Left/Right skip five seconds, Home/End seek to the edges, and Space toggles playback.
 - **CLI:** Use `shellumi-cli <database-path> session ...` for full import, playback, export, and deletion workflows.
 
 ---

@@ -6,3 +6,5 @@ pub mod notice;
 pub mod popover;
 pub mod safety_alert;
 pub mod status;
+
+pub mod timeline;

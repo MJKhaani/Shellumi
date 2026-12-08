@@ -71,7 +71,7 @@ impl Shellumi {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .overflow_y_scroll()
+            .when(!replaying, |region| region.overflow_y_scroll())
             .flex()
             .flex_col()
             .gap_3()
