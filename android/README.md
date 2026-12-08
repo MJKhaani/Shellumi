@@ -1,10 +1,10 @@
 # Shellumi Android — development alpha
 
-Independent installable Android app. All Android work on branch android-client is confined to this directory. The desktop workspace and packaging/mobile/android prototype are read-only. Native Android UI (Kotlin/Jetpack Compose) follows the repository's existing mobile feasibility decision; networking and terminal emulation remain Rust. No webview, cloud account, or telemetry.
+Independent installable Android app. Android application development on branch `android-client` is confined to this directory, except for its dedicated CI workflow. Shared core changes should be developed separately and integrated only when necessary. The desktop workspace and packaging/mobile/android prototype are read-only for Android feature work. Native Android UI (Kotlin/Jetpack Compose) follows the repository's existing mobile feasibility decision; networking and terminal emulation remain Rust. No webview, cloud account, or telemetry.
 
 ## Build
 
-The Android-only source branch intentionally does not contain shared terminal portability changes. Until `core/android-portability` is reviewed and merged into the common base, check out the integration branch `ci/android-build` for building and testing. It contains the Android source plus the separately authored core patch and CI workflow. Android-only development continues on `android-client`.
+Use `android-client` for both Android development and APK builds. The previously separate `ci/android-build` integration history (including the separately authored `core/android-portability` patch) has been fast-forwarded into this branch. `main` is unchanged.
 
 Prerequisites: JDK 17, Gradle 8.9, Android SDK platform 35, Android NDK r28 or newer, Rust stable, cargo-ndk. On a clean checkout install cargo-ndk with `cargo install cargo-ndk --version 4.1.2 --locked`. Set ANDROID_NDK_HOME to the installed NDK and ANDROID_HOME to the SDK. Then:
 
@@ -15,7 +15,7 @@ gradle :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Open android/ in Android Studio after building native libraries. Minimum Android API 26; arm64-v8a and x86_64. Gradle wrapper, dependency locks and signed release are not provided yet. Do not ship until dependency audit, reproducible builds and 16 KiB native alignment are verified. The v0.0.4-alpha integration APK (run 46780721461, artifact 15556573873) compiled for both ABIs and passed Android unit tests/lint and six native tests; its overall workflow failed the Rust formatting gate. Exact rustfmt suggestions from that run have been applied to unchanged native source; verification remains pending. This v0.0.5-alpha group/identity increment has not yet been compiled or device-tested.
+Open android/ in Android Studio after building native libraries. Minimum Android API 26; arm64-v8a and x86_64. Gradle wrapper, dependency locks and signed release are not provided yet. Do not ship until dependency audit, reproducible builds and 16 KiB native alignment are verified. The v0.0.4-alpha integration APK (run 46780721461, artifact 15556573873) compiled for both ABIs and passed Android unit tests/lint and six native tests; its overall workflow failed the Rust formatting gate. Exact rustfmt suggestions from that run have been applied to unchanged native source; verification remains pending. The v0.0.5-alpha integration build passed CI in [run 46783320200](https://github.com/MJKhaani/Shellumi/actions/runs/46783320200). Physical-device testing remains pending.
 
 ## Initial functionality (source implemented; not verified)
 
@@ -34,6 +34,6 @@ Open android/ in Android Studio after building native libraries. Minimum Android
 
 ## Verification
 
-Run bash scripts/verify.sh to format-check, lint and run Rust tests, build JNI, run Android unit tests, lint and build APK. Run gradle :app:connectedDebugAndroidTest on an emulator or device. Android CI runs from the separate ci/android-build branch; the Android source branch has no workflow changes. No build/test results are claimed. Initial Rust formatting and strict lint compliance have not yet been checked; the verification script is a required gate, not evidence of a passing build.
+Run bash scripts/verify.sh to format-check, lint and run Rust tests, build JNI, run Android unit tests, lint and build APK. Run gradle :app:connectedDebugAndroidTest on an emulator or device. Android CI runs automatically on every push to `android-client` (all paths), and can also be started manually when GitHub makes workflow dispatch available. In [Actions](https://github.com/MJKhaani/Shellumi/actions/workflows/android-alpha.yml?query=branch%3Aandroid-client), select a run and download `shellumi-android-debug` under Artifacts. The ZIP contains `app-debug.apk`, SHA256SUMS and BUILD-INFO.txt; artifacts are retained for 30 days. The artifact is uploaded after APK packaging/signature checks but before subsequent test and lint gates, so check the full workflow conclusion. GitHub builds the tip of each push; push commits individually if you want a build for each one. Debug signing is not a production release signature; separate hosted runners may generate different debug keys, requiring uninstall/reinstall (which erases local app data). A persistent test signing key should be configured before relying on in-place upgrades. CI does not run physical-device instrumentation tests.
 
 See [ROADMAP.md](ROADMAP.md) for missing features and separate core changes. Android-specific decisions and QA live here because the branch must not modify root docs.
