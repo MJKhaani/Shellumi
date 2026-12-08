@@ -21,25 +21,32 @@ const LOCAL_KEY_TAG: &str = "Local OpenSSH key: ";
 static IGNORE_WRITE: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Candidate {
-    file: PathBuf,
-    name: String,
-    algorithm: String,
-    fingerprint: String,
-    import_eligible: bool,
+pub(crate) struct Candidate {
+    pub(crate) file: PathBuf,
+    pub(crate) name: String,
+    pub(crate) algorithm: String,
+    pub(crate) fingerprint: String,
+    pub(crate) import_eligible: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ReviewDecision {
+pub(crate) enum ReviewDecision {
     Link,
     Import,
     Ignore,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReviewSurface {
+    Library,
+    NewIdentity,
 }
 
 #[derive(Default)]
 pub(crate) struct KeyReview {
     entries: Vec<Candidate>,
     expanded: bool,
+    identity_expanded: bool,
     scanning: bool,
     writing: bool,
     error: Option<&'static str>,
@@ -173,7 +180,120 @@ fn scan(
     Ok(entries)
 }
 
+pub(crate) fn scan_review_entries(
+    identities: &[shellumi_storage::SavedIdentity],
+) -> Result<Vec<Candidate>, &'static str> {
+    let home = crate::data_path::user_home_dir().ok_or("The home folder is unavailable.")?;
+    scan(&home, identities, &read_ignored(&ignore_path()?)?)
+}
+
+/// Persist exactly the candidate approved by a user. Call off the UI thread.
+pub(crate) fn persist_review_decision(
+    database: &str,
+    vault_id: &str,
+    key: Option<shellumi_core::VaultKey>,
+    entry: Candidate,
+    decision: ReviewDecision,
+) -> Result<(), &'static str> {
+    if decision == ReviewDecision::Import
+        && (!entry.import_eligible
+            || vault_id != shellumi_storage::LEGACY_LOCAL_VAULT_ID
+            || key.is_none())
+    {
+        return Err("Unlock the default personal vault before importing an SSH key.");
+    }
+    if decision == ReviewDecision::Ignore {
+        return remember_ignored(entry.fingerprint);
+    }
+    if candidate(&entry.file).as_ref() != Some(&entry) {
+        return Err("This key changed since it was detected. Refresh and review it again.");
+    }
+    let user = crate::data_path::user_login_name().ok_or("The OS login name is unavailable.")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .map_err(|_| "Could not open the vault.")?;
+    runtime.block_on(async {
+        let mut store = HostStore::open_with_key(database, key.as_ref())
+            .await
+            .map_err(|_| "Could not open the vault.")?;
+        store.set_vault_id(
+            shellumi_core::VaultId::new(vault_id).map_err(|_| "Invalid vault.")?,
+        );
+        let identities = store
+            .list_identities()
+            .await
+            .map_err(|_| "Could not read the vault identities.")?;
+        if already_linked(&entry, &identities) {
+            return Ok(());
+        }
+        let available =
+            |name: &str| !identities.iter().any(|identity| identity.name == name);
+        let name = if available(&entry.name) {
+            entry.name.clone()
+        } else {
+            (2..=100)
+                .map(|id| format!("{} ({id})", entry.name))
+                .find(|name| available(name))
+                .ok_or("Choose a different identity name in Keychain.")?
+        };
+        if decision == ReviewDecision::Import {
+            let key = key.as_ref().ok_or("Unlock the personal vault first.")?;
+            let bytes = read_review_key(&entry.file)
+                .ok_or("This key changed since it was detected. Refresh and review it again.")?;
+            store.import_encrypted_ssh_identity(
+                key,
+                &name,
+                &user,
+                &entry.fingerprint,
+                &bytes,
+            ).await.map_err(|_| {
+                tracing::warn!("Could not import the reviewed encrypted SSH key");
+                "This key could not be imported. Import requires the encrypted default personal vault with standard sync off and a supported passphrase-protected key."
+            })?;
+            return Ok(());
+        }
+        let mut identity = NewIdentity::new(
+            &name,
+            &user,
+            AuthMethod::PublicKey {
+                key_name: entry.name,
+            },
+        )
+        .map_err(|_| "This file cannot be added as an identity.")?;
+        identity.key_path = Some(
+            entry
+                .file
+                .to_str()
+                .ok_or("This file path cannot be saved.")?
+                .to_owned(),
+        );
+        identity.comment = Some(format!("{LOCAL_KEY_TAG}{}", entry.fingerprint));
+        store
+            .create_identity(&identity)
+            .await
+            .map_err(|_| "Could not save the local SSH identity.")?;
+        Ok(())
+    })
+}
+
 impl crate::Shellumi {
+    pub(crate) fn reset_identity_key_review(&mut self) {
+        self.desktop.key_review.identity_expanded = false;
+    }
+
+    fn identity_key_review_generation(&self) -> Option<u64> {
+        use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
+        let inspector = self.inspector_coordinator.active()?;
+        (self.page == Some("Keychain")
+            && !inspector.dirty
+            && !self.inspector_coordinator.is_saving()
+            && !self.inspector_coordinator.is_guard_active()
+            && inspector.vault_id == self.active_vault_id
+            && inspector.target == InspectorTarget::Identity(None)
+            && inspector.mode == InspectorMode::Create)
+            .then_some(inspector.generation)
+    }
+
     pub(crate) fn scan_local_keys(&mut self, cx: &mut Context<Self>) {
         if self.desktop.key_review.scanning
             || self.desktop.key_review.writing
@@ -185,11 +305,9 @@ impl crate::Shellumi {
         self.desktop.key_review.error = None;
         let scope = (self.active_vault_id.clone(), self.vault_load_generation);
         let identities = self.identities.clone();
-        let task = cx.background_executor().spawn(async move {
-            let home =
-                crate::data_path::user_home_dir().ok_or("The home folder is unavailable.")?;
-            scan(&home, &identities, &read_ignored(&ignore_path()?)?)
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { scan_review_entries(&identities) });
         cx.spawn(async move |app, cx| {
             let result = task.await;
             let _ = app.update(cx, |app, cx| {
@@ -216,9 +334,12 @@ impl crate::Shellumi {
         &mut self,
         entry: Candidate,
         decision: ReviewDecision,
+        surface: ReviewSurface,
         cx: &mut Context<Self>,
     ) {
+        let identity_generation = self.identity_key_review_generation();
         if self.page != Some("Keychain")
+            || (surface == ReviewSurface::NewIdentity && identity_generation.is_none())
             || !matches!(self.hosts, crate::HostState::Loaded(_))
             || self.desktop.key_review.writing
             || self.desktop.key_review.scanning
@@ -248,79 +369,7 @@ impl crate::Shellumi {
         self.desktop.key_review.error = None;
         cx.notify();
         let task = cx.background_executor().spawn(async move {
-            if decision == ReviewDecision::Ignore {
-                return remember_ignored(entry.fingerprint);
-            }
-            if candidate(&entry.file).as_ref() != Some(&entry) {
-                return Err("This key changed since it was detected. Refresh and review it again.");
-            }
-            let user =
-                crate::data_path::user_login_name().ok_or("The OS login name is unavailable.")?;
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .build()
-                .map_err(|_| "Could not open the vault.")?;
-            runtime.block_on(async {
-                let mut store = HostStore::open_with_key(&database, key.as_ref())
-                    .await
-                    .map_err(|_| "Could not open the vault.")?;
-                store.set_vault_id(
-                    shellumi_core::VaultId::new(&vault_id).map_err(|_| "Invalid vault.")?,
-                );
-                let identities = store
-                    .list_identities()
-                    .await
-                    .map_err(|_| "Could not read the vault identities.")?;
-                if already_linked(&entry, &identities) {
-                    return Ok(());
-                }
-                let available =
-                    |name: &str| !identities.iter().any(|identity| identity.name == name);
-                let name = if available(&entry.name) {
-                    entry.name.clone()
-                } else {
-                    (2..=100)
-                        .map(|id| format!("{} ({id})", entry.name))
-                        .find(|name| available(name))
-                        .ok_or("Choose a different identity name in Keychain.")?
-                };
-                if decision == ReviewDecision::Import {
-                    let key = key.as_ref().ok_or("Unlock the personal vault first.")?;
-                    let bytes = read_review_key(&entry.file)
-                        .ok_or("This key changed since it was detected. Refresh and review it again.")?;
-                    store.import_encrypted_ssh_identity(
-                        key,
-                        &name,
-                        &user,
-                        &entry.fingerprint,
-                        &bytes,
-                    ).await.map_err(|_| {
-                        tracing::warn!("Could not import the reviewed encrypted SSH key");
-                        "This key could not be imported. Import requires the encrypted default personal vault with standard sync off and a supported passphrase-protected key."
-                    })?;
-                    return Ok(());
-                }
-                let mut identity = NewIdentity::new(
-                    &name,
-                    &user,
-                    AuthMethod::PublicKey {
-                        key_name: entry.name,
-                    },
-                )
-                .map_err(|_| "This file cannot be added as an identity.")?;
-                identity.key_path = Some(
-                    entry
-                        .file
-                        .to_str()
-                        .ok_or("This file path cannot be saved.")?
-                        .to_owned(),
-                );
-                identity.comment = Some(format!("{LOCAL_KEY_TAG}{}", entry.fingerprint));
-                store
-                    .create_identity(&identity)
-                    .await
-                    .map_err(|_| "Could not save the local SSH identity.")?;
-                Ok(())
-            })
+            persist_review_decision(&database, &vault_id, key, entry, decision)
         });
         cx.spawn(async move |app, cx| {
             let result = task.await;
@@ -337,6 +386,13 @@ impl crate::Shellumi {
                             .retain(|entry| entry.fingerprint != fingerprint);
                         tracing::info!("Recorded an SSH key review decision");
                         if decision != ReviewDecision::Ignore {
+                            if surface == ReviewSurface::NewIdentity
+                                && identity_generation.is_some()
+                                && app.identity_key_review_generation() == identity_generation
+                            {
+                                app.inspector_close(cx);
+                                app.identity_modal = None;
+                            }
                             app.load_identities(cx);
                         }
                     }
@@ -352,35 +408,83 @@ impl crate::Shellumi {
     }
 
     pub(crate) fn render_local_key_review(&self, cx: &mut Context<Self>) -> Option<Div> {
+        self.render_key_review(ReviewSurface::Library, cx)
+    }
+
+    pub(crate) fn render_identity_key_review(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.identity_key_review_generation().is_none()
+            || !matches!(self.hosts, crate::HostState::Loaded(_))
+        {
+            return None;
+        }
+        self.render_key_review(ReviewSurface::NewIdentity, cx)
+    }
+
+    fn render_key_review(&self, surface: ReviewSurface, cx: &mut Context<Self>) -> Option<Div> {
         use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
         use shellumi_ui::components::notice::{notice_card, NoticeKind};
         let review = &self.desktop.key_review;
-        if review.entries.is_empty() && review.error.is_none() {
+        let in_identity = surface == ReviewSurface::NewIdentity;
+        let expanded = if in_identity {
+            review.identity_expanded
+        } else {
+            review.expanded
+        };
+        if !in_identity && review.entries.is_empty() && review.error.is_none() {
             return None;
         }
-        let mut panel = div().flex().flex_col().gap_2();
+        let mut panel = div()
+            .id(if in_identity {
+                "identity-key-review"
+            } else {
+                "keychain-key-review"
+            })
+            .flex()
+            .flex_col()
+            .gap_2();
         if let Some(error) = review.error {
             panel = panel.child(notice_card(NoticeKind::Error, None, error));
-        }
-        if review.entries.is_empty() {
-            return Some(panel);
         }
         panel = panel.child(
             AppButton::new(
                 "review-local-ssh-keys",
-                SharedString::from(if review.expanded {
-                    "Hide new SSH keys".into()
+                SharedString::from(if expanded {
+                    "Hide detected SSH keys".into()
+                } else if in_identity {
+                    "Choose a detected SSH key".into()
                 } else {
                     format!("Review new SSH keys ({})", review.entries.len())
                 }),
                 ButtonVariant::Secondary,
             )
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.desktop.key_review.expanded = !app.desktop.key_review.expanded;
+            .on_click(cx.listener(move |app, _, _, cx| {
+                let review = &mut app.desktop.key_review;
+                let expanded = if in_identity {
+                    &mut review.identity_expanded
+                } else {
+                    &mut review.expanded
+                };
+                *expanded = !*expanded;
+                if in_identity && *expanded {
+                    app.scan_local_keys(cx);
+                }
                 cx.notify();
             })),
         );
-        if review.expanded {
+        if expanded {
+            if review.scanning {
+                panel = panel.child(notice_card(NoticeKind::Info, None, "Looking for SSH keys…"));
+            } else if review.entries.is_empty() && review.error.is_none() {
+                panel = panel.child(notice_card(
+                    NoticeKind::Info,
+                    None,
+                    "No unreviewed SSH keys were found.",
+                ));
+            }
+            if in_identity && !review.entries.is_empty() {
+                panel = panel.child(notice_card(NoticeKind::Info, None,
+                    "Choose a key to create an identity with its filename and your device login. Or leave this list and create an identity with your own name and username below."));
+            }
             let import_scope = self.active_vault_id == shellumi_storage::LEGACY_LOCAL_VAULT_ID;
             panel = panel.child(notice_card(NoticeKind::Info, None,
                 "Using a key on this device links to the existing file. It does not copy or sync the private key."));
@@ -413,6 +517,7 @@ impl crate::Shellumi {
                                     app.decide_local_key(
                                         link_entry.clone(),
                                         ReviewDecision::Link,
+                                        surface,
                                         cx,
                                     )
                                 },
@@ -429,6 +534,7 @@ impl crate::Shellumi {
                                     app.decide_local_key(
                                         ignore_entry.clone(),
                                         ReviewDecision::Ignore,
+                                        surface,
                                         cx,
                                     )
                                 },
@@ -451,6 +557,7 @@ impl crate::Shellumi {
                                     app.decide_local_key(
                                         import_entry.clone(),
                                         ReviewDecision::Import,
+                                        surface,
                                         cx,
                                     )
                                 },
@@ -468,7 +575,7 @@ impl crate::Shellumi {
                 );
             }
         }
-        Some(panel)
+        Some(div().child(panel))
     }
 }
 
@@ -546,5 +653,35 @@ mod tests {
         assert!(entries[0].import_eligible);
         fs::write(ssh.join("a"), &first).unwrap();
         assert_ne!(candidate(&entries[0].file).as_ref(), entries.first());
+    }
+
+    #[test]
+    fn local_ssh_key_review_suppresses_existing_identity_fingerprints() {
+        let home = tempfile::tempdir().unwrap();
+        let ssh = home.path().join(".ssh");
+        fs::create_dir(&ssh).unwrap();
+        let (key, fingerprint) = fixture(12);
+        fs::write(ssh.join("renamed"), key).unwrap();
+        let identity = shellumi_storage::SavedIdentity {
+            id: 1,
+            name: "Previously approved key".into(),
+            username: "test".into(),
+            auth_method: AuthMethod::PublicKey {
+                key_name: "old-name".into(),
+            },
+            password_secret_ref: None,
+            key_path: None,
+            passphrase_secret_ref: None,
+            certificate_path: None,
+            tags: Vec::new(),
+            comment: Some(format!("{LOCAL_KEY_TAG}{fingerprint}")),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let shown = scan(home.path(), &[identity], &BTreeSet::new()).unwrap();
+        assert!(
+            shown.is_empty(),
+            "stored fingerprint should not be offered after rename"
+        );
     }
 }

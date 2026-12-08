@@ -1,6 +1,6 @@
 //! Native acceptance, compiled only for the opt-in GPUI harness.
 use super::*;
-use gpui::{size, App, AppContext, Bounds, Keystroke, WindowBounds, WindowOptions};
+use gpui::{point, size, App, AppContext, Bounds, Keystroke, WindowBounds, WindowOptions};
 
 /// Exercise the actual keyboard-focusable switches and setup preference writer against an empty test root.
 pub fn verify_monitoring_wizard(cx: &mut App) {
@@ -10,7 +10,7 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(800.0), px(680.0)),
+                    size(px(920.0), px(640.0)),
                     cx,
                 ))),
                 ..Default::default()
@@ -33,6 +33,7 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
                 );
             }
             let database = view.device_preferences_db.clone();
+            assert_eq!(view.wizard_preview_scheme(), AppScheme::System);
             let prefs = load_device_preferences(database.to_str().unwrap()).unwrap();
             let initial = Choices {
                 scheme: AppScheme::System,
@@ -49,12 +50,76 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
             );
             view.appearance = AppearanceState::Ready {
                 initial,
-                draft: initial,
+                draft: Choices {
+                    terminal: TerminalTheme::SolarizedDark,
+                    ..initial
+                },
             };
             cx.notify();
             database
         })
         .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    let (before, scroll) = handle
+        .update(cx, |view, _, _| {
+            (
+                *view.terminal_choice_bounds.borrow(),
+                view.content_scroll.clone(),
+            )
+        })
+        .unwrap();
+    assert!(
+        scroll.max_offset().height > px(120.0),
+        "monitoring must extend past the viewport"
+    );
+    assert!(before[4].is_some(), "Solarized Light rendered");
+    let terminal_focus = handle
+        .update(cx, |view, _, _| view.terminal_theme_focus[4].clone())
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.focus(&terminal_focus);
+        window.draw(cx).clear();
+        assert!(window.dispatch_keystroke(Keystroke::parse("space").unwrap(), cx));
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |view, _, _| {
+            assert_eq!(
+                view.setup_appearance_changes().terminal,
+                Some(TerminalTheme::SolarizedLight)
+            );
+            assert_eq!(
+                *view.terminal_choice_bounds.borrow(),
+                before,
+                "the choice buttons must not move on selection"
+            );
+        })
+        .unwrap();
+    scroll.set_offset(point(px(0.0), -scroll.max_offset().height));
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    assert!(
+        scroll.offset().y <= px(-120.0),
+        "lower controls must be reachable by scrolling"
+    );
+    let saved_scheme = AppScheme::current();
+    handle
+        .update(cx, |view, _, cx| {
+            view.preview_wizard_scheme(AppScheme::Midnight, cx);
+            assert_eq!(view.wizard_preview_scheme(), AppScheme::Midnight);
+            assert_eq!(
+                view.setup_appearance_changes().scheme,
+                Some(AppScheme::Midnight)
+            );
+            assert_eq!(AppScheme::current(), saved_scheme);
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    assert!(!device_path.with_extension("appearance").exists());
+
     let mut expected = [None; 3];
     for index in [0, 2, 1, 2] {
         let focus = handle
@@ -96,12 +161,16 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
     let saved = load_device_preferences(device_path.to_str().unwrap()).unwrap();
     assert!(saved.terminal_resources_enabled && saved.host_reachability_enabled);
     assert!(!saved.host_logo_detection_enabled);
+    assert_eq!(saved.terminal_theme, TerminalTheme::SolarizedLight);
     handle
         .update(cx, |view, window, cx| {
             view.skip_appearance(cx);
             assert_eq!(
                 view.setup_appearance_changes(),
-                SetupAppearanceChanges::default()
+                SetupAppearanceChanges {
+                    scheme: Some(AppScheme::System),
+                    ..Default::default()
+                }
             );
             window.remove_window();
         })

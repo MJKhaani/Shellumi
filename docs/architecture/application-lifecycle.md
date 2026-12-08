@@ -28,7 +28,7 @@ flowchart TD
 
 ## Wizard appearance preferences
 
-The native Personalize page holds only an in-memory draft. Application and terminal previews do not write settings or switch other windows. Finalization merges explicit changes into the existing device settings after vault verification and before committing the setup completion checkpoint. No vault schema, recovery artifact, or sync format changes.
+The native Personalize page holds only an in-memory draft. First-time setup starts in Follow system. Application previews scope semantic theme rendering to the wizard window, including deferred child controls; previews do not write settings or switch other windows. Terminal palette previews remain independent. Finalization merges explicit changes into the existing device settings after vault verification and before committing the setup completion checkpoint. No vault schema, recovery artifact, or sync format changes.
 
 ### Optional monitor lifecycles
 

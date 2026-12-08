@@ -2,6 +2,11 @@
 
 ## Unreleased — next-release
 
+- Follow the OS appearance on the first setup screen and preview theme choices across the wizard before saving.
+- Review undecided local SSH keys during setup and from the New Identity inspector, with explicit device-only, encrypted import, and ignore choices.
+
+- Keep terminal theme buttons in place when selected and allow setup content to scroll above the fixed footer.
+
 - Fill the available Replay area with the terminal, honor terminal appearance settings, and replace percentage buttons with a clickable, keyboard-accessible timeline.
 
 - Use the standard inventory layout for Session Logs, with searchable Grid and List views and a replay-only Back action in the top toolbar.

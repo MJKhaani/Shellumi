@@ -68,7 +68,7 @@ impl SetupWizardView {
     fn load_appearance(&mut self, cx: &mut Context<Self>) {
         self.appearance = AppearanceState::Loading;
         let database = self.device_preferences_db.clone();
-        let scheme = AppScheme::current();
+        let scheme = self.initial_app_scheme;
         let task = cx.background_executor().spawn(async move {
             let path = database
                 .to_str()
@@ -101,19 +101,50 @@ impl SetupWizardView {
         cx.notify();
     }
 
-    pub(crate) fn setup_appearance_changes(&self) -> SetupAppearanceChanges {
+    pub(super) fn wizard_preview_scheme(&self) -> AppScheme {
         match self.appearance {
-            AppearanceState::Ready { initial, draft } => draft.changes_from(initial),
-            _ => SetupAppearanceChanges::default(),
+            AppearanceState::Ready { draft, .. } => draft.scheme,
+            _ => self.initial_app_scheme,
         }
     }
 
+    fn preview_wizard_scheme(&mut self, scheme: AppScheme, cx: &mut Context<Self>) {
+        if let AppearanceState::Ready { draft, .. } = &mut self.appearance {
+            if draft.scheme != scheme {
+                self.previous_theme_preview = Some(draft.scheme);
+                draft.scheme = scheme;
+                self.theme_preview_revision = self.theme_preview_revision.wrapping_add(1);
+                tracing::debug!(theme = scheme.id(), "Previewing wizard appearance");
+                cx.refresh_windows();
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn setup_appearance_changes(&self) -> SetupAppearanceChanges {
+        let mut changes = match self.appearance {
+            AppearanceState::Ready { initial, draft } => draft.changes_from(initial),
+            _ => SetupAppearanceChanges::default(),
+        };
+        // A fresh setup that keeps the initial look also follows the OS later.
+        // Existing installs only persist explicit edits.
+        if self.first_run_system && changes.scheme.is_none() {
+            changes.scheme = Some(AppScheme::System);
+        }
+        changes
+    }
+
     pub(super) fn skip_appearance(&mut self, cx: &mut Context<Self>) {
+        let original_scheme = self.wizard_preview_scheme();
         if let AppearanceState::Ready { initial, draft } = &mut self.appearance {
             *draft = *initial;
         }
-        self.controller.navigate_to(WizardPage::ReviewAndFinish);
-        cx.notify();
+        if self.wizard_preview_scheme() != original_scheme {
+            self.previous_theme_preview = Some(original_scheme);
+            self.theme_preview_revision = self.theme_preview_revision.wrapping_add(1);
+            cx.refresh_windows();
+        }
+        self.open_ssh_key_review(cx);
     }
 
     pub(super) fn appearance_loading(&self) -> bool {
@@ -176,6 +207,13 @@ impl SetupWizardView {
         }
     }
 
+    fn choose_terminal_theme(&mut self, terminal: TerminalTheme, cx: &mut Context<Self>) {
+        if let AppearanceState::Ready { draft, .. } = &mut self.appearance {
+            draft.terminal = terminal;
+            cx.notify();
+        }
+    }
+
     pub(super) fn render_appearance_step(&self, cx: &mut Context<Self>) -> Div {
         let mut page = div().w_full().min_w_0().flex().flex_col().gap_4()
             .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD)
@@ -233,10 +271,7 @@ impl SetupWizardView {
                         card.child(div().flex_shrink_0().text_xs().child("✓"))
                     })
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
-                            draft.scheme = scheme;
-                            cx.notify();
-                        }
+                        view.preview_wizard_scheme(scheme, cx);
                     })),
                 );
             }
@@ -246,22 +281,48 @@ impl SetupWizardView {
 
         let mut terminals = div().w_full().min_w_0().flex().flex_wrap().gap_2();
         for (i, terminal) in TerminalTheme::ALL.into_iter().enumerate() {
-            terminals = terminals.child(
-                AppButton::control(
-                    ("wizard-terminal-theme", i),
-                    ButtonVariant::Secondary,
-                    ButtonSize::Sm,
-                    terminal == draft.terminal,
-                )
-                .child(terminal.label())
-                .when(terminal == draft.terminal, |option| option.child("✓"))
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
-                        draft.terminal = terminal;
-                        cx.notify();
+            let selected = terminal == draft.terminal;
+            let option = AppButton::control(
+                ("wizard-terminal-theme", i),
+                ButtonVariant::Secondary,
+                ButtonSize::Sm,
+                selected,
+            )
+            .relative()
+            .track_focus(&self.terminal_theme_focus[i])
+            .child(terminal.label())
+            // Keep the checkmark's space in every state so selecting a
+            // terminal theme never rearranges the wrapped buttons.
+            .child(
+                div()
+                    .w(px(12.0))
+                    .flex_shrink_0()
+                    .text_center()
+                    .opacity(if selected { 1.0 } else { 0.0 })
+                    .child("✓"),
+            )
+            .on_click(cx.listener(move |view, _, _, cx| view.choose_terminal_theme(terminal, cx)))
+            .on_key_down(cx.listener(
+                move |view, event: &gpui::KeyDownEvent, _, cx| {
+                    if matches!(event.keystroke.key.as_str(), "space" | "enter") && !event.is_held {
+                        view.choose_terminal_theme(terminal, cx);
+                        cx.stop_propagation();
                     }
-                })),
-            );
+                },
+            ));
+            #[cfg(feature = "monitoring-acceptance")]
+            let option = {
+                let bounds = self.terminal_choice_bounds.clone();
+                option.child(
+                    gpui::canvas(
+                        move |rect, _, _| bounds.borrow_mut()[i] = Some(rect),
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            };
+            terminals = terminals.child(option);
         }
         page.child(
             div().w_full().min_w_0().flex().flex_col().gap_2()

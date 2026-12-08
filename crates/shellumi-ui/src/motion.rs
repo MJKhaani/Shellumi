@@ -76,6 +76,21 @@ where
         .into_any_element()
 }
 
+/// A non-interactive veil from the previous surface color. Only this
+/// decoration changes its ID, so focus and scroll state survive the preview.
+pub fn theme_transition(id: impl Into<ElementId>, previous_surface: gpui::Rgba) -> AnyElement {
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .bg(previous_surface)
+        .with_animation(
+            id,
+            Animation::new(Entrance::Wizard.duration()).with_easing(entrance_ease),
+            |veil, progress| veil.opacity(0.32 * (1.0 - progress)),
+        )
+        .into_any_element()
+}
+
 pub const NOTICE_EXIT: Duration = Duration::from_millis(90);
 
 /// Exiting notices must be decorative: no focus or dismiss handlers.

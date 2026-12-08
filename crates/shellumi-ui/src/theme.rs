@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use gpui::{div, px, Div, FontWeight, IntoElement, ParentElement, Rgba, SharedString, Styled};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,10 +17,117 @@ pub enum AppScheme {
 static APP_SCHEME: AtomicU8 = AtomicU8::new(AppScheme::Dark as u8);
 static SYSTEM_LIGHT: AtomicBool = AtomicBool::new(false);
 
+thread_local! {
+    static WINDOW_PREVIEW: Cell<Option<WindowThemePreview>> = const { Cell::new(None) };
+}
+
+/// An isolated theme used until the appearance choice is committed.
+#[derive(Clone, Copy)]
+pub struct WindowThemePreview {
+    scheme: AppScheme,
+    system_light: bool,
+}
+
+impl WindowThemePreview {
+    pub fn new(scheme: AppScheme, system_light: bool) -> Self {
+        Self {
+            scheme,
+            system_light,
+        }
+    }
+
+    pub fn scope<R>(self, render: impl FnOnce() -> R) -> R {
+        struct Restore(Option<WindowThemePreview>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                WINDOW_PREVIEW.set(self.0);
+            }
+        }
+        let _restore = Restore(WINDOW_PREVIEW.replace(Some(self)));
+        render()
+    }
+
+    /// GPUI renders child views lazily, after the root Render call ends.
+    /// Carry the preview through those passes as well.
+    pub fn wrap(self, child: impl IntoElement) -> impl IntoElement {
+        PreviewElement {
+            preview: self,
+            child: child.into_any_element(),
+        }
+    }
+}
+
+struct PreviewElement {
+    preview: WindowThemePreview,
+    child: gpui::AnyElement,
+}
+
+impl IntoElement for PreviewElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for PreviewElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) -> (gpui::LayoutId, ()) {
+        (
+            self.preview.scope(|| self.child.request_layout(window, cx)),
+            (),
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) {
+        self.preview.scope(|| self.child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) {
+        self.preview.scope(|| self.child.paint(window, cx));
+    }
+}
+
 impl AppScheme {
     pub const ALL: [Self; 4] = [Self::System, Self::Dark, Self::Light, Self::Midnight];
 
     pub fn current() -> Self {
+        if let Some(preview) = WINDOW_PREVIEW.get() {
+            return preview.scheme;
+        }
         match APP_SCHEME.load(Ordering::Relaxed) {
             0 => Self::System,
             2 => Self::Light,
@@ -38,7 +146,13 @@ impl AppScheme {
 
     pub(crate) fn effective(self) -> Self {
         match self {
-            Self::System if SYSTEM_LIGHT.load(Ordering::Relaxed) => Self::Light,
+            Self::System
+                if WINDOW_PREVIEW
+                    .get()
+                    .map_or_else(|| SYSTEM_LIGHT.load(Ordering::Relaxed), |p| p.system_light) =>
+            {
+                Self::Light
+            }
             Self::System => Self::Dark,
             other => other,
         }
@@ -352,5 +466,26 @@ mod scheme_tests {
         for scheme in AppScheme::ALL {
             assert_eq!(AppScheme::from_id(scheme.id()), Some(scheme));
         }
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn window_preview_resolves_system_and_restores_surrounding_theme() {
+        WindowThemePreview::new(AppScheme::Midnight, false).scope(|| {
+            assert_eq!(AppScheme::current(), AppScheme::Midnight);
+            WindowThemePreview::new(AppScheme::System, true).scope(|| {
+                assert_eq!(AppScheme::current(), AppScheme::System);
+                assert_eq!(AppScheme::current().effective(), AppScheme::Light);
+            });
+            WindowThemePreview::new(AppScheme::System, false).scope(|| {
+                assert_eq!(AppScheme::current().effective(), AppScheme::Dark);
+            });
+            assert_eq!(AppScheme::current(), AppScheme::Midnight);
+        });
+        assert!(WINDOW_PREVIEW.get().is_none());
     }
 }

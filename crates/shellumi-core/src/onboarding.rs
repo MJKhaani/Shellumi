@@ -1070,6 +1070,7 @@ pub enum WizardPage {
     CloudRestore,
     AdditionalVaults,
     Appearance,
+    SshKeyReview,
     ReviewAndFinish,
 }
 
@@ -1091,6 +1092,7 @@ impl WizardPage {
             Self::CloudRestore => "Restore Backup",
             Self::AdditionalVaults => "More Vaults",
             Self::Appearance => "Personalize",
+            Self::SshKeyReview => "SSH Keys",
             Self::ReviewAndFinish => "Finish",
         }
     }
@@ -1111,8 +1113,9 @@ impl WizardPage {
             | Self::LocalUnlock => SetupStep::DefaultVault,
             Self::GoogleDrive | Self::CloudRestore => SetupStep::GoogleDrive,
             Self::AdditionalVaults => SetupStep::AdditionalVaults,
-            Self::Appearance => SetupStep::ReviewAndFinish,
-            Self::ReviewAndFinish => SetupStep::ReviewAndFinish,
+            Self::Appearance | Self::SshKeyReview | Self::ReviewAndFinish => {
+                SetupStep::ReviewAndFinish
+            }
         }
     }
 }
@@ -1396,7 +1399,8 @@ impl OnboardingController {
                 }
             }
             WizardPage::Appearance => WizardPage::AdditionalVaults,
-            WizardPage::ReviewAndFinish => WizardPage::Appearance,
+            WizardPage::SshKeyReview => WizardPage::Appearance,
+            WizardPage::ReviewAndFinish => WizardPage::SshKeyReview,
             _ => return false,
         };
         self.navigate_to(prev)
@@ -1415,6 +1419,12 @@ mod tests {
         let resolution = resolve_onboarding_route(&inventory, false);
         let mut controller = OnboardingController::from_resolution(&resolution);
         assert!(controller.navigate_to(WizardPage::ReviewAndFinish));
+        assert!(controller.go_back());
+        assert_eq!(controller.current_page, WizardPage::SshKeyReview);
+        assert_eq!(
+            WizardPage::SshKeyReview.to_setup_step(),
+            SetupStep::ReviewAndFinish
+        );
         assert!(controller.go_back());
         assert_eq!(controller.current_page, WizardPage::Appearance);
         assert_eq!(

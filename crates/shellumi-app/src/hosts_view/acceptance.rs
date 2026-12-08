@@ -363,3 +363,40 @@ pub fn verify_session_logs_inventory(cx: &mut App) {
         })
         .unwrap();
 }
+
+/// Verify the key-review entry point is inside the new identity inspector
+/// and cannot silently replace an edited identity draft.
+pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
+    use crate::ui::inspector::coordinator::InspectorMode;
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(720.0), px(580.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+        )
+        .unwrap();
+    handle
+        .update(cx, |app, _, cx| {
+            app.page = Some("Keychain");
+            app.hosts = crate::HostState::Loaded(Vec::new());
+            app.open_identity_inspector_mode(None, InspectorMode::Create, cx);
+            assert!(app.render_identity_key_review(cx).is_some());
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            app.inspector_mark_dirty(cx);
+            assert!(app.render_identity_key_review(cx).is_none());
+            assert!(app.inspector_coordinator.is_dirty());
+            window.remove_window();
+        })
+        .unwrap();
+}

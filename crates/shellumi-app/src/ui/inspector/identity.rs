@@ -199,6 +199,10 @@ impl Shellumi {
 
         let mut form_body = div().flex().flex_col().gap_3();
 
+        if is_create {
+            form_body = form_body.children(self.render_identity_key_review(cx));
+        }
+
         form_body = form_body
             .child(crate::ui::components::form::required_field(
                 "Identity Name",
@@ -288,6 +292,9 @@ impl Shellumi {
             if mode == InspectorMode::View {
                 self.identity_modal = None;
             } else {
+                if mode == InspectorMode::Create {
+                    self.reset_identity_key_review();
+                }
                 self.open_identity_modal(identity_id, cx);
             }
             self.invalidate_layout();

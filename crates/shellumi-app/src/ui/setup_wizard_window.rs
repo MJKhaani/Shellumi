@@ -33,6 +33,9 @@ use std::sync::Arc;
 #[path = "setup_wizard_appearance.rs"]
 pub(crate) mod appearance;
 use appearance::AppearanceState;
+#[path = "setup_wizard_ssh_review.rs"]
+mod ssh_review;
+use ssh_review::WizardKeyReview;
 
 pub(crate) type CompletionCallback =
     Arc<dyn Fn(HashMap<String, VaultKey>, u64, &mut App) + Send + Sync + 'static>;
@@ -100,7 +103,18 @@ pub struct SetupWizardView {
     pub(crate) device_preferences_db: PathBuf,
     pub(super) interface_animations: bool,
     appearance: AppearanceState,
+    initial_app_scheme: shellumi_ui::theme::AppScheme,
+    first_run_system: bool,
+    theme_preview_revision: usize,
+    previous_theme_preview: Option<shellumi_ui::theme::AppScheme>,
     monitoring_focus: [gpui::FocusHandle; 3],
+    terminal_theme_focus: [gpui::FocusHandle; 5],
+    content_scroll_page: Option<WizardPage>,
+    content_scroll: gpui::ScrollHandle,
+    #[cfg(feature = "monitoring-acceptance")]
+    terminal_choice_bounds:
+        std::rc::Rc<std::cell::RefCell<[Option<gpui::Bounds<gpui::Pixels>>; 5]>>,
+    ssh_key_review: WizardKeyReview,
 }
 
 impl SetupWizardView {
@@ -112,6 +126,9 @@ impl SetupWizardView {
     ) -> Self {
         let (inventory, resolution) = inspect_onboarding(&base_dir, explicit_reentry);
         let controller = OnboardingController::from_resolution(&resolution);
+        let first_run_system = matches!(resolution.route, OnboardingRoute::Fresh);
+        let initial_app_scheme =
+            initial_wizard_scheme(first_run_system, shellumi_ui::theme::AppScheme::current());
 
         let default_password_input =
             cx.new(|cx| TextInput::new(cx, "", "Enter a strong password").masked());
@@ -222,7 +239,17 @@ impl SetupWizardView {
             device_preferences_db,
             interface_animations: false,
             appearance: AppearanceState::default(),
+            initial_app_scheme,
+            first_run_system,
+            theme_preview_revision: 0,
+            previous_theme_preview: None,
             monitoring_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            terminal_theme_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            content_scroll_page: None,
+            content_scroll: gpui::ScrollHandle::new(),
+            #[cfg(feature = "monitoring-acceptance")]
+            terminal_choice_bounds: Default::default(),
+            ssh_key_review: WizardKeyReview::default(),
         }
     }
 
@@ -290,6 +317,7 @@ impl SetupWizardView {
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
                 (WizardPage::Appearance, "Personalize"),
+                (WizardPage::SshKeyReview, "SSH Keys"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
             OnboardingRoute::InterruptedMigration => vec![
@@ -298,6 +326,7 @@ impl SetupWizardView {
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
                 (WizardPage::Appearance, "Personalize"),
+                (WizardPage::SshKeyReview, "SSH Keys"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
             OnboardingRoute::InterruptedDiscard => vec![
@@ -307,6 +336,7 @@ impl SetupWizardView {
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
                 (WizardPage::Appearance, "Personalize"),
+                (WizardPage::SshKeyReview, "SSH Keys"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
             OnboardingRoute::InconsistentInstallation { .. } => {
@@ -319,6 +349,7 @@ impl SetupWizardView {
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
                 (WizardPage::Appearance, "Personalize"),
+                (WizardPage::SshKeyReview, "SSH Keys"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
             _ => {
@@ -329,6 +360,7 @@ impl SetupWizardView {
                         (WizardPage::CloudRestore, "Restore Backup"),
                         (WizardPage::AdditionalVaults, "More Vaults"),
                         (WizardPage::Appearance, "Personalize"),
+                        (WizardPage::SshKeyReview, "SSH Keys"),
                         (WizardPage::ReviewAndFinish, "Finish"),
                     ]
                 } else {
@@ -339,6 +371,7 @@ impl SetupWizardView {
                         (WizardPage::GoogleDrive, "Google Drive"),
                         (WizardPage::AdditionalVaults, "More Vaults"),
                         (WizardPage::Appearance, "Personalize"),
+                        (WizardPage::SshKeyReview, "SSH Keys"),
                         (WizardPage::ReviewAndFinish, "Finish"),
                     ]
                 }
@@ -560,6 +593,7 @@ impl SetupWizardView {
             WizardPage::CloudRestore => self.render_cloud_restore(cx),
             WizardPage::AdditionalVaults => self.render_additional_vaults(cx),
             WizardPage::Appearance => self.render_appearance_step(cx),
+            WizardPage::SshKeyReview => self.render_ssh_key_review(cx),
             WizardPage::ReviewAndFinish => self.render_review_and_finish(cx),
         }
     }
@@ -1536,6 +1570,13 @@ impl SetupWizardView {
                     }),
             )
             .when(connected && self.google_discovery_error.is_none(), |d| {
+                if self.ssh_review_blocks_standard_sync() {
+                    return d.child(notice_card(
+                        NoticeKind::Info,
+                        None,
+                        "Standard Google Drive sync cannot carry imported SSH keys. Use an encrypted credential backup instead.",
+                    ));
+                }
                 d.child(
                     div().w_full().min_w_0().child(
                         toggle_switch(
@@ -1544,8 +1585,10 @@ impl SetupWizardView {
                             "Enable encrypted Google Drive sync for Default Vault",
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.sync_default_opt_in = !this.sync_default_opt_in;
-                            cx.notify();
+                            if !this.ssh_review_blocks_standard_sync() {
+                                this.sync_default_opt_in = !this.sync_default_opt_in;
+                                cx.notify();
+                            }
                         })),
                     ),
                 )
@@ -2171,10 +2214,25 @@ impl SetupWizardView {
                         ButtonVariant::Primary,
                         !is_busy && !self.appearance_loading(),
                         Box::new(cx.listener(|this, _, _, cx| {
-                            this.controller.navigate_to(WizardPage::ReviewAndFinish);
-                            cx.notify();
+                            this.open_ssh_key_review(cx);
                         })),
                     ));
+            }
+            WizardPage::SshKeyReview => {
+                right = right.child(btn_or_disabled(
+                    "wizard-ssh-review-next",
+                    if self.ssh_review_has_undecided_keys() {
+                        "Skip remaining keys"
+                    } else {
+                        "Continue"
+                    },
+                    ButtonVariant::Primary,
+                    !is_busy && !self.ssh_review_writing(),
+                    Box::new(cx.listener(|this, _, _, cx| {
+                        this.controller.navigate_to(WizardPage::ReviewAndFinish);
+                        cx.notify();
+                    })),
+                ));
             }
             WizardPage::ReviewAndFinish => {
                 let is_launch_failed =
@@ -2216,12 +2274,14 @@ impl SetupWizardView {
                 "wizard-back-btn",
                 "Back",
                 ButtonVariant::Secondary,
-                can_back && !is_busy,
+                can_back && !is_busy && !self.ssh_review_writing(),
                 Box::new(cx.listener(|this, _, _, cx| {
-                    if this.controller.go_back()
-                        && this.controller.current_page == WizardPage::Appearance
-                    {
-                        this.open_appearance_step(cx);
+                    if this.controller.go_back() {
+                        match this.controller.current_page {
+                            WizardPage::Appearance => this.open_appearance_step(cx),
+                            WizardPage::SshKeyReview => this.open_ssh_key_review(cx),
+                            _ => {}
+                        }
                     }
                     cx.notify();
                 })),
@@ -2232,10 +2292,20 @@ impl SetupWizardView {
 
 impl Render for SetupWizardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        shellumi_ui::theme::AppScheme::set_system_light(matches!(
-            cx.window_appearance(),
-            gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight
-        ));
+        let preview = shellumi_ui::theme::WindowThemePreview::new(
+            self.wizard_preview_scheme(),
+            matches!(
+                cx.window_appearance(),
+                gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight
+            ),
+        );
+        let root = preview.scope(|| self.render_wizard(window, cx));
+        preview.wrap(root)
+    }
+}
+
+impl SetupWizardView {
+    fn render_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = ChromeMetrics::from_window(window);
         let viewport_w = f32::from(window.bounds().size.width);
         let show_sidebar = viewport_w >= 820.0;
@@ -2284,6 +2354,10 @@ impl Render for SetupWizardView {
             });
 
         let page = self.controller.current_page;
+        if self.content_scroll_page != Some(page) {
+            self.content_scroll_page = Some(page);
+            self.content_scroll = gpui::ScrollHandle::new();
+        }
         let body = shellumi_ui::motion::enter(
             self.render_page_body(cx),
             page.title(),
@@ -2293,6 +2367,7 @@ impl Render for SetupWizardView {
         );
         let mut content_col = div()
             .w(px(col_w))
+            .flex_shrink_0()
             .py_6()
             .px_6()
             .flex()
@@ -2317,15 +2392,18 @@ impl Render for SetupWizardView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    .track_scroll(&self.content_scroll)
                     .overflow_y_scroll()
                     .flex()
-                    .justify_center()
+                    .flex_col()
+                    .items_center()
                     .child(content_col),
             )
             .child(self.render_footer(cx));
 
         div()
             .id("setup-wizard-window-root")
+            .relative()
             .w_full()
             .h_full()
             .flex()
@@ -2343,5 +2421,44 @@ impl Render for SetupWizardView {
                     .when(show_sidebar, |d| d.child(self.render_sidebar(&steps)))
                     .child(main_pane),
             )
+            .children(
+                self.previous_theme_preview
+                    .filter(|_| self.interface_animations)
+                    .map(|previous| {
+                        shellumi_ui::motion::theme_transition(
+                            ("wizard-theme-transition", self.theme_preview_revision),
+                            previous.preview_color(MacTheme::SURFACE),
+                        )
+                    }),
+            )
+    }
+}
+
+fn initial_wizard_scheme(
+    first_run: bool,
+    saved: shellumi_ui::theme::AppScheme,
+) -> shellumi_ui::theme::AppScheme {
+    if first_run {
+        shellumi_ui::theme::AppScheme::System
+    } else {
+        saved
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::initial_wizard_scheme;
+    use shellumi_ui::theme::AppScheme;
+
+    #[test]
+    fn wizard_uses_system_on_first_run_and_preserves_existing_appearance() {
+        assert_eq!(
+            initial_wizard_scheme(true, AppScheme::Dark),
+            AppScheme::System
+        );
+        assert_eq!(
+            initial_wizard_scheme(false, AppScheme::Midnight),
+            AppScheme::Midnight
+        );
     }
 }

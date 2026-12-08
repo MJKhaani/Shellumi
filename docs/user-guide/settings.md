@@ -52,7 +52,7 @@ Overview is the default for new preference files; explicit existing Hosts prefer
 
 In Settings → Synchronization → Google Drive, select Connect / Reauthenticate. Official builds use packaged credentials; self-built clients can expand Custom OAuth configuration. Authentication uses the system browser and secure credential store without rerunning onboarding. It does not change vault synchronization consent. Live Google OAuth and native rendering acceptance remain NOT TESTED.
 
-Appearance → Color scheme offers Follow system, Graphite Dark (default), Light, and Midnight Blue. The preference is device-wide and saved separately from vault settings. The terminal palette remains independent. Legacy literal styling and platform chrome still require native visual/contrast acceptance; NOT TESTED.
+Appearance → Color scheme offers Follow system (default for new setups), Graphite Dark, Light, and Midnight Blue. The preference is device-wide and saved separately from vault settings. The terminal palette remains independent. Legacy literal styling and platform chrome still require native visual/contrast acceptance; NOT TESTED.
 
 Interface animations are on by default. Inventory sections briefly fade in when you navigate to them; changes to a search or filter do not restart the transition. Turning off **Interface animations** in Appearance removes the transition. Live terminal, replay, SFTP and remote-desktop canvases do not animate.
 
