@@ -204,10 +204,22 @@ impl Shellumi {
             ),
         };
 
-        let serial_cfg = protocol_config
-            .as_deref()
-            .and_then(|c| serde_json::from_str::<shellumi_core::SerialConfig>(c).ok())
-            .unwrap_or_default();
+        let (serial_cfg, invalid_serial_profile) = if protocol == ConnectionProtocol::Serial {
+            match SerialConfig::from_saved_config(protocol_config.as_deref(), &hostname) {
+                Ok(config) => (config, false),
+                Err(_) => {
+                    tracing::warn!(host_id = ?id, "Serial profile needs repair before saving");
+                    (SerialConfig::default(), true)
+                }
+            }
+        } else {
+            (SerialConfig::default(), false)
+        };
+        let serial_baud = if invalid_serial_profile {
+            String::new()
+        } else {
+            serial_cfg.baud_rate.to_string()
+        };
         let persisted = crate::PersistedHostAuth::from_host(
             protocol,
             host.and_then(|h| h.identity_id),
@@ -308,8 +320,11 @@ impl Shellumi {
             rd_tls_strict,
             rd_enable_audio,
             rd_enable_microphone,
-            serial_baud: cx
-                .new(|cx| TextInput::new(cx, &serial_cfg.baud_rate.to_string(), "115200")),
+            serial_baud: cx.new(|cx| TextInput::new(cx, &serial_baud, "9600")),
+            serial_ports: None,
+            serial_picker_open: false,
+            serial_scan_pending: false,
+            invalid_serial_profile,
             serial_data_bits: serial_cfg.data_bits.as_u8(),
             serial_parity: serial_cfg.parity,
             serial_stop_bits: serial_cfg.stop_bits,
@@ -518,6 +533,30 @@ impl Shellumi {
             HostEditEvent::ToggleRdMicrophone => {
                 form.rd_enable_microphone = !form.rd_enable_microphone;
             }
+            HostEditEvent::SelectSerialPort(port) => {
+                if form.protocol != ConnectionProtocol::Serial
+                    || !form
+                        .serial_ports
+                        .as_ref()
+                        .is_some_and(|ports| ports.contains(&port))
+                {
+                    return;
+                }
+                form.hostname
+                    .update(cx, |input, cx| input.set_value(&port, cx));
+                form.serial_picker_open = false;
+            }
+            HostEditEvent::ApplySerialConsolePreset => {
+                if form.protocol != ConnectionProtocol::Serial {
+                    return;
+                }
+                form.serial_baud
+                    .update(cx, |input, cx| input.set_value("9600", cx));
+                form.serial_data_bits = 8;
+                form.serial_parity = shellumi_core::SerialParity::None;
+                form.serial_stop_bits = shellumi_core::SerialStopBits::One;
+                form.serial_flow_control = shellumi_core::SerialFlowControl::None;
+            }
             HostEditEvent::SetSerialDataBits(bits) => {
                 form.serial_data_bits = bits;
             }
@@ -535,6 +574,42 @@ impl Shellumi {
         cx.notify();
     }
 
+    /// Enumeration is best-effort and does not open adapters or change the draft.
+    pub(crate) fn refresh_serial_devices(&mut self, draft_gen: u64, cx: &mut Context<Self>) {
+        let Some(form) = self.form.as_mut().filter(|form| {
+            form.draft_generation == draft_gen
+                && form.protocol == ConnectionProtocol::Serial
+                && !form.serial_scan_pending
+        }) else {
+            return;
+        };
+        form.serial_scan_pending = true;
+        form.serial_picker_open = true;
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async { shellumi_core::discover_serial_ports() });
+        cx.spawn(async move |entity, cx| {
+            let ports = task.await;
+            let _ = entity.update(cx, |app, cx| {
+                let Some(form) = app
+                    .form
+                    .as_mut()
+                    .filter(|form| form.draft_generation == draft_gen)
+                else {
+                    return;
+                };
+                form.serial_scan_pending = false;
+                if form.protocol == ConnectionProtocol::Serial {
+                    tracing::debug!(count = ports.len(), "Refreshed local serial device list");
+                    form.serial_ports = Some(ports);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn set_form_protocol(
         &mut self,
         protocol: ConnectionProtocol,
@@ -549,6 +624,7 @@ impl Shellumi {
         let old_caps = shellumi_core::ProtocolCapabilities::for_protocol(form.protocol);
         let new_caps = shellumi_core::ProtocolCapabilities::for_protocol(protocol);
         form.protocol = protocol;
+        form.serial_picker_open = false;
         form.protocol_picker_open = false;
         form.identity_picker_open = false;
 
@@ -753,6 +829,7 @@ impl Shellumi {
         let caps = shellumi_core::ProtocolCapabilities::for_protocol(proto);
 
         // Protocol-specific validation before starting async writes
+        let mut serial_config_json = None;
         let destination = if proto == ConnectionProtocol::Local {
             let local_host = if host.trim().is_empty() {
                 "localhost"
@@ -775,40 +852,26 @@ impl Shellumi {
                 }
             }
         } else if proto == ConnectionProtocol::Serial {
-            let dev_path = host.trim();
-            if dev_path.is_empty() || dev_path.chars().any(char::is_control) {
-                let msg =
-                    "Enter a valid serial device path (e.g. /dev/ttyUSB0 or COM3).".to_string();
-                self.form_error = Some(msg.clone());
-                self.inspector_coordinator.fail_save(&active_vid, gen, msg);
-                cx.notify();
-                return;
-            }
-            let baud_ok = form
-                .serial_baud
-                .read(cx)
-                .value()
-                .trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|&b| b > 0);
-            if baud_ok.is_none() {
-                let msg = "Enter a valid serial baud rate (e.g. 9600, 115200).".to_string();
-                self.form_error = Some(msg.clone());
-                self.inspector_coordinator.fail_save(&active_vid, gen, msg);
-                cx.notify();
-                return;
-            }
-            match SshDestination::new(dev_path, "serial", 1) {
-                Ok(d) => d,
-                Err(error) => {
-                    let msg = error.to_string();
+            let config = match build_serial_profile(
+                &host,
+                form.serial_baud.read(cx).value(),
+                form.serial_data_bits,
+                form.serial_parity,
+                form.serial_stop_bits,
+                form.serial_flow_control,
+            ) {
+                Ok(config) => config,
+                Err(msg) => {
+                    tracing::debug!("Rejected invalid serial connection settings");
                     self.form_error = Some(msg.clone());
                     self.inspector_coordinator.fail_save(&active_vid, gen, msg);
                     cx.notify();
                     return;
                 }
-            }
+            };
+            let (endpoint, json) = config;
+            serial_config_json = Some(json);
+            endpoint
         } else {
             let username = if username.trim().is_empty() {
                 if self.host_inherited_username(form, cx).is_some() {
@@ -1041,27 +1104,7 @@ impl Shellumi {
                 cfg.enable_microphone = form.rd_enable_microphone;
                 serde_json::to_string(&cfg).ok()
             }
-            ConnectionProtocol::Serial => {
-                let baud = form
-                    .serial_baud
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .parse::<u32>()
-                    .unwrap_or(115200);
-                let mut cfg =
-                    shellumi_core::SerialConfig::new(destination.host(), baud).unwrap_or_default();
-                cfg.data_bits = match form.serial_data_bits {
-                    5 => shellumi_core::SerialDataBits::Five,
-                    6 => shellumi_core::SerialDataBits::Six,
-                    7 => shellumi_core::SerialDataBits::Seven,
-                    _ => shellumi_core::SerialDataBits::Eight,
-                };
-                cfg.parity = form.serial_parity;
-                cfg.stop_bits = form.serial_stop_bits;
-                cfg.flow_control = form.serial_flow_control;
-                serde_json::to_string(&cfg).ok()
-            }
+            ConnectionProtocol::Serial => serial_config_json,
             _ => form.protocol_config.clone(),
         };
 
@@ -1929,5 +1972,69 @@ mod tests {
         .unwrap();
         assert_eq!(target, None);
         assert_eq!(old_refs, vec![replaced_ref]);
+    }
+}
+
+fn build_serial_profile(
+    device: &str,
+    baud: &str,
+    data_bits: u8,
+    parity: shellumi_core::SerialParity,
+    stop_bits: shellumi_core::SerialStopBits,
+    flow_control: shellumi_core::SerialFlowControl,
+) -> Result<(SshDestination, String), String> {
+    let baud = baud.trim().parse::<u32>().map_err(|_| {
+        "Enter a serial baud rate as a positive whole number (e.g. 9600).".to_owned()
+    })?;
+    let mut config = SerialConfig::new(device, baud).map_err(|error| error.to_string())?;
+    config.data_bits = match data_bits {
+        5 => shellumi_core::SerialDataBits::Five,
+        6 => shellumi_core::SerialDataBits::Six,
+        7 => shellumi_core::SerialDataBits::Seven,
+        8 => shellumi_core::SerialDataBits::Eight,
+        _ => return Err("Select 5, 6, 7, or 8 serial data bits.".to_owned()),
+    };
+    config.parity = parity;
+    config.stop_bits = stop_bits;
+    config.flow_control = flow_control;
+    config.validate().map_err(|error| error.to_string())?;
+    // The existing vault representation still carries a legacy destination.
+    // Always write the same validated device to that field and the profile.
+    let destination = SshDestination::new(&config.port, "serial", 1).map_err(|_| {
+        "Enter a serial device path without whitespace or control characters.".to_owned()
+    })?;
+    let json = serde_json::to_string(&config)
+        .map_err(|_| "Could not encode the serial connection settings.".to_owned())?;
+    Ok((destination, json))
+}
+
+#[cfg(test)]
+mod serial_profile_tests {
+    use super::*;
+    use shellumi_core::{SerialDataBits, SerialFlowControl, SerialParity, SerialStopBits};
+
+    #[test]
+    fn inspector_serial_profile_preserves_framing_and_rejects_bad_baud() {
+        let build = |baud| {
+            build_serial_profile(
+                "COM3",
+                baud,
+                7,
+                SerialParity::Even,
+                SerialStopBits::Two,
+                SerialFlowControl::Hardware,
+            )
+        };
+        let (destination, json) = build(" 9600 ").unwrap();
+        let saved = SerialConfig::from_saved_config(Some(&json), destination.host()).unwrap();
+        assert_eq!(destination.host(), "COM3");
+        assert_eq!(saved.baud_rate, 9600);
+        assert_eq!(saved.data_bits, SerialDataBits::Seven);
+        assert_eq!(saved.parity, SerialParity::Even);
+        assert_eq!(saved.stop_bits, SerialStopBits::Two);
+        assert_eq!(saved.flow_control, SerialFlowControl::Hardware);
+        for bad in ["0", "4000001", "", "bogus"] {
+            assert!(build(bad).is_err());
+        }
     }
 }

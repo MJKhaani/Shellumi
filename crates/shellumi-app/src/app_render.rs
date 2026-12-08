@@ -478,73 +478,97 @@ impl Render for Shellumi {
 
                                 if !is_sftp && tab.kind != SessionKind::RemoteDesktop {
                                     use crate::ui::icon::{Icon, IconName};
-                                    actions_bar =
-                                        actions_bar
-                                            .child(
-                                                AppButton::responsive_toolbar(
-                                                    "split-vertical",
-                                                    Icon::new(IconName::SplitView).size(18.0),
-                                                    "Split vertical",
-                                                    ButtonVariant::Secondary,
-                                                    false,
-                                                    compact_toolbar,
-                                                )
-                                                .on_click(cx.listener(|app, _, window, cx| {
+                                    actions_bar = actions_bar
+                                        .child(
+                                            AppButton::responsive_toolbar(
+                                                "split-vertical",
+                                                Icon::new(IconName::SplitView).size(18.0),
+                                                "Split vertical",
+                                                ButtonVariant::Secondary,
+                                                false,
+                                                compact_toolbar,
+                                            )
+                                            .on_click(
+                                                cx.listener(|app, _, window, cx| {
                                                     app.split_pane(
                                                         SplitDirection::Vertical,
                                                         window,
                                                         cx,
                                                     )
-                                                })),
+                                                }),
+                                            ),
+                                        )
+                                        .child(
+                                            AppButton::responsive_toolbar(
+                                                "split-horizontal",
+                                                Icon::new(IconName::GridView).size(18.0),
+                                                "Split horizontal",
+                                                ButtonVariant::Secondary,
+                                                false,
+                                                compact_toolbar,
                                             )
-                                            .child(
-                                                AppButton::responsive_toolbar(
-                                                    "split-horizontal",
-                                                    Icon::new(IconName::GridView).size(18.0),
-                                                    "Split horizontal",
-                                                    ButtonVariant::Secondary,
-                                                    false,
-                                                    compact_toolbar,
-                                                )
-                                                .on_click(cx.listener(|app, _, window, cx| {
+                                            .on_click(
+                                                cx.listener(|app, _, window, cx| {
                                                     app.split_pane(
                                                         SplitDirection::Horizontal,
                                                         window,
                                                         cx,
                                                     )
-                                                })),
-                                            )
-                                            .when(tab.panes.len() >= 2, |toolbar| {
+                                                }),
+                                            ),
+                                        )
+                                        .when(
+                                            tab.panes.get(tab.active_pane_idx).is_some_and(
+                                                |pane| pane.kind == SessionKind::Serial,
+                                            ),
+                                            |toolbar| {
                                                 toolbar.child(
                                                     AppButton::responsive_toolbar(
-                                                        "save-terminal-workspace",
-                                                        Icon::new(IconName::NewWorkspace)
-                                                            .size(18.0),
-                                                        "Save workspace",
+                                                        "reconnect-serial-pane",
+                                                        Icon::new(IconName::Reconnect).size(18.0),
+                                                        "Reconnect serial",
                                                         ButtonVariant::Secondary,
                                                         false,
                                                         compact_toolbar,
                                                     )
-                                                    .on_click(cx.listener(|app, _, _, cx| {
-                                                        app.save_current_layout_as_workspace(cx);
+                                                    .on_click(cx.listener(|app, _, window, cx| {
+                                                        app.reconnect_active_session(window, cx);
                                                     })),
                                                 )
-                                            })
-                                            .child(
+                                            },
+                                        )
+                                        .when(tab.panes.len() >= 2, |toolbar| {
+                                            toolbar.child(
                                                 AppButton::responsive_toolbar(
-                                                    "toggle-snippets",
-                                                    Icon::new(IconName::Snippets).size(18.0),
-                                                    "Snippets",
+                                                    "save-terminal-workspace",
+                                                    Icon::new(IconName::NewWorkspace).size(18.0),
+                                                    "Save workspace",
                                                     ButtonVariant::Secondary,
-                                                    self.snippets_panel_open,
+                                                    false,
                                                     compact_toolbar,
                                                 )
                                                 .on_click(cx.listener(|app, _, _, cx| {
+                                                    app.save_current_layout_as_workspace(cx);
+                                                })),
+                                            )
+                                        })
+                                        .child(
+                                            AppButton::responsive_toolbar(
+                                                "toggle-snippets",
+                                                Icon::new(IconName::Snippets).size(18.0),
+                                                "Snippets",
+                                                ButtonVariant::Secondary,
+                                                self.snippets_panel_open,
+                                                compact_toolbar,
+                                            )
+                                            .on_click(
+                                                cx.listener(|app, _, _, cx| {
                                                     app.snippets_panel_open =
                                                         !app.snippets_panel_open;
                                                     cx.notify();
-                                                })),
-                                            );
+                                                }),
+                                            ),
+                                        );
 
                                     if tab.panes.len() > 1 {
                                         let is_on = self.broadcast_manager.is_enabled();

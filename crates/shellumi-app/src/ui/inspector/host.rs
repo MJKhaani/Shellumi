@@ -537,9 +537,30 @@ impl Shellumi {
         }
 
         if proto == ConnectionProtocol::Serial {
+            if form.invalid_serial_profile {
+                form_body = form_body.child(inline_notice(
+                    None,
+                    "Saved serial settings could not be read. Confirm the device and enter a baud rate or select a preset before saving.",
+                    true,
+                ));
+            }
             form_body = form_body
-                .child(required_field("Serial Device Path", form.hostname.clone()))
-                .child(required_field("Baud Rate", form.serial_baud.clone()));
+                .child(self.render_serial_device_picker(form, cx))
+                .child(required_field("Baud Rate", form.serial_baud.clone()))
+                .child(
+                    AppButton::new(
+                        "serial-console-preset",
+                        "Console: 9600 8N1",
+                        ButtonVariant::Secondary,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.apply_host_edit(
+                            draft_gen,
+                            crate::HostEditEvent::ApplySerialConsolePreset,
+                            cx,
+                        );
+                    })),
+                );
         } else if proto == ConnectionProtocol::Local {
             form_body = form_body.child(inline_notice(
                 None,
@@ -1744,6 +1765,66 @@ impl Shellumi {
         }
 
         container
+    }
+
+    fn render_serial_device_picker(&self, form: &crate::HostForm, cx: &mut Context<Self>) -> Div {
+        let generation = form.draft_generation;
+        let selected = form.hostname.read(cx).value().trim().to_owned();
+        let trigger = combo_box_trigger(
+            "serial-device-picker",
+            if form.serial_scan_pending {
+                "Scanning for serial devices…"
+            } else {
+                "Detected serial devices"
+            },
+            form.serial_picker_open,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            let Some(form) = app.form.as_mut().filter(|form| {
+                form.draft_generation == generation && form.protocol == ConnectionProtocol::Serial
+            }) else {
+                return;
+            };
+            if form.serial_picker_open || form.serial_ports.is_some() || form.serial_scan_pending {
+                form.serial_picker_open = !form.serial_picker_open;
+                cx.notify();
+            } else {
+                app.refresh_serial_devices(generation, cx);
+            }
+        }));
+        let menu = form.serial_picker_open.then(|| {
+            let mut list = div().id("serial-device-options");
+            if form.serial_scan_pending {
+                list = list.child(inline_notice(None, "Looking for local serial devices…", false));
+            } else if let Some(ports) = form.serial_ports.as_ref().filter(|ports| !ports.is_empty()) {
+                for (idx, port) in ports.iter().enumerate() {
+                    let port = port.clone();
+                    list = list.child(
+                        combo_box_option(("serial-device-option", idx), port.clone(), port == selected)
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.apply_host_edit(generation, crate::HostEditEvent::SelectSerialPort(port.clone()), cx);
+                            })),
+                    );
+                }
+            } else {
+                list = list.child(inline_notice(
+                    None, "No local serial devices found. Plug in an adapter or enter the device path manually.", false,
+                ));
+            }
+            if !form.serial_scan_pending {
+                list = list.child(
+                    AppButton::new("serial-device-refresh", "Refresh devices", ButtonVariant::Ghost)
+                        .on_click(cx.listener(move |app, _, _, cx| app.refresh_serial_devices(generation, cx))),
+                );
+            }
+            list
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(required_field("Serial Device Path", form.hostname.clone()))
+            .child(combo_box(trigger, menu, self.host_combo_width()))
     }
 
     fn render_serial_options(

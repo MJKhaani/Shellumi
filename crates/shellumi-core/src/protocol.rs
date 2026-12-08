@@ -639,22 +639,41 @@ impl SerialConfig {
     ];
 
     pub fn new(port: impl Into<String>, baud_rate: u32) -> Result<Self, ProtocolError> {
-        let port_str = port.into();
-        let trimmed = port_str.trim().to_string();
-        if trimmed.is_empty() {
-            return Err(ProtocolError::EmptyPortPath);
-        }
-        if !Self::is_valid_baud_rate(baud_rate) {
-            return Err(ProtocolError::InvalidBaudRate(baud_rate));
-        }
-        Ok(Self {
-            port: trimmed,
+        let port = port.into();
+        let config = Self {
+            port: port.trim().to_owned(),
             baud_rate,
-            data_bits: SerialDataBits::Eight,
-            parity: SerialParity::None,
-            stop_bits: SerialStopBits::One,
-            flow_control: SerialFlowControl::None,
-        })
+            ..Self::default()
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Check portable syntax and framing without opening or probing a port.
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        crate::serial::validate_port_name(&self.port)?;
+        if !Self::is_valid_baud_rate(self.baud_rate) {
+            return Err(ProtocolError::InvalidBaudRate(self.baud_rate));
+        }
+        Ok(())
+    }
+
+    /// Decode an explicitly saved profile. Only legacy records with no serial
+    /// configuration may use the saved destination and default framing.
+    pub fn from_saved_config(json: Option<&str>, destination: &str) -> Result<Self, ProtocolError> {
+        let Some(json) = json else {
+            return Self::new(destination, Self::default().baud_rate);
+        };
+        let mut config: Self =
+            serde_json::from_str(json).map_err(|_| ProtocolError::InvalidSavedSerialConfig)?;
+        config.port = config.port.trim().to_owned();
+        config.validate()?;
+        let destination = destination.trim();
+        crate::serial::validate_port_name(destination)?;
+        if !crate::serial::same_port_name(&config.port, destination) {
+            return Err(ProtocolError::SerialPortMismatch);
+        }
+        Ok(config)
     }
 
     pub fn is_valid_baud_rate(baud: u32) -> bool {
@@ -682,46 +701,9 @@ impl SerialConfig {
         )
     }
 
-    /// Builds command-line arguments for standard screen/cu serial dispatch.
-    pub fn build_arguments(&self) -> Vec<String> {
-        vec![self.port.clone(), self.baud_rate.to_string()]
-    }
-
-    /// Discovers candidate serial device ports on the local machine.
+    /// Discover candidate serial ports without opening any adapter.
     pub fn discover_serial_ports() -> Vec<String> {
-        let mut ports = Vec::new();
-
-        #[cfg(unix)]
-        {
-            if let Ok(entries) = std::fs::read_dir("/dev") {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                        // macOS USB/serial ports: cu.usbserial*, cu.usbmodem*, tty.usb*
-                        // Linux USB/serial ports: ttyUSB*, ttyACM*, ttyS*
-                        if name.starts_with("cu.usb")
-                            || name.starts_with("tty.usb")
-                            || name.starts_with("ttyUSB")
-                            || name.starts_with("ttyACM")
-                            || name.starts_with("cu.SLAB")
-                            || name.starts_with("cu.wchusb")
-                        {
-                            ports.push(path.to_string_lossy().into_owned());
-                        }
-                    }
-                }
-            }
-        }
-
-        #[cfg(windows)]
-        {
-            for i in 1..=32 {
-                ports.push(format!("COM{i}"));
-            }
-        }
-
-        ports.sort();
-        ports
+        crate::discover_serial_ports()
     }
 }
 
@@ -1418,6 +1400,9 @@ pub enum ProtocolError {
     InvalidPredictMode(String),
     InvalidBaudRate(u32),
     EmptyPortPath,
+    InvalidSerialPortPath,
+    InvalidSavedSerialConfig,
+    SerialPortMismatch,
     EmptyHostname,
     InvalidPort(u16),
     InvalidRfbVersion(String),
@@ -1437,6 +1422,9 @@ impl std::fmt::Display for ProtocolError {
             Self::InvalidPredictMode(m) => write!(f, "Invalid mosh predict mode: '{m}'"),
             Self::InvalidBaudRate(b) => write!(f, "Invalid serial baud rate: {b}"),
             Self::EmptyPortPath => write!(f, "Serial device port path cannot be empty"),
+            Self::InvalidSerialPortPath => write!(f, "Choose a COM port or a serial device path under /dev."),
+            Self::InvalidSavedSerialConfig => write!(f, "Saved serial settings are invalid. Edit the host and save valid serial settings."),
+            Self::SerialPortMismatch => write!(f, "The saved serial device does not match the host device. Edit the host and select the intended device."),
             Self::EmptyHostname => write!(f, "Hostname cannot be empty"),
             Self::InvalidPort(p) => write!(f, "Invalid port number: {p}"),
             Self::InvalidRfbVersion(v) => write!(f, "Invalid RFB protocol version string: '{v}'"),

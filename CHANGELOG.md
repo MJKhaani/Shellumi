@@ -2,6 +2,7 @@
 
 ## Unreleased — next-release
 
+- Use native serial connections on desktop and CLI, apply all saved framing, discover local devices, and reconnect only to a verified adapter.
 - Preview custom terminal splits in Workspaces and save new workspaces only when they have more than one pane. Older single-pane workspaces are hidden in the desktop app without deleting their vault records.
 - Identify groups that contain subgroups with a compact folder icon, without a subgroup count.
 - Show a dismissible What’s New view with bundled release notes after an update.

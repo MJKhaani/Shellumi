@@ -164,6 +164,12 @@ impl Shellumi {
         let Some(tab) = self.tabs.get(active_idx) else {
             return;
         };
+        if let Some(pane) = tab.panes.get(tab.active_pane_idx) {
+            if pane.kind == SessionKind::Serial {
+                self.reconnect_serial_pane(tab.id, pane.id, cx);
+                return;
+            }
+        }
         if tab.kind == SessionKind::Local {
             let tab_id = tab.id;
             self.close_tab(tab_id, window, cx);

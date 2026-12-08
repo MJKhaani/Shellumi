@@ -14,10 +14,10 @@ use shellumi_core::{
     HostGroup, MobileFfiBridge, MobileLifecycleEvent, MobileLifecycleManager, MobilePlatform,
     MoshConfig, MoshPredictMode, MultiplayerSession, NewIdentity, OpenFlags, OpenSshCertificate,
     PaletteAction, PaletteCategory, PaletteCommand, PaletteRegistry, PasswordPromptDetector,
-    PlaybackSpeed, PlaybackStatus, PortForwardRule, ProtocolError, SerialConfig, SessionRedactor,
-    SftpClient, SftpConnectOptions, SftpPacket, SharedVault, SharingAuditRecord, Snippet,
-    SshDestination, SyncCycleResult, SyncVault, SystemHttpTransport, TeamMember, TeamRole,
-    TelnetConfig, TransferDirection, TransferQueue, VirtualAccessoryBar, DEFAULT_KDF_ITERATIONS,
+    PlaybackSpeed, PlaybackStatus, PortForwardRule, ProtocolError, SessionRedactor, SftpClient,
+    SftpConnectOptions, SftpPacket, SharedVault, SharingAuditRecord, Snippet, SshDestination,
+    SyncCycleResult, SyncVault, SystemHttpTransport, TeamMember, TeamRole, TelnetConfig,
+    TransferDirection, TransferQueue, VirtualAccessoryBar, DEFAULT_KDF_ITERATIONS,
     DEFAULT_KEYCHAIN_SERVICE,
 };
 use shellumi_storage::{
@@ -25,6 +25,8 @@ use shellumi_storage::{
 };
 use std::str::FromStr;
 use std::{collections::HashMap, env, error::Error, fs, io, process::Command};
+
+mod serial_cli;
 
 const USAGE: &str = "Usage:
   shellumi-cli <database-path> list [--group <group>] [--tag <tag>] [--search <query>]
@@ -107,7 +109,7 @@ const USAGE: &str = "Usage:
   shellumi-cli <database-path> quick-connect <user@host[:port]>
   shellumi-cli <database-path> mosh <user@host[:port]> [--ssh-port <port>] [--predict <adaptive|always|never|experimental>]
   shellumi-cli <database-path> telnet <host> [port]
-  shellumi-cli <database-path> serial <port> [--baud <baud>]
+  shellumi-cli <database-path> serial <device> [--baud <baud>] [--data-bits <5|6|7|8>] [--parity <none|even|odd>] [--stop-bits <1|2>] [--flow-control <none|software|hardware>]
   shellumi-cli winrm probe <https://hostname[:port][/wsman]>
   shellumi-cli serial-ports
   shellumi-cli <database-path> import-ssh-config <config-path>
@@ -1303,6 +1305,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let proto: ConnectionProtocol = protocol
                 .parse()
                 .map_err(|e: ProtocolError| invalid(&e.to_string()))?;
+            let protocol_config = if proto == ConnectionProtocol::Serial {
+                Some(serial_cli::config_for_host(
+                    destination.host(),
+                    extra,
+                    protocol_config.as_deref(),
+                    None,
+                )?)
+            } else {
+                protocol_config
+            };
 
             println!(
                 "{}",
@@ -1346,6 +1358,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 .transpose()?;
 
             let existing_host = store.get_host(id).await?;
+            // Keep the explicit JSON distinct from an old record. When changing
+            // the device, validate the old record against its old destination
+            // before carrying framing forward.
+            let supplied_serial_json = protocol_config.clone();
             let (final_proto, final_conf, final_identity) = if let Some(p) = protocol {
                 let parsed: ConnectionProtocol = p
                     .parse()
@@ -1363,6 +1379,25 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 )
             } else {
                 ("ssh".to_string(), protocol_config, identity_flag)
+            };
+
+            let (final_conf, final_identity) = if final_proto == ConnectionProtocol::Serial.as_str()
+            {
+                let previous = existing_host
+                    .as_ref()
+                    .filter(|host| host.protocol() == ConnectionProtocol::Serial)
+                    .map(|host| (host.destination.host(), host.protocol_config.as_deref()));
+                (
+                    Some(serial_cli::config_for_host(
+                        destination.host(),
+                        extra,
+                        supplied_serial_json.as_deref(),
+                        previous,
+                    )?),
+                    None,
+                )
+            } else {
+                (final_conf, final_identity)
             };
 
             if !store
@@ -1397,8 +1432,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 .into_iter()
                 .find(|host| host.id == id)
                 .ok_or_else(|| invalid("Host ID not found."))?;
-            let effective_dest = store.get_effective_destination(&host).await?;
             let proto = host.protocol();
+            let effective_dest = if proto == ConnectionProtocol::Serial {
+                host.destination.clone()
+            } else {
+                store.get_effective_destination(&host).await?
+            };
 
             if host.startup_snippet_id.is_some() && !proto.supports_startup_snippet() {
                 eprintln!("Warning: Startup snippets are not supported for {proto} sessions.");
@@ -1453,27 +1492,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 ConnectionProtocol::Serial => {
-                    let serial_cfg = host
-                        .protocol_config
-                        .as_deref()
-                        .and_then(|c| serde_json::from_str::<SerialConfig>(c).ok())
-                        .unwrap_or_else(|| {
-                            SerialConfig::new(effective_dest.host(), 115200).unwrap_or_default()
-                        });
-                    println!(
-                        "Connecting to serial port {} ({})",
-                        serial_cfg.port,
-                        serial_cfg.summary()
-                    );
-                    let mut cmd = Command::new("screen");
-                    cmd.args(serial_cfg.build_arguments());
-                    let status = cmd.status()?;
-                    if !status.success() {
-                        return Err(io::Error::other(format!(
-                            "Serial terminal exited with {status}"
-                        ))
-                        .into());
-                    }
+                    let config = serial_cli::load_profile(
+                        host.protocol_config.as_deref(),
+                        host.destination.host(),
+                    )?;
+                    serial_cli::run(&config)?;
                 }
                 ConnectionProtocol::Local => {
                     let mut cmd = Command::new(
@@ -1604,25 +1627,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
         "serial" => {
-            let port = &args[2];
-            let extra = &args[3..];
-            let baud: u32 = extract_flag(extra, "--baud")
-                .map(|b| {
-                    b.parse()
-                        .map_err(|_| invalid("Baud rate must be an integer."))
-                })
-                .transpose()?
-                .unwrap_or(115200);
-            let cfg = SerialConfig::new(port, baud).map_err(|e| invalid(&e.to_string()))?;
-            println!("Connecting to serial port {} ({})...", port, cfg.summary());
-            let mut cmd = Command::new("screen");
-            cmd.args(cfg.build_arguments());
-            let status = cmd.status()?;
-            if !status.success() {
-                return Err(
-                    io::Error::other(format!("Serial terminal exited with {status}")).into(),
-                );
-            }
+            let config = serial_cli::config_for_terminal(&args[2], &args[3..])?;
+            serial_cli::run(&config)?;
         }
         "identity" => {
             let sub = args[2].as_str();

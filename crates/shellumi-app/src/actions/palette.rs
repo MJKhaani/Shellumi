@@ -8,12 +8,18 @@ impl Shellumi {
         // 1. Saved hosts
         if let HostState::Loaded(hosts) = &self.hosts {
             for h in hosts {
-                let dest_str = format!(
-                    "SSH: {}@{}:{}",
-                    h.destination.username(),
-                    h.destination.host(),
-                    h.destination.port()
-                );
+                let protocol = h.protocol();
+                let dest_str = if protocol == ConnectionProtocol::Serial {
+                    format!("Serial: {}", h.destination.host())
+                } else {
+                    format!(
+                        "{}: {}@{}:{}",
+                        protocol.display_name(),
+                        h.destination.username(),
+                        h.destination.host(),
+                        h.destination.port()
+                    )
+                };
                 registry.register(
                     PaletteCommand::new(
                         format!("host:{}", h.id),
@@ -28,19 +34,21 @@ impl Shellumi {
                     .with_keywords(h.tags.clone()),
                 );
 
-                registry.register(
-                    PaletteCommand::new(
-                        format!("sftp:{}", h.id),
-                        format!("Open SFTP: {}", h.name),
-                        format!("SFTP file transfer session with {}", h.name),
-                        PaletteCategory::Sftp,
-                        PaletteAction::ConnectSftp {
-                            host_id: h.id,
-                            host_name: h.name.clone(),
-                        },
-                    )
-                    .with_keywords(h.tags.clone()),
-                );
+                if protocol.supports_sftp() {
+                    registry.register(
+                        PaletteCommand::new(
+                            format!("sftp:{}", h.id),
+                            format!("Open SFTP: {}", h.name),
+                            format!("SFTP file transfer session with {}", h.name),
+                            PaletteCategory::Sftp,
+                            PaletteAction::ConnectSftp {
+                                host_id: h.id,
+                                host_name: h.name.clone(),
+                            },
+                        )
+                        .with_keywords(h.tags.clone()),
+                    );
+                }
             }
         }
 

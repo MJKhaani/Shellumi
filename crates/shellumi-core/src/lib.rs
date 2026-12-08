@@ -138,10 +138,7 @@ pub use protocol::{
     SerialFlowControl, SerialParity, SerialStopBits, TelnetCommandFrame, TelnetConfig, VncConfig,
 };
 
-/// Discovers candidate serial device ports on the local machine.
-pub fn discover_serial_ports() -> Vec<String> {
-    SerialConfig::discover_serial_ports()
-}
+mod serial;
 pub use onboarding::{
     resolve_onboarding_route, ArtifactState, DiscardInventoryStatus, InstallationInventory,
     LegacySourceStatus, ManifestLayout, MigrationInventoryStatus, OnboardingController,
@@ -155,6 +152,11 @@ pub use recording::{
     RecordingLifecycleState, RecordingRecoveryJournal, SessionRecordingMetadata,
     SessionRecordingSummary, SessionRedactor,
 };
+pub use serial::{
+    discover_serial_ports, serial_device_identity, SerialDeviceIdentity, SerialOpenError,
+};
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+pub use serial::{open_serial_port, NativeSerialPort, SERIAL_IO_TIMEOUT};
 pub use setup::{
     verify_setup_integrity, CloudVaultSummary, ConfiguredVaultSummary, InstallationStatus,
     SetupError, SetupState, SetupStep, SetupVerificationReport, SetupWizardMode, SETUP_STATE_FILE,

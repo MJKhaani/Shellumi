@@ -149,10 +149,7 @@ fn verifies_serial_config_validation_and_formatting() {
     assert_eq!(serial.baud_rate, 115200);
     assert_eq!(serial.mode_string(), "115200 8N1");
     assert_eq!(serial.summary(), "/dev/ttyUSB0 · 115200 8N1 (Flow: none)");
-    assert_eq!(
-        serial.build_arguments(),
-        vec!["/dev/ttyUSB0".to_string(), "115200".to_string()]
-    );
+    assert!(serial.validate().is_ok());
 
     assert_eq!(
         SerialConfig::new("", 115200),

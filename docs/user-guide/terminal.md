@@ -12,11 +12,17 @@ Shellumi's GPU-accelerated terminal (`shellumi-terminal` + GPUI) handles interac
 | --- | --- | --- |
 | **SSHv2** | Implemented | External system OpenSSH (`ssh`) transport with TOFU `known_hosts` verification, jump hosts, askpass credential handling, and port forwarding. |
 | **Local Terminal** | Implemented | Native PTY on macOS/Linux (`$SHELL` / `/bin/sh`) and ConPTY on Windows (`%COMSPEC%` / `cmd.exe`; Windows interactive `NOT TESTED`). |
-| **Serial** | Implemented (core + CLI) | Device discovery (`shellumi-cli serial-ports`) and configurable baud rate. |
+| **Serial** | Experimental (desktop + CLI) | Native serial I/O and local device discovery on macOS, Linux and Windows; USB hardware acceptance pending. |
 | **Telnet** | Partial | Option negotiation & unencrypted-traffic warning; live telnet server `NOT TESTED`. |
 | **Mosh** | Partial | Capability config, prediction modes (`adaptive`/`always`/`never`/`experimental`), and askpass error propagation (`build_mosh_terminal_command`); requires `mosh-client`/`mosh-server`, live Mosh server `NOT TESTED`. |
 
 ---
+
+## Serial consoles
+
+Create a **Serial** host, select a detected local port or enter its device path, and choose the framing your equipment expects. The **Console: 9600 8N1** preset selects eight data bits, no parity, one stop bit, and no flow control. Shellumi applies all the selected fields, not just the baud rate. Serial is a local device connection; reselect the port if a restored profile names a path that does not exist on this computer.
+
+For a quick session, enter `serial:COM3@9600` or `serial:/dev/ttyUSB0@9600` in Quick Connect. Without `@baud`, the default is 115200. Advanced framing is configured in a saved host. The native transport uses [serialport-rs 4.10.1](https://crates.io/crates/serialport/4.10.1), licensed under MPL-2.0; the CLI uses [crossterm 0.29.0](https://crates.io/crates/crossterm/0.29.0) under MIT for interactive terminal input. Use **Reconnect serial** or **Cmd/Ctrl+Shift+R** in a serial pane to reconnect to a verified original adapter. If the adapter cannot be identified, select it again manually instead. No automatic reconnect or physical adapter substitution occurs.
 
 ## Multi-Terminal Workflow: Tabs, Splits & Broadcast Input
 

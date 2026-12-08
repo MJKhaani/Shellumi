@@ -22,7 +22,7 @@ mod snippets;
 mod storage;
 mod sync;
 mod team;
-mod terminal;
+pub(crate) mod terminal;
 mod terminal_input;
 mod tunnels;
 mod vault_creation;

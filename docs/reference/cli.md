@@ -168,13 +168,31 @@ shellumi-cli <database-path> connect <id>
 shellumi-cli <database-path> quick-connect <user@host[:port]>
 shellumi-cli <database-path> mosh <user@host[:port]> [--ssh-port <port>] [--predict <adaptive|always|never|experimental>]
 shellumi-cli <database-path> telnet <host> [port]
-shellumi-cli <database-path> serial <port> [--baud <baud>]
+shellumi-cli <database-path> serial <device> [--baud <baud>] [--data-bits <5|6|7|8>] [--parity <none|even|odd>] [--stop-bits <1|2>] [--flow-control <none|software|hardware>]
 shellumi-cli serial-ports
 shellumi-cli <database-path> import-ssh-config <config-path>
 shellumi-cli <database-path> export-ssh-config
 shellumi-cli <database-path> import-csv <csv-path>
 shellumi-cli <database-path> export-csv
 ```
+
+Serial consoles use Shellumi's native serial transport, not `screen`. Run
+`shellumi-cli serial-ports` to enumerate available ports. Pick the actual
+adapter on this computer (e.g. `COM3` on Windows or `/dev/cu.usbserial-123`
+on macOS); the same name on another computer need not identify the same
+hardware. For a common switch-console preset, use `serial <device> --baud 9600`
+(default framing is 8N1 with no flow control). The normal baud default is
+115200. The console requires interactive stdin and stdout; press
+**Ctrl+]** to close the port. **Ctrl+C** is sent to the device.
+
+To save a serial profile, use the device as the hostname positional field
+with `add <name> <device> serial 1 --protocol serial`, optionally followed by
+the same framing flags. The username and network port are placeholders and
+are not used by the serial transport. `update` preserves prior framing
+unless you change it. `--protocol-config`, if supplied, must be a complete
+valid serial record and identify the same device as the positional field;
+invalid data is rejected, not silently replaced. Serial profiles do not use
+SSH identities, jump hosts, or startup snippets.
 
 ## 13. Keygen, Diagnostics, Benchmarks, Mobile, Shell Hooks & Keychain
 

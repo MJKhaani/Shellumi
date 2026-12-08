@@ -9,10 +9,90 @@ fn split_search_matches(searchable: &str, query: &str) -> bool {
         .all(|term| searchable.contains(term))
 }
 
+#[derive(Clone)]
+pub(crate) enum TerminalLaunch {
+    Pty(TerminalCommand),
+    Serial(SerialConfig),
+}
+
+pub(crate) struct SerialPaneConnection {
+    config: SerialConfig,
+    identity: Option<shellumi_core::SerialDeviceIdentity>,
+    reconnecting: bool,
+}
+
+impl From<TerminalCommand> for TerminalLaunch {
+    fn from(command: TerminalCommand) -> Self {
+        Self::Pty(command)
+    }
+}
+
+impl TerminalLaunch {
+    pub(super) fn start(self) -> (Session, Option<SerialPaneConnection>) {
+        match self {
+            Self::Pty(command) => (Session::start(command), None),
+            Self::Serial(config) => (
+                Session::start_serial(config.clone()),
+                Some(SerialPaneConnection {
+                    config,
+                    identity: None,
+                    reconnecting: false,
+                }),
+            ),
+        }
+    }
+}
+
+fn parse_serial_quick_connect(target: &str) -> Option<Result<SerialConfig, String>> {
+    let (scheme, address) = target.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("serial") {
+        return None;
+    }
+    Some((|| {
+        let (device, baud) = match address.rsplit_once('@') {
+            Some((device, baud)) => (
+                device,
+                baud.trim().parse::<u32>().map_err(|_| {
+                    "Enter a serial baud rate after @, for example serial:COM3@9600.".to_owned()
+                })?,
+            ),
+            None => (address, SerialConfig::default().baud_rate),
+        };
+        SerialConfig::new(device, baud).map_err(|error| error.to_string())
+    })())
+}
+
 impl Shellumi {
     pub(crate) fn quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.quick_connect_input.read(cx).value().trim().to_string();
         if target.is_empty() {
+            return;
+        }
+
+        if let Some(serial) = parse_serial_quick_connect(&target) {
+            let config = match serial {
+                Ok(config) if matches!(self.hosts, HostState::Loaded(_)) => config,
+                Ok(_) => {
+                    self.quick_connect_error = Some("Unlock the active vault first.".into());
+                    cx.notify();
+                    return;
+                }
+                Err(error) => {
+                    self.quick_connect_error = Some(error);
+                    cx.notify();
+                    return;
+                }
+            };
+            self.quick_connect_error = None;
+            self.quick_connect_popover_open = false;
+            self.start_session_with_startup(
+                config.port.clone(),
+                SessionKind::Serial,
+                TerminalLaunch::Serial(config),
+                None,
+                window,
+                cx,
+            );
             return;
         }
 
@@ -80,6 +160,13 @@ impl Shellumi {
                             if let Some(pane) = tab.panes.iter_mut().find(|p| p.id == pane_id) {
                                 if pane.session_generation != expected_gen {
                                     return;
+                                }
+                                if let Some(serial) = &mut pane.serial_connection {
+                                    if let Some(identity) =
+                                        pane.session.as_ref().and_then(Session::serial_device_identity)
+                                    {
+                                        serial.identity = Some(identity);
+                                    }
                                 }
                                 match event {
                                     SessionEvent::Output(bytes) => {
@@ -248,7 +335,7 @@ impl Shellumi {
         host_id: i64,
         name: String,
         kind: SessionKind,
-        command: TerminalCommand,
+        command: impl Into<TerminalLaunch>,
         startup: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -283,7 +370,7 @@ impl Shellumi {
         &mut self,
         name: String,
         kind: SessionKind,
-        command: TerminalCommand,
+        command: impl Into<TerminalLaunch>,
         startup_snippet_name: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -296,7 +383,7 @@ impl Shellumi {
         self.next_tab_id = self.next_tab_id.wrapping_add(1);
         let pane_id = self.next_tab_id;
 
-        let session = Session::start(command);
+        let (session, serial_connection) = command.into().start();
         let events = session.events.clone();
         let search_input = cx.new(|cx| TextInput::new(cx, "", "Search output…"));
         let initial_message = startup_snippet_name.as_ref().map(|name| {
@@ -316,6 +403,7 @@ impl Shellumi {
                 terminal
             },
             session: Some(session),
+            serial_connection,
             imported_ssh_key: None,
             message: initial_message,
             search_open: false,
@@ -494,7 +582,7 @@ impl Shellumi {
         host_id: Option<i64>,
         name: String,
         kind: SessionKind,
-        command: TerminalCommand,
+        command: impl Into<TerminalLaunch>,
         startup_snippet_name: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -524,7 +612,7 @@ impl Shellumi {
             return;
         }
 
-        let session = Session::start(command);
+        let (session, serial_connection) = command.into().start();
         let events = session.events.clone();
         let search_input = cx.new(|cx| TextInput::new(cx, "", "Search output…"));
         let pane = TerminalPane {
@@ -538,6 +626,7 @@ impl Shellumi {
                 terminal
             },
             session: Some(session),
+            serial_connection,
             imported_ssh_key: None,
             message: startup_snippet_name.map(|name| format!("Startup snippet '{name}' was not run automatically; run it manually after authentication.")),
             search_open: false,
@@ -573,6 +662,114 @@ impl Shellumi {
         window.focus(&self.focus);
         cx.notify();
         self.bind_pane_events(tab_id, pane_id, events, cx);
+    }
+
+    pub(crate) fn reconnect_serial_pane(
+        &mut self,
+        tab_id: u64,
+        pane_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let scope = self.current_vault_scope();
+        let epoch = self.vault_load_generation;
+        let is_loaded = matches!(&self.hosts, HostState::Loaded(_));
+        let active_vault = self.active_vault_id.as_str();
+        let Some(pane) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == tab_id)
+            .and_then(|tab| tab.panes.iter_mut().find(|pane| pane.id == pane_id))
+        else {
+            return;
+        };
+        let Some(serial) = &mut pane.serial_connection else {
+            return;
+        };
+        if serial.reconnecting {
+            return;
+        }
+        if !is_loaded || pane.vault_id != active_vault {
+            pane.message = Some("Unlock this pane’s vault before reconnecting.".into());
+            cx.notify();
+            return;
+        }
+        if pane.terminal.is_recording()
+            || matches!(
+                pane.recording_state,
+                shellumi_core::RecordingLifecycleState::Finalizing
+            )
+        {
+            pane.message = Some("Finish recording before reconnecting the serial pane.".into());
+            cx.notify();
+            return;
+        }
+        let identity = pane
+            .session
+            .as_ref()
+            .and_then(Session::serial_device_identity)
+            .or_else(|| serial.identity.clone());
+        let Some(identity) = identity else {
+            pane.message = Some(
+                "Shellumi can’t verify the original adapter. Select the device and connect again."
+                    .into(),
+            );
+            cx.notify();
+            return;
+        };
+        serial.identity = Some(identity.clone());
+        serial.reconnecting = true;
+        let config = serial.config.clone();
+        let worker = pane.session.take().and_then(Session::stop_serial);
+        pane.session_generation = pane.session_generation.wrapping_add(1);
+        let generation = pane.session_generation;
+        pane.message = Some("Reconnecting to the same serial adapter…".into());
+        cx.notify();
+        let stopped = cx
+            .background_executor()
+            .spawn(async move { worker.is_none_or(|worker| worker.join().is_ok()) });
+        cx.spawn(async move |entity, cx| {
+            let old_port_released = stopped.await;
+            let _ = entity.update(cx, |app, cx| {
+                let scope_current = app.current_vault_scope() == scope
+                    && app.vault_load_generation == epoch
+                    && matches!(&app.hosts, HostState::Loaded(_));
+                let Some(pane) = app
+                    .tabs
+                    .iter_mut()
+                    .find(|tab| tab.id == tab_id)
+                    .and_then(|tab| tab.panes.iter_mut().find(|pane| pane.id == pane_id))
+                else {
+                    return;
+                };
+                let Some(serial) = &mut pane.serial_connection else {
+                    return;
+                };
+                if pane.session_generation != generation || !serial.reconnecting {
+                    return;
+                }
+                serial.reconnecting = false;
+                if !old_port_released || !scope_current {
+                    tracing::warn!(
+                        pane_id,
+                        "Canceled serial reconnect after session or vault change"
+                    );
+                    pane.message = Some(
+                        "Serial reconnect canceled. Select the device and connect again.".into(),
+                    );
+                    cx.notify();
+                    return;
+                }
+                let session = Session::start_serial_reconnect(config, identity);
+                let events = session.events.clone();
+                pane.session_uuid = uuid::Uuid::new_v4().to_string();
+                pane.session = Some(session);
+                pane.message = None;
+                tracing::debug!(pane_id, "Started reconnect to verified serial adapter");
+                app.bind_pane_events(tab_id, pane_id, events, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn filtered_terminal_split_hosts(&self, cx: &Context<Self>) -> Vec<&SavedHost> {
@@ -1226,22 +1423,28 @@ impl Shellumi {
                 }
             }
             ConnectionProtocol::Serial => {
-                let serial_cfg = host
-                    .protocol_config
-                    .as_deref()
-                    .and_then(|c| serde_json::from_str::<SerialConfig>(c).ok())
-                    .unwrap_or_else(|| {
-                        SerialConfig::new(host.destination.host(), 115200).unwrap_or_default()
-                    });
-                let serial_args = serial_cfg.build_arguments();
-                let command = TerminalCommand::new("screen").args(serial_args);
+                let serial_cfg = match SerialConfig::from_saved_config(
+                    host.protocol_config.as_deref(),
+                    host.destination.host(),
+                ) {
+                    Ok(config) => config,
+                    Err(error) => {
+                        tracing::warn!(host_id = host.id, "Rejected invalid saved serial profile");
+                        self.desktop.message = Some(format!(
+                            "Serial profile is invalid: {error}. Edit the device and serial settings."
+                        ));
+                        cx.notify();
+                        return;
+                    }
+                };
+                let launch = TerminalLaunch::Serial(serial_cfg);
                 if let Some(request) = split {
                     self.complete_terminal_split(
                         request,
                         Some(host.id),
                         host.name.clone(),
                         SessionKind::Serial,
-                        command,
+                        launch,
                         None,
                         window,
                         cx,
@@ -1251,7 +1454,7 @@ impl Shellumi {
                         host.id,
                         host.name.clone(),
                         SessionKind::Serial,
-                        command,
+                        launch,
                         None,
                         window,
                         cx,
@@ -1508,5 +1711,24 @@ mod split_search_tests {
         assert_eq!(matches.len(), 1);
         assert!(matches[0].contains("10.0.0.127"));
         assert!(!hosts.iter().any(|host| split_search_matches(host, "RDP")));
+    }
+}
+
+#[cfg(test)]
+mod serial_launch_tests {
+    use super::*;
+
+    #[test]
+    fn quick_connect_serial_is_explicit_and_does_not_fall_back_to_ssh() {
+        let serial = parse_serial_quick_connect("serial:COM3@9600")
+            .unwrap()
+            .unwrap();
+        assert_eq!(serial.port, "COM3");
+        assert_eq!(serial.baud_rate, 9600);
+        assert!(parse_serial_quick_connect("serial:COM3@invalid")
+            .unwrap()
+            .is_err());
+        assert!(parse_serial_quick_connect("serial:").unwrap().is_err());
+        assert!(parse_serial_quick_connect("ssh:router").is_none());
     }
 }

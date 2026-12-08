@@ -50,7 +50,7 @@ Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and V
 - **RDP:** Label `win-admin-01`, Protocol `RDP`, Host `198.51.100.25`, Port `3389`, Username `Administrator`, Domain `CORP`, Strict TLS enabled.
 - **VNC:** Label `mac-build-02`, Protocol `VNC`, Host `192.0.2.88`, Port `5900`, Security `Auto-Negotiate` / `VncAuth`.
 - **Mosh:** Label `roam-dev`, Protocol `Mosh`, Host `dev.example.invalid`, SSH Port `22`, Predict `adaptive`.
-- **Serial:** Label `switch-console`, Protocol `Serial`, Device `/dev/tty.usbserial-0001` (macOS) or `COM3` (Windows), Baud `115200`.
+- **Serial:** Label `switch-console`, Protocol `Serial`. Open **Detected serial devices** and choose the matching local adapter, or enter its path manually (for example `/dev/cu.usbserial-0001` on macOS, `/dev/ttyUSB0` on Linux, or `COM3` on Windows). Use **Refresh devices** after plugging in an adapter. **Console: 9600 8N1** sets 9600 baud, 8 data bits, no parity, one stop bit, and no flow control without changing the device. Match your device’s manual if it uses different settings. The picker never opens an adapter automatically; confirm its local name before connecting after restoring a profile on a different computer.
 
 ---
 

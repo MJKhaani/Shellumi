@@ -1,9 +1,11 @@
 //! Workspaces actions.
+use super::terminal::TerminalLaunch;
 use super::*;
 use shellumi_core::workspace::WorkspaceSplitTree;
 
 enum PreparedWorkspacePane {
     Command(TerminalCommand),
+    Serial(SerialConfig),
     SavedSsh {
         host_id: i64,
         plan: Box<shellumi_core::connection::ConnectionPlan>,
@@ -15,7 +17,7 @@ const WORKSPACE_LOADING: &str = "Loading workspace…";
 const WORKSPACE_CHECKING_SSH: &str = "Checking workspace SSH hosts…";
 
 enum RunningWorkspacePane {
-    Command(TerminalCommand),
+    Launch(TerminalLaunch),
     SavedSsh {
         host_id: i64,
         check: Box<gpui::Task<Result<crate::connection::SavedSshPrecheck, String>>>,
@@ -293,17 +295,12 @@ impl Shellumi {
                     }
                     if session.kind == WorkspaceSessionKind::Serial {
                         let host = host.ok_or("Serial workspace session requires a saved host.")?;
-                        let config = host
-                            .protocol_config
-                            .as_deref()
-                            .and_then(|json| serde_json::from_str::<SerialConfig>(json).ok())
-                            .unwrap_or_else(|| {
-                                SerialConfig::new(host.destination.host(), 115200)
-                                    .unwrap_or_default()
-                            });
-                        panes.push(PreparedWorkspacePane::Command(
-                            TerminalCommand::new("screen").args(config.build_arguments()),
-                        ));
+                        let config = SerialConfig::from_saved_config(
+                            host.protocol_config.as_deref(),
+                            host.destination.host(),
+                        )
+                        .map_err(|error| format!("A saved serial profile is invalid: {error}"))?;
+                        panes.push(PreparedWorkspacePane::Serial(config));
                         continue;
                     }
                     let mut plan = if let Some(host) = host {
@@ -404,7 +401,10 @@ impl Shellumi {
                     for pane in remaining.by_ref().take(WORKSPACE_SSH_CHECK_LIMIT) {
                         running.push(match pane {
                             PreparedWorkspacePane::Command(command) => {
-                                RunningWorkspacePane::Command(command)
+                                RunningWorkspacePane::Launch(command.into())
+                            }
+                            PreparedWorkspacePane::Serial(config) => {
+                                RunningWorkspacePane::Launch(TerminalLaunch::Serial(config))
                             }
                             PreparedWorkspacePane::SavedSsh { host_id, plan } => {
                                 let op = ssh_ops
@@ -435,7 +435,7 @@ impl Shellumi {
                     }
                     for pane in running {
                         match pane {
-                            RunningWorkspacePane::Command(command) => commands.push(command),
+                            RunningWorkspacePane::Launch(launch) => commands.push(launch),
                             RunningWorkspacePane::SavedSsh { host_id, check } => {
                                 let op = ssh_ops
                                     .get(&host_id)
@@ -451,7 +451,7 @@ impl Shellumi {
                                 )
                                 .await?;
                                 let args = plan.ssh_arguments.clone();
-                                commands.push(askpass::command("ssh", args, &plan)?);
+                                commands.push(askpass::command("ssh", args, &plan)?.into());
                             }
                         }
                     }
@@ -500,11 +500,21 @@ impl Shellumi {
     fn start_workspace(
         &mut self,
         ws: SavedWorkspace,
-        commands: Vec<TerminalCommand>,
+        commands: Vec<TerminalLaunch>,
         origin: crate::SessionTabOrigin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if ws.sessions.len() != commands.len() {
+            tracing::warn!(
+                workspace_id = ws.id,
+                "Workspace pane launch plan does not match"
+            );
+            self.desktop.message =
+                Some("The workspace pane plan changed. Reopen the workspace.".into());
+            cx.notify();
+            return;
+        }
         if ws.sessions.iter().any(|session| {
             session.kind != WorkspaceSessionKind::Local && session.destination.is_none()
         }) {
@@ -527,20 +537,7 @@ impl Shellumi {
         self.next_tab_id = tab_id;
 
         let mut panes = Vec::new();
-        let session_specs = if ws.sessions.is_empty() {
-            vec![WorkspaceSession {
-                name: ws.name.clone(),
-                kind: WorkspaceSessionKind::Local,
-                destination: None,
-                host_id: None,
-                startup_command: None,
-                working_directory: None,
-                pane_index: 0,
-                excluded_from_broadcast: false,
-            }]
-        } else {
-            ws.sessions.clone()
-        };
+        let session_specs = ws.sessions.clone();
 
         let mut events_to_bind = Vec::new();
         let mut first_rd_state = None;
@@ -567,25 +564,19 @@ impl Shellumi {
                 WorkspaceSessionKind::Vnc | WorkspaceSessionKind::Rdp => SessionKind::RemoteDesktop,
             };
 
-            let session = if sess.kind == WorkspaceSessionKind::Local {
-                Some(Session::start(commands.get(idx).cloned().unwrap_or_else(
-                    || {
-                        TerminalCommand::configured_local_shell(
-                            &self.desktop.preferences.local_shell,
-                        )
-                    },
-                )))
-            } else if matches!(
+            let (session, serial_connection) = if matches!(
                 sess.kind,
-                WorkspaceSessionKind::Ssh
+                WorkspaceSessionKind::Local
+                    | WorkspaceSessionKind::Ssh
                     | WorkspaceSessionKind::Mosh
                     | WorkspaceSessionKind::Telnet
                     | WorkspaceSessionKind::Serial
                     | WorkspaceSessionKind::Sftp
             ) {
-                Some(Session::start(commands[idx].clone()))
+                let (session, serial) = commands[idx].clone().start();
+                (Some(session), serial)
             } else {
-                None
+                (None, None)
             };
             let events = session.as_ref().map(|s| s.events.clone());
 
@@ -758,6 +749,7 @@ impl Shellumi {
                     terminal
                 },
                 session,
+                serial_connection,
                 imported_ssh_key: None,
                 message: None,
                 search_open: false,

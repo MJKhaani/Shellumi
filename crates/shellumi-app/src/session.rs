@@ -1,12 +1,14 @@
-//! Runs a PTY in worker threads and streams bounded output to the GPUI task.
+//! Runs a PTY or native serial port off the UI thread, streaming bounded output.
+use shellumi_core::{open_serial_port, serial_device_identity, SerialConfig, SerialDeviceIdentity};
 use shellumi_terminal::{PtySession, TerminalCommand};
 use std::{
-    io::Read,
+    io::{ErrorKind, Read, Write},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, Mutex,
     },
     thread,
+    time::{Duration, Instant},
 };
 
 pub const MAX_INPUT_QUEUE_BYTES: usize = 1024 * 1024; // 1 MiB byte budget
@@ -42,10 +44,16 @@ enum SessionCommand {
     Close,
 }
 
+struct SerialWorker {
+    identity: Arc<Mutex<Option<SerialDeviceIdentity>>>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
 pub struct Session {
     commands: mpsc::SyncSender<SessionCommand>,
     queued_bytes: Arc<AtomicUsize>,
     pub events: async_channel::Receiver<SessionEvent>,
+    serial: Option<SerialWorker>,
 }
 
 impl Session {
@@ -126,7 +134,102 @@ impl Session {
             commands,
             queued_bytes,
             events,
+            serial: None,
         }
+    }
+
+    pub fn start_serial(config: SerialConfig) -> Self {
+        Self::start_serial_inner(config, None)
+    }
+
+    pub fn start_serial_reconnect(config: SerialConfig, identity: SerialDeviceIdentity) -> Self {
+        Self::start_serial_inner(config, Some(identity))
+    }
+
+    fn start_serial_inner(config: SerialConfig, expected: Option<SerialDeviceIdentity>) -> Self {
+        let (commands, incoming) = mpsc::sync_channel(256);
+        let queued_bytes = Arc::new(AtomicUsize::new(0));
+        let worker_queued_bytes = Arc::clone(&queued_bytes);
+        let (outgoing, events) = async_channel::bounded(64);
+        let identity = Arc::new(Mutex::new(None));
+        let stored_identity = Arc::clone(&identity);
+        let worker = thread::spawn(move || {
+            // Do not open a replacement on a recycled COM number/device path.
+            if outgoing.is_closed() {
+                return;
+            }
+            let initial = serial_device_identity(&config);
+            if expected.is_some() && expected != initial {
+                tracing::warn!(
+                    "Serial reconnect refused: selected physical device could not be verified"
+                );
+                let _ = outgoing.send_blocking(SessionEvent::Error(
+                    "The serial adapter is missing or has changed. Select the intended port before connecting.".into(),
+                ));
+                return;
+            }
+            if outgoing.is_closed() {
+                return;
+            }
+            let mut port = match open_serial_port(&config) {
+                Ok(port) => port,
+                Err(error) => {
+                    tracing::warn!(%error, "Could not start native serial session");
+                    let _ = outgoing.send_blocking(SessionEvent::Error(error.to_string()));
+                    return;
+                }
+            };
+            let current = (!outgoing.is_closed() && initial.is_some())
+                .then(|| serial_device_identity(&config))
+                .flatten();
+            if outgoing.is_closed() {
+                return;
+            }
+            if initial.is_some() && current != initial {
+                drop(port);
+                tracing::warn!("Serial device changed while opening the port");
+                let _ = outgoing.send_blocking(SessionEvent::Error(
+                    "The serial adapter changed while opening. Select the intended port before connecting.".into(),
+                ));
+                return;
+            }
+            if let Ok(mut stored) = stored_identity.lock() {
+                *stored = current;
+            }
+            tracing::debug!("Opened native serial session");
+            let result = pump_serial(&mut port, &incoming, &worker_queued_bytes, &outgoing);
+            // Free the device before presenting an event that enables restart.
+            drop(port);
+            let event = match result {
+                Ok(()) => SessionEvent::Closed,
+                Err(error) => {
+                    tracing::warn!(%error, "Native serial session ended with an I/O error");
+                    SessionEvent::Error(error.to_owned())
+                }
+            };
+            let _ = outgoing.send_blocking(event);
+            tracing::debug!("Closed native serial session");
+        });
+        Self {
+            commands,
+            queued_bytes,
+            events,
+            serial: Some(SerialWorker {
+                identity,
+                handle: Some(worker),
+            }),
+        }
+    }
+
+    pub fn serial_device_identity(&self) -> Option<SerialDeviceIdentity> {
+        self.serial.as_ref()?.identity.lock().ok()?.clone()
+    }
+
+    /// The caller can join this worker off the UI thread before reopening.
+    pub fn stop_serial(mut self) -> Option<thread::JoinHandle<()>> {
+        let serial = self.serial.as_mut()?;
+        self.events.close();
+        serial.handle.take()
     }
 
     pub fn input(&self, bytes: Vec<u8>) -> Result<(), SessionInputError> {
@@ -166,7 +269,147 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if self.serial.is_some() {
+            // Wakes bounded output even when GPUI holds a Receiver clone and
+            // cannot drain it. Never block the UI while releasing a device.
+            self.events.close();
+        }
         let _ = self.commands.try_send(SessionCommand::Close);
+    }
+}
+
+fn pump_serial(
+    port: &mut (impl Read + Write),
+    incoming: &mpsc::Receiver<SessionCommand>,
+    queued_bytes: &AtomicUsize,
+    outgoing: &async_channel::Sender<SessionEvent>,
+) -> Result<(), &'static str> {
+    let mut buffer = [0; 8192];
+    let mut pending = None;
+    const MAX_WRITE_CHUNK: usize = 2048;
+    const WRITE_STALL_LIMIT: Duration = Duration::from_secs(5);
+
+    while !outgoing.is_closed() {
+        if pending.is_none() {
+            match incoming.try_recv() {
+                Ok(SessionCommand::Input(bytes)) => {
+                    if !bytes.is_empty() {
+                        pending = Some((bytes, 0usize, Instant::now()));
+                    }
+                }
+                Ok(SessionCommand::Resize(_, _)) | Err(mpsc::TryRecvError::Empty) => (),
+                Ok(SessionCommand::Close) | Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+            }
+        }
+        if let Some((bytes, offset, progress)) = pending.as_mut() {
+            let end = offset.saturating_add(MAX_WRITE_CHUNK).min(bytes.len());
+            match port.write(&bytes[*offset..end]) {
+                Ok(count) if count > 0 => {
+                    *offset += count;
+                    *progress = Instant::now();
+                }
+                Ok(_) => (),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::TimedOut | ErrorKind::Interrupted | ErrorKind::WouldBlock
+                    ) => {}
+                Err(error) => {
+                    tracing::debug!(kind = ?error.kind(), "Serial write failed");
+                    return Err(
+                        "The serial write failed. Check whether the adapter is still connected.",
+                    );
+                }
+            }
+            if *offset == bytes.len() {
+                queued_bytes.fetch_sub(bytes.len(), Ordering::Relaxed);
+                pending = None;
+            } else if progress.elapsed() >= WRITE_STALL_LIMIT {
+                return Err(
+                    "The serial write stalled. Check the adapter and flow-control settings.",
+                );
+            }
+        }
+        match port.read(&mut buffer) {
+            Ok(0) => {
+                // Some platform/driver combinations report timeouts as a
+                // successful zero-length read rather than TimedOut.
+                thread::sleep(Duration::from_millis(5));
+            }
+            Ok(count) => {
+                if outgoing
+                    .send_blocking(SessionEvent::Output(buffer[..count].to_vec()))
+                    .is_err()
+                {
+                    return Ok(());
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::TimedOut | ErrorKind::Interrupted | ErrorKind::WouldBlock
+                ) => {}
+            Err(error) => {
+                tracing::debug!(kind = ?error.kind(), "Serial read failed");
+                return Err(
+                    "The serial connection ended. Check whether the adapter is still connected.",
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod serial_pump_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct ScriptedDevice {
+        writes: Vec<u8>,
+        first_read: bool,
+    }
+
+    impl Read for ScriptedDevice {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if self.first_read {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.first_read = true;
+            buffer[..3].copy_from_slice(b"OK\r");
+            Ok(3)
+        }
+    }
+
+    impl Write for ScriptedDevice {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.writes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn native_serial_worker_preserves_raw_bytes_and_stops_on_disconnect() {
+        let (input, incoming) = mpsc::sync_channel(2);
+        let (outgoing, events) = async_channel::bounded(2);
+        let queued = AtomicUsize::new(4);
+        input
+            .send(SessionCommand::Input(zeroize::Zeroizing::new(vec![
+                b'x', 0, 3, 13,
+            ])))
+            .unwrap();
+        let mut device = ScriptedDevice::default();
+        assert!(pump_serial(&mut device, &incoming, &queued, &outgoing).is_err());
+        assert_eq!(device.writes, [b'x', 0, 3, 13]);
+        assert_eq!(queued.load(Ordering::Relaxed), 0);
+        assert!(matches!(events.try_recv(), Ok(SessionEvent::Output(bytes)) if bytes == b"OK\r"));
+
+        events.close();
+        assert!(pump_serial(&mut device, &incoming, &queued, &outgoing).is_ok());
     }
 }
 

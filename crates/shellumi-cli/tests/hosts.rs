@@ -1415,17 +1415,55 @@ fn supports_multi_protocol_cli_and_serial_ports() {
     assert!(show_telnet_str.contains("Protocol:        telnet"));
     assert!(show_telnet_str.contains("UNENCRYPTED PROTOCOL: Telnet transmits all credentials"));
 
-    // 4. Add Serial host
-    let add_serial = run(&[
+    // 4. Save and update validated serial profiles without opening any hardware.
+    let serial_device = if cfg!(windows) {
+        "COM41"
+    } else {
+        "/dev/ttyUSB0"
+    };
+    let other_device = if cfg!(windows) {
+        "COM42"
+    } else {
+        "/dev/ttyUSB1"
+    };
+    let bad_config = run(&[
         "add",
-        "ConsolePort",
-        "ttyUSB0",
-        "console",
+        "BrokenConsole",
+        serial_device,
+        "serial",
         "1",
         "--protocol",
         "serial",
         "--protocol-config",
-        r#"{"baud_rate":115200,"data_bits":8,"parity":"none","stop_bits":1}"#,
+        r#"{"baud_rate":115200,"data_bits":8}"#,
+    ]);
+    assert!(!bad_config.status.success());
+
+    let bad_baud = run(&["serial", serial_device, "--baud", "4000001"]);
+    assert!(!bad_baud.status.success());
+    assert!(!String::from_utf8_lossy(&bad_baud.stderr).contains("requires an interactive terminal"));
+    let missing_parity = run(&["serial", serial_device, "--parity"]);
+    assert!(!missing_parity.status.success());
+    assert!(String::from_utf8_lossy(&missing_parity.stderr).contains("--parity requires a value"));
+
+    let add_serial = run(&[
+        "add",
+        "ConsolePort",
+        serial_device,
+        "serial",
+        "1",
+        "--protocol",
+        "serial",
+        "--baud",
+        "9600",
+        "--data-bits",
+        "7",
+        "--parity",
+        "even",
+        "--stop-bits",
+        "2",
+        "--flow-control",
+        "hardware",
     ]);
     assert!(add_serial.status.success());
     let serial_id = String::from_utf8(add_serial.stdout)
@@ -1437,6 +1475,34 @@ fn supports_multi_protocol_cli_and_serial_ports() {
     assert!(show_serial.status.success());
     let show_serial_str = String::from_utf8(show_serial.stdout).unwrap();
     assert!(show_serial_str.contains("Protocol:        serial"));
+    assert!(show_serial_str.contains(r#""baud_rate":9600"#));
+    assert!(show_serial_str.contains(r#""data_bits":"Seven""#));
+    assert!(show_serial_str.contains(r#""parity":"Even""#));
+    assert!(show_serial_str.contains(r#""stop_bits":"Two""#));
+    assert!(show_serial_str.contains(r#""flow_control":"Hardware""#));
+
+    let update_serial = run(&[
+        "update",
+        &serial_id,
+        "NewAdapter",
+        other_device,
+        "serial",
+        "1",
+    ]);
+    assert!(
+        update_serial.status.success(),
+        "{}",
+        String::from_utf8_lossy(&update_serial.stderr)
+    );
+    let updated_serial = run(&["show", &serial_id]);
+    let updated_serial = String::from_utf8_lossy(&updated_serial.stdout);
+    assert!(updated_serial.contains(&format!(r#""port":"{other_device}""#)));
+    assert!(updated_serial.contains(r#""baud_rate":9600"#));
+    assert!(updated_serial.contains(r#""flow_control":"Hardware""#));
+
+    let piped = run(&["connect", &serial_id]);
+    assert!(!piped.status.success());
+    assert!(String::from_utf8_lossy(&piped.stderr).contains("requires an interactive terminal"));
 
     // 5. Update Telnet host to SSH
     let update_res = run(&[
