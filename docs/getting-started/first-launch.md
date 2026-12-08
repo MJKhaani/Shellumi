@@ -5,7 +5,7 @@
 When you launch Shellumi for the first time, the **Setup Wizard** guides you through initializing your local-first vault without requiring any cloud account or internet connection.
 
 
-On **Personalize**, scroll the center of the window to reach the optional monitoring switches. The footer stays visible, and terminal style buttons stay in place when you change the selection.
+On smaller windows, scroll the center of **Appearance** or **Connection Options** to reach all controls. The footer stays visible, and terminal style buttons stay in place when you change the selection.
 
 ## 1. Choose Your Operating Mode
 
@@ -27,13 +27,13 @@ You can optionally store vault unlock material or server credentials in your ope
 
 ## 4. Personalize Shellumi
 
-On the **Personalize** step, choose an app theme (Follow system, Graphite Dark, Light, or Midnight Blue) and preview a terminal palette independently. On first launch, the wizard follows your operating system’s light or dark appearance. Choosing an app theme immediately previews it throughout the wizard; other windows and the saved setting stay unchanged until you finish. Theme transitions respect the interface animation preference. The same page shows labeled examples of terminal resource graphs and Hosts reachability indicators. Both are independent opt-ins. An additional **Detect host logos automatically** toggle shows sample logos and stays off unless you enable it. Setup never contacts hosts for the previews. You can use **Keep current settings** to skip the step, or use **Back** from the review screen to adjust your choices.
+On the **Appearance** step, choose an app theme (Follow system, Graphite Dark, Light, or Midnight Blue) and preview a terminal palette independently. On first launch, the wizard follows your operating system’s light or dark appearance. Choosing an app theme immediately previews it throughout the wizard; other windows and the saved setting stay unchanged until you finish. Theme transitions respect the interface animation preference. The separate **Connection Options** step shows labeled examples of terminal resource graphs and Hosts reachability indicators. Both are independent opt-ins. An additional **Detect host logos automatically** toggle shows sample logos and stays off unless you enable it. Setup never contacts hosts for the previews. You can use **Keep current settings** to skip either step without changing the other, or use **Back** from the review screen to adjust your choices.
 
 **Legacy SSH compatibility** is off by default on a new installation. Turn it on only for trusted older devices that require legacy SSHv2 algorithms. The wizard does not enable SSHv1 or relax host-key checks. Changes are saved locally during setup finalization; reopening the wizard starts with the device’s current settings. App theme, terminal style, and SSH compatibility can also be changed in Settings.
 
 ## 5. Review Local SSH Keys (Optional)
 
-Once the default personal vault is unlocked, the **SSH Keys** step lists undecided supported OpenSSH key files from the device's `~/.ssh` folder by filename and public fingerprint. Keys already linked or imported in this vault, and fingerprints you marked **Never store** on this device, are excluded. Each key requires its own choice:
+The wizard skips **SSH Keys** if none need a decision. Once the default personal vault is unlocked, this step lists undecided supported OpenSSH key files from the device's `~/.ssh` folder by filename and public fingerprint. Keys already linked or imported in this vault, and fingerprints you marked **Never store** on this device, are excluded. Each key requires its own choice:
 
 - **Use on this device** creates an identity linked to the original key file. No private key is copied.
 - **Import encrypted key** is offered only for supported passphrase-protected OpenSSH keys and an eligible encrypted default personal vault with standard sync off. The key retains its original passphrase. [Credential backup](../security/credential-storage.md) covers portability and limits.

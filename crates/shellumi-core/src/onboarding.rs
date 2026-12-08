@@ -1070,6 +1070,7 @@ pub enum WizardPage {
     CloudRestore,
     AdditionalVaults,
     Appearance,
+    ConnectionOptions,
     SshKeyReview,
     ReviewAndFinish,
 }
@@ -1091,7 +1092,8 @@ impl WizardPage {
             Self::GoogleDrive => "Google Drive",
             Self::CloudRestore => "Restore Backup",
             Self::AdditionalVaults => "More Vaults",
-            Self::Appearance => "Personalize",
+            Self::Appearance => "Appearance",
+            Self::ConnectionOptions => "Connection Options",
             Self::SshKeyReview => "SSH Keys",
             Self::ReviewAndFinish => "Finish",
         }
@@ -1113,9 +1115,10 @@ impl WizardPage {
             | Self::LocalUnlock => SetupStep::DefaultVault,
             Self::GoogleDrive | Self::CloudRestore => SetupStep::GoogleDrive,
             Self::AdditionalVaults => SetupStep::AdditionalVaults,
-            Self::Appearance | Self::SshKeyReview | Self::ReviewAndFinish => {
-                SetupStep::ReviewAndFinish
-            }
+            Self::Appearance
+            | Self::ConnectionOptions
+            | Self::SshKeyReview
+            | Self::ReviewAndFinish => SetupStep::ReviewAndFinish,
         }
     }
 }
@@ -1337,6 +1340,16 @@ impl OnboardingController {
         true
     }
 
+    /// Only visit key review if discovery found an undecided key.
+    pub fn finish_connection_options(&mut self, has_undecided_keys: bool) -> bool {
+        self.current_page == WizardPage::ConnectionOptions
+            && self.navigate_to(if has_undecided_keys {
+                WizardPage::SshKeyReview
+            } else {
+                WizardPage::ReviewAndFinish
+            })
+    }
+
     pub fn reset_discard_confirmation(&mut self) {
         self.discard_acknowledged = false;
         self.discard_token_input.clear();
@@ -1399,8 +1412,8 @@ impl OnboardingController {
                 }
             }
             WizardPage::Appearance => WizardPage::AdditionalVaults,
-            WizardPage::SshKeyReview => WizardPage::Appearance,
-            WizardPage::ReviewAndFinish => WizardPage::SshKeyReview,
+            WizardPage::ConnectionOptions => WizardPage::Appearance,
+            WizardPage::SshKeyReview | WizardPage::ReviewAndFinish => WizardPage::ConnectionOptions,
             _ => return false,
         };
         self.navigate_to(prev)
@@ -1418,11 +1431,21 @@ mod tests {
         let inventory = InstallationInventory::inspect_basic(temp.path());
         let resolution = resolve_onboarding_route(&inventory, false);
         let mut controller = OnboardingController::from_resolution(&resolution);
-        assert!(controller.navigate_to(WizardPage::ReviewAndFinish));
+        assert!(controller.navigate_to(WizardPage::ConnectionOptions));
+        assert!(controller.finish_connection_options(false));
+        assert_eq!(controller.current_page, WizardPage::ReviewAndFinish);
         assert!(controller.go_back());
+        assert_eq!(controller.current_page, WizardPage::ConnectionOptions);
+        assert!(controller.finish_connection_options(true));
         assert_eq!(controller.current_page, WizardPage::SshKeyReview);
         assert_eq!(
             WizardPage::SshKeyReview.to_setup_step(),
+            SetupStep::ReviewAndFinish
+        );
+        assert!(controller.go_back());
+        assert_eq!(controller.current_page, WizardPage::ConnectionOptions);
+        assert_eq!(
+            WizardPage::ConnectionOptions.to_setup_step(),
             SetupStep::ReviewAndFinish
         );
         assert!(controller.go_back());

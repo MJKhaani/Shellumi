@@ -21,12 +21,12 @@ pub(super) struct WizardKeyReview {
 }
 
 impl SetupWizardView {
-    pub(super) fn open_ssh_key_review(&mut self, cx: &mut Context<Self>) {
-        if !self.controller.navigate_to(WizardPage::SshKeyReview) {
-            return;
-        }
-        self.ssh_key_review.scanning = false;
-        self.scan_wizard_ssh_keys(cx);
+    pub(super) fn ssh_review_scanning(&self) -> bool {
+        self.ssh_key_review.scanning
+    }
+
+    pub(super) fn ssh_review_error(&self) -> Option<&'static str> {
+        self.ssh_key_review.error
     }
 
     pub(super) fn ssh_review_blocks_standard_sync(&self) -> bool {
@@ -38,11 +38,11 @@ impl SetupWizardView {
     }
 
     pub(super) fn ssh_review_has_undecided_keys(&self) -> bool {
-        self.ssh_key_review.scanning || !self.ssh_key_review.entries.is_empty()
+        !self.ssh_key_review.entries.is_empty()
     }
 
-    fn scan_wizard_ssh_keys(&mut self, cx: &mut Context<Self>) {
-        if self.controller.current_page != WizardPage::SshKeyReview
+    pub(super) fn scan_wizard_ssh_keys(&mut self, cx: &mut Context<Self>) {
+        if self.controller.current_page != WizardPage::ConnectionOptions
             || self.ssh_key_review.scanning
             || self.ssh_key_review.writing
         {
@@ -57,6 +57,7 @@ impl SetupWizardView {
         let Some(key) = self.active_vault_keys.get(LEGACY_LOCAL_VAULT_ID).cloned() else {
             self.ssh_key_review.error =
                 Some("Unlock the default personal vault to review keys. You can also review them in Keychain after setup.");
+            self.controller.finish_connection_options(false);
             cx.notify();
             return;
         };
@@ -103,7 +104,7 @@ impl SetupWizardView {
                     return;
                 }
                 view.ssh_key_review.scanning = false;
-                if view.controller.current_page != WizardPage::SshKeyReview {
+                if view.controller.current_page != WizardPage::ConnectionOptions {
                     return;
                 }
                 match result {
@@ -117,6 +118,8 @@ impl SetupWizardView {
                         view.ssh_key_review.error = Some(error);
                     }
                 }
+                view.controller
+                    .finish_connection_options(!view.ssh_key_review.entries.is_empty());
                 cx.notify();
             });
         })
@@ -194,15 +197,7 @@ impl SetupWizardView {
                 "Only undecided OpenSSH file keys are listed. Link a file without copying it, explicitly import a supported encrypted key into your default personal vault, or choose Never store. Skipping leaves the keys available for review later.",
             ));
         if let Some(error) = review.error {
-            section = section
-                .child(notice_card(NoticeKind::Warning, None, error))
-                .child(
-                    AppButton::new("wizard-ssh-rescan", "Check again", ButtonVariant::Secondary)
-                        .on_click(cx.listener(|view, _, _, cx| view.scan_wizard_ssh_keys(cx))),
-                );
-        }
-        if review.scanning {
-            return section.child("Checking local keys and saved identities…");
+            section = section.child(notice_card(NoticeKind::Warning, None, error));
         }
         if review.writing {
             section = section.child("Saving your choice…");

@@ -61,18 +61,9 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
         .unwrap();
     cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
         .unwrap();
-    let (before, scroll) = handle
-        .update(cx, |view, _, _| {
-            (
-                *view.terminal_choice_bounds.borrow(),
-                view.content_scroll.clone(),
-            )
-        })
+    let before = handle
+        .update(cx, |view, _, _| *view.terminal_choice_bounds.borrow())
         .unwrap();
-    assert!(
-        scroll.max_offset().height > px(120.0),
-        "monitoring must extend past the viewport"
-    );
     assert!(before[4].is_some(), "Solarized Light rendered");
     let terminal_focus = handle
         .update(cx, |view, _, _| view.terminal_theme_focus[4].clone())
@@ -97,13 +88,6 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
             );
         })
         .unwrap();
-    scroll.set_offset(point(px(0.0), -scroll.max_offset().height));
-    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
-        .unwrap();
-    assert!(
-        scroll.offset().y <= px(-120.0),
-        "lower controls must be reachable by scrolling"
-    );
     let saved_scheme = AppScheme::current();
     handle
         .update(cx, |view, _, cx| {
@@ -119,6 +103,26 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
     cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
         .unwrap();
     assert!(!device_path.with_extension("appearance").exists());
+
+    let scroll = handle
+        .update(cx, |view, _, cx| {
+            view.open_connection_options(cx);
+            assert_eq!(view.controller.current_page, WizardPage::ConnectionOptions);
+            assert!(!view
+                .route_steps()
+                .iter()
+                .any(|(page, _)| *page == WizardPage::SshKeyReview));
+            view.content_scroll.clone()
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    if scroll.max_offset().height > px(0.0) {
+        scroll.set_offset(point(px(0.0), -scroll.max_offset().height));
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+        assert!(scroll.offset().y < px(0.0));
+    }
 
     let mut expected = [None; 3];
     for index in [0, 2, 1, 2] {
@@ -164,6 +168,22 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
     assert_eq!(saved.terminal_theme, TerminalTheme::SolarizedLight);
     handle
         .update(cx, |view, window, cx| {
+            view.reset_connection_options();
+            assert_eq!(
+                view.setup_appearance_changes(),
+                SetupAppearanceChanges {
+                    scheme: Some(AppScheme::Midnight),
+                    terminal: Some(TerminalTheme::SolarizedLight),
+                    ..Default::default()
+                },
+                "skipping Connection Options leaves Appearance unchanged"
+            );
+            view.scan_wizard_ssh_keys(cx);
+            assert_eq!(view.controller.current_page, WizardPage::ReviewAndFinish);
+            assert!(view.controller.go_back());
+            assert_eq!(view.controller.current_page, WizardPage::ConnectionOptions);
+            assert!(view.controller.go_back());
+            assert_eq!(view.controller.current_page, WizardPage::Appearance);
             view.skip_appearance(cx);
             assert_eq!(
                 view.setup_appearance_changes(),

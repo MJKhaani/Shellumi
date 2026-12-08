@@ -137,14 +137,30 @@ impl SetupWizardView {
     pub(super) fn skip_appearance(&mut self, cx: &mut Context<Self>) {
         let original_scheme = self.wizard_preview_scheme();
         if let AppearanceState::Ready { initial, draft } = &mut self.appearance {
-            *draft = *initial;
+            draft.scheme = initial.scheme;
+            draft.terminal = initial.terminal;
         }
         if self.wizard_preview_scheme() != original_scheme {
             self.previous_theme_preview = Some(original_scheme);
             self.theme_preview_revision = self.theme_preview_revision.wrapping_add(1);
             cx.refresh_windows();
         }
-        self.open_ssh_key_review(cx);
+        self.open_connection_options(cx);
+    }
+
+    pub(super) fn open_connection_options(&mut self, cx: &mut Context<Self>) {
+        if self.controller.navigate_to(WizardPage::ConnectionOptions) {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn reset_connection_options(&mut self) {
+        if let AppearanceState::Ready { initial, draft } = &mut self.appearance {
+            draft.legacy_ssh = initial.legacy_ssh;
+            draft.terminal_resources = initial.terminal_resources;
+            draft.host_reachability = initial.host_reachability;
+            draft.host_logo_detection = initial.host_logo_detection;
+        }
     }
 
     pub(super) fn appearance_loading(&self) -> bool {
@@ -217,7 +233,7 @@ impl SetupWizardView {
     pub(super) fn render_appearance_step(&self, cx: &mut Context<Self>) -> Div {
         let mut page = div().w_full().min_w_0().flex().flex_col().gap_4()
             .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(Theme::TEXT_PRIMARY)).child("Make Shellumi yours"))
+                .text_color(rgb(Theme::TEXT_PRIMARY)).child("Appearance"))
             .child(div().text_sm().text_color(rgb(Theme::TEXT_SECONDARY))
                 .child("Preview your choices here. They’re saved on this device when you launch Shellumi."));
         let draft = match self.appearance {
@@ -325,22 +341,49 @@ impl SetupWizardView {
             terminals = terminals.child(option);
         }
         page.child(
-            div().w_full().min_w_0().flex().flex_col().gap_2()
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2()
                 .child(section_label("Terminal style"))
                 .child(terminals)
-                .child(terminal_preview(draft.terminal))
+                .child(terminal_preview(draft.terminal)),
         )
+    }
+
+    pub(super) fn render_connection_options(&self, cx: &mut Context<Self>) -> Div {
+        let page = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .text_2xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(Theme::TEXT_PRIMARY))
+                    .child("Connection Options"),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(Theme::TEXT_SECONDARY))
+                    .child(
+                        "These options are optional. Keep your current settings to skip this step.",
+                    ),
+            );
+        let AppearanceState::Ready { draft, .. } = self.appearance else {
+            return page;
+        };
+        page
         .child(
             div().w_full().min_w_0().flex().flex_col().gap_2().p_3().rounded_md()
                 .bg(rgb(Theme::INPUT_BG)).border_1().border_color(rgb(Theme::SEPARATOR))
-                .child(checkbox_control("wizard-legacy-ssh", draft.legacy_ssh,
-                    "Enable legacy SSH compatibility")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        if let AppearanceState::Ready { draft, .. } = &mut view.appearance {
-                            draft.legacy_ssh = !draft.legacy_ssh;
-                            cx.notify();
-                        }
-                    })))
+                .child(self.monitoring_toggle(3, "wizard-legacy-ssh", draft.legacy_ssh,
+                    "Enable legacy SSH compatibility", |draft| &mut draft.legacy_ssh, cx))
                 .child(div().text_xs().text_color(rgb(Theme::TEXT_SECONDARY)).child(
                     "Only for trusted older equipment. This allows supported legacy SSHv2 algorithms; it does not enable SSHv1 or bypass host-key checks.",
                 ))

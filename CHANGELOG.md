@@ -2,6 +2,10 @@
 
 ## Unreleased — next-release
 
+## 0.0.5-alpha
+
+- Split setup into Appearance and optional Connection Options. Show SSH key review only when supported keys need a decision.
+
 - Follow the OS appearance on the first setup screen and preview theme choices across the wizard before saving.
 - Review undecided local SSH keys during setup and from the New Identity inspector, with explicit device-only, encrypted import, and ignore choices.
 

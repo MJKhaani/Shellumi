@@ -107,7 +107,7 @@ pub struct SetupWizardView {
     first_run_system: bool,
     theme_preview_revision: usize,
     previous_theme_preview: Option<shellumi_ui::theme::AppScheme>,
-    monitoring_focus: [gpui::FocusHandle; 3],
+    monitoring_focus: [gpui::FocusHandle; 4],
     terminal_theme_focus: [gpui::FocusHandle; 5],
     content_scroll_page: Option<WizardPage>,
     content_scroll: gpui::ScrollHandle,
@@ -309,14 +309,15 @@ impl SetupWizardView {
     }
 
     fn route_steps(&self) -> Vec<(WizardPage, &'static str)> {
-        match &self.controller.route {
+        let mut steps = match &self.controller.route {
             OnboardingRoute::LegacyMigration => vec![
                 (WizardPage::LegacyDecision, "Existing Data"),
                 (WizardPage::VaultPassword, "Secure Vault"),
                 (WizardPage::RecoveryCode, "Recovery Code"),
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
-                (WizardPage::Appearance, "Personalize"),
+                (WizardPage::Appearance, "Appearance"),
+                (WizardPage::ConnectionOptions, "Connection Options"),
                 (WizardPage::SshKeyReview, "SSH Keys"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
@@ -325,7 +326,8 @@ impl SetupWizardView {
                 (WizardPage::RecoveryCode, "Recovery Code"),
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
-                (WizardPage::Appearance, "Personalize"),
+                (WizardPage::Appearance, "Appearance"),
+                (WizardPage::ConnectionOptions, "Connection Options"),
                 (WizardPage::SshKeyReview, "SSH Keys"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
@@ -335,7 +337,8 @@ impl SetupWizardView {
                 (WizardPage::RecoveryCode, "Recovery Code"),
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
-                (WizardPage::Appearance, "Personalize"),
+                (WizardPage::Appearance, "Appearance"),
+                (WizardPage::ConnectionOptions, "Connection Options"),
                 (WizardPage::SshKeyReview, "SSH Keys"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
@@ -348,7 +351,8 @@ impl SetupWizardView {
                 (WizardPage::LocalUnlock, "Unlock Vault"),
                 (WizardPage::GoogleDrive, "Google Drive"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
-                (WizardPage::Appearance, "Personalize"),
+                (WizardPage::Appearance, "Appearance"),
+                (WizardPage::ConnectionOptions, "Connection Options"),
                 (WizardPage::SshKeyReview, "SSH Keys"),
                 (WizardPage::ReviewAndFinish, "Finish"),
             ],
@@ -359,7 +363,8 @@ impl SetupWizardView {
                         (WizardPage::GoogleDrive, "Google Drive"),
                         (WizardPage::CloudRestore, "Restore Backup"),
                         (WizardPage::AdditionalVaults, "More Vaults"),
-                        (WizardPage::Appearance, "Personalize"),
+                        (WizardPage::Appearance, "Appearance"),
+                        (WizardPage::ConnectionOptions, "Connection Options"),
                         (WizardPage::SshKeyReview, "SSH Keys"),
                         (WizardPage::ReviewAndFinish, "Finish"),
                     ]
@@ -370,13 +375,20 @@ impl SetupWizardView {
                         (WizardPage::RecoveryCode, "Recovery Code"),
                         (WizardPage::GoogleDrive, "Google Drive"),
                         (WizardPage::AdditionalVaults, "More Vaults"),
-                        (WizardPage::Appearance, "Personalize"),
+                        (WizardPage::Appearance, "Appearance"),
+                        (WizardPage::ConnectionOptions, "Connection Options"),
                         (WizardPage::SshKeyReview, "SSH Keys"),
                         (WizardPage::ReviewAndFinish, "Finish"),
                     ]
                 }
             }
+        };
+        if !self.ssh_review_has_undecided_keys()
+            && self.controller.current_page != WizardPage::SshKeyReview
+        {
+            steps.retain(|(page, _)| *page != WizardPage::SshKeyReview);
         }
+        steps
     }
 
     fn render_sidebar(&self, steps: &[(WizardPage, &'static str)]) -> Stateful<Div> {
@@ -593,6 +605,7 @@ impl SetupWizardView {
             WizardPage::CloudRestore => self.render_cloud_restore(cx),
             WizardPage::AdditionalVaults => self.render_additional_vaults(cx),
             WizardPage::Appearance => self.render_appearance_step(cx),
+            WizardPage::ConnectionOptions => self.render_connection_options(cx),
             WizardPage::SshKeyReview => self.render_ssh_key_review(cx),
             WizardPage::ReviewAndFinish => self.render_review_and_finish(cx),
         }
@@ -1949,6 +1962,9 @@ impl SetupWizardView {
                     .child(format!("Total Vaults: {}", self.inventory.vaults.len()))
                     .child(self.appearance_summary()),
             )
+            .when_some(self.ssh_review_error(), |page, error| {
+                page.child(notice_card(NoticeKind::Warning, None, error))
+            })
     }
 
     fn choice_card(
@@ -2000,7 +2016,7 @@ impl SetupWizardView {
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let is_busy = self.controller.operation.is_running();
+        let is_busy = self.controller.operation.is_running() || self.ssh_review_scanning();
         let can_back = self.controller.can_go_back();
 
         let btn_or_disabled = |id: &'static str,
@@ -2214,8 +2230,32 @@ impl SetupWizardView {
                         ButtonVariant::Primary,
                         !is_busy && !self.appearance_loading(),
                         Box::new(cx.listener(|this, _, _, cx| {
-                            this.open_ssh_key_review(cx);
+                            this.open_connection_options(cx);
                         })),
+                    ));
+            }
+            WizardPage::ConnectionOptions => {
+                right = right
+                    .child(btn_or_disabled(
+                        "wizard-connection-skip",
+                        "Keep current settings",
+                        ButtonVariant::Secondary,
+                        !is_busy,
+                        Box::new(cx.listener(|this, _, _, cx| {
+                            this.reset_connection_options();
+                            this.scan_wizard_ssh_keys(cx);
+                        })),
+                    ))
+                    .child(btn_or_disabled(
+                        "wizard-connection-next",
+                        if self.ssh_review_scanning() {
+                            "Checking SSH keys…"
+                        } else {
+                            "Continue"
+                        },
+                        ButtonVariant::Primary,
+                        !is_busy,
+                        Box::new(cx.listener(|this, _, _, cx| this.scan_wizard_ssh_keys(cx))),
                     ));
             }
             WizardPage::SshKeyReview => {
@@ -2276,12 +2316,14 @@ impl SetupWizardView {
                 ButtonVariant::Secondary,
                 can_back && !is_busy && !self.ssh_review_writing(),
                 Box::new(cx.listener(|this, _, _, cx| {
-                    if this.controller.go_back() {
-                        match this.controller.current_page {
-                            WizardPage::Appearance => this.open_appearance_step(cx),
-                            WizardPage::SshKeyReview => this.open_ssh_key_review(cx),
-                            _ => {}
-                        }
+                    if this.controller.current_page == WizardPage::ReviewAndFinish
+                        && this.ssh_review_has_undecided_keys()
+                    {
+                        this.controller.navigate_to(WizardPage::SshKeyReview);
+                    } else if this.controller.go_back()
+                        && this.controller.current_page == WizardPage::Appearance
+                    {
+                        this.open_appearance_step(cx);
                     }
                     cx.notify();
                 })),
