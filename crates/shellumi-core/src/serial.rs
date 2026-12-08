@@ -373,8 +373,13 @@ mod tests {
         let (mut peer, mut device) = serialport::TTYPort::pair().unwrap();
         peer.set_timeout(SERIAL_IO_TIMEOUT).unwrap();
         device.set_timeout(SERIAL_IO_TIMEOUT).unwrap();
-        device.set_baud_rate(9_600).unwrap();
-        assert_eq!(device.baud_rate().unwrap(), 9_600);
+        // macOS pseudo-terminals do not support the serial baud-setting ioctl.
+        // Keep the data-path assertions on both platforms.
+        #[cfg(target_os = "linux")]
+        {
+            device.set_baud_rate(9_600).unwrap();
+            assert_eq!(device.baud_rate().unwrap(), 9_600);
+        }
         device.write_all(b"serial test").unwrap();
         let mut received = [0; 11];
         peer.read_exact(&mut received).unwrap();
