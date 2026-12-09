@@ -111,6 +111,10 @@ class SharedVaultTest {
             finally { secret.fill(0) }
             assertTrue(identity.toString(), identity.optBoolean("ok"))
             val identityId = identity.getLong("id")
+            val invalidKey = "not an encrypted SSH key".toByteArray()
+            assertFalse(JSONObject(VaultNative.inspectSshKey(invalidKey)).optBoolean("ok"))
+            assertFalse(JSONObject(VaultNative.importSshKey(token, "Bad key", "admin", "SHA256:invalid", invalidKey)).optBoolean("ok"))
+            invalidKey.fill(0)
             val replacement = "Replacement-password-789!".toByteArray()
             val rotated = try { JSONObject(VaultNative.savePassword(token, identityId, "Company login", "admin", replacement)) }
             finally { replacement.fill(0) }
@@ -145,8 +149,8 @@ class SharedVaultTest {
             assertEquals(1, persisted.getJSONArray("snippets").length())
             assertEquals(identityId, persisted.getJSONArray("identities").getJSONObject(0).getLong("id"))
             assertFalse(persisted.toString().contains("Example-password-456!"))
-            assertFalse(JSONObject(VaultNative.connectSaved(next, id, "", false)).optBoolean("ok"))
-            assertFalse(JSONObject(VaultNative.connectSaved(token, id, "", false)).optBoolean("ok"))
+            assertFalse(JSONObject(VaultNative.connectSaved(next, id, "", false, ByteArray(0))).optBoolean("ok"))
+            assertFalse(JSONObject(VaultNative.connectSaved(token, id, "", false, ByteArray(0))).optBoolean("ok"))
             assertFalse(JSONObject(VaultNative.addSsh(token, "Stale host", "admin@example.invalid")).optBoolean("ok"))
         } finally {
             VaultNative.closeAll()
