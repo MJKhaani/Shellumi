@@ -14,5 +14,6 @@ internal object VaultNative {
     @JvmStatic external fun vaultDirectory(token: Long): String
     @JvmStatic external fun createVault(token: Long, name: String, password: ByteArray): String
     @JvmStatic external fun selectVault(token: Long, id: String): String
+    @JvmStatic external fun recoveryCode(token: Long, password: ByteArray): String
     @JvmStatic external fun closeAll()
 }
