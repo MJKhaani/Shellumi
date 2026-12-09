@@ -265,7 +265,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(8.dp)) {
         val active = sessions.firstOrNull { it.id == selected }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(active?.title ?: "Default vault", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+            Text(active?.title ?: vaultName, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
             if (active != null) {
                 TextButton(onClick = { selected = null }) { Text("Hosts") }
                 TextButton(onClick = { close(active.id) }) { Text("Close") }
