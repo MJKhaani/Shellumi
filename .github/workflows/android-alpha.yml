@@ -17,7 +17,7 @@ jobs:
       - name: Checkout pinned shared core source for integration
         uses: actions/checkout@v4
         with:
-          ref: 25b2bc57d3e000e0a50556ac880b5a3a2556b875
+          ref: 8899bf2b6a512cb43e7b836250325d636b8412ec
           path: .mobile-core
           persist-credentials: false
       - uses: actions/setup-java@v4
@@ -70,7 +70,7 @@ jobs:
         run: |
           cd app/build/outputs/apk/debug
           sha256sum app-debug.apk > SHA256SUMS
-          printf 'Source commit: %s\nBranch: %s\nRun: %s\nShared core: 25b2bc57d3e000e0a50556ac880b5a3a2556b875\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" > BUILD-INFO.txt
+          printf 'Source commit: %s\nBranch: %s\nRun: %s\nShared core: 8899bf2b6a512cb43e7b836250325d636b8412ec\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" > BUILD-INFO.txt
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
