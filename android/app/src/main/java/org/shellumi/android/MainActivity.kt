@@ -5,7 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,7 +35,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+    private lateinit var deviceUnlock: DeviceVaultUnlock
     private var foreground by mutableStateOf(false)
     private var lockGeneration by mutableIntStateOf(0)
     private var pickerPending = false
@@ -44,6 +45,7 @@ class MainActivity : ComponentActivity() {
 
     private fun pickerChanged(active: Boolean) { pickerPending = active }
     private fun lockApp() {
+        if (::deviceUnlock.isInitialized) deviceUnlock.cancel()
         pickerPending = false
         pickerHandler.removeCallbacks(pickerExpiry)
         try {
@@ -58,6 +60,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        deviceUnlock = DeviceVaultUnlock(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         val nativeReady = try { VaultNative.epoch(); NativeBridge.snapshot(0, false); true }
@@ -69,7 +72,7 @@ class MainActivity : ComponentActivity() {
             )) {
                 Surface(Modifier.fillMaxSize()) {
                     if (nativeReady) key(lockGeneration) {
-                        SharedVaultRoot(foreground, ::pickerChanged, ::lockApp)
+                        SharedVaultRoot(foreground, ::pickerChanged, ::lockApp, deviceUnlock)
                     } else Text("Native vault engine could not load. Reinstall a complete APK.",
                         Modifier.safeDrawingPadding().padding(24.dp))
                 }
@@ -85,6 +88,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         foreground = false
+        if (::deviceUnlock.isInitialized) deviceUnlock.cancel()
         if (pickerPending) pickerHandler.postDelayed(pickerExpiry, 120_000L)
         else lockApp()
         super.onStop()
