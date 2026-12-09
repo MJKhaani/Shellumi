@@ -28,6 +28,7 @@ pub enum MobileVaultError {
 
 pub struct MobileLocalVault {
     store: HostStore,
+    key: VaultKey,
 }
 
 fn default_id() -> VaultId {
@@ -160,7 +161,7 @@ impl MobileLocalVault {
             .checkpoint_truncate()
             .await
             .map_err(|_| MobileVaultError::Storage)?;
-        Ok(Self { store })
+        Ok(Self { store, key })
     }
 
     /// Existing vault only. Never create a database or replace a manifest if
@@ -202,7 +203,7 @@ impl MobileLocalVault {
             .await
             .map_err(|_| MobileVaultError::Storage)?;
         store.set_vault_id(id);
-        Ok(Self { store })
+        Ok(Self { store, key })
     }
 
     /// Provision another independently encrypted database and register it
@@ -239,6 +240,41 @@ impl MobileLocalVault {
         let secondary = Self::create_for(root, id.clone(), name, password).await?;
         secondary.lock().await?;
         Ok(id.as_str().to_owned())
+    }
+
+    /// Generate or explicitly rotate the random recovery code, requiring the
+    /// current primary password even while the vault is unlocked. The plaintext
+    /// code is returned once and is never persisted alongside its envelope.
+    pub fn generate_recovery_code(
+        &self,
+        root: &Path,
+        password: &str,
+    ) -> Result<zeroize::Zeroizing<String>, MobileVaultError> {
+        if password.is_empty() || password.len() > 1024 {
+            return Err(MobileVaultError::InvalidPassword);
+        }
+        let id = self.store.vault_id();
+        let (_, path) = paths_for(root, id);
+        let mut manifest = VaultManifest::load_from_path(&path)
+            .map_err(|_| MobileVaultError::InvalidManifest)?;
+        if manifest.vault_id != id.as_str() || manifest.format_version != MANIFEST_FORMAT_VERSION {
+            return Err(MobileVaultError::InvalidManifest);
+        }
+        let verified = VaultKey::unwrap_with_password(id, password, &manifest.primary_envelope)
+            .map_err(|_| MobileVaultError::UnlockFailed)?;
+        if verified.expose_bytes() != self.key.expose_bytes() {
+            return Err(MobileVaultError::UnlockFailed);
+        }
+        let code = zeroize::Zeroizing::new(
+            VaultKey::generate_recovery_code().map_err(|_| MobileVaultError::Storage)?,
+        );
+        manifest
+            .set_recovery_key(&self.key, &code)
+            .map_err(|_| MobileVaultError::Storage)?;
+        manifest
+            .save_to_path(&path)
+            .map_err(|_| MobileVaultError::Io)?;
+        Ok(code)
     }
 
     /// Reuse the actual shared storage API for inventory, groups, identities,
@@ -354,6 +390,39 @@ mod tests {
         );
         other.lock().await.unwrap();
         primary.lock().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_vault_recovery_code_requires_password_and_rotates() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let vault = MobileLocalVault::create_default(root, "Default", "Test-password-123!")
+            .await
+            .unwrap();
+        assert!(matches!(
+            vault.generate_recovery_code(root, "wrong password"),
+            Err(MobileVaultError::UnlockFailed)
+        ));
+        let first = vault
+            .generate_recovery_code(root, "Test-password-123!")
+            .unwrap();
+        assert!(matches!(
+            vault.generate_recovery_code(root, &first),
+            Err(MobileVaultError::UnlockFailed)
+        ));
+        let second = vault
+            .generate_recovery_code(root, "Test-password-123!")
+            .unwrap();
+        assert_ne!(*first, *second);
+        vault.lock().await.unwrap();
+        assert!(matches!(
+            MobileLocalVault::unlock_default(root, &first).await,
+            Err(MobileVaultError::UnlockFailed)
+        ));
+        let recovered = MobileLocalVault::unlock_default(root, &second)
+            .await
+            .unwrap();
+        recovered.lock().await.unwrap();
     }
 
     #[tokio::test]
