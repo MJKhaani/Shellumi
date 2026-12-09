@@ -17,6 +17,7 @@ pub enum LocalVaultState {
 pub enum MobileVaultError {
     InvalidPassword,
     InvalidName,
+    InvalidVaultId,
     AlreadyExists,
     MissingOrIncomplete,
     InvalidManifest,
@@ -29,11 +30,34 @@ pub struct MobileLocalVault {
     store: HostStore,
 }
 
-fn paths(root: &Path) -> (PathBuf, PathBuf) {
-    let db = root.join("vaults").join("default.db");
-    let id = VaultId::new(LEGACY_LOCAL_VAULT_ID).expect("constant vault ID");
-    let manifest = VaultManifest::manifest_path_for_vault(&db, &id);
+fn default_id() -> VaultId {
+    VaultId::new(LEGACY_LOCAL_VAULT_ID).expect("constant vault ID")
+}
+
+fn local_id(value: &str) -> Result<VaultId, MobileVaultError> {
+    // Only canonical UUIDs generated for additional local vaults are
+    // accepted as path components. Never use a server-supplied path.
+    let parsed = uuid::Uuid::parse_str(value).map_err(|_| MobileVaultError::InvalidVaultId)?;
+    if parsed.to_string() != value {
+        return Err(MobileVaultError::InvalidVaultId);
+    }
+    VaultId::new(value).map_err(|_| MobileVaultError::InvalidVaultId)
+}
+
+fn paths_for(root: &Path, id: &VaultId) -> (PathBuf, PathBuf) {
+    let name = if id.as_str() == LEGACY_LOCAL_VAULT_ID {
+        "default.db".to_owned()
+    } else {
+        format!("{}.db", id.as_str())
+    };
+    let db = root.join("vaults").join(name);
+    let manifest = VaultManifest::manifest_path_for_vault(&db, id);
     (db, manifest)
+}
+
+#[cfg(test)]
+fn paths(root: &Path) -> (PathBuf, PathBuf) {
+    paths_for(root, &default_id())
 }
 
 // Symlinks and non-regular files are never treated as missing.
@@ -46,7 +70,15 @@ fn file_state(path: &Path) -> Result<Option<bool>, MobileVaultError> {
 }
 
 pub fn default_vault_state(root: &Path) -> Result<LocalVaultState, MobileVaultError> {
-    let (db, manifest) = paths(root);
+    state_for(root, &default_id())
+}
+
+pub fn additional_vault_state(root: &Path, id: &str) -> Result<LocalVaultState, MobileVaultError> {
+    state_for(root, &local_id(id)?)
+}
+
+fn state_for(root: &Path, id: &VaultId) -> Result<LocalVaultState, MobileVaultError> {
+    let (db, manifest) = paths_for(root, id);
     let db_state = file_state(&db)?;
     let manifest_state = file_state(&manifest)?;
     match (db_state, manifest_state) {
@@ -76,6 +108,15 @@ impl MobileLocalVault {
         name: &str,
         password: &str,
     ) -> Result<Self, MobileVaultError> {
+        Self::create_for(root, default_id(), name, password).await
+    }
+
+    async fn create_for(
+        root: &Path,
+        id: VaultId,
+        name: &str,
+        password: &str,
+    ) -> Result<Self, MobileVaultError> {
         if password.len() > 1024 || shellumi_core::sync::validate_vault_password(password).is_err()
         {
             return Err(MobileVaultError::InvalidPassword);
@@ -83,12 +124,11 @@ impl MobileLocalVault {
         if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
             return Err(MobileVaultError::InvalidName);
         }
-        if default_vault_state(root)? != LocalVaultState::Missing {
+        if state_for(root, &id)? != LocalVaultState::Missing {
             return Err(MobileVaultError::AlreadyExists);
         }
-        let (db, manifest_path) = paths(root);
-        let db_path = db.to_str().ok_or(MobileVaultError::Io)?;
-        let id = VaultId::new(LEGACY_LOCAL_VAULT_ID).expect("constant vault ID");
+        let (db, manifest_path) = paths_for(root, &id);
+        let db_path = db.to_str().ok_or(MobileVaultError::Io)?
         let key = VaultKey::generate().map_err(|_| MobileVaultError::Storage)?;
         let envelope = key
             .wrap_with_password(&id, password)
@@ -126,15 +166,30 @@ impl MobileLocalVault {
     /// Existing vault only. Never create a database or replace a manifest if
     /// the password is wrong or either file is missing.
     pub async fn unlock_default(root: &Path, password: &str) -> Result<Self, MobileVaultError> {
+        Self::unlock_for(root, default_id(), password).await
+    }
+
+    pub async fn unlock_additional(
+        root: &Path,
+        id: &str,
+        password: &str,
+    ) -> Result<Self, MobileVaultError> {
+        Self::unlock_for(root, local_id(id)?, password).await
+    }
+
+    async fn unlock_for(
+        root: &Path,
+        id: VaultId,
+        password: &str,
+    ) -> Result<Self, MobileVaultError> {
         if password.is_empty() || password.len() > 1024 {
             return Err(MobileVaultError::InvalidPassword);
         }
-        if default_vault_state(root)? != LocalVaultState::Ready {
+        if state_for(root, &id)? != LocalVaultState::Ready {
             return Err(MobileVaultError::MissingOrIncomplete);
         }
-        let (db, manifest_path) = paths(root);
-        let db_path = db.to_str().ok_or(MobileVaultError::Io)?;
-        let id = VaultId::new(LEGACY_LOCAL_VAULT_ID).expect("constant vault ID");
+        let (db, manifest_path) = paths_for(root, &id);
+        let db_path = db.to_str().ok_or(MobileVaultError::Io)?
         let manifest = VaultManifest::load_from_path(&manifest_path)
             .map_err(|_| MobileVaultError::InvalidManifest)?;
         if manifest.vault_id != id.as_str() || manifest.format_version != MANIFEST_FORMAT_VERSION {
@@ -148,6 +203,44 @@ impl MobileLocalVault {
             .map_err(|_| MobileVaultError::Storage)?;
         store.set_vault_id(id);
         Ok(Self { store })
+    }
+
+    /// Provision another independently encrypted database and register it
+    /// in the unlocked default vault. The registry is authoritative; never
+    /// silently open an unregistered file or replace one after interruption.
+    pub async fn create_additional(
+        &mut self,
+        root: &Path,
+        name: &str,
+        password: &str,
+    ) -> Result<String, MobileVaultError> {
+        if self.store.vault_id().as_str() != LEGACY_LOCAL_VAULT_ID {
+            return Err(MobileVaultError::InvalidVaultId);
+        }
+        if password.len() > 1024 || shellumi_core::sync::validate_vault_password(password).is_err()
+        {
+            return Err(MobileVaultError::InvalidPassword);
+        }
+        if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+            return Err(MobileVaultError::InvalidName);
+        }
+        let id = local_id(&uuid::Uuid::new_v4().to_string())?;
+        let context = shellumi_core::VaultContext::new(
+            id.clone(),
+            shellumi_core::VaultLocation::Local,
+        );
+        self.store
+            .register_vault_context(name.trim(), &context)
+            .await
+            .map_err(|_| MobileVaultError::Storage)?;
+        self.store
+            .checkpoint_truncate()
+            .await
+            .map_err(|_| MobileVaultError::Storage)?;
+        // Once registered, retain incomplete entries for recovery on error.
+        let secondary = Self::create_for(root, id.clone(), name, password).await?;
+        secondary.lock().await?;
+        Ok(id.as_str().to_owned())
     }
 
     /// Reuse the actual shared storage API for inventory, groups, identities,
