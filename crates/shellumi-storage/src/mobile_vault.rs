@@ -18,6 +18,7 @@ pub enum MobileVaultError {
     InvalidPassword,
     InvalidName,
     InvalidVaultId,
+    InvalidBackup,
     AlreadyExists,
     MissingOrIncomplete,
     InvalidManifest,
@@ -299,6 +300,98 @@ impl MobileLocalVault {
         self.store.read_encrypted_ssh_identity(&self.key, id).await
     }
 
+    /// Export a signed, encrypted credential backup of the default personal
+    /// inventory. This is not ordinary Drive sync or a full vault directory
+    /// backup. The separately supplied password wraps the original DEK.
+    pub async fn export_recovery_snapshot(
+        &self,
+        backup_password: &str,
+        credentials: &dyn shellumi_core::CredentialStore,
+    ) -> Result<(Vec<u8>, String), MobileVaultError> {
+        if backup_password.len() > 1024
+            || shellumi_core::sync::validate_vault_password(backup_password).is_err()
+        {
+            return Err(MobileVaultError::InvalidPassword);
+        }
+        if self.store.vault_id().as_str() != LEGACY_LOCAL_VAULT_ID {
+            return Err(MobileVaultError::InvalidVaultId);
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let snapshot = self
+            .store
+            .stage_drive_credential_recovery(
+                &self.key,
+                backup_password,
+                credentials,
+                &uuid::Uuid::new_v4().to_string(),
+                now,
+            )
+            .await
+            .map_err(|_| MobileVaultError::InvalidBackup)?;
+        let code = snapshot
+            .publication_id()
+            .map_err(|_| MobileVaultError::InvalidBackup)?;
+        let bytes = serde_json::to_vec(&snapshot).map_err(|_| MobileVaultError::InvalidBackup)?;
+        if bytes.len() > 16 * 1024 * 1024 {
+            return Err(MobileVaultError::InvalidBackup);
+        }
+        Ok((bytes, code))
+    }
+
+    /// Restore only to an empty default-vault destination. A trusted backup
+    /// code, obtained separately from the file, anchors the publication.
+    pub async fn restore_default_snapshot(
+        root: &Path,
+        bytes: &[u8],
+        backup_password: &str,
+        expected_publication: &str,
+        credentials: &dyn shellumi_core::CredentialStore,
+    ) -> Result<(Self, String), MobileVaultError> {
+        if default_vault_state(root)? != LocalVaultState::Missing {
+            return Err(MobileVaultError::AlreadyExists);
+        }
+        if bytes.is_empty() || bytes.len() > 16 * 1024 * 1024
+            || backup_password.is_empty() || backup_password.len() > 1024
+        {
+            return Err(MobileVaultError::InvalidBackup);
+        }
+        let snapshot: shellumi_core::SyncVault =
+            serde_json::from_slice(bytes).map_err(|_| MobileVaultError::InvalidBackup)?;
+        let recovery = crate::DriveCredentialRecovery::from_local_snapshot(
+            snapshot,
+            backup_password,
+            expected_publication,
+        )
+        .map_err(|_| MobileVaultError::InvalidBackup)?;
+        let (db, manifest) = paths_for(root, &default_id());
+        let code = recovery
+            .install_fresh_default(&db, &manifest, credentials)
+            .await
+            .map_err(|_| MobileVaultError::Storage)?;
+        let mut vault = Self::unlock_default(root, backup_password).await?;
+        if vault
+            .store
+            .get_vault_context(LEGACY_LOCAL_VAULT_ID)
+            .await
+            .map_err(|_| MobileVaultError::Storage)?
+            .is_none()
+        {
+            let context = shellumi_core::VaultContext::new(
+                default_id(),
+                shellumi_core::VaultLocation::Local,
+            );
+            vault
+                .store
+                .register_vault_context("Default Vault", &context)
+                .await
+                .map_err(|_| MobileVaultError::Storage)?;
+        }
+        Ok((vault, code))
+    }
+
     /// Reuse the actual shared storage API for inventory, groups, identities,
     /// snippets, workspaces, tunnels and other vault-scoped objects.
     pub fn store(&self) -> &HostStore {
@@ -501,6 +594,56 @@ mod tests {
             .unwrap();
         assert_eq!(&*vault.read_ssh_identity(id).await.unwrap(), &armored);
         assert!(vault.read_ssh_identity(id + 1).await.is_err());
+        vault.lock().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_vault_local_credential_backup_restore_is_create_only() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let credentials = shellumi_core::EphemeralCredentialStore::new();
+        let mut vault =
+            MobileLocalVault::create_default(source.path(), "Default", "Test-password-123!")
+                .await
+                .unwrap();
+        let dest = SshDestination::new("example.invalid", "admin", 22).unwrap();
+        vault
+            .store_mut()
+            .add("Restorable host", &dest, None, &[], None, None)
+            .await
+            .unwrap();
+        let (bytes, code) = vault
+            .export_recovery_snapshot("Backup-password-123!", &credentials)
+            .await
+            .unwrap();
+        assert!(!std::str::from_utf8(&bytes).unwrap().contains("Restorable host"));
+        assert!(MobileLocalVault::restore_default_snapshot(
+            target.path(), &bytes, "wrong password", &code, &credentials,
+        )
+        .await
+        .is_err());
+        assert_eq!(default_vault_state(target.path()), Ok(LocalVaultState::Missing));
+        assert!(MobileLocalVault::restore_default_snapshot(
+            target.path(), &bytes, "Backup-password-123!", &"0".repeat(64), &credentials,
+        )
+        .await
+        .is_err());
+        let (restored, recovery_code) = MobileLocalVault::restore_default_snapshot(
+            target.path(), &bytes, "Backup-password-123!", &code, &credentials,
+        )
+        .await
+        .unwrap();
+        assert_eq!(restored.store().list().await.unwrap()[0].name, "Restorable host");
+        restored.lock().await.unwrap();
+        assert!(MobileLocalVault::restore_default_snapshot(
+            target.path(), &bytes, "Backup-password-123!", &code, &credentials,
+        )
+        .await
+        .is_err());
+        let restored = MobileLocalVault::unlock_default(target.path(), &recovery_code)
+            .await
+            .unwrap();
+        restored.lock().await.unwrap();
         vault.lock().await.unwrap();
     }
 
