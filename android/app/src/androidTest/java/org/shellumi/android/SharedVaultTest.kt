@@ -31,12 +31,56 @@ class SharedVaultTest {
         }
     }
 
+    @Test fun independentVaultDirectoryAndSwitch() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.noBackupFilesDir, "vault-test-" + java.util.UUID.randomUUID())
+        val backend = AndroidCredentialBackend(context)
+        val primary = "Test-password-123!".toByteArray()
+        val secondary = "Second-password-456!".toByteArray()
+        fun open(create: Boolean, secret: ByteArray, id: String = ""): JSONObject {
+            repeat(100) {
+                val result = JSONObject(VaultNative.open(root.absolutePath, "Default", secret, create, VaultNative.epoch(), backend, id))
+                if (result.optString("error") != "vault_busy") return result
+                Thread.sleep(100)
+            }
+            throw AssertionError("Previous vault did not close")
+        }
+        try {
+            VaultNative.closeAll()
+            val first = open(true, primary)
+            assertTrue(first.toString(), first.optBoolean("ok"))
+            val token = first.getLong("token")
+            val created = JSONObject(VaultNative.createVault(token, "Company", secondary))
+            assertTrue(created.toString(), created.optBoolean("ok"))
+            val id = created.getString("id")
+            val entries = JSONObject(VaultNative.vaultDirectory(token)).getJSONArray("vaults")
+            assertEquals(1, entries.length())
+            assertEquals("ready", entries.getJSONObject(0).getString("state"))
+            assertTrue(JSONObject(VaultNative.selectVault(token, id)).optBoolean("ok"))
+            assertFalse(JSONObject(VaultNative.inventory(token)).optBoolean("ok"))
+            assertFalse(open(false, primary, id).optBoolean("ok"))
+            val second = open(false, secondary, id)
+            assertTrue(second.toString(), second.optBoolean("ok"))
+            val other = second.getLong("token")
+            assertTrue(JSONObject(VaultNative.addSsh(other, "Company host", "admin@example.invalid")).optBoolean("ok"))
+            assertFalse(JSONObject(VaultNative.vaultDirectory(other)).optBoolean("ok"))
+            VaultNative.closeAll()
+            val reopened = open(false, primary)
+            assertTrue(reopened.toString(), reopened.optBoolean("ok"))
+            assertEquals(0, JSONObject(VaultNative.inventory(reopened.getLong("token"))).getJSONArray("hosts").length())
+        } finally {
+            VaultNative.closeAll()
+            primary.fill(0)
+            secondary.fill(0)
+        }
+    }
+
     @Test fun realVaultCreateLockReopenAndStaleEpochFence() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.noBackupFilesDir, "vault-test-" + java.util.UUID.randomUUID())
         val password = "Test-password-123!".toByteArray()
         fun open(create: Boolean, key: ByteArray = password): JSONObject =
-            JSONObject(VaultNative.open(root.absolutePath, "Default", key, create, VaultNative.epoch(), AndroidCredentialBackend(context)))
+            JSONObject(VaultNative.open(root.absolutePath, "Default", key, create, VaultNative.epoch(), AndroidCredentialBackend(context), ""))
         fun awaitClosed() {
             // JNI close fences immediately, but the storage worker may still be checkpointing.
             for (attempt in 0 until 100) {
@@ -51,7 +95,7 @@ class SharedVaultTest {
             VaultNative.closeAll()
             val stale = VaultNative.epoch()
             VaultNative.closeAll()
-            assertFalse(JSONObject(VaultNative.open(root.absolutePath, "Default", password, true, stale, AndroidCredentialBackend(context))).optBoolean("ok"))
+            assertFalse(JSONObject(VaultNative.open(root.absolutePath, "Default", password, true, stale, AndroidCredentialBackend(context), "")).optBoolean("ok"))
             assertEquals("missing", VaultNative.state(root.absolutePath))
             val created = open(true)
             assertTrue(created.toString(), created.optBoolean("ok"))
