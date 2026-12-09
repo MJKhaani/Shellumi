@@ -8,7 +8,7 @@ use jni::{
 };
 use serde_json::{json, Value};
 use shellumi_core::{parse_quick_connect_target, resolve_effective_destination_with_identity, AuthMethod, HostGroup, NewIdentity, Snippet, VaultCredentialStore};
-use shellumi_storage::mobile_vault::{default_vault_state, LocalVaultState, MobileLocalVault};
+use shellumi_storage::mobile_vault::{additional_vault_state, default_vault_state, LocalVaultState, MobileLocalVault};
 use shellumi_storage::{CredentialCleanupStatus, CredentialOpPhase, CredentialOperationRecord, HostStore, SavedHost};
 use std::{
     path::PathBuf,
@@ -29,6 +29,9 @@ enum Request {
     Mutate(Value, Reply),
     SavePassword(String, String, Zeroizing<Vec<u8>>, Reply),
     ConnectSaved(i64, String, bool, Reply),
+    CreateVault(String, Zeroizing<Vec<u8>>, Reply),
+    VaultDirectory(Reply),
+    SelectVault(String, Reply),
     Stop,
 }
 
@@ -43,6 +46,7 @@ struct Worker {
 struct Registry {
     last_token: i64,
     epoch: i64,
+    authorized_selection: Option<(String, String)>,
     worker: Option<Worker>,
 }
 
@@ -407,6 +411,64 @@ async fn connect_saved(
     }
 }
 
+async fn vault_directory(vault: &MobileLocalVault, root: &std::path::Path) -> Value {
+    if vault.store().vault_id().as_str() != shellumi_storage::LEGACY_LOCAL_VAULT_ID {
+        return failure("default_required");
+    }
+    let Ok(entries) = vault.store().list_vault_contexts().await else {
+        return failure("inventory_unavailable");
+    };
+    let entries = entries
+        .into_iter()
+        .filter(|(_, context)| context.id().as_str() != shellumi_storage::LEGACY_LOCAL_VAULT_ID)
+        .map(|(name, context)| {
+            let id = context.id().as_str();
+            let local = matches!(context.location(), shellumi_core::VaultLocation::Local);
+            let state = if local {
+                match additional_vault_state(root, id) {
+                    Ok(LocalVaultState::Ready) => "ready",
+                    Ok(LocalVaultState::Missing | LocalVaultState::Incomplete) => "incomplete",
+                    Err(_) => "unavailable",
+                }
+            } else {
+                "remote"
+            };
+            json!({"id": id, "name": name, "state": state})
+        })
+        .collect::<Vec<_>>();
+    json!({"ok": true, "vaults": entries})
+}
+
+async fn select_vault(
+    vault: &MobileLocalVault,
+    root: &std::path::Path,
+    token: i64,
+    id: &str,
+) -> Value {
+    if vault.store().vault_id().as_str() != shellumi_storage::LEGACY_LOCAL_VAULT_ID {
+        return failure("default_required");
+    }
+    let Ok(Some(context)) = vault.store().get_vault_context(id).await else {
+        return failure("not_found");
+    };
+    if !matches!(context.location(), shellumi_core::VaultLocation::Local)
+        || additional_vault_state(root, id) != Ok(LocalVaultState::Ready)
+    {
+        return failure("MissingOrIncomplete");
+    }
+    let Ok(mut r) = registry().lock() else {
+        return failure("locked");
+    };
+    if !r.worker.as_ref().is_some_and(|w| w.token == token && !w.canceled.load(Ordering::Acquire)) {
+        return failure("locked");
+    }
+    let Some(root) = root.to_str() else {
+        return failure("invalid_path");
+    };
+    r.authorized_selection = Some((root.to_owned(), id.to_owned()));
+    json!({"ok": true})
+}
+
 async fn inventory(vault: &MobileLocalVault) -> Result<Value, shellumi_storage::StorageError> {
     let store = vault.store();
     let hosts = store
@@ -492,7 +554,11 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
     create: jboolean,
     expected_epoch: jlong,
     backend: JObject,
+    selected_id: JString,
 ) -> jstring {
+    let Some(selected_id) = jtext(&mut env, &selected_id) else {
+        return reply(&mut env, failure("invalid_vault"));
+    };
     let Ok(backend) = AndroidCredentials::new(&mut env, backend) else {
         return reply(&mut env, failure("credential_unavailable"));
     };
@@ -527,6 +593,13 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
         {
             return reply(&mut env, failure("vault_busy"));
         }
+        if !selected_id.is_empty() {
+            if create == JNI_TRUE || r.authorized_selection.as_ref() != Some(&(root.clone(), selected_id.clone())) {
+                return reply(&mut env, failure("invalid_vault"));
+            }
+        } else {
+            r.authorized_selection = None;
+        }
         let Some(next) = r.last_token.checked_add(1) else {
             return reply(&mut env, failure("worker_unavailable"));
         };
@@ -557,9 +630,10 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                     Ok(password) if create == JNI_TRUE => {
                         runtime.block_on(MobileLocalVault::create_default(&root, &name, password))
                     }
-                    Ok(password) => {
+                    Ok(password) if selected_id.is_empty() => {
                         runtime.block_on(MobileLocalVault::unlock_default(&root, password))
                     }
+                    Ok(password) => runtime.block_on(MobileLocalVault::unlock_additional(&root, &selected_id, password)),
                     Err(_) => {
                         let _ = open_tx.send(failure("invalid_password"));
                         return;
@@ -624,6 +698,22 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                         Request::ConnectSaved(host, pin, sftp, tx) => {
                             let result = runtime.block_on(connect_saved(&vault, &backend, token, host, pin, sftp));
                             let _ = tx.send(result);
+                        }
+                        Request::CreateVault(name, password, tx) => {
+                            let result = match std::str::from_utf8(&password) {
+                                Ok(password) => match runtime.block_on(vault.create_additional(&root, &name, password)) {
+                                    Ok(id) => json!({"ok": true, "id": id}),
+                                    Err(e) => failure(&format!("{e:?}")),
+                                },
+                                Err(_) => failure("invalid_password"),
+                            };
+                            let _ = tx.send(result);
+                        }
+                        Request::VaultDirectory(tx) => {
+                            let _ = tx.send(runtime.block_on(vault_directory(&vault, &root)));
+                        }
+                        Request::SelectVault(id, tx) => {
+                            let _ = tx.send(runtime.block_on(select_vault(&vault, &root, token, &id)));
                         }
                         Request::Stop => break,
                     }
@@ -710,6 +800,7 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_addSsh(
 pub extern "system" fn Java_org_shellumi_android_VaultNative_closeAll(_: JNIEnv, _: JClass) {
     if let Ok(mut r) = registry().lock() {
         r.epoch = r.epoch.wrapping_add(1);
+        r.authorized_selection = None;
         if let Some(worker) = &r.worker {
             worker.canceled.store(true, Ordering::Release);
             let _ = worker.tx.send(Request::Stop);
@@ -772,4 +863,63 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_connectSaved(
         return reply(&mut env, failure("verified_pin_required"));
     };
     reply(&mut env, request(token, |tx| Request::ConnectSaved(host_id, pin, sftp == JNI_TRUE, tx)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_vaultDirectory(
+    mut env: JNIEnv,
+    _: JClass,
+    token: jlong,
+) -> jstring {
+    reply(&mut env, request(token, Request::VaultDirectory))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_createVault(
+    mut env: JNIEnv,
+    _: JClass,
+    token: jlong,
+    name: JString,
+    password: JByteArray,
+) -> jstring {
+    let Some(name) = jtext(&mut env, &name).filter(|s| s.len() <= 128) else {
+        return reply(&mut env, failure("invalid_name"));
+    };
+    let Ok(password) = env.convert_byte_array(password) else {
+        return reply(&mut env, failure("invalid_password"));
+    };
+    let password = Zeroizing::new(password);
+    if password.len() > 1024 {
+        return reply(&mut env, failure("invalid_password"));
+    }
+    reply(&mut env, request(token, |tx| Request::CreateVault(name, password, tx)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_selectVault(
+    mut env: JNIEnv,
+    _: JClass,
+    token: jlong,
+    id: JString,
+) -> jstring {
+    let Some(id) = jtext(&mut env, &id).filter(|s| s.len() <= 128) else {
+        return reply(&mut env, failure("invalid_vault"));
+    };
+    let result = request(token, |tx| Request::SelectVault(id, tx));
+    if result["ok"] == true {
+        if let Ok(mut r) = registry().lock() {
+            if let Some(w) = r.worker.as_ref().filter(|w| w.token == token && !w.canceled.load(Ordering::Acquire)) {
+                w.canceled.store(true, Ordering::Release);
+                let _ = w.tx.send(Request::Stop);
+                r.epoch = r.epoch.wrapping_add(1);
+            } else {
+                return reply(&mut env, failure("locked"));
+            }
+        } else {
+            return reply(&mut env, failure("locked"));
+        }
+        // Stop sessions before exposing another vault.
+        crate::stop_all_sessions();
+    }
+    reply(&mut env, result)
 }
