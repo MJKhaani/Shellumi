@@ -1,15 +1,15 @@
 //! JNI bridge to the desktop-compatible vault. A single worker owns the
 //! database connection; Java receives opaque tokens, never the DEK.
-use crate::{jresult, jtext};
+use crate::{android_credentials::AndroidCredentials, jresult, jtext, start_ssh_session, valid_pin};
 use jni::{
-    objects::{JByteArray, JClass, JString},
+    objects::{JByteArray, JClass, JObject, JString},
     sys::{jboolean, jlong, jstring, JNI_TRUE},
     JNIEnv,
 };
 use serde_json::{json, Value};
-use shellumi_core::{parse_quick_connect_target, HostGroup, Snippet};
+use shellumi_core::{parse_quick_connect_target, resolve_effective_destination_with_identity, AuthMethod, HostGroup, NewIdentity, Snippet, VaultCredentialStore};
 use shellumi_storage::mobile_vault::{default_vault_state, LocalVaultState, MobileLocalVault};
-use shellumi_storage::SavedHost;
+use shellumi_storage::{CredentialCleanupStatus, CredentialOpPhase, CredentialOperationRecord, HostStore, SavedHost};
 use std::{
     path::PathBuf,
     sync::{
@@ -27,6 +27,8 @@ enum Request {
     Inventory(Reply),
     AddSsh(String, String, Reply),
     Mutate(Value, Reply),
+    SavePassword(String, String, Zeroizing<Vec<u8>>, Reply),
+    ConnectSaved(i64, String, bool, Reply),
     Stop,
 }
 
@@ -70,7 +72,6 @@ fn worker_current(token: i64) -> bool {
 
 fn editable_host(h: &SavedHost) -> bool {
     h.protocol == "ssh"
-        && h.identity_id.is_none()
         && h.jump_host.is_none()
         && h.startup_snippet_id.is_none()
         && h.protocol_config.is_none()
@@ -96,6 +97,12 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
                 return failure("invalid_host");
             };
             let group = value["group"].as_str().filter(|s| !s.is_empty());
+            let identity = value["identity_id"].as_i64();
+            if let Some(id) = identity {
+                if !matches!(store.get_identity(id).await, Ok(Some(i)) if i.auth_method == AuthMethod::Password) {
+                    return failure("invalid_identity");
+                }
+            }
             if let Some(group) = group {
                 if group.len() > 128 || !matches!(store.get_group(group).await, Ok(Some(_))) {
                     return failure("invalid_group");
@@ -105,12 +112,12 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
                 let Ok(Some(old)) = store.get_host(id).await else {
                     return failure("not_found");
                 };
-                if !editable_host(&old) {
+                if !editable_host(&old) || (old.identity_id.is_some() && !value.get("identity_id").is_some_and(|v| v.is_null() || v.is_i64())) {
                     return failure("unsupported_edit");
                 }
                 match store
                     .update_full(
-                        id, name, &dest, group, &old.tags, None, None, "ssh", None, None,
+                        id, name, &dest, group, &old.tags, None, None, "ssh", None, identity,
                     )
                     .await
                 {
@@ -118,7 +125,7 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
                     _ => failure("save_failed"),
                 }
             } else {
-                match store.add(name, &dest, group, &[], None, None).await {
+                match store.add_full(name, &dest, group, &[], None, None, "ssh", None, identity).await {
                     Ok(id) => json!({"ok": true, "id": id}),
                     Err(_) => failure("save_failed"),
                 }
@@ -179,6 +186,9 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
             };
             group.name = name.trim().to_owned();
             group.parent_group = parent;
+            if let Some(v) = value.get("identity_id") {
+                group.identity_id = v.as_i64();
+            }
             match store.save_group_with_links(original, &group).await {
                 Ok(true) => json!({"ok": true}),
                 _ => failure("save_failed"),
@@ -242,6 +252,161 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
     }
 }
 
+async fn save_password(
+    vault: &mut MobileLocalVault,
+    backend: &AndroidCredentials,
+    name: &str,
+    username: &str,
+    password: &[u8],
+) -> Value {
+    let Ok(password) = std::str::from_utf8(password) else {
+        return failure("invalid_password");
+    };
+    if password.is_empty() || password.len() > 8192 || password.contains('\0')
+        || name.len() > 128 || username.len() > 256
+    {
+        return failure("invalid_identity");
+    }
+    let Ok(mut identity) = NewIdentity::new(name, username, AuthMethod::Password) else {
+        return failure("invalid_identity");
+    };
+    let store = vault.store_mut();
+    let scoped = VaultCredentialStore::new(backend, store.vault_id());
+    let Ok(reference) = scoped.plan_unique_ref("password") else {
+        return failure("credential_unavailable");
+    };
+    let Ok(op_id) = VaultCredentialStore::generate_credential_id() else {
+        return failure("credential_unavailable");
+    };
+    let guard = HostStore::acquire_credential_op_guard(&op_id);
+    let record = CredentialOperationRecord {
+        operation_id: op_id.clone(),
+        vault_id: store.vault_id().as_str().to_owned(),
+        target_host_id: None,
+        target_identity_id: None,
+        operation_type: "android_create_identity".into(),
+        old_refs: Vec::new(),
+        planned_new_refs: vec![reference.clone()],
+        phase: CredentialOpPhase::Planned,
+        cleanup_status: CredentialCleanupStatus::Pending,
+        last_error: None,
+        updated_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64,
+    };
+    if store.record_credential_operation(&record).await.is_err() {
+        return failure("save_failed");
+    }
+    if scoped.store_planned(&reference, password).is_err() {
+        drop(guard);
+        let _ = store.reconcile_credential_operations(backend).await;
+        return failure("credential_unavailable");
+    }
+    identity.password_secret_ref = Some(reference);
+    let result = if store.update_credential_operation_phase(
+        &op_id, CredentialOpPhase::Staged, CredentialCleanupStatus::Pending, None,
+    ).await.is_ok() {
+        store.save_identity_with_journal_tx(None, &identity, Some(&op_id), false).await.ok()
+    } else {
+        None
+    };
+    drop(guard);
+    let _ = store.reconcile_credential_operations(backend).await;
+    match result {
+        Some(id) => json!({"ok": true, "id": id}),
+        None => failure("save_failed"),
+    }
+}
+
+async fn connect_saved(
+    vault: &MobileLocalVault,
+    backend: &AndroidCredentials,
+    token: i64,
+    host_id: i64,
+    pin: String,
+    sftp: bool,
+) -> Value {
+    if !valid_pin(&pin) {
+        return failure("verified_pin_required");
+    }
+    let store = vault.store();
+    let Ok(Some(host)) = store.get_host(host_id).await else {
+        return failure("not_found");
+    };
+    if !editable_host(&host) {
+        return failure("unsupported_edit");
+    }
+    let group = if let Some(name) = &host.group_name {
+        let Ok(chain) = store.group_chain(name).await else {
+            return failure("invalid_group");
+        };
+        if chain.is_empty() {
+            return failure("invalid_group");
+        }
+        for ancestor in &chain {
+            if !matches!(store.is_group_auth_dependency_unresolved(&ancestor.name).await, Ok(false)) {
+                return failure("credential_unavailable");
+            }
+        }
+        match store.effective_group(name).await {
+            Ok(group) => group,
+            Err(_) => return failure("invalid_group"),
+        }
+    } else {
+        None
+    };
+    let Some(id) = host.identity_id.or_else(|| group.as_ref().and_then(|g| g.identity_id)) else {
+        return failure("identity_required");
+    };
+    let Ok(Some(identity)) = store.get_identity(id).await else {
+        return failure("credential_unavailable");
+    };
+    if identity.auth_method != AuthMethod::Password {
+        return failure("unsupported_identity");
+    }
+    let Some(reference) = identity.password_secret_ref.as_deref() else {
+        return failure("credential_unavailable");
+    };
+    let scoped = VaultCredentialStore::new(backend, store.vault_id());
+    let Ok(Some(secret)) = scoped.resolve(reference) else {
+        return failure("credential_unavailable");
+    };
+    let effective = identity.to_identity();
+    let Ok(dest) = resolve_effective_destination_with_identity(
+        host.destination.host(),
+        Some(host.destination.username()),
+        Some(host.destination.port()),
+        group.as_ref(),
+        Some(&effective),
+    ) else {
+        return failure("invalid_host");
+    };
+    let address = if dest.host().contains(':') {
+        format!("[{}]", dest.host())
+    } else {
+        dest.host().to_owned()
+    };
+    let target = format!("{}@{}:{}", dest.username(), address, dest.port());
+    // Serialize session launch against closeAll. A subsequent lock stops
+    // every active SSH session before the UI is discarded.
+    let Ok(r) = registry().lock() else {
+        return failure("locked");
+    };
+    if !r.worker.as_ref().is_some_and(|w| w.token == token && !w.canceled.load(Ordering::Acquire)) {
+        return failure("locked");
+    }
+    let id = start_ssh_session(
+        target, pin, Zeroizing::new(secret.expose_secret().as_bytes().to_vec()),
+        Zeroizing::new(Vec::new()), sftp, 80, 24,
+    );
+    if id > 0 {
+        json!({"ok": true, "session_id": id})
+    } else {
+        failure("session_unavailable")
+    }
+}
+
 async fn inventory(vault: &MobileLocalVault) -> Result<Value, shellumi_storage::StorageError> {
     let store = vault.store();
     let hosts = store
@@ -256,17 +421,11 @@ async fn inventory(vault: &MobileLocalVault) -> Result<Value, shellumi_storage::
                 host.to_owned()
             };
             let editable = editable_host(&h);
-            let direct = h.protocol == "ssh"
-                && h.group_name.is_none()
-                && h.identity_id.is_none()
-                && h.jump_host.is_none()
-                && h.startup_snippet_id.is_none()
-                && h.protocol_config.is_none()
-                && !h.auth_dependency_unresolved;
+            let direct = editable && h.group_name.is_none() && h.identity_id.is_none();
             json!({
                 "id": h.id, "name": h.name,
                 "target": format!("{}@{}:{}", h.destination.username(), address, h.destination.port()),
-                "protocol": h.protocol, "group": h.group_name, "direct": direct, "editable": editable
+                "protocol": h.protocol, "group": h.group_name, "direct": direct, "editable": editable, "identity_id": h.identity_id
             })
         })
         .collect::<Vec<_>>();
@@ -274,13 +433,13 @@ async fn inventory(vault: &MobileLocalVault) -> Result<Value, shellumi_storage::
         .list_groups()
         .await?
         .into_iter()
-        .map(|g| json!({"name": g.name, "parent": g.parent_group}))
+        .map(|g| json!({"name": g.name, "parent": g.parent_group, "identity_id": g.identity_id}))
         .collect::<Vec<_>>();
     let identities = store
         .list_identities()
         .await?
         .into_iter()
-        .map(|i| json!({"name": i.name, "username": i.username}))
+        .map(|i| json!({"id": i.id, "name": i.name, "username": i.username, "password": i.auth_method == AuthMethod::Password}))
         .collect::<Vec<_>>();
     let snippets = store
         .list_snippets()
@@ -332,7 +491,11 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
     password: JByteArray,
     create: jboolean,
     expected_epoch: jlong,
+    backend: JObject,
 ) -> jstring {
+    let Ok(backend) = AndroidCredentials::new(&mut env, backend) else {
+        return reply(&mut env, failure("credential_unavailable"));
+    };
     let Some(root) = jtext(&mut env, &root) else {
         return reply(&mut env, failure("invalid_path"));
     };
@@ -410,6 +573,7 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                         return;
                     }
                 };
+                let _ = runtime.block_on(vault.store().reconcile_credential_operations(&backend));
                 if worker_cancel.load(Ordering::Acquire) {
                     let _ = open_tx.send(failure("locked"));
                     let _ = runtime.block_on(vault.lock());
@@ -451,6 +615,14 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                         }
                         Request::Mutate(value, tx) => {
                             let result = runtime.block_on(mutate(&mut vault, value));
+                            let _ = tx.send(result);
+                        }
+                        Request::SavePassword(name, username, password, tx) => {
+                            let result = runtime.block_on(save_password(&mut vault, &backend, &name, &username, &password));
+                            let _ = tx.send(result);
+                        }
+                        Request::ConnectSaved(host, pin, sftp, tx) => {
+                            let result = runtime.block_on(connect_saved(&vault, &backend, token, host, pin, sftp));
                             let _ = tx.send(result);
                         }
                         Request::Stop => break,
@@ -564,4 +736,40 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_mutate(
         return reply(&mut env, failure("invalid_operation"));
     };
     reply(&mut env, request(token, |tx| Request::Mutate(value, tx)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_savePassword(
+    mut env: JNIEnv,
+    _: JClass,
+    token: jlong,
+    name: JString,
+    username: JString,
+    password: JByteArray,
+) -> jstring {
+    let (Some(name), Some(username), Ok(password)) = (
+        jtext(&mut env, &name), jtext(&mut env, &username), env.convert_byte_array(password),
+    ) else {
+        return reply(&mut env, failure("invalid_identity"));
+    };
+    let password = Zeroizing::new(password);
+    if password.len() > 8192 {
+        return reply(&mut env, failure("invalid_password"));
+    }
+    reply(&mut env, request(token, |tx| Request::SavePassword(name, username, password, tx)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_connectSaved(
+    mut env: JNIEnv,
+    _: JClass,
+    token: jlong,
+    host_id: jlong,
+    pin: JString,
+    sftp: jboolean,
+) -> jstring {
+    let Some(pin) = jtext(&mut env, &pin).filter(|s| s.len() <= 128) else {
+        return reply(&mut env, failure("verified_pin_required"));
+    };
+    reply(&mut env, request(token, |tx| Request::ConnectSaved(host_id, pin, sftp == JNI_TRUE, tx)))
 }
