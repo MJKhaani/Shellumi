@@ -288,6 +288,45 @@ impl DriveCredentialRecovery {
         Self::from_verified_snapshot(vault, snapshot, key)
     }
 
+    /// Recover the same immutable credential publication from an explicitly
+    /// selected local file. Require the trusted backup code separately from
+    /// the file, then verify the authenticated revision and inventory links.
+    pub fn from_local_snapshot(
+        snapshot: SyncVault,
+        password: &str,
+        expected_publication: &str,
+    ) -> Result<Self, StorageError> {
+        let vault = VaultId::new(LEGACY_LOCAL_VAULT_ID).map_err(StorageError::InvalidVaultIdentity)?;
+        if expected_publication.len() != 64
+            || !expected_publication
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || snapshot.vault_id != vault.as_str()
+            || snapshot.schema_version != drive_groups::SNAPSHOT_SCHEMA
+            || snapshot.encrypted_directory.is_some()
+            || snapshot.staged_credential_inventory.is_none()
+            || snapshot.publication_id()? != expected_publication
+            || !snapshot.cloud_state.as_ref().is_some_and(|state| {
+                state.version == drive_groups::STATE_FORMAT
+                    && state.base_publications.is_empty()
+                    && state
+                        .publication
+                        .as_ref()
+                        .is_some_and(|publication| publication.cloud)
+            })
+        {
+            return Err(invalid("Unsupported or incorrect local credential backup"));
+        }
+        let envelope = snapshot
+            .key_envelope
+            .as_ref()
+            .ok_or_else(|| invalid("Missing wrapped backup key"))?;
+        shellumi_core::sync::revisions::validate_key_envelope(vault.as_str(), envelope)?;
+        let key = VaultKey::unwrap_with_password(&vault, password, envelope)?;
+        drive_groups::DriveGroupInventory::open(&snapshot, &vault, &key)?;
+        Self::from_verified_snapshot(&vault, snapshot, key)
+    }
+
     fn from_verified_snapshot(
         vault: &VaultId,
         snapshot: SyncVault,
