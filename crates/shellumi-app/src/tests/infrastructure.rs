@@ -9,7 +9,7 @@ fn verifies_infrastructure_palette_actions_and_categories() {
         .filter(|c| c.category == PaletteCategory::Infrastructure)
         .collect();
 
-    assert_eq!(infra_commands.len(), 4);
+    assert_eq!(infra_commands.len(), 5);
     assert!(infra_commands
         .iter()
         .any(|c| c.action == PaletteAction::OpenInfrastructureManager));
@@ -22,6 +22,14 @@ fn verifies_infrastructure_palette_actions_and_categories() {
     assert!(infra_commands
         .iter()
         .any(|c| c.action == PaletteAction::ExportAnsibleInventory));
+
+    assert!(infra_commands
+        .iter()
+        .any(|c| c.action == PaletteAction::OpenManagedDiscovery));
+    assert_eq!(
+        registry.search("Open Discovery")[0].command.action,
+        PaletteAction::OpenManagedDiscovery
+    );
 
     assert_eq!(PaletteCategory::Infrastructure.as_str(), "Infrastructure");
     assert_eq!(PaletteCategory::Infrastructure.badge_icon(), "☁️");
