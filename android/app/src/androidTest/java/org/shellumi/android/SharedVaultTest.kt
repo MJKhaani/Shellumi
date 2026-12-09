@@ -107,11 +107,17 @@ class SharedVaultTest {
             val id = hosts.getJSONObject(0).getLong("id")
             fun mutate(payload: JSONObject): JSONObject = JSONObject(VaultNative.mutate(token, payload.toString()))
             val secret = "Example-password-456!".toByteArray()
-            val identity = try { JSONObject(VaultNative.savePassword(token, "Company login", "admin", secret)) }
+            val identity = try { JSONObject(VaultNative.savePassword(token, 0L, "Company login", "admin", secret)) }
             finally { secret.fill(0) }
             assertTrue(identity.toString(), identity.optBoolean("ok"))
             val identityId = identity.getLong("id")
+            val replacement = "Replacement-password-789!".toByteArray()
+            val rotated = try { JSONObject(VaultNative.savePassword(token, identityId, "Company login", "admin", replacement)) }
+            finally { replacement.fill(0) }
+            assertTrue(rotated.toString(), rotated.optBoolean("ok"))
+            assertEquals(identityId, rotated.getLong("id"))
             assertTrue(mutate(JSONObject().put("op", "save_group").put("name", "Company").put("identity_id", identityId)).optBoolean("ok"))
+            assertFalse(JSONObject(VaultNative.deleteIdentity(token, identityId)).optBoolean("ok"))
             assertTrue(mutate(JSONObject().put("op", "save_group").put("name", "Servers").put("parent", "Company")).optBoolean("ok"))
             assertFalse(mutate(JSONObject().put("op", "save_group").put("original", "Company").put("name", "Company").put("parent", "Servers")).optBoolean("ok"))
             assertTrue(mutate(JSONObject().put("op", "save_host").put("id", id).put("name", "Renamed host").put("target", "admin@example.invalid:2222").put("group", "Servers")).optBoolean("ok"))
