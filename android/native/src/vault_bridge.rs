@@ -38,7 +38,8 @@ enum Request {
     Mutate(Value, Reply),
     SavePassword(Option<i64>, String, String, Zeroizing<Vec<u8>>, Reply),
     DeleteIdentity(i64, Reply),
-    ConnectSaved(i64, String, bool, Reply),
+    ConnectSaved(i64, String, bool, Zeroizing<Vec<u8>>, Reply),
+    ImportKey(String, String, String, Zeroizing<Vec<u8>>, Reply),
     CreateVault(String, Zeroizing<Vec<u8>>, Reply),
     RecoveryCode(Zeroizing<Vec<u8>>, Reply),
     VaultDirectory(Reply),
@@ -114,7 +115,7 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
             let group = value["group"].as_str().filter(|s| !s.is_empty());
             let identity = value["identity_id"].as_i64();
             if let Some(id) = identity {
-                if !matches!(store.get_identity(id).await, Ok(Some(i)) if i.auth_method == AuthMethod::Password)
+                if !matches!(store.get_identity(id).await, Ok(Some(i)) if i.auth_method == AuthMethod::Password || i.is_imported_ssh_key())
                 {
                     return failure("invalid_identity");
                 }
@@ -451,6 +452,7 @@ async fn connect_saved(
     host_id: i64,
     pin: String,
     sftp: bool,
+    passphrase: Zeroizing<Vec<u8>>,
 ) -> Value {
     if !valid_pin(&pin) {
         return failure("verified_pin_required");
@@ -495,15 +497,28 @@ async fn connect_saved(
     let Ok(Some(identity)) = store.get_identity(id).await else {
         return failure("credential_unavailable");
     };
-    if identity.auth_method != AuthMethod::Password {
+    let (password, private_key) = if identity.is_imported_ssh_key() {
+        if passphrase.is_empty() || passphrase.contains(&0) {
+            return failure("passphrase_required");
+        }
+        let Ok(key) = vault.read_ssh_identity(id).await else {
+            return failure("key_unavailable");
+        };
+        (passphrase, key)
+    } else if identity.auth_method == AuthMethod::Password {
+        let Some(reference) = identity.password_secret_ref.as_deref() else {
+            return failure("credential_unavailable");
+        };
+        let scoped = VaultCredentialStore::new(backend, store.vault_id());
+        let Ok(Some(secret)) = scoped.resolve(reference) else {
+            return failure("credential_unavailable");
+        };
+        (
+            Zeroizing::new(secret.expose_secret().as_bytes().to_vec()),
+            Zeroizing::new(Vec::new()),
+        )
+    } else {
         return failure("unsupported_identity");
-    }
-    let Some(reference) = identity.password_secret_ref.as_deref() else {
-        return failure("credential_unavailable");
-    };
-    let scoped = VaultCredentialStore::new(backend, store.vault_id());
-    let Ok(Some(secret)) = scoped.resolve(reference) else {
-        return failure("credential_unavailable");
     };
     let effective = identity.to_identity();
     let Ok(dest) = resolve_effective_destination_with_identity(
@@ -536,8 +551,8 @@ async fn connect_saved(
     let id = start_ssh_session(
         target,
         pin,
-        Zeroizing::new(secret.expose_secret().as_bytes().to_vec()),
-        Zeroizing::new(Vec::new()),
+        password,
+        private_key,
         sftp,
         80,
         24,
@@ -643,7 +658,7 @@ async fn inventory(vault: &MobileLocalVault) -> Result<Value, shellumi_storage::
         .list_identities()
         .await?
         .into_iter()
-        .map(|i| json!({"id": i.id, "name": i.name, "username": i.username, "password": i.auth_method == AuthMethod::Password}))
+        .map(|i| json!({"id": i.id, "name": i.name, "username": i.username, "password": i.auth_method == AuthMethod::Password, "portable_key": i.is_imported_ssh_key()}))
         .collect::<Vec<_>>();
     let snippets = store
         .list_snippets()
@@ -850,9 +865,19 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                                 .block_on(delete_password_identity(&mut vault, &backend, id));
                             let _ = tx.send(result);
                         }
-                        Request::ConnectSaved(host, pin, sftp, tx) => {
-                            let result = runtime
-                                .block_on(connect_saved(&vault, &backend, token, host, pin, sftp));
+                        Request::ConnectSaved(host, pin, sftp, passphrase, tx) => {
+                            let result = runtime.block_on(connect_saved(
+                                &vault, &backend, token, host, pin, sftp, passphrase,
+                            ));
+                            let _ = tx.send(result);
+                        }
+                        Request::ImportKey(name, user, fingerprint, armored, tx) => {
+                            let result = match runtime.block_on(vault.import_ssh_identity(
+                                &name, &user, &fingerprint, &armored,
+                            )) {
+                                Ok(id) => json!({"ok": true, "id": id}),
+                                Err(_) => failure("invalid_key"),
+                            };
                             let _ = tx.send(result);
                         }
                         Request::CreateVault(name, password, tx) => {
@@ -1042,14 +1067,22 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_connectSaved(
     host_id: jlong,
     pin: JString,
     sftp: jboolean,
+    passphrase: JByteArray,
 ) -> jstring {
+    let Ok(passphrase) = env.convert_byte_array(passphrase) else {
+        return reply(&mut env, failure("invalid_password"));
+    };
+    let passphrase = Zeroizing::new(passphrase);
+    if passphrase.len() > 8192 {
+        return reply(&mut env, failure("invalid_password"));
+    }
     let Some(pin) = jtext(&mut env, &pin).filter(|s| s.len() <= 128) else {
         return reply(&mut env, failure("verified_pin_required"));
     };
     reply(
         &mut env,
         request(token, |tx| {
-            Request::ConnectSaved(host_id, pin, sftp == JNI_TRUE, tx)
+            Request::ConnectSaved(host_id, pin, sftp == JNI_TRUE, passphrase, tx)
         }),
     )
 }
@@ -1150,5 +1183,52 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_recoveryCode(
     reply(
         &mut env,
         request(token, |tx| Request::RecoveryCode(password, tx)),
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_inspectSshKey(
+    mut env: JNIEnv,
+    _: JClass,
+    armored: JByteArray,
+) -> jstring {
+    let Ok(bytes) = env.convert_byte_array(armored) else {
+        return reply(&mut env, failure("invalid_key"));
+    };
+    let bytes = Zeroizing::new(bytes);
+    let value = match shellumi_core::vault_ssh_key::inspect_encrypted_ssh_key(&bytes) {
+        Ok(info) => json!({"ok": true, "fingerprint": info.fingerprint}),
+        Err(_) => failure("invalid_key"),
+    };
+    reply(&mut env, value)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_importSshKey(
+    mut env: JNIEnv,
+    _: JClass,
+    token: jlong,
+    name: JString,
+    user: JString,
+    fingerprint: JString,
+    armored: JByteArray,
+) -> jstring {
+    let (Some(name), Some(user), Some(fingerprint), Ok(bytes)) = (
+        jtext(&mut env, &name),
+        jtext(&mut env, &user),
+        jtext(&mut env, &fingerprint),
+        env.convert_byte_array(armored),
+    ) else {
+        return reply(&mut env, failure("invalid_key"));
+    };
+    let bytes = Zeroizing::new(bytes);
+    if name.len() > 128 || user.len() > 256 || fingerprint.len() > 128
+        || bytes.len() > shellumi_core::vault_ssh_key::MAX_ARMORED_KEY_BYTES
+    {
+        return reply(&mut env, failure("invalid_key"));
+    }
+    reply(
+        &mut env,
+        request(token, |tx| Request::ImportKey(name, user, fingerprint, bytes, tx)),
     )
 }
