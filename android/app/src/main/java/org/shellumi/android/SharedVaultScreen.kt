@@ -32,6 +32,8 @@ private fun message(code: String): String = when (code) {
     "InvalidManifest" -> "The vault manifest cannot be read or is incompatible."
     "vault_busy" -> "The previous vault operation is still closing. Try again."
     "locked" -> "The vault was locked."
+    "default_required" -> "Open the default vault to manage other vaults."
+    "invalid_vault", "InvalidVaultId" -> "Choose a registered local vault from the default vault."
     "credential_unavailable" -> "The saved password is unavailable on this device. Create a local password identity."
     "identity_required" -> "Assign a password identity to this host or a parent group first."
     "unsupported_identity" -> "This identity uses an authentication method not supported in the preview."
@@ -51,6 +53,8 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
     val backend = remember { AndroidCredentialBackend(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var diskState by remember { mutableStateOf("checking") }
+    var selectedVaultId by remember { mutableStateOf("") }
+    var selectedVaultName by remember { mutableStateOf("Default") }
     var token by remember { mutableLongStateOf(0L) }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
@@ -62,7 +66,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
 
     LaunchedEffect(foreground, revision) {
         if (foreground && token == 0L && !busy) {
-            diskState = withContext(Dispatchers.IO) { VaultNative.state(root) }
+            diskState = if (selectedVaultId.isNotEmpty()) "ready" else withContext(Dispatchers.IO) { VaultNative.state(root) }
         }
     }
 
@@ -77,7 +81,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    try { JSONObject(VaultNative.open(root, name.trim(), bytes, create, epoch, backend)) }
+                    try { JSONObject(VaultNative.open(root, name.trim(), bytes, create, epoch, backend, selectedVaultId)) }
                     finally { bytes.fill(0) }
                 }
                 if (result.optBoolean("ok")) token = result.getLong("token")
@@ -98,7 +102,17 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
     }
 
     if (token > 0L) {
-        VaultWorkspace(token, foreground, onPicking, onLock)
+        key(token) {
+            VaultWorkspace(token, foreground, onPicking, onLock, selectedVaultName, selectedVaultId.isEmpty(), onSwitch = { id, label ->
+                token = 0L
+                selectedVaultId = id
+                selectedVaultName = label
+                password = ""
+                confirm = ""
+                notice = ""
+                diskState = "ready"
+            })
+        }
         return
     }
 
@@ -143,12 +157,13 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
                 }
             }
             "ready" -> {
-                Text("Unlock your vault", style = MaterialTheme.typography.titleLarge)
+                Text("Unlock " + selectedVaultName, style = MaterialTheme.typography.titleLarge)
                 OutlinedTextField(password, { password = it }, label = { Text("Vault password or recovery code") },
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     enabled = !busy, singleLine = true)
                 Button(enabled = foreground && !busy && password.isNotEmpty(), onClick = { open(false) },
                     modifier = Modifier.fillMaxWidth()) { Text("Unlock") }
+                if (selectedVaultId.isNotEmpty()) TextButton(enabled = !busy, onClick = onLock) { Text("Return to default vault") }
             }
             else -> {
                 Text("Vault requires attention", style = MaterialTheme.typography.titleLarge)
@@ -166,9 +181,12 @@ private data class VaultSession(val id: Long, val title: String, val sftp: Boole
 private data class ConnectionRequest(val target: String, val label: String, val sftp: Boolean, val hostId: Long? = null)
 
 @Composable
-private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean) -> Unit, onLock: () -> Unit) {
+private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean) -> Unit, onLock: () -> Unit, vaultName: String, isDefault: Boolean, onSwitch: (String, String) -> Unit) {
     val scope = rememberCoroutineScope()
     var inventory by remember { mutableStateOf<JSONObject?>(null) }
+    var directory by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var creatingVault by remember { mutableStateOf(false) }
+    var directoryError by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
@@ -187,6 +205,17 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     var statuses by remember { mutableStateOf(emptyMap<Long, SessionStatus>()) }
 
     LaunchedEffect(token, revision) {
+        if (isDefault) {
+            try {
+                val result = withContext(Dispatchers.IO) { JSONObject(VaultNative.vaultDirectory(token)) }
+                val items = result.optJSONArray("vaults")
+                directory = if (items == null) emptyList() else List(items.length()) { items.getJSONObject(it) }
+                directoryError = if (result.optBoolean("ok")) "" else message(result.optString("error"))
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                directoryError = "Could not read the vault directory."
+            }
+        }
         try {
             val value = withContext(Dispatchers.IO) { JSONObject(VaultNative.inventory(token)) }
             if (value.optBoolean("ok")) { inventory = value; notice = "" }
@@ -254,7 +283,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             }
         } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("Hosts", "Groups", "Identities", "Snippets", "Workspaces", "Tunnels", "Sync").forEach { item ->
+                listOf("Hosts", "Groups", "Identities", "Snippets", "Workspaces", "Tunnels", "Vaults", "Sync").forEach { item ->
                     FilterChip(selected = section == item, onClick = { section = item; search = "" }, label = { Text(item) })
                 }
             }
@@ -338,6 +367,48 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                     }
                 }
                 Text("Passwords are encrypted using Android Keystore. Vault records contain references only.", style = MaterialTheme.typography.bodySmall)
+            } else if (section == "Vaults") {
+                Text("Current vault: " + vaultName, style = MaterialTheme.typography.titleMedium)
+                if (!isDefault) {
+                    Text("Vault directory is stored in the default vault. Switching locks the current vault and closes sessions.")
+                    Button(enabled = foreground && !saving, onClick = onLock) { Text("Return to default vault") }
+                } else {
+                    Button(enabled = foreground && !saving, onClick = {
+                        dialogError = ""
+                        creatingVault = true
+                    }) { Text("+ Local vault") }
+                    if (directoryError.isNotBlank()) Text(directoryError, color = MaterialTheme.colorScheme.error)
+                    LazyColumn(Modifier.weight(1f)) {
+                        items(directory) { entry ->
+                            val label = entry.getString("name")
+                            val state = entry.getString("state")
+                            ListItem(headlineContent = { Text(label) },
+                                supportingContent = { Text(when (state) {
+                                    "ready" -> "Local · password required"
+                                    "remote" -> "Remote · enrollment not yet available"
+                                    else -> "Incomplete or unavailable · data preserved"
+                                }) },
+                                trailingContent = {
+                                    TextButton(enabled = foreground && !saving && state == "ready", onClick = {
+                                        saving = true
+                                        directoryError = ""
+                                        scope.launch {
+                                            try {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    JSONObject(VaultNative.selectVault(token, entry.getString("id")))
+                                                }
+                                                if (result.optBoolean("ok")) onSwitch(entry.getString("id"), label)
+                                                else directoryError = message(result.optString("error"))
+                                            } catch (e: Exception) {
+                                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                                directoryError = "Could not switch vault."
+                                            } finally { saving = false }
+                                        }
+                                    }) { Text("Open") }
+                                })
+                        }
+                    }
+                }
             } else if (section == "Sync") {
                 Text("Google Drive and Shellumi Server", style = MaterialTheme.typography.titleLarge)
                 Text("Not available in this preview. The encrypted local vault is not being synchronized.")
@@ -428,6 +499,44 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             } },
             confirmButton = { TextButton(enabled = foreground && !saving, onClick = { mutate(record) { deleting = null } }) { Text("Delete") } },
             dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
+    }
+    if (creatingVault) {
+        var label by remember { mutableStateOf("") }
+        var secret by remember { mutableStateOf("") }
+        var confirmation by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { if (!saving) { secret = ""; confirmation = ""; creatingVault = false } },
+            title = { Text("Create independent local vault") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(label, { label = it }, label = { Text("Vault name *") }, singleLine = true, enabled = !saving)
+                OutlinedTextField(secret, { secret = it }, label = { Text("Vault password *") }, singleLine = true, enabled = !saving,
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Confirm password *") }, singleLine = true, enabled = !saving,
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                Text("This vault has its own database, encryption key and password. Its directory entry is stored in the default vault. Cloud sync is not enabled.")
+                if (dialogError.isNotBlank()) Text(dialogError, color = MaterialTheme.colorScheme.error)
+            } },
+            confirmButton = { TextButton(enabled = foreground && !saving && label.isNotBlank() && secret.length >= 12 && secret == confirmation, onClick = {
+                val bytes = secret.toByteArray(Charsets.UTF_8)
+                secret = ""
+                confirmation = ""
+                saving = true
+                dialogError = ""
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            try { JSONObject(VaultNative.createVault(token, label.trim(), bytes)) }
+                            finally { bytes.fill(0) }
+                        }
+                        if (result.optBoolean("ok")) creatingVault = false
+                        else dialogError = message(result.optString("error"))
+                        revision++
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        dialogError = "Could not create the vault."
+                    } finally { bytes.fill(0); saving = false }
+                }
+            }) { Text("Create") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { secret = ""; confirmation = ""; creatingVault = false }) { Text("Cancel") } })
     }
     if (addingIdentity) {
         var name by remember { mutableStateOf("") }
