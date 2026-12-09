@@ -11,7 +11,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-shellumi-core = { path = "../../crates/shellumi-core" }
+shellumi-core = { path = "../../.mobile-core/crates/shellumi-core" }
+shellumi-storage = { path = "../../.mobile-core/crates/shellumi-storage" }
+tokio = { version = "1", features = ["rt", "time", "net"] }
 shellumi-terminal = { path = "../../crates/shellumi-terminal" }
 jni = "=0.21.1"
 ssh2 = { version = "=0.9.6", features = ["vendored-openssl"] }
@@ -22,4 +24,4 @@ zeroize = "1"
 tracing = "0.1"
 
 [patch.crates-io]
-xattr = { path = "../../vendor/xattr" }
+xattr = { path = "../../.mobile-core/vendor/xattr" }
