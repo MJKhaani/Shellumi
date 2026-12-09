@@ -128,7 +128,7 @@ impl MobileLocalVault {
             return Err(MobileVaultError::AlreadyExists);
         }
         let (db, manifest_path) = paths_for(root, &id);
-        let db_path = db.to_str().ok_or(MobileVaultError::Io)?
+        let db_path = db.to_str().ok_or(MobileVaultError::Io)?;
         let key = VaultKey::generate().map_err(|_| MobileVaultError::Storage)?;
         let envelope = key
             .wrap_with_password(&id, password)
@@ -189,7 +189,7 @@ impl MobileLocalVault {
             return Err(MobileVaultError::MissingOrIncomplete);
         }
         let (db, manifest_path) = paths_for(root, &id);
-        let db_path = db.to_str().ok_or(MobileVaultError::Io)?
+        let db_path = db.to_str().ok_or(MobileVaultError::Io)?;
         let manifest = VaultManifest::load_from_path(&manifest_path)
             .map_err(|_| MobileVaultError::InvalidManifest)?;
         if manifest.vault_id != id.as_str() || manifest.format_version != MANIFEST_FORMAT_VERSION {
@@ -225,10 +225,7 @@ impl MobileLocalVault {
             return Err(MobileVaultError::InvalidName);
         }
         let id = local_id(&uuid::Uuid::new_v4().to_string())?;
-        let context = shellumi_core::VaultContext::new(
-            id.clone(),
-            shellumi_core::VaultLocation::Local,
-        );
+        let context = shellumi_core::VaultContext::new(id.clone(), shellumi_core::VaultLocation::Local);
         self.store
             .register_vault_context(name.trim(), &context)
             .await
@@ -312,6 +309,42 @@ mod tests {
             .unwrap();
         assert_eq!(reopened.store().list().await.unwrap().len(), 1);
         reopened.lock().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_vault_additional_is_registered_and_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut primary = MobileLocalVault::create_default(root, "Default", "Test-password-123!")
+            .await
+            .unwrap();
+        let id = primary
+            .create_additional(root, "Company", "Second-password-456!")
+            .await
+            .unwrap();
+        assert!(primary.store().get_vault_context(&id).await.unwrap().is_some());
+        assert_eq!(additional_vault_state(root, &id), Ok(LocalVaultState::Ready));
+        assert!(matches!(
+            MobileLocalVault::unlock_additional(root, &id, "Test-password-123!").await,
+            Err(MobileVaultError::UnlockFailed)
+        ));
+        let mut other = MobileLocalVault::unlock_additional(root, &id, "Second-password-456!")
+            .await
+            .unwrap();
+        let target = SshDestination::new("example.invalid", "admin", 22).unwrap();
+        other
+            .store_mut()
+            .add("Company SSH", &target, None, &[], None, None)
+            .await
+            .unwrap();
+        assert!(primary.store().list().await.unwrap().is_empty());
+        assert_eq!(other.store().list().await.unwrap().len(), 1);
+        assert_eq!(
+            additional_vault_state(root, "../default"),
+            Err(MobileVaultError::InvalidVaultId)
+        );
+        other.lock().await.unwrap();
+        primary.lock().await.unwrap();
     }
 
     #[tokio::test]
