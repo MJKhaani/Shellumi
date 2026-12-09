@@ -544,6 +544,8 @@ enum InfraModalTab {
 }
 
 struct InfraModalState {
+    #[cfg(feature = "monitoring-acceptance")]
+    layout: gpui::ScrollHandle,
     managed: Option<ui::managed_discovery::DiscoveryPanel>,
     active_tab: InfraModalTab,
     providers: Vec<CloudProviderRecord>,
@@ -2928,11 +2930,14 @@ impl Shellumi {
             ("Workspaces", "workspaces", "▦"),
             ("Known Hosts", "known_hosts", "◉"),
             ("Session Logs", "log", "⏱"),
+            ("Integrations", "infrastructure", "☁"),
         ];
 
         if self.sidebar_collapsed {
             // Collapsed Rail (Width: 56px, icon-only)
             let mut rail_links = div()
+                .id("sidebar-rail-scroll")
+                .overflow_y_scroll()
                 .flex_1()
                 .min_h_0()
                 .flex()

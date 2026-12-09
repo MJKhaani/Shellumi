@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Expose Discovery directly in the command palette and via the Integrations sidebar, and fix hidden Infrastructure inventory dialogs on Hosts and sessions.
+- Fix Light and Midnight contrast for Diagnostics and Team Collaboration controls, notices, and status badges.
 
 ## 0.0.5-alpha
 

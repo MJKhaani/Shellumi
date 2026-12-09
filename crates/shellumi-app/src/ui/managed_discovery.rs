@@ -149,9 +149,10 @@ impl Shellumi {
         cx.notify();
     }
 
-    pub(super) fn open_discovery_panel(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_discovery_panel(&mut self, cx: &mut Context<Self>) {
         let scope = self.current_vault_scope();
         if let Some(modal) = self.infra_modal.as_mut() {
+            tracing::debug!("Opened managed Discovery panel");
             modal.active_tab = InfraModalTab::Managed;
             if modal
                 .managed
@@ -1098,11 +1099,27 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
         .unwrap();
     handle
         .update(cx, |app, window, cx| {
-            app.navigate_page("Integrations", Some(window), cx);
-            if app.infra_modal.is_none() {
-                app.open_infra_modal(cx);
-            }
-            app.open_discovery_panel(cx);
+            app.hosts = HostState::Loaded(Vec::new());
+            app.open_command_palette(window, cx);
+            app.command_palette
+                .as_ref()
+                .unwrap()
+                .input
+                .update(cx, |input, cx| {
+                    input.set_value("Open Discovery", cx);
+                });
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        assert!(window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx));
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, _, cx| {
+            assert!(app.page.is_none() && app.active_tab_idx.is_none());
+            assert!(app.infra_modal.as_ref().unwrap().layout.bounds().size.width > px(300.0));
             assert!(matches!(
                 app.infra_modal.as_ref().map(|modal| modal.active_tab),
                 Some(InfraModalTab::Managed)

@@ -14,7 +14,7 @@ Shellumi provides file- and CLI-based infrastructure inventory parsers (`AwsEc2P
 
 ## Supported Providers & Workflows
 
-- **GUI:** Open **Integrations** (via Command Palette or Vaults/Integrations route) to manage saved `CloudProviderRecord` entries and discovered hosts in the Inspector.
+- **GUI:** Open **Integrations** in the sidebar, or choose **Open Infrastructure & Cloud Manager** in the command palette to manage providers and discovered hosts.
 - **CLI:** Use `shellumi-cli <database-path> infra ...` to add/sync provider records, discover from exported files, and import/export Ansible inventories.
 
 ### Practical Examples (Sanitized)
@@ -54,7 +54,8 @@ web-02 ansible_host=203.0.113.11 ansible_user=deploy ansible_port=22
 
 ## Managed Discovery (experimental development branch)
 
-Open **Infrastructure inventory → Discovery**. Choose Cisco CDP, Standalone
+Choose **Open Discovery** in the command palette, or open **Integrations → Discovery**
+in the sidebar. This tab is available in builds from the `discovery` branch. Choose Cisco CDP, Standalone
 ESXi, vCenter, or Proxmox. For CDP, choose a vault SSH identity and enter one
 switch IP with an already trusted SSH host key. The switch must support
 noninteractive CDP detail output. Enable **Multi-hop** to explicitly request

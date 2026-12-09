@@ -97,6 +97,7 @@ pub enum PaletteAction {
     OpenTeamCollaboration,
     ToggleMultiplayerCollaboration,
     OpenInfrastructureManager,
+    OpenManagedDiscovery,
     SyncCloudInfrastructure,
     ImportAnsibleInventory,
     ExportAnsibleInventory,
@@ -354,6 +355,17 @@ impl PaletteRegistry {
                 "vms",
                 "infra",
             ]),
+        );
+
+        self.register(
+            PaletteCommand::new(
+                "action:managed_discovery",
+                "Open Discovery",
+                "Review Cisco CDP, ESXi, vCenter, or Proxmox inventory",
+                PaletteCategory::Infrastructure,
+                PaletteAction::OpenManagedDiscovery,
+            )
+            .with_keywords(["cisco", "cdp", "esxi", "vsphere", "vcenter", "proxmox"]),
         );
 
         self.register(

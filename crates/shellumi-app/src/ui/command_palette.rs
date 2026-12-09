@@ -175,6 +175,7 @@ impl Shellumi {
                     PaletteAction::OpenTeamCollaboration
                     | PaletteAction::ToggleMultiplayerCollaboration => "invite_member",
                     PaletteAction::OpenInfrastructureManager
+                    | PaletteAction::OpenManagedDiscovery
                     | PaletteAction::SyncCloudInfrastructure => "infrastructure",
                     PaletteAction::ImportAnsibleInventory => "import",
                     PaletteAction::ExportAnsibleInventory => "export",

@@ -91,9 +91,32 @@ for name in (
         f"{name}: duplicate raw control implementation",
     )
 
+infra = (APP / "ui/infra_modal.rs").read_text(encoding="utf-8")
+for name in (
+    "dismiss-infra-modal-btn", "infra-tab-providers", "infra-tab-discovered",
+    "infra-tab-ansible", "kind-aws", "kind-azure", "kind-do", "kind-ansible",
+    "create-provider-btn", "sync-prov-btn", "del-prov-btn", "import-host-btn",
+    "export-ansible-ini-btn", "export-ansible-yaml-btn",
+):
+    require(
+        bool(re.search(r'AppButton::control\(\s*\(?"' + name + r'"\s*,', infra)),
+        f"{name}: infrastructure inventory must use the shared theme-aware button",
+    )
+require(not re.search(r"\brgb\(0x", infra), "Infrastructure inventory uses literal RGB colors")
+
+for dialog, names in {
+    "diagnostics_modal": ("dismiss-diagnostics-modal-btn", "diag-tab-health", "diag-tab-benchmarks", "rerun-diagnostics-btn", "rerun-benchmarks-btn"),
+    "team_modal": ("dismiss-team-modal-btn", "team-tab-vaults", "team-tab-members", "team-tab-audit", "create-vault-submit-btn", "invite-submit-btn"),
+}.items():
+    source = (APP / f"ui/{dialog}.rs").read_text(encoding="utf-8")
+    require(not re.search(r"\brgb\(0x", source), f"{dialog} uses literal RGB colors")
+    for name in names:
+        require(bool(re.search(r'AppButton::control\(\s*"' + name + r'"\s*,', source)),
+                f"{name}: must use the shared theme-aware button")
+
 if ERRORS:
     for error in ERRORS:
         print(f"UI architecture: {error}", file=sys.stderr)
     sys.exit(1)
 
-print("UI architecture checks passed (dependency boundary, facades, migrated toolbar)")
+print("UI architecture checks passed (dependency boundary, facades, migrated controls)")

@@ -207,6 +207,51 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
             .unwrap();
     }
     handle
+        .update(cx, |app, window, cx| {
+            assert!(app.page.is_none() && app.active_tab_idx.is_none());
+            app.hosts = crate::HostState::Loaded(Vec::new());
+            app.open_command_palette(window, cx);
+            app.command_palette
+                .as_ref()
+                .unwrap()
+                .input
+                .update(cx, |input, cx| {
+                    input.set_value("Open Infrastructure & Cloud Manager", cx);
+                });
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        assert!(window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx));
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            let modal = app
+                .infra_modal
+                .as_ref()
+                .expect("palette command opens inventory");
+            assert!(
+                modal.layout.bounds().size.width > px(300.0),
+                "Hosts must render the infrastructure modal"
+            );
+            app.navigate_page("Integrations", Some(window), cx);
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, _, _| {
+            assert_eq!(app.page, Some("Integrations"));
+            let modal = app.infra_modal.as_ref().expect("sidebar opens inventory");
+            assert!(
+                modal.layout.bounds().size.width > px(300.0),
+                "Integrations page must render inventory"
+            );
+        })
+        .unwrap();
+    handle
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
 }

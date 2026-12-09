@@ -1877,10 +1877,10 @@ impl Render for Shellumi {
                 if let Some(modal) = &self.team_modal {
                     result = result.child(self.render_team_modal(modal, cx));
                 }
+                if let Some(modal) = &self.infra_modal {
+                    result = result.child(self.render_infra_modal(modal, cx));
+                }
                 if !self.inspector_coordinator.is_open() {
-                    if let Some(modal) = &self.infra_modal {
-                        result = result.child(self.render_infra_modal(modal, cx));
-                    }
                     if let Some(modal) = &self.tunnel_modal {
                         result = result.child(self.render_tunnel_modal(modal, cx));
                     }

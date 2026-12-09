@@ -12,7 +12,10 @@ impl Shellumi {
         let ansible_file_path =
             cx.new(|cx| TextInput::new(cx, "", "Path to Ansible inventory (INI/YAML)"));
 
+        tracing::debug!("Opening Infrastructure inventory");
         self.infra_modal = Some(InfraModalState {
+            #[cfg(feature = "monitoring-acceptance")]
+            layout: gpui::ScrollHandle::new(),
             managed: None,
             active_tab: InfraModalTab::Providers,
             providers: Vec::new(),

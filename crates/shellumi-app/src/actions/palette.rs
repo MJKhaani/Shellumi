@@ -45,6 +45,7 @@ impl PaletteContext {
             | PaletteAction::SwitchToTab(_)
             | PaletteAction::OpenTeamCollaboration
             | PaletteAction::OpenInfrastructureManager
+            | PaletteAction::OpenManagedDiscovery
             | PaletteAction::ImportAnsibleInventory
             | PaletteAction::ExportAnsibleInventory
             | PaletteAction::RunDiagnostics
@@ -439,6 +440,12 @@ impl Shellumi {
             | PaletteAction::SyncCloudInfrastructure
             | PaletteAction::ToggleMultiplayerCollaboration => {}
             PaletteAction::OpenInfrastructureManager => self.open_infra_modal(cx),
+            PaletteAction::OpenManagedDiscovery => {
+                if self.infra_modal.is_none() {
+                    self.open_infra_modal(cx);
+                }
+                self.open_discovery_panel(cx);
+            }
             PaletteAction::ImportAnsibleInventory => {
                 self.open_infra_modal(cx);
                 if let Some(ref mut m) = self.infra_modal {

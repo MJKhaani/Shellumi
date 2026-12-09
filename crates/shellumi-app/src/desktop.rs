@@ -625,6 +625,9 @@ impl Shellumi {
         if self.page == Some("Session Logs") {
             self.open_session_replay_modal(cx);
         }
+        if self.page == Some("Integrations") {
+            self.open_infra_modal(cx);
+        }
         if page == "Keychain" || page == "Known Hosts" {
             self.refresh_public_inventory(cx);
         }

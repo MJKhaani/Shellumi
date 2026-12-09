@@ -1,5 +1,7 @@
 //! Diagnostics modal rendering.
 use super::*;
+use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use shellumi_ui::components::notice::{notice_card, NoticeKind};
 
 impl Shellumi {
     pub(crate) fn render_diagnostics_modal(
@@ -65,20 +67,14 @@ impl Shellumi {
                     ),
             )
             .child(
-                div()
-                    .id("dismiss-diagnostics-modal-btn")
-                    .px_2p5()
-                    .py_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(MacTheme::SEPARATOR))
-                    .bg(rgb(0x323236))
-                    .text_xs()
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(|app, _, _, cx| app.dismiss_diagnostics_modal(cx)))
-                    .child("✕ Close"),
+                AppButton::control(
+                    "dismiss-diagnostics-modal-btn",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    false,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.dismiss_diagnostics_modal(cx)))
+                .child("✕ Close"),
             );
         modal_box = modal_box.child(header);
 
@@ -93,90 +89,40 @@ impl Shellumi {
             .border_color(rgb(MacTheme::SEPARATOR))
             .pb_2()
             .child(
-                div()
-                    .id("diag-tab-health")
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(if is_health {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(MacTheme::SEPARATOR)
-                    })
-                    .cursor_pointer()
-                    .bg(if is_health {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(0x323236)
-                    })
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(if is_health {
-                        rgb(0xffffff)
-                    } else {
-                        rgb(MacTheme::TEXT_SECONDARY)
-                    })
-                    .hover(move |s| {
-                        if is_health {
-                            s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                        } else {
-                            s.bg(rgb(MacTheme::SURFACE_HOVER))
+                AppButton::control(
+                    "diag-tab-health",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    is_health,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Some(ref mut m) = app.diagnostics_modal {
+                        m.active_tab = DiagnosticsModalTab::HealthChecks;
+                        if m.report.is_none() && !m.is_running {
+                            app.run_diagnostics_checks(cx);
                         }
-                    })
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if let Some(ref mut m) = app.diagnostics_modal {
-                            m.active_tab = DiagnosticsModalTab::HealthChecks;
-                            if m.report.is_none() && !m.is_running {
-                                app.run_diagnostics_checks(cx);
-                            }
-                        }
-                        cx.notify();
-                    }))
-                    .child("🩺 System Health Checks"),
+                    }
+                    cx.notify();
+                }))
+                .child("🩺 System Health Checks"),
             )
             .child(
-                div()
-                    .id("diag-tab-benchmarks")
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(if is_bench {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(MacTheme::SEPARATOR)
-                    })
-                    .cursor_pointer()
-                    .bg(if is_bench {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(0x323236)
-                    })
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(if is_bench {
-                        rgb(0xffffff)
-                    } else {
-                        rgb(MacTheme::TEXT_SECONDARY)
-                    })
-                    .hover(move |s| {
-                        if is_bench {
-                            s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                        } else {
-                            s.bg(rgb(MacTheme::SURFACE_HOVER))
+                AppButton::control(
+                    "diag-tab-benchmarks",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    is_bench,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Some(ref mut m) = app.diagnostics_modal {
+                        m.active_tab = DiagnosticsModalTab::Benchmarks;
+                        if m.benchmark_report.is_none() && !m.is_running_benchmarks {
+                            app.run_benchmarks(cx);
                         }
-                    })
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if let Some(ref mut m) = app.diagnostics_modal {
-                            m.active_tab = DiagnosticsModalTab::Benchmarks;
-                            if m.benchmark_report.is_none() && !m.is_running_benchmarks {
-                                app.run_benchmarks(cx);
-                            }
-                        }
-                        cx.notify();
-                    }))
-                    .child("⚡ Performance Benchmarks"),
+                    }
+                    cx.notify();
+                }))
+                .child("⚡ Performance Benchmarks"),
             );
         modal_box = modal_box.child(tabs);
 
@@ -207,46 +153,29 @@ impl Shellumi {
                     let (passed, warnings, failures) = report.counts();
 
                     // Status Banner
-                    let (banner_bg, banner_fg, banner_text) = if failures > 0 {
+                    let (kind, banner_text) = if failures > 0 {
                         (
-                            rgb(0x4a1818),
-                            rgb(MacTheme::DANGER),
+                            NoticeKind::Error,
                             format!("❌ Action Required: {failures} critical check(s) failed."),
                         )
                     } else if warnings > 0 {
                         (
-                            rgb(0x3a2c10),
-                            rgb(MacTheme::WARNING),
+                            NoticeKind::Warning,
                             format!("⚠️ Degraded: All critical tests passed, but {warnings} warning(s) detected."),
                         )
                     } else {
                         (
-                            rgb(0x133820),
-                            rgb(MacTheme::SUCCESS),
+                            NoticeKind::Success,
                             "✅ All Systems Ready: All production environment prerequisites passed."
                                 .to_string(),
                         )
                     };
 
-                    let status_strip = div()
-                        .px_4()
-                        .py_2p5()
-                        .rounded_md()
-                        .bg(banner_bg)
-                        .border_1()
-                        .border_color(banner_fg)
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(banner_fg)
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .min_w_0()
-                        .child(banner_text)
-                        .child(format!(
-                            "Passed: {passed} | Warnings: {warnings} | Failed: {failures}"
-                        ));
-                    modal_box = modal_box.child(status_strip);
+                    modal_box = modal_box.child(notice_card(
+                        kind,
+                        None,
+                        format!("{banner_text}\nPassed: {passed} | Warnings: {warnings} | Failed: {failures}"),
+                    ));
 
                     // Checks list
                     let mut checks_list = div()
@@ -259,9 +188,15 @@ impl Shellumi {
 
                     for (c_idx, check) in report.checks.iter().enumerate() {
                         let (badge_bg, badge_fg) = match check.status {
-                            DiagnosticStatus::Passed => (rgb(0x133820), rgb(MacTheme::SUCCESS)),
-                            DiagnosticStatus::Warning => (rgb(0x3a2c10), rgb(MacTheme::WARNING)),
-                            DiagnosticStatus::Failed => (rgb(0x4a1818), rgb(MacTheme::DANGER)),
+                            DiagnosticStatus::Passed => {
+                                (rgb(MacTheme::INPUT_BG), rgb(MacTheme::SUCCESS))
+                            }
+                            DiagnosticStatus::Warning => {
+                                (rgb(MacTheme::INPUT_BG), rgb(MacTheme::WARNING))
+                            }
+                            DiagnosticStatus::Failed => {
+                                (rgb(MacTheme::INPUT_BG), rgb(MacTheme::DANGER))
+                            }
                         };
 
                         let mut row = div()
@@ -312,7 +247,9 @@ impl Shellumi {
                                             .bg(badge_bg)
                                             .text_xs()
                                             .font_weight(FontWeight::BOLD)
-                                            .text_color(badge_fg)
+                                            .border_1()
+                                            .border_color(badge_fg)
+                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
                                             .child(check.status.badge()),
                                     ),
                             );
@@ -360,23 +297,16 @@ impl Shellumi {
                                 )),
                         )
                         .child(
-                            div()
-                                .id("rerun-diagnostics-btn")
-                                .px_3()
-                                .py_1p5()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(rgb(MacTheme::ACCENT_BLUE))
-                                .bg(rgb(MacTheme::ACCENT_BLUE))
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0xffffff))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.run_diagnostics_checks(cx);
-                                }))
-                                .child("🔄 Re-run Checks"),
+                            AppButton::control(
+                                "rerun-diagnostics-btn",
+                                ButtonVariant::Primary,
+                                ButtonSize::Sm,
+                                false,
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.run_diagnostics_checks(cx);
+                            }))
+                            .child("🔄 Re-run Checks"),
                         );
                     modal_box = modal_box.child(footer);
                 }
@@ -404,10 +334,9 @@ impl Shellumi {
                         );
                     modal_box = modal_box.child(loading);
                 } else if let Some(ref b_report) = modal.benchmark_report {
-                    let (b_bg, b_fg, b_title) = if b_report.failed_count > 0 {
+                    let (kind, b_title) = if b_report.failed_count > 0 {
                         (
-                            rgb(0x4a1818),
-                            rgb(MacTheme::DANGER),
+                            NoticeKind::Error,
                             format!(
                                 "❌ SLA Breach: {} benchmark(s) failed strict SLAs.",
                                 b_report.failed_count
@@ -415,8 +344,7 @@ impl Shellumi {
                         )
                     } else if b_report.warning_count > 0 {
                         (
-                            rgb(0x3a2c10),
-                            rgb(MacTheme::WARNING),
+                            NoticeKind::Warning,
                             format!(
                                 "⚠️ SLA Warning: {} benchmark(s) close to SLA threshold.",
                                 b_report.warning_count
@@ -424,36 +352,23 @@ impl Shellumi {
                         )
                     } else {
                         (
-                            rgb(0x133820),
-                            rgb(MacTheme::SUCCESS),
+                            NoticeKind::Success,
                             "✅ All Performance Benchmarks Passed: Subsystem throughput and latency exceed strict SLA targets."
                                 .to_string(),
                         )
                     };
 
-                    let status_strip = div()
-                        .px_4()
-                        .py_2p5()
-                        .rounded_md()
-                        .bg(b_bg)
-                        .border_1()
-                        .border_color(b_fg)
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(b_fg)
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .min_w_0()
-                        .child(b_title)
-                        .child(format!(
-                            "Total: {:.1}ms | Passed: {} | Warnings: {} | Failed: {}",
+                    modal_box = modal_box.child(notice_card(
+                        kind,
+                        None,
+                        format!(
+                            "{b_title}\nTotal: {:.1}ms | Passed: {} | Warnings: {} | Failed: {}",
                             b_report.total_duration_ms,
                             b_report.passed_count,
                             b_report.warning_count,
                             b_report.failed_count
-                        ));
-                    modal_box = modal_box.child(status_strip);
+                        ),
+                    ));
 
                     let mut bench_list = div()
                         .id("diagnostics-bench-list")
@@ -465,9 +380,15 @@ impl Shellumi {
 
                     for (b_idx, metric) in b_report.metrics.iter().enumerate() {
                         let (badge_bg, badge_fg) = match metric.status {
-                            BenchmarkStatus::Passed => (rgb(0x133820), rgb(MacTheme::SUCCESS)),
-                            BenchmarkStatus::Warning => (rgb(0x3a2c10), rgb(MacTheme::WARNING)),
-                            BenchmarkStatus::Failed => (rgb(0x4a1818), rgb(MacTheme::DANGER)),
+                            BenchmarkStatus::Passed => {
+                                (rgb(MacTheme::INPUT_BG), rgb(MacTheme::SUCCESS))
+                            }
+                            BenchmarkStatus::Warning => {
+                                (rgb(MacTheme::INPUT_BG), rgb(MacTheme::WARNING))
+                            }
+                            BenchmarkStatus::Failed => {
+                                (rgb(MacTheme::INPUT_BG), rgb(MacTheme::DANGER))
+                            }
                         };
 
                         let latency_str = if metric.latency_us_per_op >= 1000.0 {
@@ -545,7 +466,9 @@ impl Shellumi {
                                             .bg(badge_bg)
                                             .text_xs()
                                             .font_weight(FontWeight::BOLD)
-                                            .text_color(badge_fg)
+                                            .border_1()
+                                            .border_color(badge_fg)
+                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
                                             .child(metric.status.badge()),
                                     ),
                             );
@@ -601,23 +524,16 @@ impl Shellumi {
                                 .child("Local Deterministic Micro-Benchmarks (All Offline)"),
                         )
                         .child(
-                            div()
-                                .id("rerun-benchmarks-btn")
-                                .px_3()
-                                .py_1p5()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(rgb(MacTheme::ACCENT_BLUE))
-                                .bg(rgb(MacTheme::ACCENT_BLUE))
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0xffffff))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.run_benchmarks(cx);
-                                }))
-                                .child("⚡ Re-run Benchmarks"),
+                            AppButton::control(
+                                "rerun-benchmarks-btn",
+                                ButtonVariant::Primary,
+                                ButtonSize::Sm,
+                                false,
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.run_benchmarks(cx);
+                            }))
+                            .child("⚡ Re-run Benchmarks"),
                         );
                     modal_box = modal_box.child(bench_footer);
                 }
