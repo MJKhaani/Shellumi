@@ -8,8 +8,8 @@ use jni::{
 };
 use serde_json::{json, Value};
 use shellumi_core::{parse_quick_connect_target, HostGroup, Snippet};
-use shellumi_storage::SavedHost;
 use shellumi_storage::mobile_vault::{default_vault_state, LocalVaultState, MobileLocalVault};
+use shellumi_storage::SavedHost;
 use std::{
     path::PathBuf,
     sync::{
@@ -109,7 +109,9 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
                     return failure("unsupported_edit");
                 }
                 match store
-                    .update_full(id, name, &dest, group, &old.tags, None, None, "ssh", None, None)
+                    .update_full(
+                        id, name, &dest, group, &old.tags, None, None, "ssh", None, None,
+                    )
                     .await
                 {
                     Ok(true) => json!({"ok": true}),
@@ -132,7 +134,8 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
             if !editable_host(&host) {
                 return failure("unsupported_edit");
             }
-            if !matches!(store.list_tunnels().await, Ok(t) if !t.iter().any(|t| t.host_id == Some(id))) {
+            if !matches!(store.list_tunnels().await, Ok(t) if !t.iter().any(|t| t.host_id == Some(id)))
+            {
                 return failure("dependent_records");
             }
             // Workspaces may reference host IDs. Do not delete hosts while any
@@ -149,13 +152,19 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
             let Some(name) = field(&value, "name", 128) else {
                 return failure("invalid_group");
             };
-            let parent = value["parent"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+            let parent = value["parent"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
             if parent.as_ref().is_some_and(|p| p.len() > 128) {
                 return failure("invalid_group");
             }
             let original = value["original"].as_str();
             let mut group = if let Some(original) = original {
-                if !matches!(store.is_group_auth_dependency_unresolved(original).await, Ok(false)) {
+                if !matches!(
+                    store.is_group_auth_dependency_unresolved(original).await,
+                    Ok(false)
+                ) {
                     return failure("unsupported_edit");
                 }
                 match store.get_group(original).await {
@@ -179,10 +188,14 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
             let Some(name) = field(&value, "name", 128) else {
                 return failure("invalid_group");
             };
-            if !matches!(store.is_group_auth_dependency_unresolved(name).await, Ok(false)) {
+            if !matches!(
+                store.is_group_auth_dependency_unresolved(name).await,
+                Ok(false)
+            ) {
                 return failure("unsupported_edit");
             }
-            if !matches!(store.list().await, Ok(h) if !h.iter().any(|h| h.group_name.as_deref() == Some(name))) {
+            if !matches!(store.list().await, Ok(h) if !h.iter().any(|h| h.group_name.as_deref() == Some(name)))
+            {
                 return failure("dependent_records");
             }
             match store.delete_group(name).await {
@@ -191,10 +204,14 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
             }
         }
         Some("save_snippet") => {
-            let (Some(name), Some(command)) = (field(&value, "name", 128), field(&value, "command", 8192)) else {
+            let (Some(name), Some(command)) =
+                (field(&value, "name", 128), field(&value, "command", 8192))
+            else {
                 return failure("invalid_snippet");
             };
-            let description = field(&value, "description", 2048).filter(|s| !s.is_empty()).map(str::to_owned);
+            let description = field(&value, "description", 2048)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
             if let Some(id) = value["id"].as_i64() {
                 let Ok(Some(old)) = store.get_snippet(id).await else {
                     return failure("not_found");
@@ -295,8 +312,8 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_state(
     _: JClass,
     root: JString,
 ) -> jstring {
-    let state = jtext(&mut env, &root)
-        .and_then(|root| default_vault_state(&PathBuf::from(root)).ok());
+    let state =
+        jtext(&mut env, &root).and_then(|root| default_vault_state(&PathBuf::from(root)).ok());
     let state = match state {
         Some(LocalVaultState::Missing) => "missing",
         Some(LocalVaultState::Ready) => "ready",
@@ -341,7 +358,10 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
         if r.epoch != expected_epoch {
             return reply(&mut env, failure("locked"));
         }
-        if r.worker.as_ref().is_some_and(|w| !w.done.load(Ordering::Acquire)) {
+        if r.worker
+            .as_ref()
+            .is_some_and(|w| !w.done.load(Ordering::Acquire))
+        {
             return reply(&mut env, failure("vault_busy"));
         }
         let Some(next) = r.last_token.checked_add(1) else {
@@ -362,18 +382,21 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                     }
                 }
                 let _finish = Finish(worker_done);
-                let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
                     let _ = open_tx.send(failure("worker_unavailable"));
                     return;
                 };
                 let root = PathBuf::from(root);
                 let result = match std::str::from_utf8(&password) {
-                    Ok(password) if create == JNI_TRUE => runtime.block_on(
-                        MobileLocalVault::create_default(&root, &name, password),
-                    ),
-                    Ok(password) => runtime.block_on(
-                        MobileLocalVault::unlock_default(&root, password),
-                    ),
+                    Ok(password) if create == JNI_TRUE => {
+                        runtime.block_on(MobileLocalVault::create_default(&root, &name, password))
+                    }
+                    Ok(password) => {
+                        runtime.block_on(MobileLocalVault::unlock_default(&root, password))
+                    }
                     Err(_) => {
                         let _ = open_tx.send(failure("invalid_password"));
                         return;
@@ -402,7 +425,8 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                     }
                     match request {
                         Request::Inventory(tx) => {
-                            let value = runtime.block_on(inventory(&vault))
+                            let value = runtime
+                                .block_on(inventory(&vault))
                                 .unwrap_or_else(|_| failure("inventory_unavailable"));
                             let _ = tx.send(value);
                         }
@@ -410,7 +434,12 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                             let value = match parse_quick_connect_target(&target) {
                                 Ok(destination) if !name.trim().is_empty() && name.len() <= 128 => {
                                     match runtime.block_on(vault.store_mut().add(
-                                        &name, &destination, None, &[], None, None,
+                                        &name,
+                                        &destination,
+                                        None,
+                                        &[],
+                                        None,
+                                        None,
                                     )) {
                                         Ok(id) => json!({"ok": true, "id": id}),
                                         Err(_) => failure("save_failed"),
@@ -432,9 +461,16 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
         if spawned.is_err() {
             return reply(&mut env, failure("worker_unavailable"));
         }
-        r.worker = Some(Worker { token, tx, canceled, done });
+        r.worker = Some(Worker {
+            token,
+            tx,
+            canceled,
+            done,
+        });
     }
-    let value = open_rx.recv().unwrap_or_else(|_| failure("worker_unavailable"));
+    let value = open_rx
+        .recv()
+        .unwrap_or_else(|_| failure("worker_unavailable"));
     if value["ok"] == true && !worker_current(token) {
         return reply(&mut env, failure("locked"));
     }
@@ -448,7 +484,9 @@ fn request(token: i64, make: impl FnOnce(Reply) -> Request) -> Value {
             return failure("worker_unavailable");
         };
         let Some(worker) = r.worker.as_ref().filter(|w| {
-            w.token == token && !w.canceled.load(Ordering::Acquire) && !w.done.load(Ordering::Acquire)
+            w.token == token
+                && !w.canceled.load(Ordering::Acquire)
+                && !w.done.load(Ordering::Acquire)
         }) else {
             return failure("locked");
         };
@@ -490,14 +528,14 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_addSsh(
     if target.len() > 1024 {
         return reply(&mut env, failure("invalid_host"));
     }
-    reply(&mut env, request(token, |tx| Request::AddSsh(name, target, tx)))
+    reply(
+        &mut env,
+        request(token, |tx| Request::AddSsh(name, target, tx)),
+    )
 }
 
 #[no_mangle]
-pub extern "system" fn Java_org_shellumi_android_VaultNative_closeAll(
-    _: JNIEnv,
-    _: JClass,
-) {
+pub extern "system" fn Java_org_shellumi_android_VaultNative_closeAll(_: JNIEnv, _: JClass) {
     if let Ok(mut r) = registry().lock() {
         r.epoch = r.epoch.wrapping_add(1);
         if let Some(worker) = &r.worker {
