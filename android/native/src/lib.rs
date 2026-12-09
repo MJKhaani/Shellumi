@@ -10,6 +10,7 @@ use shellumi_terminal::{Terminal, TerminalEvent};
 mod sftp_browser;
 mod terminal_frame;
 mod vault_bridge;
+mod android_credentials;
 use sftp_browser::{BrowserAction, BrowserFrame};
 use ssh2::{HashType, Session};
 use std::{
@@ -460,6 +461,18 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(
         return 0;
     };
     let private_key = Zeroizing::new(key_bytes);
+    start_ssh_session(target, pin, password, private_key, sftp == JNI_TRUE, cols, rows)
+}
+
+fn start_ssh_session(
+    target: String,
+    pin: String,
+    password: Zeroizing<Vec<u8>>,
+    private_key: Zeroizing<Vec<u8>>,
+    sftp: bool,
+    cols: jint,
+    rows: jint,
+) -> jlong {
     if private_key.len() > MAX_KEY
         || target.len() > 1024
         || pin.len() > 128
@@ -477,7 +490,7 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(
     let cancel = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
     let socket = Arc::new(Mutex::new(None));
-    let (tx, rx) = mpsc::sync_channel(if sftp == JNI_TRUE { 1 } else { 64 });
+    let (tx, rx) = mpsc::sync_channel(if sftp { 1 } else { 64 });
     let (s, c, d, sock) = (
         snapshot.clone(),
         cancel.clone(),
@@ -485,7 +498,6 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(
         socket.clone(),
     );
     let (cols, rows) = dimensions(cols.max(0) as u32, rows.max(0) as u32);
-    let sftp = sftp == JNI_TRUE;
     if thread::Builder::new()
         .name("shellumi-ssh".into())
         .spawn(move || {
