@@ -32,6 +32,11 @@ private fun message(code: String): String = when (code) {
     "InvalidManifest" -> "The vault manifest cannot be read or is incompatible."
     "vault_busy" -> "The previous vault operation is still closing. Try again."
     "locked" -> "The vault was locked."
+    "credential_unavailable" -> "The saved password is unavailable on this device. Create a local password identity."
+    "identity_required" -> "Assign a password identity to this host or a parent group first."
+    "unsupported_identity" -> "This identity uses an authentication method not supported in the preview."
+    "invalid_identity" -> "Check the identity name, username and password."
+    "verified_pin_required" -> "Verify the SSH server fingerprint first."
     "unsupported_edit" -> "This record has desktop settings that this preview cannot safely edit."
     "dependent_records" -> "Move or remove dependent records before deleting this item."
     "invalid_group" -> "Check the group name and parent."
@@ -43,6 +48,7 @@ private fun message(code: String): String = when (code) {
 internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, onLock: () -> Unit) {
     val context = LocalContext.current
     val root = remember { File(context.noBackupFilesDir, "shared-vault").absolutePath }
+    val backend = remember { AndroidCredentialBackend(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var diskState by remember { mutableStateOf("checking") }
     var token by remember { mutableLongStateOf(0L) }
@@ -71,7 +77,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    try { JSONObject(VaultNative.open(root, name.trim(), bytes, create, epoch)) }
+                    try { JSONObject(VaultNative.open(root, name.trim(), bytes, create, epoch, backend)) }
                     finally { bytes.fill(0) }
                 }
                 if (result.optBoolean("ok")) token = result.getLong("token")
@@ -155,9 +161,9 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
     }
 }
 
-private data class VaultHost(val id: Long, val name: String, val target: String, val protocol: String, val group: String?, val direct: Boolean, val editable: Boolean)
+private data class VaultHost(val id: Long, val name: String, val target: String, val protocol: String, val group: String?, val direct: Boolean, val editable: Boolean, val identityId: Long?)
 private data class VaultSession(val id: Long, val title: String, val sftp: Boolean)
-private data class ConnectionRequest(val target: String, val label: String, val sftp: Boolean)
+private data class ConnectionRequest(val target: String, val label: String, val sftp: Boolean, val hostId: Long? = null)
 
 @Composable
 private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean) -> Unit, onLock: () -> Unit) {
@@ -170,6 +176,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     var editingHost by remember { mutableStateOf<VaultHost?>(null) }
     var editingGroup by remember { mutableStateOf<JSONObject?>(null) }
     var editingSnippet by remember { mutableStateOf<JSONObject?>(null) }
+    var addingIdentity by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<JSONObject?>(null) }
     var dialogError by remember { mutableStateOf("") }
     var section by remember { mutableStateOf("Hosts") }
@@ -219,6 +226,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
         return List(a.length()) { a.getJSONObject(it) }
     }
     val groupNames = records("groups").map { it.getString("name") }
+    val passwordIdentities = records("identities").filter { it.optBoolean("password") }
     fun close(id: Long) {
         NativeBridge.stop(id)
         sessions = sessions.filterNot { it.id == id }
@@ -265,7 +273,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 val hosts = if (array == null) emptyList() else List(array.length()) { index ->
                     val h = array.getJSONObject(index)
                     VaultHost(h.getLong("id"), h.getString("name"), h.getString("target"), h.getString("protocol"),
-                        h.optString("group").takeUnless { h.isNull("group") }, h.optBoolean("direct"), h.optBoolean("editable"))
+                        h.optString("group").takeUnless { h.isNull("group") }, h.optBoolean("direct"), h.optBoolean("editable"), h.optLong("identity_id").takeIf { it > 0 })
                 }
                 val visible = hosts.filter { it.name.contains(search, true) || it.target.contains(search, true) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -276,11 +284,11 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                                 Text(host.name, style = MaterialTheme.typography.titleMedium)
                                 Text(host.target)
                                 Text(host.protocol.uppercase() + (host.group?.let { " · $it" } ?: ""))
-                                if (host.direct) Row {
+                                if (host.editable) Row {
                                     TextButton(enabled = foreground && sessions.size < 6,
-                                        onClick = { connect = ConnectionRequest(host.target, host.name, false) }) { Text("SSH") }
+                                        onClick = { connect = ConnectionRequest(host.target, host.name, false, if (host.direct) null else host.id) }) { Text("SSH") }
                                     TextButton(enabled = foreground && sessions.size < 6,
-                                        onClick = { connect = ConnectionRequest(host.target, host.name, true) }) { Text("SFTP") }
+                                        onClick = { connect = ConnectionRequest(host.target, host.name, true, if (host.direct) null else host.id) }) { Text("SFTP") }
                                 } else Text("Connection settings require shared credential/protocol integration.", style = MaterialTheme.typography.bodySmall)
                                 if (host.editable) Row {
                                     TextButton(enabled = !saving, onClick = { editingHost = host; dialogError = ""; adding = true }) { Text("Edit") }
@@ -318,6 +326,18 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                         }
                     }
                 }
+            } else if (section == "Identities") {
+                Button(enabled = foreground && !saving && inventory != null, onClick = {
+                    dialogError = ""
+                    addingIdentity = true
+                }) { Text("+ Password identity") }
+                LazyColumn(Modifier.weight(1f)) {
+                    items(records("identities")) { identity ->
+                        ListItem(headlineContent = { Text(identity.getString("name")) },
+                            supportingContent = { Text(identity.getString("username") + if (identity.optBoolean("password")) " · Password" else " · Other authentication") })
+                    }
+                }
+                Text("Passwords are encrypted using Android Keystore. Vault records contain references only.", style = MaterialTheme.typography.bodySmall)
             } else if (section == "Sync") {
                 Text("Google Drive and Shellumi Server", style = MaterialTheme.typography.titleLarge)
                 Text("Not available in this preview. The encrypted local vault is not being synchronized.")
@@ -338,19 +358,22 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
         var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
         var target by remember(existing) { mutableStateOf(existing?.target.orEmpty()) }
         var group by remember(existing) { mutableStateOf(existing?.group.orEmpty()) }
+        var identity by remember(existing) { mutableStateOf(existing?.identityId) }
         AlertDialog(onDismissRequest = { if (!saving) adding = false }, title = { Text(if (existing == null) "Add SSH host" else "Edit SSH host") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(name, { name = it }, label = { Text("Name *") }, enabled = !saving, singleLine = true)
                     OutlinedTextField(target, { target = it }, label = { Text("user@host:port *") }, enabled = !saving, singleLine = true)
                     VaultGroupPicker(group, groupNames, !saving) { group = it }
+                    Text("SSH identity")
+                    VaultIdentityPicker(identity, passwordIdentities, !saving) { identity = it }
                     if (dialogError.isNotBlank()) Text(dialogError, color = MaterialTheme.colorScheme.error)
                     if (saving) CircularProgressIndicator()
                 }
             },
             confirmButton = {
                 TextButton(enabled = foreground && !saving && name.isNotBlank() && target.isNotBlank(), onClick = {
-                    val payload = JSONObject().put("op", "save_host").put("name", name.trim()).put("target", target.trim()).put("group", group)
+                    val payload = JSONObject().put("op", "save_host").put("name", name.trim()).put("target", target.trim()).put("group", group).put("identity_id", identity ?: JSONObject.NULL)
                     if (existing != null) payload.put("id", existing.id)
                     mutate(payload) { adding = false; editingHost = null }
                 }) { Text("Save") }
@@ -361,15 +384,18 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
         val original = record.optString("name")
         var name by remember(record) { mutableStateOf(original) }
         var parent by remember(record) { mutableStateOf(if (record.isNull("parent")) "" else record.optString("parent")) }
+        var identity by remember(record) { mutableStateOf(record.optLong("identity_id").takeIf { it > 0 }) }
         AlertDialog(onDismissRequest = { if (!saving) editingGroup = null }, title = { Text(if (original.isEmpty()) "New group" else "Edit group") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(name, { name = it }, label = { Text("Group name *") }, singleLine = true, enabled = !saving)
                 Text("Parent group")
                 VaultGroupPicker(parent, groupNames.filter { it != original }, !saving) { parent = it }
+                Text("SSH identity")
+                VaultIdentityPicker(identity, passwordIdentities, !saving) { identity = it }
                 if (dialogError.isNotBlank()) Text(dialogError, color = MaterialTheme.colorScheme.error)
             } },
             confirmButton = { TextButton(enabled = foreground && !saving && name.isNotBlank(), onClick = {
-                val payload = JSONObject().put("op", "save_group").put("name", name.trim()).put("parent", parent)
+                val payload = JSONObject().put("op", "save_group").put("name", name.trim()).put("parent", parent).put("identity_id", identity ?: JSONObject.NULL)
                 if (original.isNotEmpty()) payload.put("original", original)
                 mutate(payload) { editingGroup = null }
             }) { Text("Save") } },
@@ -403,27 +429,78 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             confirmButton = { TextButton(enabled = foreground && !saving, onClick = { mutate(record) { deleting = null } }) { Text("Delete") } },
             dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
     }
+    if (addingIdentity) {
+        var name by remember { mutableStateOf("") }
+        var username by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { if (!saving) { password = ""; addingIdentity = false } }, title = { Text("New password identity") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { name = it }, label = { Text("Name *") }, enabled = !saving, singleLine = true)
+                OutlinedTextField(username, { username = it }, label = { Text("Username *") }, enabled = !saving, singleLine = true)
+                OutlinedTextField(password, { password = it }, label = { Text("Password *") }, enabled = !saving, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                Text("The password stays on this device in Keystore-encrypted storage.")
+                if (dialogError.isNotBlank()) Text(dialogError, color = MaterialTheme.colorScheme.error)
+            } },
+            confirmButton = { TextButton(enabled = foreground && !saving && name.isNotBlank() && username.isNotBlank() && password.isNotEmpty(), onClick = {
+                val bytes = password.toByteArray(Charsets.UTF_8)
+                password = ""
+                saving = true
+                dialogError = ""
+                scope.launch {
+                    try {
+                        val value = withContext(Dispatchers.IO) {
+                            try { JSONObject(VaultNative.savePassword(token, name.trim(), username.trim(), bytes)) }
+                            finally { bytes.fill(0) }
+                        }
+                        if (value.optBoolean("ok")) { addingIdentity = false; revision++ }
+                        else dialogError = message(value.optString("error"))
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        dialogError = "Could not save the password identity."
+                    } finally { bytes.fill(0); saving = false }
+                }
+            }) { Text("Save") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { password = ""; addingIdentity = false }) { Text("Cancel") } })
+    }
     connect?.let { request ->
         var target by remember(request) { mutableStateOf(request.target) }
         var pin by remember(request) { mutableStateOf("") }
         var password by remember(request) { mutableStateOf("") }
         var error by remember(request) { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { password = ""; connect = null }, title = { Text(if (request.sftp) "SFTP" else "SSH") },
+        var connecting by remember(request) { mutableStateOf(false) }
+        AlertDialog(onDismissRequest = { if (!connecting) { password = ""; connect = null } }, title = { Text(if (request.sftp) "SFTP" else "SSH") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    OutlinedTextField(target, { target = it; pin = ""; password = "" }, label = { Text("user@host:port *") }, singleLine = true)
+                    OutlinedTextField(target, { target = it; pin = ""; password = "" }, label = { Text("user@host:port *") }, singleLine = true, enabled = request.hostId == null && !connecting)
                     OutlinedTextField(pin, { pin = it; password = "" }, label = { Text("Verified SHA256 host fingerprint") }, singleLine = true)
                     if (pin.isBlank()) Text("Blank fingerprint: discover the server key without authentication. Compare it independently before reconnecting.")
-                    else OutlinedTextField(password, { password = it }, label = { Text("Password *") }, singleLine = true,
+                    else if (request.hostId == null) OutlinedTextField(password, { password = it }, label = { Text("Password *") }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                    Text("Manual password authentication only in this preview.")
+                    Text(if (request.hostId != null) "Uses the host or inherited group identity. Verify the fingerprint before authentication." else "Manual password authentication.")
                     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
                 }
             },
             confirmButton = {
-                TextButton(enabled = foreground && sessions.size < 6, onClick = {
-                    if (!validTarget(target.trim()) || !validPinShape(pin.trim()) || (pin.isNotBlank() && password.isEmpty())) {
+                TextButton(enabled = foreground && !connecting && sessions.size < 6, onClick = {
+                    if (!validTarget(target.trim()) || !validPinShape(pin.trim()) || (pin.isNotBlank() && request.hostId == null && password.isEmpty())) {
                         error = "Check the destination, fingerprint and password."
+                    } else if (request.hostId != null && pin.isNotBlank()) {
+                        connecting = true
+                        scope.launch {
+                            try {
+                                val result = withContext(Dispatchers.IO) { JSONObject(VaultNative.connectSaved(token, request.hostId, pin.trim(), request.sftp)) }
+                                if (result.optBoolean("ok")) {
+                                    val id = result.getLong("session_id")
+                                    sessions = sessions + VaultSession(id, request.label, request.sftp)
+                                    selected = id
+                                    connect = null
+                                } else error = message(result.optString("error"))
+                            } catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                error = "Could not connect with the saved identity."
+                            } finally { connecting = false }
+                        }
                     } else {
                         val bytes = if (pin.isBlank()) ByteArray(0) else password.toByteArray()
                         val id = try { NativeBridge.start(target.trim(), pin.trim(), bytes, ByteArray(0), request.sftp, 80, 24) }
@@ -436,7 +513,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                     }
                 }) { Text(if (pin.isBlank()) "Discover key" else "Connect") }
             },
-            dismissButton = { TextButton(onClick = { password = ""; connect = null }) { Text("Cancel") } })
+            dismissButton = { TextButton(enabled = !connecting, onClick = { password = ""; connect = null }) { Text("Cancel") } })
     }
 }
 
@@ -449,6 +526,22 @@ private fun VaultGroupPicker(selected: String, groups: List<String>, enabled: Bo
             DropdownMenuItem(text = { Text("No group") }, onClick = { select(""); expanded = false })
             groups.forEach { group ->
                 DropdownMenuItem(text = { Text(group) }, onClick = { select(group); expanded = false })
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultIdentityPicker(selected: Long?, identities: List<JSONObject>, enabled: Boolean, select: (Long?) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val label = identities.firstOrNull { it.optLong("id") == selected }?.optString("name")
+        ?: if (selected == null) "Inherit / none" else "Existing identity (unsupported)"
+    Box {
+        OutlinedButton(enabled = enabled, onClick = { expanded = true }) { Text(label) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("Inherit / none") }, onClick = { select(null); expanded = false })
+            identities.forEach { record ->
+                DropdownMenuItem(text = { Text(record.getString("name")) }, onClick = { select(record.getLong("id")); expanded = false })
             }
         }
     }
