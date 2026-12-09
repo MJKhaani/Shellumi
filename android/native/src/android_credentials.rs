@@ -40,7 +40,12 @@ impl AndroidCredentials {
 }
 
 impl CredentialStore for AndroidCredentials {
-    fn set_secret(&self, service: &str, account: &str, secret: &str) -> Result<(), CredentialError> {
+    fn set_secret(
+        &self,
+        service: &str,
+        account: &str,
+        secret: &str,
+    ) -> Result<(), CredentialError> {
         if secret.is_empty() || secret.len() > 8192 || secret.contains('\0') {
             return Err(CredentialError::InvalidSecret("invalid password size"));
         }
@@ -77,7 +82,10 @@ impl CredentialStore for AndroidCredentials {
                     backend,
                     "getSecret",
                     "(Ljava/lang/String;Ljava/lang/String;)[B",
-                    &[JValue::Object(service.as_ref()), JValue::Object(account.as_ref())],
+                    &[
+                        JValue::Object(service.as_ref()),
+                        JValue::Object(account.as_ref()),
+                    ],
                 )?
                 .l()?;
             if value.is_null() {
@@ -105,7 +113,10 @@ impl CredentialStore for AndroidCredentials {
                 backend,
                 "deleteSecret",
                 "(Ljava/lang/String;Ljava/lang/String;)Z",
-                &[JValue::Object(service.as_ref()), JValue::Object(account.as_ref())],
+                &[
+                    JValue::Object(service.as_ref()),
+                    JValue::Object(account.as_ref()),
+                ],
             )?
             .z()
         })
