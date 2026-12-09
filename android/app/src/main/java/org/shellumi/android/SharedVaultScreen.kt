@@ -195,6 +195,8 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     var editingGroup by remember { mutableStateOf<JSONObject?>(null) }
     var editingSnippet by remember { mutableStateOf<JSONObject?>(null) }
     var addingIdentity by remember { mutableStateOf(false) }
+    var editingIdentity by remember { mutableStateOf<JSONObject?>(null) }
+    var deletingIdentity by remember { mutableStateOf<JSONObject?>(null) }
     var deleting by remember { mutableStateOf<JSONObject?>(null) }
     var dialogError by remember { mutableStateOf("") }
     var section by remember { mutableStateOf("Hosts") }
@@ -358,12 +360,26 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             } else if (section == "Identities") {
                 Button(enabled = foreground && !saving && inventory != null, onClick = {
                     dialogError = ""
+                    editingIdentity = null
                     addingIdentity = true
                 }) { Text("+ Password identity") }
                 LazyColumn(Modifier.weight(1f)) {
                     items(records("identities")) { identity ->
                         ListItem(headlineContent = { Text(identity.getString("name")) },
-                            supportingContent = { Text(identity.getString("username") + if (identity.optBoolean("password")) " · Password" else " · Other authentication") })
+                            supportingContent = { Text(identity.getString("username") + if (identity.optBoolean("password")) " · Password" else " · Other authentication") },
+                            trailingContent = {
+                                if (identity.optBoolean("password")) Row {
+                                    TextButton(enabled = foreground && !saving, onClick = {
+                                        editingIdentity = identity
+                                        dialogError = ""
+                                        addingIdentity = true
+                                    }) { Text("Edit") }
+                                    TextButton(enabled = foreground && !saving, onClick = {
+                                        deletingIdentity = identity
+                                        dialogError = ""
+                                    }) { Text("Delete") }
+                                }
+                            })
                     }
                 }
                 Text("Passwords are encrypted using Android Keystore. Vault records contain references only.", style = MaterialTheme.typography.bodySmall)
@@ -539,10 +555,11 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             dismissButton = { TextButton(enabled = !saving, onClick = { secret = ""; confirmation = ""; creatingVault = false }) { Text("Cancel") } })
     }
     if (addingIdentity) {
-        var name by remember { mutableStateOf("") }
-        var username by remember { mutableStateOf("") }
+        val existing = editingIdentity
+        var name by remember(existing) { mutableStateOf(existing?.optString("name").orEmpty()) }
+        var username by remember(existing) { mutableStateOf(existing?.optString("username").orEmpty()) }
         var password by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { if (!saving) { password = ""; addingIdentity = false } }, title = { Text("New password identity") },
+        AlertDialog(onDismissRequest = { if (!saving) { password = ""; addingIdentity = false } }, title = { Text(if (existing == null) "New password identity" else "Update password identity") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name *") }, enabled = !saving, singleLine = true)
                 OutlinedTextField(username, { username = it }, label = { Text("Username *") }, enabled = !saving, singleLine = true)
@@ -559,7 +576,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 scope.launch {
                     try {
                         val value = withContext(Dispatchers.IO) {
-                            try { JSONObject(VaultNative.savePassword(token, name.trim(), username.trim(), bytes)) }
+                            try { JSONObject(VaultNative.savePassword(token, existing?.getLong("id") ?: 0L, name.trim(), username.trim(), bytes)) }
                             finally { bytes.fill(0) }
                         }
                         if (value.optBoolean("ok")) { addingIdentity = false; revision++ }
@@ -571,6 +588,31 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 }
             }) { Text("Save") } },
             dismissButton = { TextButton(enabled = !saving, onClick = { password = ""; addingIdentity = false }) { Text("Cancel") } })
+    }
+    deletingIdentity?.let { record ->
+        AlertDialog(onDismissRequest = { if (!saving) deletingIdentity = null },
+            title = { Text("Delete " + record.getString("name") + "?") },
+            text = { Column {
+                Text("The saved password and identity will be removed only if no host or group depends on it.")
+                if (dialogError.isNotBlank()) Text(dialogError, color = MaterialTheme.colorScheme.error)
+            } },
+            confirmButton = { TextButton(enabled = foreground && !saving, onClick = {
+                saving = true
+                dialogError = ""
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            JSONObject(VaultNative.deleteIdentity(token, record.getLong("id")))
+                        }
+                        if (result.optBoolean("ok")) { deletingIdentity = null; revision++ }
+                        else dialogError = message(result.optString("error"))
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        dialogError = "Could not delete identity."
+                    } finally { saving = false }
+                }
+            }) { Text("Delete") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { deletingIdentity = null }) { Text("Cancel") } })
     }
     connect?.let { request ->
         var target by remember(request) { mutableStateOf(request.target) }
