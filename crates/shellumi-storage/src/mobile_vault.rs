@@ -277,6 +277,28 @@ impl MobileLocalVault {
         Ok(code)
     }
 
+    /// Import only a reviewed, passphrase-encrypted portable OpenSSH key.
+    /// Never expose the vault DEK or save the SSH passphrase here.
+    pub async fn import_ssh_identity(
+        &mut self,
+        name: &str,
+        username: &str,
+        fingerprint: &str,
+        armored: &[u8],
+    ) -> Result<i64, crate::StorageError> {
+        self.store
+            .import_encrypted_ssh_identity(&self.key, name, username, fingerprint, armored)
+            .await
+    }
+
+    /// Read the still-passphrase-encrypted key for the native SSH worker.
+    pub async fn read_ssh_identity(
+        &self,
+        id: i64,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>, crate::StorageError> {
+        self.store.read_encrypted_ssh_identity(&self.key, id).await
+    }
+
     /// Reuse the actual shared storage API for inventory, groups, identities,
     /// snippets, workspaces, tunnels and other vault-scoped objects.
     pub fn store(&self) -> &HostStore {
