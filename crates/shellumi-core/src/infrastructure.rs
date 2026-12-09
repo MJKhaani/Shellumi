@@ -6,6 +6,7 @@
 mod ansible;
 mod aws;
 mod azure;
+pub mod cdp;
 mod digitalocean;
 
 pub use ansible::{AnsibleInventoryEngine, HostExportItem};

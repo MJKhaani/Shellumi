@@ -37,3 +37,54 @@ Direct saved SSH terminal connections run a bounded authentication-free OpenSSH 
 
 
 The helper classifies supported prompt layouts and reports only structured public fingerprints or an unsupported-prompt marker, never the full prompt. The controller checks that the reported fingerprint also matches OpenSSH’s handshake output. If verification or negotiation fails before login, a shared in-window alert does not depend on Windows TaskDialog availability. A diagnosed legacy-only transport offer can request one retry with locally supported compatibility options; approval does not persist the preference and does not bypass host-key checks. Configured jump/proxy routes are not replaced with direct probes.
+
+## On-premises host discovery (development branch)
+
+Discovery has two distinct stages: collect a read-only inventory into a
+preview, then explicitly import the selected host profiles. The preview holds
+no secrets and does not connect to candidate addresses. Import uses the active
+vault, validates protocol-compatible identity references, and creates the
+group hierarchy and selected hosts in one transaction. It must not overwrite
+an existing manually edited host or silently move a host between groups on
+subsequent discoveries. All live providers and the GPUI entry point are planned.
+
+- **Cisco CDP:** Start from one explicitly chosen, trusted SSH switch and run
+  only the fixed read-only CDP detail command. CDP capabilities and management
+  and entry addresses are hints, not proof of device ownership. Keep both
+  address sets visible; leave the address blank when none is usable and require
+  a selection when ambiguous. For multi-hop discovery, present each next set
+  of neighbors for explicit selection before any login; reuse only the
+  selected same-vault SSH identity and never send it to an unknown or changed
+  SSH host key. Track visited endpoints, cap depth and devices, allow cancel,
+  and do not scan arbitrary IP ranges. Group members inherit the selected SSH
+  identity. [Cisco command reference](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/cdp/command/cdp-cr-book/cdp-cr-a1.html).
+- **Standalone ESXi / vCenter:** Use the read-only vSphere Web Services inventory
+  API at the user-entered HTTPS endpoint. Verify HostAgent versus VirtualCenter.
+  Fetch VM and ESXi host metadata with the paginated PropertyCollector; for
+  vCenter join each VM's runtime host reference to a subgroup. VMs with no
+  visible host go under an Unassigned subgroup. Exclude templates and treat IP
+  data without running VMware Tools as unavailable. [VMware inventory API](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.ServiceInstance.html)
+  and [guest metadata](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.vm.GuestInfo.html).
+- **Proxmox VE:** Read scoped QEMU VM inventory from the explicit HTTPS API
+  endpoint. Prefer a privilege-separated API token, VM.Audit, and the
+  read-only guest-agent inventory permission on supported versions. Do not
+  run commands via the agent. Guest addresses may be missing, inaccessible or
+  ambiguous, in which case the user may enter or choose an address in the
+  preview. VM migration between nodes must not create a duplicate profile.
+  [Proxmox API](https://pve.proxmox.com/wiki/Proxmox_VE_API) and
+  [guest-agent permissions](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu/Agent.pm#L76-L79).
+
+For all hypervisors, verify the management HTTPS certificate and hostname,
+support an explicitly trusted private CA, and do not follow redirects with
+credentials. Keep management passwords or tokens separate from guest
+identities. The source credentials are operation-scoped and never written to
+the generated group. The group uses only the chosen SSH and/or Windows (RDP)
+identity, selected from the same vault or created in place; vCenter subgroups
+inherit those choices. SSH and RDP profiles are optional per guest. Do not
+infer enabled services from a guest OS or probe the guest.
+
+The first increment is the offline `shellumi_core::infrastructure::cdp`
+transcript decoder with synthetic unit fixtures. It rejects paged or
+unrecognized output and preserves address choices without any network access
+or storage mutations. Live sources, transactional import, and the desktop
+preview are not implemented in this increment.
