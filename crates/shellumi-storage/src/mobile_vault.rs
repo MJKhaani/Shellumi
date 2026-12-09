@@ -448,6 +448,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mobile_vault_portable_key_round_trip_and_binding() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        fn push_string(out: &mut Vec<u8>, bytes: &[u8]) {
+            out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+            out.extend_from_slice(bytes);
+        }
+        // Synthetic structurally valid encrypted container, not an operational key.
+        let mut public = Vec::new();
+        push_string(&mut public, b"ssh-ed25519");
+        push_string(&mut public, &[7; 32]);
+        let mut kdf = Vec::new();
+        push_string(&mut kdf, &[2; 16]);
+        kdf.extend_from_slice(&16u32.to_be_bytes());
+        let mut wire = b"openssh-key-v1\0".to_vec();
+        push_string(&mut wire, b"aes256-ctr");
+        push_string(&mut wire, b"bcrypt");
+        push_string(&mut wire, &kdf);
+        wire.extend_from_slice(&1u32.to_be_bytes());
+        push_string(&mut wire, &public);
+        push_string(&mut wire, &[3; 96]);
+        let encoded = STANDARD.encode(wire);
+        let body = encoded
+            .as_bytes()
+            .chunks(70)
+            .map(|line| std::str::from_utf8(line).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let armored = format!(
+            "-----BEGIN OPENSSH PRIVATE KEY-----\n{body}\n-----END OPENSSH PRIVATE KEY-----\n"
+        )
+        .into_bytes();
+        let info = shellumi_core::vault_ssh_key::inspect_encrypted_ssh_key(&armored).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut vault = MobileLocalVault::create_default(root, "Default", "Test-password-123!")
+            .await
+            .unwrap();
+        assert!(vault
+            .import_ssh_identity("Wrong", "admin", "SHA256:invalid", &armored)
+            .await
+            .is_err());
+        assert!(vault.store().list_identities().await.unwrap().is_empty());
+        let id = vault
+            .import_ssh_identity("Encrypted key", "admin", &info.fingerprint, &armored)
+            .await
+            .unwrap();
+        vault.lock().await.unwrap();
+        let vault = MobileLocalVault::unlock_default(root, "Test-password-123!")
+            .await
+            .unwrap();
+        assert_eq!(&*vault.read_ssh_identity(id).await.unwrap(), &armored);
+        assert!(vault.read_ssh_identity(id + 1).await.is_err());
+        vault.lock().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn mobile_vault_rejects_invalid_password_before_writing() {
         let dir = tempfile::tempdir().unwrap();
         assert!(matches!(
