@@ -7,10 +7,10 @@ use jni::{
 use serde::Serialize;
 use shellumi_core::mobile::MobileFfiBridge;
 use shellumi_terminal::{Terminal, TerminalEvent};
+mod android_credentials;
 mod sftp_browser;
 mod terminal_frame;
 mod vault_bridge;
-mod android_credentials;
 use sftp_browser::{BrowserAction, BrowserFrame};
 use ssh2::{HashType, Session};
 use std::{
@@ -461,7 +461,15 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_start(
         return 0;
     };
     let private_key = Zeroizing::new(key_bytes);
-    start_ssh_session(target, pin, password, private_key, sftp == JNI_TRUE, cols, rows)
+    start_ssh_session(
+        target,
+        pin,
+        password,
+        private_key,
+        sftp == JNI_TRUE,
+        cols,
+        rows,
+    )
 }
 
 fn start_ssh_session(
