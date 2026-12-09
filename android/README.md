@@ -1,18 +1,18 @@
-# Shared vault integration preview — Android 0.0.7-vault-alpha
+# Shared vault integration preview — Android 0.0.8-vault-alpha
 
 This branch is an isolated test build of the real desktop vault architecture. It has application ID `org.shellumi.android.vaultpreview` so it can be installed alongside the existing alpha without erasing its inventory. It does not migrate prototype inventory or modify desktop releases.
 
-The APK CI checks out the pinned shared core revision `6796ca8b9334b73bda0afbe9fb6c1777b420fc2d` into `.mobile-core/` at the repository root. For local builds, from the repository root first clone the same repository into that directory and check out that revision:
+The APK CI checks out the pinned shared core revision `25b2bc57d3e000e0a50556ac880b5a3a2556b875` into `.mobile-core/` at the repository root. For local builds, from the repository root first clone the same repository into that directory and check out that revision:
 
 ```sh
 git clone https://github.com/MJKhaani/Shellumi.git .mobile-core
-git -C .mobile-core checkout --detach 6796ca8b9334b73bda0afbe9fb6c1777b420fc2d
+git -C .mobile-core checkout --detach 25b2bc57d3e000e0a50556ac880b5a3a2556b875
 rustup toolchain install 1.100.1 --profile minimal
 rustup target add --toolchain 1.100.1 aarch64-linux-android x86_64-linux-android
 rustup override set 1.100.1
 ```
 
-Then use the normal Android build instructions below. Do not commit the nested checkout. The preview adds a first-run password wizard, real desktop-format default vault, lock/unlock, JNI worker with opaque vault tokens, live host inventory and SSH host creation, manual and saved-password SSH/SFTP sessions, host editing and deletion, nested group editing, snippet creation and editing, and read-only workspaces and tunnels. Password identities are protected by Android Keystore; the shared database stores canonical vault-scoped credential references, not passwords. The Rust CredentialStore adapter uses the shared durable credential-operation journal for provisioning and recovery. Direct host identity overrides the nearest inherited SSH group identity. Saved-password connections require an independently verified host-key fingerprint; passwords are never returned in inventory JSON. Locking or leaving the foreground clears the active session and invalidates vault access (a bounded document-picker exception remains). Google Drive, server enrollment, multi-vault, recovery-code setup, portable SSH keys, password identity rotation/deletion, Windows identities, prototype migration, remaining editors and other protocols remain unavailable. This device-local credential backend does not yet synchronize passwords. Physical-device Keystore and network integration tests remain required.
+Then use the normal Android build instructions below. Do not commit the nested checkout. The preview adds a first-run password wizard, real desktop-format default vault, lock/unlock, JNI worker with opaque vault tokens, live host inventory and SSH host creation, manual and saved-password SSH/SFTP sessions, host editing and deletion, nested group editing, snippet creation and editing, and read-only workspaces and tunnels. Password identities are protected by Android Keystore; the shared database stores canonical vault-scoped credential references, not passwords. The Rust CredentialStore adapter uses the shared durable credential-operation journal for provisioning and recovery. Direct host identity overrides the nearest inherited SSH group identity. Saved-password connections require an independently verified host-key fingerprint; passwords are never returned in inventory JSON. Locking or leaving the foreground clears the active session and invalidates vault access (a bounded document-picker exception remains). Multiple independent local vaults, password identity rotation/deletion and random recovery-code generation are now implemented; their latest CI and device tests are pending. Google Drive, server enrollment, portable SSH keys, Windows identities, prototype migration, remaining editors and other protocols remain unavailable. This device-local credential backend does not yet synchronize passwords. Physical-device Keystore and network integration tests remain required.
 
 CI and device acceptance are required before promoting this branch to android-client. Do not use production or imported vaults until interoperability and recovery tests pass. Earlier alpha behavior is documented below for reference, not a claim about the preview.
 
