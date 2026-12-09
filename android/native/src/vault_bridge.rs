@@ -376,7 +376,7 @@ async fn connect_saved(
     let Ok(dest) = resolve_effective_destination_with_identity(
         host.destination.host(),
         Some(host.destination.username()),
-        Some(host.destination.port()),
+        Some(host.destination.port().get()),
         group.as_ref(),
         Some(&effective),
     ) else {
