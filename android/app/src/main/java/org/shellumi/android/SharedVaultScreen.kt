@@ -469,23 +469,28 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
         var password by remember(request) { mutableStateOf("") }
         var error by remember(request) { mutableStateOf("") }
         var connecting by remember(request) { mutableStateOf(false) }
+        var useSaved by remember(request) { mutableStateOf(request.hostId != null) }
         AlertDialog(onDismissRequest = { if (!connecting) { password = ""; connect = null } }, title = { Text(if (request.sftp) "SFTP" else "SSH") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    OutlinedTextField(target, { target = it; pin = ""; password = "" }, label = { Text("user@host:port *") }, singleLine = true, enabled = request.hostId == null && !connecting)
-                    OutlinedTextField(pin, { pin = it; password = "" }, label = { Text("Verified SHA256 host fingerprint") }, singleLine = true)
+                    if (request.hostId != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = useSaved, enabled = !connecting, onClick = { useSaved = true; target = request.target; pin = ""; password = "" }, label = { Text("Saved identity") })
+                        FilterChip(selected = !useSaved, enabled = !connecting, onClick = { useSaved = false; pin = ""; password = "" }, label = { Text("Manual") })
+                    }
+                    OutlinedTextField(target, { target = it; pin = ""; password = "" }, label = { Text("user@host:port *") }, singleLine = true, enabled = !useSaved && !connecting)
+                    OutlinedTextField(pin, { pin = it; password = "" }, label = { Text("Verified SHA256 host fingerprint") }, singleLine = true, enabled = !connecting)
                     if (pin.isBlank()) Text("Blank fingerprint: discover the server key without authentication. Compare it independently before reconnecting.")
-                    else if (request.hostId == null) OutlinedTextField(password, { password = it }, label = { Text("Password *") }, singleLine = true,
+                    else if (!useSaved) OutlinedTextField(password, { password = it }, label = { Text("Password *") }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                    Text(if (request.hostId != null) "Uses the host or inherited group identity. Verify the fingerprint before authentication." else "Manual password authentication.")
+                    Text(if (useSaved) "Uses the host or inherited group identity. Verify the fingerprint before authentication." else "Manual password authentication.")
                     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
                 }
             },
             confirmButton = {
                 TextButton(enabled = foreground && !connecting && sessions.size < 6, onClick = {
-                    if (!validTarget(target.trim()) || !validPinShape(pin.trim()) || (pin.isNotBlank() && request.hostId == null && password.isEmpty())) {
+                    if (!validTarget(target.trim()) || !validPinShape(pin.trim()) || (pin.isNotBlank() && !useSaved && password.isEmpty())) {
                         error = "Check the destination, fingerprint and password."
-                    } else if (request.hostId != null && pin.isNotBlank()) {
+                    } else if (useSaved && request.hostId != null && pin.isNotBlank()) {
                         connecting = true
                         scope.launch {
                             try {
