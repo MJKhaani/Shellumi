@@ -1,5 +1,7 @@
 //! Team modal rendering.
 use super::*;
+use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use shellumi_ui::components::notice::{notice_card, NoticeKind};
 
 impl Shellumi {
     pub(crate) fn render_team_modal(
@@ -56,21 +58,15 @@ impl Shellumi {
                     ),
             )
             .child(
-                div()
-                    .id("dismiss-team-modal-btn")
-                    .when(self.page == Some("Vaults"), |element| element.hidden())
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(MacTheme::SEPARATOR))
-                    .bg(rgb(0x323236))
-                    .text_xs()
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(|app, _, _, cx| app.dismiss_team_modal(cx)))
-                    .child("✕ Close"),
+                AppButton::control(
+                    "dismiss-team-modal-btn",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    false,
+                )
+                .when(self.page == Some("Vaults"), |element| element.hidden())
+                .on_click(cx.listener(|app, _, _, cx| app.dismiss_team_modal(cx)))
+                .child("✕ Close"),
             );
         modal_box = modal_box.child(header);
 
@@ -79,184 +75,74 @@ impl Shellumi {
 
         let is_vaults = modal.active_tab == TeamModalTab::Vaults;
         tab_strip = tab_strip.child(
-            div()
-                .id("team-tab-vaults")
-                .px_3()
-                .py_1p5()
-                .rounded_md()
-                .border_1()
-                .border_color(if is_vaults {
-                    rgb(MacTheme::ACCENT_BLUE)
-                } else {
-                    rgb(MacTheme::SEPARATOR)
-                })
-                .bg(if is_vaults {
-                    rgb(MacTheme::ACCENT_BLUE)
-                } else {
-                    rgb(0x323236)
-                })
-                .text_sm()
-                .font_weight(if is_vaults {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if is_vaults {
-                    rgb(0xffffff)
-                } else {
-                    rgb(MacTheme::TEXT_SECONDARY)
-                })
-                .cursor_pointer()
-                .hover(move |s| {
-                    if is_vaults {
-                        s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                    } else {
-                        s.bg(rgb(MacTheme::SURFACE_HOVER))
-                    }
-                })
-                .on_click(cx.listener(|app, _, _, cx| {
-                    if let Some(m) = &mut app.team_modal {
-                        m.active_tab = TeamModalTab::Vaults;
-                        cx.notify();
-                    }
-                }))
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(Icon::new(IconName::SharedVault).size(14.0))
-                .child(format!("Shared Vaults ({})", modal.vaults.len())),
+            AppButton::control(
+                "team-tab-vaults",
+                ButtonVariant::Secondary,
+                ButtonSize::Md,
+                is_vaults,
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                if let Some(m) = &mut app.team_modal {
+                    m.active_tab = TeamModalTab::Vaults;
+                    cx.notify();
+                }
+            }))
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .child(Icon::new(IconName::SharedVault).size(14.0))
+            .child(format!("Shared Vaults ({})", modal.vaults.len())),
         );
 
         let is_members = modal.active_tab == TeamModalTab::Members;
         tab_strip = tab_strip.child(
-            div()
-                .id("team-tab-members")
-                .px_3()
-                .py_1p5()
-                .rounded_md()
-                .border_1()
-                .border_color(if is_members {
-                    rgb(MacTheme::ACCENT_BLUE)
-                } else {
-                    rgb(MacTheme::SEPARATOR)
-                })
-                .bg(if is_members {
-                    rgb(MacTheme::ACCENT_BLUE)
-                } else {
-                    rgb(0x323236)
-                })
-                .text_sm()
-                .font_weight(if is_members {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if is_members {
-                    rgb(0xffffff)
-                } else {
-                    rgb(MacTheme::TEXT_SECONDARY)
-                })
-                .cursor_pointer()
-                .hover(move |s| {
-                    if is_members {
-                        s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                    } else {
-                        s.bg(rgb(MacTheme::SURFACE_HOVER))
-                    }
-                })
-                .on_click(cx.listener(|app, _, _, cx| {
-                    if let Some(m) = &mut app.team_modal {
-                        m.active_tab = TeamModalTab::Members;
-                        cx.notify();
-                    }
-                }))
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(Icon::new(IconName::TeamMembers).size(14.0))
-                .child(format!("Members ({})", modal.members.len())),
+            AppButton::control(
+                "team-tab-members",
+                ButtonVariant::Secondary,
+                ButtonSize::Md,
+                is_members,
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                if let Some(m) = &mut app.team_modal {
+                    m.active_tab = TeamModalTab::Members;
+                    cx.notify();
+                }
+            }))
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .child(Icon::new(IconName::TeamMembers).size(14.0))
+            .child(format!("Members ({})", modal.members.len())),
         );
 
         let is_audit = modal.active_tab == TeamModalTab::AuditLog;
         tab_strip = tab_strip.child(
-            div()
-                .id("team-tab-audit")
-                .px_3()
-                .py_1p5()
-                .rounded_md()
-                .border_1()
-                .border_color(if is_audit {
-                    rgb(MacTheme::ACCENT_BLUE)
-                } else {
-                    rgb(MacTheme::SEPARATOR)
-                })
-                .bg(if is_audit {
-                    rgb(MacTheme::ACCENT_BLUE)
-                } else {
-                    rgb(0x323236)
-                })
-                .text_sm()
-                .font_weight(if is_audit {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if is_audit {
-                    rgb(0xffffff)
-                } else {
-                    rgb(MacTheme::TEXT_SECONDARY)
-                })
-                .cursor_pointer()
-                .hover(move |s| {
-                    if is_audit {
-                        s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                    } else {
-                        s.bg(rgb(MacTheme::SURFACE_HOVER))
-                    }
-                })
-                .on_click(cx.listener(|app, _, _, cx| {
-                    if let Some(m) = &mut app.team_modal {
-                        m.active_tab = TeamModalTab::AuditLog;
-                        cx.notify();
-                    }
-                }))
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(Icon::new(IconName::SecurityAudit).size(14.0))
-                .child(format!("Audit Log ({})", modal.audit_records.len())),
+            AppButton::control(
+                "team-tab-audit",
+                ButtonVariant::Secondary,
+                ButtonSize::Md,
+                is_audit,
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                if let Some(m) = &mut app.team_modal {
+                    m.active_tab = TeamModalTab::AuditLog;
+                    cx.notify();
+                }
+            }))
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .child(Icon::new(IconName::SecurityAudit).size(14.0))
+            .child(format!("Audit Log ({})", modal.audit_records.len())),
         );
 
         modal_box = modal_box.child(tab_strip);
 
-        // Status or Error notifications
         if let Some(msg) = &modal.status_message {
-            modal_box = modal_box.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(rgb(0x133820))
-                    .border_1()
-                    .border_color(rgb(MacTheme::SUCCESS))
-                    .text_xs()
-                    .text_color(rgb(MacTheme::SUCCESS))
-                    .child(format!("✓ {msg}")),
-            );
+            modal_box = modal_box.child(notice_card(NoticeKind::Success, None, msg.clone()));
         }
         if let Some(err) = &modal.error {
-            modal_box = modal_box.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(rgb(0x4a1818))
-                    .border_1()
-                    .border_color(rgb(MacTheme::DANGER))
-                    .text_xs()
-                    .text_color(rgb(MacTheme::DANGER))
-                    .child(format!("⚠ {err}")),
-            );
+            modal_box = modal_box.child(notice_card(NoticeKind::Error, None, err.clone()));
         }
 
         // Tab Content
@@ -330,7 +216,7 @@ impl Shellumi {
                                             .px_2()
                                             .py_0p5()
                                             .rounded_sm()
-                                            .bg(rgb(0x183048))
+                                            .bg(rgb(MacTheme::INPUT_BG))
                                             .text_xs()
                                             .text_color(rgb(MacTheme::ACCENT_BLUE))
                                             .child(format!("Epoch {epoch}")),
@@ -357,25 +243,19 @@ impl Shellumi {
                         if !is_selected {
                             let vid_sel = vid.clone();
                             right = right.child(
-                                div()
-                                    .id(("select-vault-btn", v_idx))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(rgb(MacTheme::ACCENT_BLUE))
-                                    .bg(rgb(MacTheme::ACCENT_BLUE))
-                                    .text_xs()
-                                    .text_color(rgb(0xffffff))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        if let Some(m) = &mut app.team_modal {
-                                            m.selected_vault_id = Some(vid_sel.clone());
-                                        }
-                                        app.refresh_team_modal_vault(&vid_sel, cx);
-                                    }))
-                                    .child("Select"),
+                                AppButton::control(
+                                    ("select-vault-btn", v_idx),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    false,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    if let Some(m) = &mut app.team_modal {
+                                        m.selected_vault_id = Some(vid_sel.clone());
+                                    }
+                                    app.refresh_team_modal_vault(&vid_sel, cx);
+                                }))
+                                .child("Select"),
                             );
                         } else {
                             right = right.child(
@@ -385,7 +265,7 @@ impl Shellumi {
                                     .rounded_md()
                                     .border_1()
                                     .border_color(rgb(MacTheme::SUCCESS))
-                                    .bg(rgb(0x133820))
+                                    .bg(rgb(MacTheme::INPUT_BG))
                                     .text_xs()
                                     .text_color(rgb(MacTheme::SUCCESS))
                                     .child("Active"),
@@ -393,47 +273,30 @@ impl Shellumi {
                         }
 
                         right = right.child(
-                            div()
-                                .id(("rotate-key-btn", v_idx))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(rgb(MacTheme::SEPARATOR))
-                                .bg(rgb(0x323236))
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.rotate_team_vault_key(&vid_rotate, cx);
-                                }))
-                                .child(Icon::new(IconName::RotateKey).size(14.0))
-                                .child("Rotate Key"),
+                            AppButton::control(
+                                ("rotate-key-btn", v_idx),
+                                ButtonVariant::Secondary,
+                                ButtonSize::Sm,
+                                false,
+                            )
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.rotate_team_vault_key(&vid_rotate, cx);
+                            }))
+                            .child(Icon::new(IconName::RotateKey).size(14.0))
+                            .child("Rotate Key"),
                         );
 
                         right = right.child(
-                            div()
-                                .id(("delete-vault-btn", v_idx))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(rgb(MacTheme::SEPARATOR))
-                                .bg(rgb(0x323236))
-                                .text_xs()
-                                .text_color(rgb(MacTheme::DANGER))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .hover(|s| s.bg(rgb(0x4a1818)))
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.delete_team_vault(&vid_del, cx);
-                                }))
-                                .child(Icon::new(IconName::Delete).size(14.0)),
+                            AppButton::control(
+                                ("delete-vault-btn", v_idx),
+                                ButtonVariant::Danger,
+                                ButtonSize::Sm,
+                                false,
+                            )
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.delete_team_vault(&vid_del, cx);
+                            }))
+                            .child(Icon::new(IconName::Delete).size(14.0)),
                         );
 
                         card = card.child(left).child(right);
@@ -464,23 +327,16 @@ impl Shellumi {
                     .child(modal.new_vault_desc.clone())
                     .child(
                         div().flex().justify_end().child(
-                            div()
-                                .id("create-vault-submit-btn")
-                                .px_4()
-                                .py_1p5()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(rgb(MacTheme::ACCENT_BLUE))
-                                .bg(rgb(MacTheme::ACCENT_BLUE))
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0xffffff))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.create_team_vault(cx);
-                                }))
-                                .child("+ Create Vault"),
+                            AppButton::control(
+                                "create-vault-submit-btn",
+                                ButtonVariant::Primary,
+                                ButtonSize::Sm,
+                                false,
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.create_team_vault(cx);
+                            }))
+                            .child("+ Create Vault"),
                         ),
                     );
                 modal_box = modal_box.child(create_form);
@@ -491,7 +347,7 @@ impl Shellumi {
                         div()
                             .p_4()
                             .rounded_md()
-                            .bg(rgb(0x332810))
+                            .bg(rgb(MacTheme::INPUT_BG))
                             .border_1()
                             .border_color(rgb(MacTheme::WARNING))
                             .text_sm()
@@ -555,10 +411,14 @@ impl Shellumi {
                             });
 
                         let (badge_bg, badge_fg) = match m.role {
-                            TeamRole::Owner => (rgb(0x3a2c10), rgb(MacTheme::WARNING)),
-                            TeamRole::Administrator => (rgb(0x183048), rgb(MacTheme::ACCENT_BLUE)),
-                            TeamRole::Editor => (rgb(0x133820), rgb(MacTheme::SUCCESS)),
-                            TeamRole::Viewer => (rgb(0x323236), rgb(MacTheme::TEXT_SECONDARY)),
+                            TeamRole::Owner => (rgb(MacTheme::INPUT_BG), rgb(MacTheme::WARNING)),
+                            TeamRole::Administrator => {
+                                (rgb(MacTheme::INPUT_BG), rgb(MacTheme::ACCENT_BLUE))
+                            }
+                            TeamRole::Editor => (rgb(MacTheme::INPUT_BG), rgb(MacTheme::SUCCESS)),
+                            TeamRole::Viewer => {
+                                (rgb(MacTheme::SURFACE_HOVER), rgb(MacTheme::TEXT_SECONDARY))
+                            }
                         };
 
                         let left = div()
@@ -588,7 +448,9 @@ impl Shellumi {
                                             .rounded_sm()
                                             .bg(badge_bg)
                                             .text_xs()
-                                            .text_color(badge_fg)
+                                            .border_1()
+                                            .border_color(badge_fg)
+                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
                                             .child(m.role.badge_label()),
                                     )
                                     .child({
@@ -597,7 +459,7 @@ impl Shellumi {
                                                 .px_2()
                                                 .py_0p5()
                                                 .rounded_sm()
-                                                .bg(rgb(0x4a1818))
+                                                .bg(rgb(MacTheme::INPUT_BG))
                                                 .text_xs()
                                                 .text_color(rgb(MacTheme::DANGER))
                                                 .flex()
@@ -610,7 +472,7 @@ impl Shellumi {
                                                 .px_2()
                                                 .py_0p5()
                                                 .rounded_sm()
-                                                .bg(rgb(0x133820))
+                                                .bg(rgb(MacTheme::INPUT_BG))
                                                 .text_xs()
                                                 .text_color(rgb(MacTheme::SUCCESS))
                                                 .child(m.enrollment_label())
@@ -637,45 +499,30 @@ impl Shellumi {
                             };
                             let role_label = format!("Set {}", next_role.as_str());
                             right = right.child(
-                                div()
-                                    .id(("toggle-role-btn", m_idx))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(rgb(MacTheme::SEPARATOR))
-                                    .bg(rgb(0x323236))
-                                    .text_xs()
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.update_member_role(&mid_role, next_role, cx);
-                                    }))
-                                    .child(role_label),
+                                AppButton::control(
+                                    ("toggle-role-btn", m_idx),
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    false,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.update_member_role(&mid_role, next_role, cx);
+                                }))
+                                .child(role_label),
                             );
 
                             right = right.child(
-                                div()
-                                    .id(("revoke-member-btn", m_idx))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(rgb(MacTheme::SEPARATOR))
-                                    .bg(rgb(0x323236))
-                                    .text_xs()
-                                    .text_color(rgb(MacTheme::DANGER))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .hover(|s| s.bg(rgb(0x4a1818)))
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.revoke_team_member(&mid_revoke, cx);
-                                    }))
-                                    .child(Icon::new(IconName::MemberRevoke).size(12.0))
-                                    .child("Revoke"),
+                                AppButton::control(
+                                    ("revoke-member-btn", m_idx),
+                                    ButtonVariant::Danger,
+                                    ButtonSize::Sm,
+                                    false,
+                                )
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.revoke_team_member(&mid_revoke, cx);
+                                }))
+                                .child(Icon::new(IconName::MemberRevoke).size(12.0))
+                                .child("Revoke"),
                             );
                         }
 
@@ -724,149 +571,63 @@ impl Shellumi {
                                             .child("Role:"),
                                     )
                                     .child(
-                                        div()
-                                            .id("invite-role-viewer")
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .border_1()
-                                            .border_color(if current_role == TeamRole::Viewer {
-                                                rgb(MacTheme::ACCENT_BLUE)
-                                            } else {
-                                                rgb(MacTheme::SEPARATOR)
-                                            })
-                                            .bg(if current_role == TeamRole::Viewer {
-                                                rgb(MacTheme::ACCENT_BLUE)
-                                            } else {
-                                                rgb(0x323236)
-                                            })
-                                            .text_xs()
-                                            .text_color(if current_role == TeamRole::Viewer {
-                                                rgb(0xffffff)
-                                            } else {
-                                                rgb(MacTheme::TEXT_PRIMARY)
-                                            })
-                                            .cursor_pointer()
-                                            .hover(move |s| {
-                                                if current_role == TeamRole::Viewer {
-                                                    s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                                                } else {
-                                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                                }
-                                            })
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                if let Some(m) = &mut app.team_modal {
-                                                    m.invite_role = TeamRole::Viewer;
-                                                    cx.notify();
-                                                }
-                                            }))
-                                            .child("Viewer"),
+                                        AppButton::control(
+                                            "invite-role-viewer",
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                            current_role == TeamRole::Viewer,
+                                        )
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            if let Some(m) = &mut app.team_modal {
+                                                m.invite_role = TeamRole::Viewer;
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .child("Viewer"),
                                     )
                                     .child(
-                                        div()
-                                            .id("invite-role-editor")
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .border_1()
-                                            .border_color(if current_role == TeamRole::Editor {
-                                                rgb(MacTheme::ACCENT_BLUE)
-                                            } else {
-                                                rgb(MacTheme::SEPARATOR)
-                                            })
-                                            .bg(if current_role == TeamRole::Editor {
-                                                rgb(MacTheme::ACCENT_BLUE)
-                                            } else {
-                                                rgb(0x323236)
-                                            })
-                                            .text_xs()
-                                            .text_color(if current_role == TeamRole::Editor {
-                                                rgb(0xffffff)
-                                            } else {
-                                                rgb(MacTheme::TEXT_PRIMARY)
-                                            })
-                                            .cursor_pointer()
-                                            .hover(move |s| {
-                                                if current_role == TeamRole::Editor {
-                                                    s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                                                } else {
-                                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                                }
-                                            })
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                if let Some(m) = &mut app.team_modal {
-                                                    m.invite_role = TeamRole::Editor;
-                                                    cx.notify();
-                                                }
-                                            }))
-                                            .child("Editor"),
+                                        AppButton::control(
+                                            "invite-role-editor",
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                            current_role == TeamRole::Editor,
+                                        )
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            if let Some(m) = &mut app.team_modal {
+                                                m.invite_role = TeamRole::Editor;
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .child("Editor"),
                                     )
                                     .child(
-                                        div()
-                                            .id("invite-role-admin")
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .border_1()
-                                            .border_color(
-                                                if current_role == TeamRole::Administrator {
-                                                    rgb(MacTheme::ACCENT_BLUE)
-                                                } else {
-                                                    rgb(MacTheme::SEPARATOR)
-                                                },
-                                            )
-                                            .bg(if current_role == TeamRole::Administrator {
-                                                rgb(MacTheme::ACCENT_BLUE)
-                                            } else {
-                                                rgb(0x323236)
-                                            })
-                                            .text_xs()
-                                            .text_color(
-                                                if current_role == TeamRole::Administrator {
-                                                    rgb(0xffffff)
-                                                } else {
-                                                    rgb(MacTheme::TEXT_PRIMARY)
-                                                },
-                                            )
-                                            .cursor_pointer()
-                                            .hover(move |s| {
-                                                if current_role == TeamRole::Administrator {
-                                                    s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                                                } else {
-                                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                                }
-                                            })
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                if let Some(m) = &mut app.team_modal {
-                                                    m.invite_role = TeamRole::Administrator;
-                                                    cx.notify();
-                                                }
-                                            }))
-                                            .child("Admin"),
+                                        AppButton::control(
+                                            "invite-role-admin",
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                            current_role == TeamRole::Administrator,
+                                        )
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            if let Some(m) = &mut app.team_modal {
+                                                m.invite_role = TeamRole::Administrator;
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .child("Admin"),
                                     ),
                             )
                             .child(
-                                div()
-                                    .id("invite-submit-btn")
-                                    .px_4()
-                                    .py_1p5()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(rgb(MacTheme::ACCENT_BLUE))
-                                    .bg(rgb(MacTheme::ACCENT_BLUE))
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(0xffffff))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.invite_team_member(cx);
-                                    }))
-                                    .child(Icon::new(IconName::InviteMember).size(14.0))
-                                    .child("Invite Member"),
+                                AppButton::control(
+                                    "invite-submit-btn",
+                                    ButtonVariant::Primary,
+                                    ButtonSize::Sm,
+                                    false,
+                                )
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.invite_team_member(cx);
+                                }))
+                                .child(Icon::new(IconName::InviteMember).size(14.0))
+                                .child("Invite Member"),
                             ),
                     );
                 modal_box = modal_box.child(invite_form);
@@ -877,7 +638,7 @@ impl Shellumi {
                         div()
                             .p_4()
                             .rounded_md()
-                            .bg(rgb(0x332810))
+                            .bg(rgb(MacTheme::INPUT_BG))
                             .border_1()
                             .border_color(rgb(MacTheme::WARNING))
                             .text_sm()

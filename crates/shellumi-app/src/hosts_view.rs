@@ -1149,8 +1149,13 @@ impl Shellumi {
         }
         if self.desktop.editor.is_some() || self.desktop.confirm.is_some() {
             result = self.desktop_overlays(result, cx);
-        } else if let Some(modal) = &self.invite_modal {
-            result = result.child(self.render_invite_team_modal(modal, cx));
+        } else {
+            if let Some(modal) = &self.infra_modal {
+                result = result.child(self.render_infra_modal(modal, cx));
+            }
+            if let Some(modal) = &self.invite_modal {
+                result = result.child(self.render_invite_team_modal(modal, cx));
+            }
         }
         result
     }

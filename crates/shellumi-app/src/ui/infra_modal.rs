@@ -35,6 +35,11 @@ impl Shellumi {
             .p_5()
             .gap_4();
 
+        #[cfg(feature = "monitoring-acceptance")]
+        {
+            modal_box = modal_box.track_scroll(&modal.layout);
+        }
+
         // Header
         let header = div()
             .flex()

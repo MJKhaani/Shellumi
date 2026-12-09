@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Fix Light and Midnight contrast for Diagnostics and Team Collaboration controls, notices, and status badges.
+- Open Infrastructure inventory reliably from Hosts and sessions, and expose it in the Integrations sidebar.
 - Use theme-aware buttons and notices in Infrastructure inventory, including its tabs and provider picker.
 
 ## 0.0.5-alpha
