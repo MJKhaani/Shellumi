@@ -1,6 +1,8 @@
 package org.shellumi.android
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -36,6 +38,9 @@ private fun message(code: String): String = when (code) {
     "invalid_vault", "InvalidVaultId" -> "Choose a registered local vault from the default vault."
     "credential_unavailable" -> "The saved password is unavailable on this device. Create a local password identity."
     "identity_required" -> "Assign a password identity to this host or a parent group first."
+    "invalid_key" -> "Choose a supported passphrase-encrypted OpenSSH private key. Unencrypted keys are not accepted."
+    "key_unavailable" -> "The encrypted SSH key could not be read from this vault."
+    "passphrase_required" -> "Enter the imported SSH key passphrase."
     "unsupported_identity" -> "This identity uses an authentication method not supported in the preview."
     "invalid_identity" -> "Check the identity name, username and password."
     "verified_pin_required" -> "Verify the SSH server fingerprint first."
@@ -196,6 +201,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     var editingGroup by remember { mutableStateOf<JSONObject?>(null) }
     var editingSnippet by remember { mutableStateOf<JSONObject?>(null) }
     var addingIdentity by remember { mutableStateOf(false) }
+    var importingKey by remember { mutableStateOf(false) }
     var editingIdentity by remember { mutableStateOf<JSONObject?>(null) }
     var deletingIdentity by remember { mutableStateOf<JSONObject?>(null) }
     var deleting by remember { mutableStateOf<JSONObject?>(null) }
@@ -258,7 +264,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
         return List(a.length()) { a.getJSONObject(it) }
     }
     val groupNames = records("groups").map { it.getString("name") }
-    val passwordIdentities = records("identities").filter { it.optBoolean("password") }
+    val passwordIdentities = records("identities").filter { it.optBoolean("password") || it.optBoolean("portable_key") }
     fun close(id: Long) {
         NativeBridge.stop(id)
         sessions = sessions.filterNot { it.id == id }
@@ -364,10 +370,17 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                     editingIdentity = null
                     addingIdentity = true
                 }) { Text("+ Password identity") }
+                OutlinedButton(enabled = foreground && !saving && inventory != null, onClick = {
+                    dialogError = ""; importingKey = true
+                }) { Text("Import encrypted SSH key") }
                 LazyColumn(Modifier.weight(1f)) {
                     items(records("identities")) { identity ->
                         ListItem(headlineContent = { Text(identity.getString("name")) },
-                            supportingContent = { Text(identity.getString("username") + if (identity.optBoolean("password")) " · Password" else " · Other authentication") },
+                            supportingContent = { Text(identity.getString("username") + when {
+                                identity.optBoolean("password") -> " · Password"
+                                identity.optBoolean("portable_key") -> " · Encrypted SSH key"
+                                else -> " · Other authentication"
+                            }) },
                             trailingContent = {
                                 if (identity.optBoolean("password")) Row {
                                     TextButton(enabled = foreground && !saving, onClick = {
@@ -598,6 +611,10 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             }) { Text("Create") } },
             dismissButton = { TextButton(enabled = !saving, onClick = { secret = ""; confirmation = ""; creatingVault = false }) { Text("Cancel") } })
     }
+    if (importingKey) {
+        EncryptedKeyImportDialog(token, foreground, onPicking, onDismiss = { importingKey = false },
+            onImported = { importingKey = false; revision++ })
+    }
     if (addingIdentity) {
         val existing = editingIdentity
         var name by remember(existing) { mutableStateOf(existing?.optString("name").orEmpty()) }
@@ -675,7 +692,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                     OutlinedTextField(target, { target = it; pin = ""; password = "" }, label = { Text("user@host:port *") }, singleLine = true, enabled = !useSaved && !connecting)
                     OutlinedTextField(pin, { pin = it; password = "" }, label = { Text("Verified SHA256 host fingerprint") }, singleLine = true, enabled = !connecting)
                     if (pin.isBlank()) Text("Blank fingerprint: discover the server key without authentication. Compare it independently before reconnecting.")
-                    else if (!useSaved) OutlinedTextField(password, { password = it }, label = { Text("Password *") }, singleLine = true,
+                    else OutlinedTextField(password, { password = it }, label = { Text(if (useSaved) "SSH key passphrase (if applicable)" else "Password *") }, singleLine = true, enabled = !connecting,
                         visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                     Text(if (useSaved) "Uses the host or inherited group identity. Verify the fingerprint before authentication." else "Manual password authentication.")
                     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
@@ -687,9 +704,14 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                         error = "Check the destination, fingerprint and password."
                     } else if (useSaved && request.hostId != null && pin.isNotBlank()) {
                         connecting = true
+                        val bytes = password.toByteArray(Charsets.UTF_8)
+                        password = ""
                         scope.launch {
                             try {
-                                val result = withContext(Dispatchers.IO) { JSONObject(VaultNative.connectSaved(token, request.hostId, pin.trim(), request.sftp)) }
+                                val result = withContext(Dispatchers.IO) {
+                                    try { JSONObject(VaultNative.connectSaved(token, request.hostId, pin.trim(), request.sftp, bytes)) }
+                                    finally { bytes.fill(0) }
+                                }
                                 if (result.optBoolean("ok")) {
                                     val id = result.getLong("session_id")
                                     sessions = sessions + VaultSession(id, request.label, request.sftp)
@@ -699,7 +721,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                             } catch (e: Exception) {
                                 if (e is kotlinx.coroutines.CancellationException) throw e
                                 error = "Could not connect with the saved identity."
-                            } finally { connecting = false }
+                            } finally { bytes.fill(0); connecting = false }
                         }
                     } else {
                         val bytes = if (pin.isBlank()) ByteArray(0) else password.toByteArray()
@@ -745,4 +767,114 @@ private fun VaultIdentityPicker(selected: Long?, identities: List<JSONObject>, e
             }
         }
     }
+}
+
+@Composable
+private fun EncryptedKeyImportDialog(
+    token: Long,
+    foreground: Boolean,
+    onPicking: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    onImported: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var armored by remember { mutableStateOf<ByteArray?>(null) }
+    var fingerprint by remember { mutableStateOf("") }
+    var accepted by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    DisposableEffect(Unit) {
+        onDispose { armored?.fill(0) }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        onPicking(false)
+        if (uri != null) {
+            armored?.fill(0)
+            armored = null
+            fingerprint = ""
+            accepted = false
+            busy = true
+            error = ""
+            scope.launch {
+                var buffer: ByteArray? = null
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val bytes = ByteArray(65537)
+                        buffer = bytes
+                        val count = context.contentResolver.openInputStream(uri)?.use { input ->
+                            var offset = 0
+                            while (offset < bytes.size) {
+                                val n = input.read(bytes, offset, bytes.size - offset)
+                                if (n <= 0) break
+                                offset += n
+                            }
+                            offset
+                        } ?: 0
+                        if (count !in 1..65536) throw IllegalArgumentException("Unsupported key size")
+                        val data = bytes.copyOf(count)
+                        try {
+                            val info = JSONObject(VaultNative.inspectSshKey(data))
+                            if (!info.optBoolean("ok")) throw IllegalArgumentException("Unsupported key")
+                            data to info.getString("fingerprint")
+                        } catch (e: Exception) { data.fill(0); throw e }
+                    }
+                    armored = result.first
+                    fingerprint = result.second
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    error = "Could not read a supported passphrase-encrypted OpenSSH key."
+                } finally { buffer?.fill(0); busy = false }
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Import encrypted SSH key") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Identity name *") }, singleLine = true, enabled = !busy)
+                OutlinedTextField(username, { username = it }, label = { Text("Username *") }, singleLine = true, enabled = !busy)
+                OutlinedButton(enabled = foreground && !busy, onClick = {
+                    onPicking(true)
+                    try { picker.launch(arrayOf("*/*")) }
+                    catch (_: Exception) { onPicking(false); error = "File picker unavailable." }
+                }) { Text(if (armored == null) "Choose private key file" else "Choose another file") }
+                if (fingerprint.isNotEmpty()) {
+                    Text("Public key fingerprint")
+                    Text(fingerprint, style = MaterialTheme.typography.bodyMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = accepted, onCheckedChange = { accepted = it }, enabled = !busy)
+                        Text("I have checked this is the intended key.")
+                    }
+                }
+                Text("Only passphrase-encrypted OpenSSH keys are supported. The original encrypted key is wrapped again by the vault. The passphrase is entered when connecting and is not saved.")
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                if (busy) CircularProgressIndicator()
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = foreground && !busy && accepted && armored != null && name.isNotBlank() && username.isNotBlank(), onClick = {
+                val bytes = armored?.copyOf() ?: return@TextButton
+                busy = true
+                error = ""
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            try { JSONObject(VaultNative.importSshKey(token, name.trim(), username.trim(), fingerprint, bytes)) }
+                            finally { bytes.fill(0) }
+                        }
+                        if (result.optBoolean("ok")) onImported()
+                        else error = message(result.optString("error"))
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        error = "Could not import the encrypted SSH identity."
+                    } finally { bytes.fill(0); busy = false }
+                }
+            }) { Text("Import") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } }
+    )
 }
