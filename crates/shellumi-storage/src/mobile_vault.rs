@@ -225,7 +225,8 @@ impl MobileLocalVault {
             return Err(MobileVaultError::InvalidName);
         }
         let id = local_id(&uuid::Uuid::new_v4().to_string())?;
-        let context = shellumi_core::VaultContext::new(id.clone(), shellumi_core::VaultLocation::Local);
+        let context =
+            shellumi_core::VaultContext::new(id.clone(), shellumi_core::VaultLocation::Local);
         self.store
             .register_vault_context(name.trim(), &context)
             .await
@@ -322,8 +323,16 @@ mod tests {
             .create_additional(root, "Company", "Second-password-456!")
             .await
             .unwrap();
-        assert!(primary.store().get_vault_context(&id).await.unwrap().is_some());
-        assert_eq!(additional_vault_state(root, &id), Ok(LocalVaultState::Ready));
+        assert!(primary
+            .store()
+            .get_vault_context(&id)
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            additional_vault_state(root, &id),
+            Ok(LocalVaultState::Ready)
+        );
         assert!(matches!(
             MobileLocalVault::unlock_additional(root, &id, "Test-password-123!").await,
             Err(MobileVaultError::UnlockFailed)
