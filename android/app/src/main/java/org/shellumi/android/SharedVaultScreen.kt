@@ -31,6 +31,7 @@ private fun message(code: String): String = when (code) {
     "InvalidPassword", "invalid_password" -> "Use a password meeting the desktop vault password policy."
     "UnlockFailed" -> "Incorrect password or recovery code."
     "AlreadyExists", "MissingOrIncomplete" -> "Existing or incomplete vault data was preserved. No files were replaced."
+    "InvalidBackup" -> "The signed credential backup could not be verified or exported. Check the backup password, code and supported inventory."
     "InvalidManifest" -> "The vault manifest cannot be read or is incompatible."
     "vault_busy" -> "The previous vault operation is still closing. Try again."
     "locked" -> "The vault was locked."
@@ -58,6 +59,8 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
     val backend = remember { AndroidCredentialBackend(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var diskState by remember { mutableStateOf("checking") }
+    var restoringBackup by remember { mutableStateOf(false) }
+    var restoredRecoveryCode by remember { mutableStateOf("") }
     var selectedVaultId by remember { mutableStateOf("") }
     var selectedVaultName by remember { mutableStateOf("Default") }
     var token by remember { mutableLongStateOf(0L) }
@@ -75,10 +78,10 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
         }
     }
 
-    fun open(create: Boolean) {
-        if (!foreground || busy) return
+    fun open(create: Boolean, backup: ByteArray = ByteArray(0), publication: String = "", backupPassword: String? = null) {
+        if (!foreground || busy) { backup.fill(0); return }
         val epoch = VaultNative.epoch()
-        val bytes = password.toByteArray(Charsets.UTF_8)
+        val bytes = (backupPassword ?: password).toByteArray(Charsets.UTF_8)
         password = ""
         confirm = ""
         busy = true
@@ -86,14 +89,17 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    try { JSONObject(VaultNative.open(root, name.trim(), bytes, create, epoch, backend, selectedVaultId)) }
-                    finally { bytes.fill(0) }
+                    try { JSONObject(VaultNative.open(root, name.trim(), bytes, create, epoch, backend, selectedVaultId, backup, publication)) }
+                    finally { bytes.fill(0); backup.fill(0) }
                 }
-                if (result.optBoolean("ok")) token = result.getLong("token")
+                if (result.optBoolean("ok")) {
+                    restoredRecoveryCode = if (result.isNull("recovery_code")) "" else result.optString("recovery_code")
+                    token = result.getLong("token")
+                }
                 else {
                     notice = message(result.optString("error"))
                     diskState = withContext(Dispatchers.IO) { VaultNative.state(root) }
-                    page = if (diskState == "missing") 1 else 0
+                    page = if (diskState == "missing" && publication.isEmpty()) 1 else 0
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -101,6 +107,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
                 diskState = withContext(Dispatchers.IO) { VaultNative.state(root) }
             } finally {
                 bytes.fill(0)
+                backup.fill(0)
                 busy = false
             }
         }
@@ -117,6 +124,14 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
                 notice = ""
                 diskState = "ready"
             })
+        }
+        if (restoredRecoveryCode.isNotEmpty()) {
+            AlertDialog(onDismissRequest = {}, title = { Text("Save your new recovery code") },
+                text = { Column {
+                    Text(restoredRecoveryCode, style = MaterialTheme.typography.titleLarge)
+                    Text("Store this securely outside Shellumi. Your backup password is now the primary vault password.")
+                } },
+                confirmButton = { TextButton(onClick = { restoredRecoveryCode = "" }) { Text("I have saved the code") } })
         }
         return
     }
@@ -136,6 +151,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
                         Text("This preview uses the desktop encrypted database and password-wrapped key. No account is required.")
                         Text("Google Drive restore and server enrollment are not yet available. This preview installs separately and does not import the earlier Android inventory.")
                         Button(enabled = foreground && !busy, onClick = { page = 1 }, modifier = Modifier.fillMaxWidth()) { Text("Create local vault") }
+                        OutlinedButton(enabled = foreground && !busy, onClick = { restoringBackup = true }, modifier = Modifier.fillMaxWidth()) { Text("Restore encrypted backup file") }
                     }
                     1 -> {
                         Text("Vault security", style = MaterialTheme.typography.titleLarge)
@@ -179,6 +195,13 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
         if (busy) CircularProgressIndicator()
         if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error)
     }
+    if (restoringBackup && diskState == "missing") {
+        BackupRestoreDialog(foreground, onPicking, onDismiss = { restoringBackup = false },
+            onRestore = { bytes, code, secret ->
+                restoringBackup = false
+                open(true, bytes, code, secret)
+            })
+    }
 }
 
 private data class VaultHost(val id: Long, val name: String, val target: String, val protocol: String, val group: String?, val direct: Boolean, val editable: Boolean, val identityId: Long?)
@@ -192,6 +215,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     var directory by remember { mutableStateOf(emptyList<JSONObject>()) }
     var creatingVault by remember { mutableStateOf(false) }
     var recoveryDialog by remember { mutableStateOf(false) }
+    var exportingBackup by remember { mutableStateOf(false) }
     var directoryError by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
@@ -442,7 +466,8 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 }
             } else if (section == "Sync") {
                 Text("Google Drive and Shellumi Server", style = MaterialTheme.typography.titleLarge)
-                Text("Not available in this preview. The encrypted local vault is not being synchronized.")
+                Text("Live cloud synchronization is not yet available. Local encrypted credential backup is independent from Drive synchronization.")
+                if (isDefault) OutlinedButton(enabled = foreground && !saving, onClick = { exportingBackup = true }) { Text("Export encrypted credential backup") }
             } else {
                 Text("Read-only shared vault records", style = MaterialTheme.typography.labelMedium)
                 val array = inventory?.optJSONArray(section.lowercase(java.util.Locale.ROOT))
@@ -610,6 +635,9 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 }
             }) { Text("Create") } },
             dismissButton = { TextButton(enabled = !saving, onClick = { secret = ""; confirmation = ""; creatingVault = false }) { Text("Cancel") } })
+    }
+    if (exportingBackup) {
+        BackupExportDialog(token, foreground, onPicking, onDismiss = { exportingBackup = false })
     }
     if (importingKey) {
         EncryptedKeyImportDialog(token, foreground, onPicking, onDismiss = { importingKey = false },
@@ -877,4 +905,165 @@ private fun EncryptedKeyImportDialog(
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+private const val BACKUP_LIMIT = 16 * 1024 * 1024
+
+@Composable
+private fun BackupExportDialog(
+    token: Long, foreground: Boolean, onPicking: (Boolean) -> Unit, onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var snapshot by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var acknowledged by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        onPicking(false)
+        if (uri != null && snapshot.isNotEmpty()) {
+            busy = true
+            error = ""
+            val content = snapshot
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val bytes = content.toByteArray(Charsets.UTF_8)
+                        try {
+                            check(bytes.size <= BACKUP_LIMIT)
+                            val stream = context.contentResolver.openOutputStream(uri, "w") ?: error("No output")
+                            stream.use { it.write(bytes); it.flush() }
+                        } finally { bytes.fill(0) }
+                    }
+                    saved = true
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    error = "Backup file could not be written completely. Try again."
+                } finally { busy = false }
+            }
+        }
+    }
+    AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Encrypted default-vault backup") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (snapshot.isEmpty()) {
+                Text("Creates a signed recovery publication using Shellumi's desktop credential-backup format. Supported inventory, saved passwords and encrypted SSH keys are included. Other vaults, cloud accounts and device enrollment are not included.")
+                OutlinedTextField(password, { password = it }, label = { Text("Backup password *") }, enabled = !busy, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                OutlinedTextField(confirmation, { confirmation = it }, label = { Text("Confirm backup password *") }, enabled = !busy, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                Text("Use a strong password. The restored vault will use this password.")
+            } else {
+                Text("Backup verification code")
+                Text(code, style = MaterialTheme.typography.bodyMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = acknowledged, onCheckedChange = { acknowledged = it }, enabled = !busy)
+                    Text("I have stored the code and password separately from the backup file.")
+                }
+                if (saved) Text("Backup file written. Keep it in a secure location.")
+            }
+            if (busy) CircularProgressIndicator()
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        } },
+        confirmButton = { TextButton(enabled = foreground && !busy && if (snapshot.isEmpty()) password.length >= 12 && password == confirmation else acknowledged,
+            onClick = {
+                if (snapshot.isNotEmpty()) {
+                    onPicking(true)
+                    try { picker.launch("shellumi-recovery-" + code.take(12) + ".json") }
+                    catch (_: Exception) { onPicking(false); error = "File picker unavailable." }
+                } else {
+                    val bytes = password.toByteArray(Charsets.UTF_8)
+                    password = ""; confirmation = ""; busy = true; error = ""
+                    scope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                try { JSONObject(VaultNative.exportBackup(token, bytes)) }
+                                finally { bytes.fill(0) }
+                            }
+                            if (result.optBoolean("ok")) {
+                                snapshot = result.getString("snapshot")
+                                code = result.getString("code")
+                            } else error = message(result.optString("error"))
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            error = "Could not prepare backup."
+                        } finally { bytes.fill(0); busy = false }
+                    }
+                }
+            }) { Text(if (snapshot.isEmpty()) "Prepare backup" else "Save file") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text(if (saved) "Done" else "Cancel") } })
+}
+
+@Composable
+private fun BackupRestoreDialog(
+    foreground: Boolean, onPicking: (Boolean) -> Unit, onDismiss: () -> Unit,
+    onRestore: (ByteArray, String, String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var bytes by remember { mutableStateOf<ByteArray?>(null) }
+    var publication by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    DisposableEffect(Unit) { onDispose { bytes?.fill(0) } }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        onPicking(false)
+        if (uri != null) {
+            busy = true
+            bytes?.fill(0)
+            bytes = null
+            error = ""
+            scope.launch {
+                var buffer: ByteArray? = null
+                try {
+                    val selected = withContext(Dispatchers.IO) {
+                        val inputBuffer = ByteArray(BACKUP_LIMIT + 1)
+                        buffer = inputBuffer
+                        val count = context.contentResolver.openInputStream(uri)?.use { input ->
+                            var offset = 0
+                            while (offset < inputBuffer.size) {
+                                val n = input.read(inputBuffer, offset, inputBuffer.size - offset)
+                                if (n <= 0) break
+                                offset += n
+                            }
+                            offset
+                        } ?: 0
+                        require(count in 1..BACKUP_LIMIT)
+                        inputBuffer.copyOf(count)
+                    }
+                    bytes = selected
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    error = "Could not read the backup file (maximum 16 MiB)."
+                } finally { buffer?.fill(0); busy = false }
+            }
+        }
+    }
+    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { Text("Restore encrypted backup") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Fresh default vault only. Select the signed recovery file and enter its verification code from your trusted backup record, not from the file.")
+            OutlinedButton(enabled = foreground && !busy, onClick = {
+                onPicking(true)
+                try { picker.launch(arrayOf("*/*")) }
+                catch (_: Exception) { onPicking(false); error = "File picker unavailable." }
+            }) { Text(if (bytes == null) "Choose backup file" else "Choose another file") }
+            OutlinedTextField(publication, { publication = it }, label = { Text("64-character verification code *") }, singleLine = true, enabled = !busy)
+            OutlinedTextField(password, { password = it }, label = { Text("Backup password *") }, singleLine = true, enabled = !busy,
+                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            if (busy) CircularProgressIndicator()
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        } },
+        confirmButton = { TextButton(enabled = foreground && !busy && bytes != null && publication.trim().matches(Regex("[0-9a-f]{64}")) && password.isNotEmpty(),
+            onClick = {
+                val payload = bytes?.copyOf() ?: return@TextButton
+                val secret = password
+                password = ""
+                onRestore(payload, publication.trim(), secret)
+            }) { Text("Verify and restore") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } })
 }
