@@ -50,7 +50,7 @@ subsequent discoveries. All live providers and the GPUI entry point are planned.
 
 - **Cisco CDP:** Start from one explicitly chosen, trusted SSH switch and run
   only the fixed read-only CDP detail command. CDP capabilities and management
-  and entry addresses are hints, not proof of device ownership. Keep both
+  and interface/entry addresses are hints, not proof of device ownership. Keep both
   address sets visible; leave the address blank when none is usable and require
   a selection when ambiguous. For multi-hop discovery, present each next set
   of neighbors for explicit selection before any login; reuse only the
@@ -62,7 +62,10 @@ subsequent discoveries. All live providers and the GPUI entry point are planned.
   API at the user-entered HTTPS endpoint. Verify HostAgent versus VirtualCenter.
   Fetch VM and ESXi host metadata with the paginated PropertyCollector; for
   vCenter join each VM's runtime host reference to a subgroup. VMs with no
-  visible host go under an Unassigned subgroup. Exclude templates and treat IP
+  visible host go under an Unassigned subgroup. Identify each VM independently
+  of its current host and address. Re-importing a VM after a host and address
+  change must preview the proposed move and endpoint update without duplicating
+  the profile or changing it without consent. Exclude templates and treat IP
   data without running VMware Tools as unavailable. [VMware inventory API](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.ServiceInstance.html)
   and [guest metadata](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.vm.GuestInfo.html).
 - **Proxmox VE:** Read scoped QEMU VM inventory from the explicit HTTPS API

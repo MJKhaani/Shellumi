@@ -12,6 +12,7 @@ pub struct CdpSwitch {
     pub device_id: String,
     /// Prefer explicit management addresses, but do not auto-select an address.
     pub management_addresses: Vec<IpAddr>,
+    /// Entry addresses on IOS, or advertised interface addresses on NX-OS.
     pub entry_addresses: Vec<IpAddr>,
 }
 
@@ -147,7 +148,7 @@ fn parse_transcript(input: &str) -> Result<Vec<CdpSwitch>, CdpParseError> {
             draft.section = AddressSection::None;
         } else if lower.starts_with("management address") || lower.starts_with("mgmt address") {
             draft.section = AddressSection::Management;
-        } else if lower.starts_with("entry address") {
+        } else if lower.starts_with("entry address") || lower.starts_with("interface address") {
             draft.section = AddressSection::Entry;
         } else if let Some((field, value)) = line.split_once(':') {
             if matches!(
@@ -227,6 +228,31 @@ Platform: test, Capabilities: S I
         );
         assert!(switches[1].entry_addresses.is_empty());
         assert!(switches[1].management_addresses.is_empty());
+    }
+
+    #[test]
+    fn nxos_keeps_interface_addresses_separate_from_management_addresses() {
+        // Synthetic addresses; follows Cisco's NX-OS CDP detail field layout.
+        let input = "\
+Device ID:lab-nexus(FAKE00001)
+System Name: lab-nexus
+Interface address(es):
+  IPv4 Address: 192.0.2.22
+Platform: Cisco Nexus, Capabilities: Switch IGMP Filtering
+Interface: Ethernet1/4, Port ID (outgoing port): Ethernet1/12
+Mgmt address(es):
+  IPv4 Address: 198.51.100.41
+";
+        let rows = parse_detailed_switches(input).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].entry_addresses,
+            ["192.0.2.22".parse::<std::net::IpAddr>().unwrap()]
+        );
+        assert_eq!(
+            rows[0].management_addresses,
+            ["198.51.100.41".parse::<std::net::IpAddr>().unwrap()]
+        );
     }
 
     #[test]
