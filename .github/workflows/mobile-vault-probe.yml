@@ -10,9 +10,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
-          components: rustfmt
+          toolchain: '1.100.1'
+          components: rustfmt, clippy, rust-src
       - name: Check formatting
         run: rustfmt --edition 2021 --check crates/shellumi-storage/src/mobile_vault.rs
       - name: Test shared vault round trip and no-overwrite guarantees
@@ -22,9 +23,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: '1.100.1'
+          components: rustfmt, clippy, rust-src
           targets: aarch64-linux-android,x86_64-linux-android
+      - name: Verify active Rust toolchain and targets
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup target list --installed
       - name: Install NDK
         run: |
           sdkmanager_bin=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)
