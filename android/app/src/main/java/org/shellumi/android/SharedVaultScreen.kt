@@ -935,7 +935,7 @@ private fun BackupExportDialog(
                         val bytes = content.toByteArray(Charsets.UTF_8)
                         try {
                             check(bytes.size <= BACKUP_LIMIT)
-                            val stream = context.contentResolver.openOutputStream(uri, "w") ?: error("No output")
+                            val stream = context.contentResolver.openOutputStream(uri, "w") ?: throw IllegalStateException("No output")
                             stream.use { it.write(bytes); it.flush() }
                         } finally { bytes.fill(0) }
                     }
@@ -969,7 +969,7 @@ private fun BackupExportDialog(
             if (busy) CircularProgressIndicator()
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         } },
-        confirmButton = { TextButton(enabled = foreground && !busy && if (snapshot.isEmpty()) password.length >= 12 && password == confirmation else acknowledged,
+        confirmButton = { TextButton(enabled = foreground && !busy && (if (snapshot.isEmpty()) password.length >= 12 && password == confirmation else acknowledged),
             onClick = {
                 if (snapshot.isNotEmpty()) {
                     onPicking(true)
