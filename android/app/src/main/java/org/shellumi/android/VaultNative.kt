@@ -10,7 +10,9 @@ internal object VaultNative {
     @JvmStatic external fun mutate(token: Long, payload: String): String
     @JvmStatic external fun savePassword(token: Long, editingId: Long, name: String, username: String, password: ByteArray): String
     @JvmStatic external fun deleteIdentity(token: Long, id: Long): String
-    @JvmStatic external fun connectSaved(token: Long, hostId: Long, pin: String, sftp: Boolean): String
+    @JvmStatic external fun connectSaved(token: Long, hostId: Long, pin: String, sftp: Boolean, passphrase: ByteArray): String
+    @JvmStatic external fun inspectSshKey(armored: ByteArray): String
+    @JvmStatic external fun importSshKey(token: Long, name: String, username: String, fingerprint: String, armored: ByteArray): String
     @JvmStatic external fun vaultDirectory(token: Long): String
     @JvmStatic external fun createVault(token: Long, name: String, password: ByteArray): String
     @JvmStatic external fun selectVault(token: Long, id: String): String
