@@ -4,11 +4,14 @@ internal object VaultNative {
     init { System.loadLibrary("shellumi_android") }
     @JvmStatic external fun state(root: String): String
     @JvmStatic external fun epoch(): Long
-    @JvmStatic external fun open(root: String, name: String, password: ByteArray, create: Boolean, expectedEpoch: Long, backend: AndroidCredentialBackend): String
+    @JvmStatic external fun open(root: String, name: String, password: ByteArray, create: Boolean, expectedEpoch: Long, backend: AndroidCredentialBackend, selectedId: String): String
     @JvmStatic external fun inventory(token: Long): String
     @JvmStatic external fun addSsh(token: Long, name: String, target: String): String
     @JvmStatic external fun mutate(token: Long, payload: String): String
     @JvmStatic external fun savePassword(token: Long, name: String, username: String, password: ByteArray): String
     @JvmStatic external fun connectSaved(token: Long, hostId: Long, pin: String, sftp: Boolean): String
+    @JvmStatic external fun vaultDirectory(token: Long): String
+    @JvmStatic external fun createVault(token: Long, name: String, password: ByteArray): String
+    @JvmStatic external fun selectVault(token: Long, id: String): String
     @JvmStatic external fun closeAll()
 }
