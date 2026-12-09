@@ -76,7 +76,8 @@ impl MobileLocalVault {
         name: &str,
         password: &str,
     ) -> Result<Self, MobileVaultError> {
-        if password.len() > 1024 || shellumi_core::sync::validate_vault_password(password).is_err() {
+        if password.len() > 1024 || shellumi_core::sync::validate_vault_password(password).is_err()
+        {
             return Err(MobileVaultError::InvalidPassword);
         }
         if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
