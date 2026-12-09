@@ -31,6 +31,55 @@ class SharedVaultTest {
         }
     }
 
+    @Test fun signedCredentialBackupRestoresOnlyIntoFreshVault() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val source = File(context.noBackupFilesDir, "backup-source-" + java.util.UUID.randomUUID())
+        val target = File(context.noBackupFilesDir, "backup-target-" + java.util.UUID.randomUUID())
+        val backend = AndroidCredentialBackend(context)
+        val primary = "Test-password-123!".toByteArray()
+        val backupPassword = "Backup-password-456!".toByteArray()
+        val secret = "Credential-password-789!".toByteArray()
+        fun open(root: File, key: ByteArray, backup: ByteArray = ByteArray(0), code: String = ""): JSONObject {
+            repeat(100) {
+                val result = JSONObject(VaultNative.open(root.absolutePath, "Default", key, true, VaultNative.epoch(), backend, "", backup, code))
+                if (result.optString("error") != "vault_busy") return result
+                Thread.sleep(100)
+            }
+            throw AssertionError("Previous vault did not close")
+        }
+        try {
+            VaultNative.closeAll()
+            val created = open(source, primary)
+            assertTrue(created.toString(), created.optBoolean("ok"))
+            val token = created.getLong("token")
+            val identity = JSONObject(VaultNative.savePassword(token, 0L, "Backup login", "admin", secret))
+            assertTrue(identity.optBoolean("ok"))
+            assertTrue(JSONObject(VaultNative.addSsh(token, "Backup host", "admin@example.invalid")).optBoolean("ok"))
+            val exported = JSONObject(VaultNative.exportBackup(token, backupPassword))
+            assertTrue(exported.optString("error"), exported.optBoolean("ok"))
+            val snapshot = exported.getString("snapshot").toByteArray(Charsets.UTF_8)
+            val code = exported.getString("code")
+            assertFalse(exported.getString("snapshot").contains("Credential-password-789!"))
+            VaultNative.closeAll()
+            assertFalse(open(target, backupPassword, snapshot, "0".repeat(64)).optBoolean("ok"))
+            assertEquals("missing", VaultNative.state(target.absolutePath))
+            val restored = open(target, backupPassword, snapshot, code)
+            assertTrue(restored.optString("error"), restored.optBoolean("ok"))
+            assertTrue(restored.optString("recovery_code").isNotEmpty())
+            val data = JSONObject(VaultNative.inventory(restored.getLong("token")))
+            assertEquals("Backup host", data.getJSONArray("hosts").getJSONObject(0).getString("name"))
+            assertEquals("Backup login", data.getJSONArray("identities").getJSONObject(0).getString("name"))
+            VaultNative.closeAll()
+            assertFalse(open(target, backupPassword, snapshot, code).optBoolean("ok"))
+            snapshot.fill(0)
+        } finally {
+            VaultNative.closeAll()
+            primary.fill(0)
+            backupPassword.fill(0)
+            secret.fill(0)
+        }
+    }
+
     @Test fun independentVaultDirectoryAndSwitch() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.noBackupFilesDir, "vault-test-" + java.util.UUID.randomUUID())
