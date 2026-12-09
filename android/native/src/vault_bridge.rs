@@ -549,15 +549,7 @@ async fn connect_saved(
     {
         return failure("locked");
     }
-    let id = start_ssh_session(
-        target,
-        pin,
-        password,
-        private_key,
-        sftp,
-        80,
-        24,
-    );
+    let id = start_ssh_session(target, pin, password, private_key, sftp, 80, 24);
     if id > 0 {
         json!({"ok": true, "session_id": id})
     } else {
@@ -803,7 +795,11 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
                 let result = match std::str::from_utf8(&password) {
                     Ok(password) if !backup.is_empty() => runtime
                         .block_on(MobileLocalVault::restore_default_snapshot(
-                            &root, &backup, password, &publication, &backend,
+                            &root,
+                            &backup,
+                            password,
+                            &publication,
+                            &backend,
                         ))
                         .map(|(vault, code)| (vault, Some(code))),
                     Ok(password) if create == JNI_TRUE => runtime
@@ -813,7 +809,11 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
                         .block_on(MobileLocalVault::unlock_default(&root, password))
                         .map(|vault| (vault, None)),
                     Ok(password) => runtime
-                        .block_on(MobileLocalVault::unlock_additional(&root, &selected_id, password))
+                        .block_on(MobileLocalVault::unlock_additional(
+                            &root,
+                            &selected_id,
+                            password,
+                        ))
                         .map(|vault| (vault, None)),
                     Err(_) => {
                         let _ = open_tx.send(failure("invalid_password"));
@@ -895,7 +895,10 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
                         }
                         Request::ImportKey(name, user, fingerprint, armored, tx) => {
                             let result = match runtime.block_on(vault.import_ssh_identity(
-                                &name, &user, &fingerprint, &armored,
+                                &name,
+                                &user,
+                                &fingerprint,
+                                &armored,
                             )) {
                                 Ok(id) => json!({"ok": true, "id": id}),
                                 Err(_) => failure("invalid_key"),
@@ -927,11 +930,13 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
                         }
                         Request::ExportBackup(password, tx) => {
                             let result = match std::str::from_utf8(&password) {
-                                Ok(password) => match runtime.block_on(
-                                    vault.export_recovery_snapshot(password, &backend),
-                                ) {
+                                Ok(password) => match runtime
+                                    .block_on(vault.export_recovery_snapshot(password, &backend))
+                                {
                                     Ok((bytes, code)) => match String::from_utf8(bytes) {
-                                        Ok(snapshot) => json!({"ok": true, "snapshot": snapshot, "code": code}),
+                                        Ok(snapshot) => {
+                                            json!({"ok": true, "snapshot": snapshot, "code": code})
+                                        }
                                         Err(_) => failure("InvalidBackup"),
                                     },
                                     Err(error) => failure(&format!("{error:?}")),
@@ -1259,14 +1264,18 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_importSshKey(
         return reply(&mut env, failure("invalid_key"));
     };
     let bytes = Zeroizing::new(bytes);
-    if name.len() > 128 || user.len() > 256 || fingerprint.len() > 128
+    if name.len() > 128
+        || user.len() > 256
+        || fingerprint.len() > 128
         || bytes.len() > shellumi_core::vault_ssh_key::MAX_ARMORED_KEY_BYTES
     {
         return reply(&mut env, failure("invalid_key"));
     }
     reply(
         &mut env,
-        request(token, |tx| Request::ImportKey(name, user, fingerprint, bytes, tx)),
+        request(token, |tx| {
+            Request::ImportKey(name, user, fingerprint, bytes, tx)
+        }),
     )
 }
 
@@ -1284,5 +1293,8 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_exportBackup(
     if password.len() > 1024 {
         return reply(&mut env, failure("invalid_password"));
     }
-    reply(&mut env, request(token, |tx| Request::ExportBackup(password, tx)))
+    reply(
+        &mut env,
+        request(token, |tx| Request::ExportBackup(password, tx)),
+    )
 }
