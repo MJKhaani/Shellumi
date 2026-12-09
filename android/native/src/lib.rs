@@ -9,6 +9,7 @@ use shellumi_core::mobile::MobileFfiBridge;
 use shellumi_terminal::{Terminal, TerminalEvent};
 mod sftp_browser;
 mod terminal_frame;
+mod vault_bridge;
 use sftp_browser::{BrowserAction, BrowserFrame};
 use ssh2::{HashType, Session};
 use std::{
