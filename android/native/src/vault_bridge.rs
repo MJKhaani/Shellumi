@@ -155,6 +155,9 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
             }
             let original = value["original"].as_str();
             let mut group = if let Some(original) = original {
+                if !matches!(store.is_group_auth_dependency_unresolved(original).await, Ok(false)) {
+                    return failure("unsupported_edit");
+                }
                 match store.get_group(original).await {
                     Ok(Some(g)) => g,
                     _ => return failure("not_found"),
@@ -176,6 +179,9 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
             let Some(name) = field(&value, "name", 128) else {
                 return failure("invalid_group");
             };
+            if !matches!(store.is_group_auth_dependency_unresolved(name).await, Ok(false)) {
+                return failure("unsupported_edit");
+            }
             if !matches!(store.list().await, Ok(h) if !h.iter().any(|h| h.group_name.as_deref() == Some(name))) {
                 return failure("dependent_records");
             }
