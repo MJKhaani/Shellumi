@@ -15,7 +15,7 @@ class SharedVaultTest {
         val root = File(context.noBackupFilesDir, "vault-test-" + java.util.UUID.randomUUID())
         val password = "Test-password-123!".toByteArray()
         fun open(create: Boolean, key: ByteArray = password): JSONObject =
-            JSONObject(VaultNative.open(root.absolutePath, "Default", key, create, VaultNative.epoch()))
+            JSONObject(VaultNative.open(root.absolutePath, "Default", key, create, VaultNative.epoch(), AndroidCredentialBackend(context)))
         fun awaitClosed() {
             // JNI close fences immediately, but the storage worker may still be checkpointing.
             for (attempt in 0 until 100) {
@@ -30,7 +30,7 @@ class SharedVaultTest {
             VaultNative.closeAll()
             val stale = VaultNative.epoch()
             VaultNative.closeAll()
-            assertFalse(JSONObject(VaultNative.open(root.absolutePath, "Default", password, true, stale)).optBoolean("ok"))
+            assertFalse(JSONObject(VaultNative.open(root.absolutePath, "Default", password, true, stale, AndroidCredentialBackend(context))).optBoolean("ok"))
             assertEquals("missing", VaultNative.state(root.absolutePath))
             val created = open(true)
             assertTrue(created.toString(), created.optBoolean("ok"))
