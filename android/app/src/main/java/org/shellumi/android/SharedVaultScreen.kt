@@ -150,7 +150,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
                         Text("Review and finish", style = MaterialTheme.typography.titleLarge)
                         Text("Vault: $name")
                         Text("Mode: local encrypted vault. Cloud providers are not configured.")
-                        Text("The vault will lock when the app leaves the foreground. Keep your password safe: recovery-code setup is not available in this preview.")
+                        Text("The vault will lock when the app leaves the foreground. Keep your password safe. You can generate a recovery code from the Vaults section after setup.")
                         Button(enabled = foreground && !busy, onClick = { open(true) }, modifier = Modifier.fillMaxWidth()) { Text("Initialize vault") }
                         TextButton(enabled = !busy, onClick = { page = 1 }) { Text("Back") }
                     }
@@ -186,6 +186,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     var inventory by remember { mutableStateOf<JSONObject?>(null) }
     var directory by remember { mutableStateOf(emptyList<JSONObject>()) }
     var creatingVault by remember { mutableStateOf(false) }
+    var recoveryDialog by remember { mutableStateOf(false) }
     var directoryError by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
@@ -385,6 +386,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 Text("Passwords are encrypted using Android Keystore. Vault records contain references only.", style = MaterialTheme.typography.bodySmall)
             } else if (section == "Vaults") {
                 Text("Current vault: " + vaultName, style = MaterialTheme.typography.titleMedium)
+                OutlinedButton(enabled = foreground && !saving, onClick = { dialogError = ""; recoveryDialog = true }) { Text("Generate recovery code") }
                 if (!isDefault) {
                     Text("Vault directory is stored in the default vault. Switching locks the current vault and closes sessions.")
                     Button(enabled = foreground && !saving, onClick = onLock) { Text("Return to default vault") }
@@ -515,6 +517,48 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             } },
             confirmButton = { TextButton(enabled = foreground && !saving, onClick = { mutate(record) { deleting = null } }) { Text("Delete") } },
             dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
+    }
+    if (recoveryDialog) {
+        var primaryPassword by remember { mutableStateOf("") }
+        var code by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { if (!saving) { primaryPassword = ""; code = ""; recoveryDialog = false } },
+            title = { Text(if (code.isEmpty()) "Generate or rotate recovery code" else "Save your recovery code") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (code.isEmpty()) {
+                    Text("Enter the primary vault password. Generating a new code invalidates the previous recovery code.")
+                    OutlinedTextField(primaryPassword, { primaryPassword = it }, label = { Text("Vault password *") }, enabled = !saving, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                } else {
+                    Text(code, style = MaterialTheme.typography.titleLarge)
+                    Text("Write this down or store it securely outside Shellumi. It is displayed once and is not saved in plaintext.")
+                }
+                if (dialogError.isNotBlank()) Text(dialogError, color = MaterialTheme.colorScheme.error)
+            } },
+            confirmButton = { TextButton(enabled = foreground && !saving && (primaryPassword.isNotEmpty() || code.isNotEmpty()), onClick = {
+                if (code.isNotEmpty()) {
+                    code = ""
+                    recoveryDialog = false
+                } else {
+                    val bytes = primaryPassword.toByteArray(Charsets.UTF_8)
+                    primaryPassword = ""
+                    saving = true
+                    dialogError = ""
+                    scope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                try { JSONObject(VaultNative.recoveryCode(token, bytes)) }
+                                finally { bytes.fill(0) }
+                            }
+                            if (result.optBoolean("ok")) code = result.getString("code")
+                            else dialogError = message(result.optString("error"))
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            dialogError = "Could not generate recovery code."
+                        } finally { bytes.fill(0); saving = false }
+                    }
+                }
+            }) { Text(if (code.isEmpty()) "Generate" else "I have saved the code") } },
+            dismissButton = { TextButton(enabled = !saving && code.isEmpty(), onClick = { primaryPassword = ""; recoveryDialog = false }) { Text("Cancel") } })
     }
     if (creatingVault) {
         var label by remember { mutableStateOf("") }
