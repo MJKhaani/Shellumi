@@ -1,3 +1,23 @@
+# Shared vault integration preview — Android 0.0.7-vault-alpha
+
+This branch is an isolated test build of the real desktop vault architecture. It has application ID `org.shellumi.android.vaultpreview` so it can be installed alongside the existing alpha without erasing its inventory. It does not migrate prototype inventory or modify desktop releases.
+
+The APK CI checks out the pinned shared core revision `6c07648c6ae335eebadfe07f43a765bfa4e91c27` into `.mobile-core/` at the repository root. For local builds, from the repository root first clone the same repository into that directory and check out that revision:
+
+```sh
+git clone https://github.com/MJKhaani/Shellumi.git .mobile-core
+git -C .mobile-core checkout --detach 6c07648c6ae335eebadfe07f43a765bfa4e91c27
+rustup toolchain install 1.100.1 --profile minimal
+rustup target add --toolchain 1.100.1 aarch64-linux-android x86_64-linux-android
+rustup override set 1.100.1
+```
+
+Then use the normal Android build instructions below. Do not commit the nested checkout. The preview adds a first-run password wizard, real desktop-format default vault, lock/unlock, JNI worker with opaque vault tokens, live host inventory and SSH host creation, manual password SSH/SFTP sessions and read-only lists of real groups, identities, snippets, workspaces and tunnels. Locking or leaving the foreground clears the active session and invalidates vault access (a bounded document-picker exception remains). Google Drive, server enrollment, multi-vault, recovery-code setup, shared credential adapters, prototype migration, edits/deletes of existing shared records and other protocols remain unavailable.
+
+CI and device acceptance are required before promoting this branch to android-client. Do not use production or imported vaults until interoperability and recovery tests pass. Earlier alpha behavior is documented below for reference, not a claim about the preview.
+
+---
+
 # Shellumi Android — development alpha
 
 Independent installable Android app. Android application development on branch `android-client` is confined to this directory, except for its dedicated CI workflow. Shared core changes should be developed separately and integrated only when necessary. The desktop workspace and packaging/mobile/android prototype are read-only for Android feature work. Native Android UI (Kotlin/Jetpack Compose) follows the repository's existing mobile feasibility decision; networking and terminal emulation remain Rust. No webview, cloud account, or telemetry.
