@@ -14,7 +14,7 @@ Shellumi provides file- and CLI-based infrastructure inventory parsers (`AwsEc2P
 
 ## Supported Providers & Workflows
 
-- **GUI:** Open **Integrations** (via Command Palette or Vaults/Integrations route) to manage saved `CloudProviderRecord` entries and discovered hosts in the Inspector.
+- **GUI:** Open **Integrations** (via Command Palette or Vaults/Integrations route) to manage saved `CloudProviderRecord` entries and discovered hosts. The **Infrastructure inventory** tabs, provider buttons, and feedback follow the active app theme.
 - **CLI:** Use `shellumi-cli <database-path> infra ...` to add/sync provider records, discover from exported files, and import/export Ansible inventories.
 
 ### Practical Examples (Sanitized)

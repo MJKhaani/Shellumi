@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Use theme-aware buttons and notices in Infrastructure inventory, including its tabs and provider picker.
 
 ## 0.0.5-alpha
 
