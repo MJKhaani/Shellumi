@@ -794,6 +794,10 @@ pub extern "system" fn Java_org_shellumi_android_NativeBridge_stop(
 }
 #[no_mangle]
 pub extern "system" fn Java_org_shellumi_android_NativeBridge_stopAll(_: JNIEnv, _: JClass) {
+    stop_all_sessions();
+}
+
+fn stop_all_sessions() {
     if let Ok(mut registry) = active().lock() {
         for s in registry.sessions.values_mut() {
             cancel_session(s);
