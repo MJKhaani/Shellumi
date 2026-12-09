@@ -255,8 +255,8 @@ impl MobileLocalVault {
         }
         let id = self.store.vault_id();
         let (_, path) = paths_for(root, id);
-        let mut manifest = VaultManifest::load_from_path(&path)
-            .map_err(|_| MobileVaultError::InvalidManifest)?;
+        let mut manifest =
+            VaultManifest::load_from_path(&path).map_err(|_| MobileVaultError::InvalidManifest)?;
         if manifest.vault_id != id.as_str() || manifest.format_version != MANIFEST_FORMAT_VERSION {
             return Err(MobileVaultError::InvalidManifest);
         }
