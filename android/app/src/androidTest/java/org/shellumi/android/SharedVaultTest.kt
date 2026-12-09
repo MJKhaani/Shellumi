@@ -10,6 +10,27 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class SharedVaultTest {
+    @Test fun keystoreBackendRoundTripAndIsolation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val backend = AndroidCredentialBackend(context)
+        val account = java.util.UUID.randomUUID().toString()
+        val original = "Example-password-456!".toByteArray()
+        val expected = original.copyOf()
+        try {
+            backend.setSecret("shellumi-test", account, original)
+            assertTrue(original.all { it == 0.toByte() })
+            val recovered = backend.getSecret("shellumi-test", account)!!
+            try { assertArrayEquals(expected, recovered) } finally { recovered.fill(0) }
+            assertNull(backend.getSecret("other-service", account))
+            assertTrue(backend.deleteSecret("shellumi-test", account))
+            assertNull(backend.getSecret("shellumi-test", account))
+        } finally {
+            expected.fill(0)
+            original.fill(0)
+            backend.deleteSecret("shellumi-test", account)
+        }
+    }
+
     @Test fun realVaultCreateLockReopenAndStaleEpochFence() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.noBackupFilesDir, "vault-test-" + java.util.UUID.randomUUID())
@@ -41,7 +62,12 @@ class SharedVaultTest {
             assertEquals("Test host", hosts.getJSONObject(0).getString("name"))
             val id = hosts.getJSONObject(0).getLong("id")
             fun mutate(payload: JSONObject): JSONObject = JSONObject(VaultNative.mutate(token, payload.toString()))
-            assertTrue(mutate(JSONObject().put("op", "save_group").put("name", "Company")).optBoolean("ok"))
+            val secret = "Example-password-456!".toByteArray()
+            val identity = try { JSONObject(VaultNative.savePassword(token, "Company login", "admin", secret)) }
+            finally { secret.fill(0) }
+            assertTrue(identity.toString(), identity.optBoolean("ok"))
+            val identityId = identity.getLong("id")
+            assertTrue(mutate(JSONObject().put("op", "save_group").put("name", "Company").put("identity_id", identityId)).optBoolean("ok"))
             assertTrue(mutate(JSONObject().put("op", "save_group").put("name", "Servers").put("parent", "Company")).optBoolean("ok"))
             assertFalse(mutate(JSONObject().put("op", "save_group").put("original", "Company").put("name", "Company").put("parent", "Servers")).optBoolean("ok"))
             assertTrue(mutate(JSONObject().put("op", "save_host").put("id", id).put("name", "Renamed host").put("target", "admin@example.invalid:2222").put("group", "Servers")).optBoolean("ok"))
@@ -67,6 +93,10 @@ class SharedVaultTest {
             assertEquals("Renamed host", persisted.getJSONArray("hosts").getJSONObject(0).getString("name"))
             assertEquals(2, persisted.getJSONArray("groups").length())
             assertEquals(1, persisted.getJSONArray("snippets").length())
+            assertEquals(identityId, persisted.getJSONArray("identities").getJSONObject(0).getLong("id"))
+            assertFalse(persisted.toString().contains("Example-password-456!"))
+            assertFalse(JSONObject(VaultNative.connectSaved(next, id, "", false)).optBoolean("ok"))
+            assertFalse(JSONObject(VaultNative.connectSaved(token, id, "", false)).optBoolean("ok"))
             assertFalse(JSONObject(VaultNative.addSsh(token, "Stale host", "admin@example.invalid")).optBoolean("ok"))
         } finally {
             VaultNative.closeAll()
