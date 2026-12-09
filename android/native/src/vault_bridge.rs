@@ -31,6 +31,7 @@ enum Request {
     DeleteIdentity(i64, Reply),
     ConnectSaved(i64, String, bool, Reply),
     CreateVault(String, Zeroizing<Vec<u8>>, Reply),
+    RecoveryCode(Zeroizing<Vec<u8>>, Reply),
     VaultDirectory(Reply),
     SelectVault(String, Reply),
     Stop,
@@ -788,6 +789,16 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                             };
                             let _ = tx.send(result);
                         }
+                        Request::RecoveryCode(password, tx) => {
+                            let result = match std::str::from_utf8(&password) {
+                                Ok(password) => match vault.generate_recovery_code(&root, password) {
+                                    Ok(code) => json!({"ok": true, "code": code.as_str()}),
+                                    Err(error) => failure(&format!("{error:?}")),
+                                },
+                                Err(_) => failure("invalid_password"),
+                            };
+                            let _ = tx.send(result);
+                        }
                         Request::VaultDirectory(tx) => {
                             let _ = tx.send(runtime.block_on(vault_directory(&vault, &root)));
                         }
@@ -1012,4 +1023,21 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_deleteIdentity(
     id: jlong,
 ) -> jstring {
     reply(&mut env, request(token, |tx| Request::DeleteIdentity(id, tx)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_recoveryCode(
+    mut env: JNIEnv,
+    _: JClass,
+    token: jlong,
+    password: JByteArray,
+) -> jstring {
+    let Ok(password) = env.convert_byte_array(password) else {
+        return reply(&mut env, failure("invalid_password"));
+    };
+    let password = Zeroizing::new(password);
+    if password.len() > 1024 {
+        return reply(&mut env, failure("invalid_password"));
+    }
+    reply(&mut env, request(token, |tx| Request::RecoveryCode(password, tx)))
 }
