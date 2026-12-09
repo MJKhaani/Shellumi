@@ -258,8 +258,8 @@ internal class DeviceVaultUnlock(private val activity: FragmentActivity) {
         prompt = null
         val cleanup = cancelOperation
         cancelOperation = null
-        previous?.cancelAuthentication()
-        cleanup?.invoke()
+        try { previous?.cancelAuthentication() } catch (_: Exception) { /* Native lock must still proceed. */ }
+        try { cleanup?.invoke() } catch (_: Exception) { /* Cleanup is best effort; no plaintext is persisted. */ }
     }
 }
 
