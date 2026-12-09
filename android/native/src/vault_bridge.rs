@@ -27,7 +27,8 @@ enum Request {
     Inventory(Reply),
     AddSsh(String, String, Reply),
     Mutate(Value, Reply),
-    SavePassword(String, String, Zeroizing<Vec<u8>>, Reply),
+    SavePassword(Option<i64>, String, String, Zeroizing<Vec<u8>>, Reply),
+    DeleteIdentity(i64, Reply),
     ConnectSaved(i64, String, bool, Reply),
     CreateVault(String, Zeroizing<Vec<u8>>, Reply),
     VaultDirectory(Reply),
@@ -259,6 +260,7 @@ async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
 async fn save_password(
     vault: &mut MobileLocalVault,
     backend: &AndroidCredentials,
+    editing_id: Option<i64>,
     name: &str,
     username: &str,
     password: &[u8],
@@ -276,6 +278,24 @@ async fn save_password(
     };
     let store = vault.store_mut();
     let scoped = VaultCredentialStore::new(backend, store.vault_id());
+    let mut old_refs = Vec::new();
+    if let Some(id) = editing_id {
+        let Ok(Some(old)) = store.get_identity(id).await else {
+            return failure("not_found");
+        };
+        if old.auth_method != AuthMethod::Password || old.key_path.is_some()
+            || old.passphrase_secret_ref.is_some() || old.certificate_path.is_some()
+        {
+            return failure("unsupported_identity");
+        }
+        if let Some(reference) = old.password_secret_ref {
+            if scoped.validate_reference(&reference).is_ok() {
+                old_refs.push(reference);
+            }
+        }
+        identity.tags = old.tags;
+        identity.comment = old.comment;
+    }
     let Ok(reference) = scoped.plan_unique_ref("password") else {
         return failure("credential_unavailable");
     };
@@ -287,9 +307,9 @@ async fn save_password(
         operation_id: op_id.clone(),
         vault_id: store.vault_id().as_str().to_owned(),
         target_host_id: None,
-        target_identity_id: None,
-        operation_type: "android_create_identity".into(),
-        old_refs: Vec::new(),
+        target_identity_id: editing_id,
+        operation_type: if editing_id.is_some() { "android_rotate_identity" } else { "android_create_identity" }.into(),
+        old_refs,
         planned_new_refs: vec![reference.clone()],
         phase: CredentialOpPhase::Planned,
         cleanup_status: CredentialCleanupStatus::Pending,
@@ -311,7 +331,7 @@ async fn save_password(
     let result = if store.update_credential_operation_phase(
         &op_id, CredentialOpPhase::Staged, CredentialCleanupStatus::Pending, None,
     ).await.is_ok() {
-        store.save_identity_with_journal_tx(None, &identity, Some(&op_id), false).await.ok()
+        store.save_identity_with_journal_tx(editing_id, &identity, Some(&op_id), false).await.ok()
     } else {
         None
     };
@@ -320,6 +340,61 @@ async fn save_password(
     match result {
         Some(id) => json!({"ok": true, "id": id}),
         None => failure("save_failed"),
+    }
+}
+
+async fn delete_password_identity(
+    vault: &mut MobileLocalVault,
+    backend: &AndroidCredentials,
+    id: i64,
+) -> Value {
+    let store = vault.store_mut();
+    let Ok(Some(identity)) = store.get_identity(id).await else {
+        return failure("not_found");
+    };
+    if identity.auth_method != AuthMethod::Password || identity.key_path.is_some()
+        || identity.passphrase_secret_ref.is_some() || identity.certificate_path.is_some()
+    {
+        return failure("unsupported_identity");
+    }
+    // Deletion must not silently detach a host or inherited group login.
+    if !matches!(store.list().await, Ok(hosts) if !hosts.iter().any(|h| h.identity_id == Some(id)))
+        || !matches!(store.list_groups().await, Ok(groups) if !groups.iter().any(|g| g.identity_id == Some(id) || g.windows_identity_id == Some(id)))
+    {
+        return failure("dependent_records");
+    }
+    let scoped = VaultCredentialStore::new(backend, store.vault_id());
+    let old_refs = identity.password_secret_ref.into_iter()
+        .filter(|r| scoped.validate_reference(r).is_ok()).collect();
+    let Ok(op_id) = VaultCredentialStore::generate_credential_id() else {
+        return failure("credential_unavailable");
+    };
+    let guard = HostStore::acquire_credential_op_guard(&op_id);
+    let record = CredentialOperationRecord {
+        operation_id: op_id.clone(),
+        vault_id: store.vault_id().as_str().to_owned(),
+        target_host_id: None,
+        target_identity_id: Some(id),
+        operation_type: "android_delete_identity".into(),
+        old_refs,
+        planned_new_refs: Vec::new(),
+        phase: CredentialOpPhase::Planned,
+        cleanup_status: CredentialCleanupStatus::Pending,
+        last_error: None,
+        updated_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64,
+    };
+    if store.record_credential_operation(&record).await.is_err() {
+        return failure("save_failed");
+    }
+    let result = store.delete_identity_with_journal_tx(id, Some(&op_id), false).await;
+    drop(guard);
+    let _ = store.reconcile_credential_operations(backend).await;
+    match result {
+        Ok(true) => json!({"ok": true}),
+        _ => failure("save_failed"),
     }
 }
 
@@ -691,8 +766,12 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                             let result = runtime.block_on(mutate(&mut vault, value));
                             let _ = tx.send(result);
                         }
-                        Request::SavePassword(name, username, password, tx) => {
-                            let result = runtime.block_on(save_password(&mut vault, &backend, &name, &username, &password));
+                        Request::SavePassword(id, name, username, password, tx) => {
+                            let result = runtime.block_on(save_password(&mut vault, &backend, id, &name, &username, &password));
+                            let _ = tx.send(result);
+                        }
+                        Request::DeleteIdentity(id, tx) => {
+                            let result = runtime.block_on(delete_password_identity(&mut vault, &backend, id));
                             let _ = tx.send(result);
                         }
                         Request::ConnectSaved(host, pin, sftp, tx) => {
@@ -834,6 +913,7 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_savePassword(
     mut env: JNIEnv,
     _: JClass,
     token: jlong,
+    editing_id: jlong,
     name: JString,
     username: JString,
     password: JByteArray,
@@ -847,7 +927,7 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_savePassword(
     if password.len() > 8192 {
         return reply(&mut env, failure("invalid_password"));
     }
-    reply(&mut env, request(token, |tx| Request::SavePassword(name, username, password, tx)))
+    reply(&mut env, request(token, |tx| Request::SavePassword((editing_id > 0).then_some(editing_id), name, username, password, tx)))
 }
 
 #[no_mangle]
@@ -922,4 +1002,14 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_selectVault(
         crate::stop_all_sessions();
     }
     reply(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_deleteIdentity(
+    mut env: JNIEnv,
+    _: JClass,
+    token: jlong,
+    id: jlong,
+) -> jstring {
+    reply(&mut env, request(token, |tx| Request::DeleteIdentity(id, tx)))
 }
