@@ -42,6 +42,7 @@ enum Request {
     ImportKey(String, String, String, Zeroizing<Vec<u8>>, Reply),
     CreateVault(String, Zeroizing<Vec<u8>>, Reply),
     RecoveryCode(Zeroizing<Vec<u8>>, Reply),
+    ExportBackup(Zeroizing<Vec<u8>>, Reply),
     VaultDirectory(Reply),
     SelectVault(String, Reply),
     Stop,
@@ -702,7 +703,7 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_state(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
+pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
     mut env: JNIEnv,
     _: JClass,
     root: JString,
@@ -712,7 +713,21 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
     expected_epoch: jlong,
     backend: JObject,
     selected_id: JString,
+    backup: JByteArray,
+    publication: JString,
 ) -> jstring {
+    let Ok(backup) = env.convert_byte_array(backup) else {
+        return reply(&mut env, failure("InvalidBackup"));
+    };
+    let Some(publication) = jtext(&mut env, &publication).filter(|s| s.len() <= 64) else {
+        return reply(&mut env, failure("InvalidBackup"));
+    };
+    if backup.len() > 16 * 1024 * 1024
+        || (backup.is_empty() != publication.is_empty())
+        || (!backup.is_empty() && create != JNI_TRUE)
+    {
+        return reply(&mut env, failure("InvalidBackup"));
+    }
     let Some(selected_id) = jtext(&mut env, &selected_id) else {
         return reply(&mut env, failure("invalid_vault"));
     };
@@ -786,25 +801,29 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                 };
                 let root = PathBuf::from(root);
                 let result = match std::str::from_utf8(&password) {
-                    Ok(password) if create == JNI_TRUE => {
-                        runtime.block_on(MobileLocalVault::create_default(&root, &name, password))
-                    }
-                    Ok(password) if selected_id.is_empty() => {
-                        runtime.block_on(MobileLocalVault::unlock_default(&root, password))
-                    }
-                    Ok(password) => runtime.block_on(MobileLocalVault::unlock_additional(
-                        &root,
-                        &selected_id,
-                        password,
-                    )),
+                    Ok(password) if !backup.is_empty() => runtime
+                        .block_on(MobileLocalVault::restore_default_snapshot(
+                            &root, &backup, password, &publication, &backend,
+                        ))
+                        .map(|(vault, code)| (vault, Some(code))),
+                    Ok(password) if create == JNI_TRUE => runtime
+                        .block_on(MobileLocalVault::create_default(&root, &name, password))
+                        .map(|vault| (vault, None)),
+                    Ok(password) if selected_id.is_empty() => runtime
+                        .block_on(MobileLocalVault::unlock_default(&root, password))
+                        .map(|vault| (vault, None)),
+                    Ok(password) => runtime
+                        .block_on(MobileLocalVault::unlock_additional(&root, &selected_id, password))
+                        .map(|vault| (vault, None)),
                     Err(_) => {
                         let _ = open_tx.send(failure("invalid_password"));
                         return;
                     }
                 };
                 drop(password);
-                let mut vault = match result {
-                    Ok(vault) => vault,
+                drop(backup);
+                let (mut vault, recovery_code) = match result {
+                    Ok(result) => result,
                     Err(error) => {
                         let _ = open_tx.send(failure(&format!("{error:?}")));
                         return;
@@ -816,7 +835,10 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                     let _ = runtime.block_on(vault.lock());
                     return;
                 }
-                if open_tx.send(json!({"ok": true, "token": token})).is_err() {
+                if open_tx
+                    .send(json!({"ok": true, "token": token, "recovery_code": recovery_code}))
+                    .is_err()
+                {
                     let _ = runtime.block_on(vault.lock());
                     return;
                 }
@@ -897,6 +919,21 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                                 Ok(password) => match vault.generate_recovery_code(&root, password)
                                 {
                                     Ok(code) => json!({"ok": true, "code": code.as_str()}),
+                                    Err(error) => failure(&format!("{error:?}")),
+                                },
+                                Err(_) => failure("invalid_password"),
+                            };
+                            let _ = tx.send(result);
+                        }
+                        Request::ExportBackup(password, tx) => {
+                            let result = match std::str::from_utf8(&password) {
+                                Ok(password) => match runtime.block_on(
+                                    vault.export_recovery_snapshot(password, &backend),
+                                ) {
+                                    Ok((bytes, code)) => match String::from_utf8(bytes) {
+                                        Ok(snapshot) => json!({"ok": true, "snapshot": snapshot, "code": code}),
+                                        Err(_) => failure("InvalidBackup"),
+                                    },
                                     Err(error) => failure(&format!("{error:?}")),
                                 },
                                 Err(_) => failure("invalid_password"),
@@ -1231,4 +1268,21 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_importSshKey(
         &mut env,
         request(token, |tx| Request::ImportKey(name, user, fingerprint, bytes, tx)),
     )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_exportBackup(
+    mut env: JNIEnv,
+    _: JClass,
+    token: jlong,
+    password: JByteArray,
+) -> jstring {
+    let Ok(password) = env.convert_byte_array(password) else {
+        return reply(&mut env, failure("invalid_password"));
+    };
+    let password = Zeroizing::new(password);
+    if password.len() > 1024 {
+        return reply(&mut env, failure("invalid_password"));
+    }
+    reply(&mut env, request(token, |tx| Request::ExportBackup(password, tx)))
 }
