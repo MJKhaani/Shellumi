@@ -20,6 +20,14 @@ jobs:
           ref: 74abf8fbf77bfa3b6a5ffef6ac323b531cce463e
           path: .mobile-core
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt, clippy, rust-src
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Native formatting (fail fast)
+        working-directory: android
+        run: cargo fmt --manifest-path native/Cargo.toml -- --check
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -33,11 +41,6 @@ jobs:
           set -o pipefail
           "$sdkmanager_bin" --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.1.13356709'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.1'
-          components: rustfmt, clippy, rust-src
-          targets: aarch64-linux-android,x86_64-linux-android
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version 4.1.2 --locked
       - uses: gradle/actions/setup-gradle@v4
@@ -88,8 +91,6 @@ jobs:
       - name: Native tests
         working-directory: android
         run: cargo test --locked --manifest-path native/Cargo.toml
-      - name: Native formatting and lint
+      - name: Native Clippy lint
         working-directory: android
-        run: |
-          cargo fmt --manifest-path native/Cargo.toml -- --check
-          cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
