@@ -32,6 +32,10 @@ private fun message(code: String): String = when (code) {
     "InvalidManifest" -> "The vault manifest cannot be read or is incompatible."
     "vault_busy" -> "The previous vault operation is still closing. Try again."
     "locked" -> "The vault was locked."
+    "unsupported_edit" -> "This record has desktop settings that this preview cannot safely edit."
+    "dependent_records" -> "Move or remove dependent records before deleting this item."
+    "invalid_group" -> "Check the group name and parent."
+    "save_failed" -> "The shared database rejected the change. Existing records were preserved."
     else -> "The operation failed. Existing vault data was not intentionally replaced."
 }
 
@@ -151,7 +155,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
     }
 }
 
-private data class VaultHost(val id: Long, val name: String, val target: String, val protocol: String, val group: String?, val direct: Boolean)
+private data class VaultHost(val id: Long, val name: String, val target: String, val protocol: String, val group: String?, val direct: Boolean, val editable: Boolean)
 private data class VaultSession(val id: Long, val title: String, val sftp: Boolean)
 private data class ConnectionRequest(val target: String, val label: String, val sftp: Boolean)
 
@@ -163,6 +167,11 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     var revision by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
+    var editingHost by remember { mutableStateOf<VaultHost?>(null) }
+    var editingGroup by remember { mutableStateOf<JSONObject?>(null) }
+    var editingSnippet by remember { mutableStateOf<JSONObject?>(null) }
+    var deleting by remember { mutableStateOf<JSONObject?>(null) }
+    var dialogError by remember { mutableStateOf("") }
     var section by remember { mutableStateOf("Hosts") }
     var search by remember { mutableStateOf("") }
     var connect by remember { mutableStateOf<ConnectionRequest?>(null) }
@@ -190,6 +199,26 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             delay(if (selected == null) 350 else 80)
         }
     }
+    fun mutate(payload: JSONObject, success: () -> Unit) {
+        if (saving || !foreground) return
+        saving = true
+        dialogError = ""
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { JSONObject(VaultNative.mutate(token, payload.toString())) }
+                if (result.optBoolean("ok")) { success(); revision++ }
+                else dialogError = message(result.optString("error"))
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                dialogError = "Could not save the shared vault record."
+            } finally { saving = false }
+        }
+    }
+    fun records(key: String): List<JSONObject> {
+        val a = inventory?.optJSONArray(key) ?: return emptyList()
+        return List(a.length()) { a.getJSONObject(it) }
+    }
+    val groupNames = records("groups").map { it.getString("name") }
     fun close(id: Long) {
         NativeBridge.stop(id)
         sessions = sessions.filterNot { it.id == id }
@@ -227,7 +256,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             }
             if (section == "Hosts") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(enabled = foreground && inventory != null && !saving, onClick = { adding = true }) { Text("+ Host") }
+                    Button(enabled = foreground && inventory != null && !saving, onClick = { editingHost = null; dialogError = ""; adding = true }) { Text("+ Host") }
                     OutlinedButton(enabled = foreground && sessions.size < 6, onClick = { connect = ConnectionRequest("", "Quick SSH", false) }) { Text("SSH") }
                     OutlinedButton(enabled = foreground && sessions.size < 6, onClick = { connect = ConnectionRequest("", "Quick SFTP", true) }) { Text("SFTP") }
                 }
@@ -236,7 +265,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 val hosts = if (array == null) emptyList() else List(array.length()) { index ->
                     val h = array.getJSONObject(index)
                     VaultHost(h.getLong("id"), h.getString("name"), h.getString("target"), h.getString("protocol"),
-                        h.optString("group").takeUnless { h.isNull("group") }, h.optBoolean("direct"))
+                        h.optString("group").takeUnless { h.isNull("group") }, h.optBoolean("direct"), h.optBoolean("editable"))
                 }
                 val visible = hosts.filter { it.name.contains(search, true) || it.target.contains(search, true) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -253,6 +282,38 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                                     TextButton(enabled = foreground && sessions.size < 6,
                                         onClick = { connect = ConnectionRequest(host.target, host.name, true) }) { Text("SFTP") }
                                 } else Text("Connection settings require shared credential/protocol integration.", style = MaterialTheme.typography.bodySmall)
+                                if (host.editable) Row {
+                                    TextButton(enabled = !saving, onClick = { editingHost = host; dialogError = ""; adding = true }) { Text("Edit") }
+                                    TextButton(enabled = !saving, onClick = { dialogError = ""; deleting = JSONObject().put("op", "delete_host").put("id", host.id).put("label", host.name) }) { Text("Delete") }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (section == "Groups" || section == "Snippets") {
+                val isGroup = section == "Groups"
+                Button(enabled = foreground && inventory != null && !saving, onClick = {
+                    dialogError = ""
+                    if (isGroup) editingGroup = JSONObject() else editingSnippet = JSONObject()
+                }) { Text(if (isGroup) "+ Group" else "+ Snippet") }
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(records(if (isGroup) "groups" else "snippets")) { record ->
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(record.getString("name"), style = MaterialTheme.typography.titleMedium)
+                                if (isGroup && !record.isNull("parent")) Text("Parent: " + record.getString("parent"))
+                                if (!isGroup && !record.isNull("description")) Text(record.getString("description"))
+                                Row {
+                                    TextButton(enabled = !saving && (isGroup || record.optBoolean("editable")), onClick = {
+                                        dialogError = ""
+                                        if (isGroup) editingGroup = record else editingSnippet = record
+                                    }) { Text("Edit") }
+                                    if (isGroup) TextButton(enabled = !saving, onClick = {
+                                        dialogError = ""
+                                        deleting = JSONObject().put("op", "delete_group").put("name", record.getString("name")).put("label", record.getString("name"))
+                                    }) { Text("Delete") }
+                                }
+                                if (!isGroup && !record.optBoolean("editable")) Text("Variable editor not available yet.", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
@@ -273,33 +334,74 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     }
 
     if (adding) {
-        var name by remember { mutableStateOf("") }
-        var target by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { if (!saving) adding = false }, title = { Text("Add SSH host") },
+        val existing = editingHost
+        var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
+        var target by remember(existing) { mutableStateOf(existing?.target.orEmpty()) }
+        var group by remember(existing) { mutableStateOf(existing?.group.orEmpty()) }
+        AlertDialog(onDismissRequest = { if (!saving) adding = false }, title = { Text(if (existing == null) "Add SSH host" else "Edit SSH host") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(name, { name = it }, label = { Text("Name *") }, enabled = !saving, singleLine = true)
                     OutlinedTextField(target, { target = it }, label = { Text("user@host:port *") }, enabled = !saving, singleLine = true)
-                    Text("Saved to the desktop-format encrypted vault.")
+                    VaultGroupPicker(group, groupNames, !saving) { group = it }
+                    if (dialogError.isNotBlank()) Text(dialogError, color = MaterialTheme.colorScheme.error)
                     if (saving) CircularProgressIndicator()
                 }
             },
             confirmButton = {
                 TextButton(enabled = foreground && !saving && name.isNotBlank() && target.isNotBlank(), onClick = {
-                    saving = true
-                    scope.launch {
-                        try {
-                            val value = withContext(Dispatchers.IO) { JSONObject(VaultNative.addSsh(token, name.trim(), target.trim())) }
-                            if (value.optBoolean("ok")) { adding = false; revision++ }
-                            else notice = message(value.optString("error"))
-                        } catch (e: Exception) {
-                            if (e is kotlinx.coroutines.CancellationException) throw e
-                            notice = "Could not save host."
-                        } finally { saving = false }
-                    }
+                    val payload = JSONObject().put("op", "save_host").put("name", name.trim()).put("target", target.trim()).put("group", group)
+                    if (existing != null) payload.put("id", existing.id)
+                    mutate(payload) { adding = false; editingHost = null }
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(enabled = !saving, onClick = { adding = false }) { Text("Cancel") } })
+    }
+    editingGroup?.let { record ->
+        val original = record.optString("name")
+        var name by remember(record) { mutableStateOf(original) }
+        var parent by remember(record) { mutableStateOf(if (record.isNull("parent")) "" else record.optString("parent")) }
+        AlertDialog(onDismissRequest = { if (!saving) editingGroup = null }, title = { Text(if (original.isEmpty()) "New group" else "Edit group") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { name = it }, label = { Text("Group name *") }, singleLine = true, enabled = !saving)
+                Text("Parent group")
+                VaultGroupPicker(parent, groupNames.filter { it != original }, !saving) { parent = it }
+                if (dialogError.isNotBlank()) Text(dialogError, color = MaterialTheme.colorScheme.error)
+            } },
+            confirmButton = { TextButton(enabled = foreground && !saving && name.isNotBlank(), onClick = {
+                val payload = JSONObject().put("op", "save_group").put("name", name.trim()).put("parent", parent)
+                if (original.isNotEmpty()) payload.put("original", original)
+                mutate(payload) { editingGroup = null }
+            }) { Text("Save") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { editingGroup = null }) { Text("Cancel") } })
+    }
+    editingSnippet?.let { record ->
+        var name by remember(record) { mutableStateOf(record.optString("name")) }
+        var command by remember(record) { mutableStateOf(record.optString("command")) }
+        var description by remember(record) { mutableStateOf(if (record.isNull("description")) "" else record.optString("description")) }
+        AlertDialog(onDismissRequest = { if (!saving) editingSnippet = null }, title = { Text("Snippet") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { name = it }, label = { Text("Name *") }, enabled = !saving, singleLine = true)
+                OutlinedTextField(command, { command = it }, label = { Text("Command *") }, enabled = !saving, minLines = 3)
+                OutlinedTextField(description, { description = it }, label = { Text("Description") }, enabled = !saving)
+                Text("Saved only; commands are never executed automatically.")
+                if (dialogError.isNotBlank()) Text(dialogError, color = MaterialTheme.colorScheme.error)
+            } },
+            confirmButton = { TextButton(enabled = foreground && !saving && name.isNotBlank() && command.isNotBlank(), onClick = {
+                val payload = JSONObject().put("op", "save_snippet").put("name", name.trim()).put("command", command).put("description", description)
+                if (record.has("id")) payload.put("id", record.getLong("id"))
+                mutate(payload) { editingSnippet = null }
+            }) { Text("Save") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { editingSnippet = null }) { Text("Cancel") } })
+    }
+    deleting?.let { record ->
+        AlertDialog(onDismissRequest = { if (!saving) deleting = null }, title = { Text("Delete " + record.getString("label") + "?") },
+            text = { Column {
+                Text("This removes the record from the current local vault.")
+                if (dialogError.isNotBlank()) Text(dialogError, color = MaterialTheme.colorScheme.error)
+            } },
+            confirmButton = { TextButton(enabled = foreground && !saving, onClick = { mutate(record) { deleting = null } }) { Text("Delete") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancel") } })
     }
     connect?.let { request ->
         var target by remember(request) { mutableStateOf(request.target) }
@@ -335,5 +437,19 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 }) { Text(if (pin.isBlank()) "Discover key" else "Connect") }
             },
             dismissButton = { TextButton(onClick = { password = ""; connect = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun VaultGroupPicker(selected: String, groups: List<String>, enabled: Boolean, select: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(enabled = enabled, onClick = { expanded = true }) { Text(selected.ifBlank { "No group" }) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("No group") }, onClick = { select(""); expanded = false })
+            groups.forEach { group ->
+                DropdownMenuItem(text = { Text(group) }, onClick = { select(group); expanded = false })
+            }
+        }
     }
 }
