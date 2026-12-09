@@ -17,7 +17,7 @@ jobs:
       - name: Checkout pinned shared core source for integration
         uses: actions/checkout@v4
         with:
-          ref: 6c07648c6ae335eebadfe07f43a765bfa4e91c27
+          ref: 6796ca8b9334b73bda0afbe9fb6c1777b420fc2d
           path: .mobile-core
           persist-credentials: false
       - uses: actions/setup-java@v4
@@ -43,6 +43,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Resolve native dependency lock from shared desktop lock
+        working-directory: android
+        run: |
+          if [[ ! -f native/Cargo.lock ]]; then
+            cp ../.mobile-core/Cargo.lock native/Cargo.lock
+          fi
+          cargo metadata --manifest-path native/Cargo.toml --format-version 1 > /tmp/android-cargo-metadata.json
+          python3 -c 'import tomllib; p=tomllib.load(open("native/Cargo.lock","rb"))["package"]; assert all(x["version"]=="0.9.0-pre.2" for x in p if x["name"]=="turso" or x["name"].startswith("turso_")), "Turso dependency drift"'
       - name: Build native libraries for both ABIs
         working-directory: android
         run: bash scripts/build-native.sh
@@ -62,7 +70,7 @@ jobs:
         run: |
           cd app/build/outputs/apk/debug
           sha256sum app-debug.apk > SHA256SUMS
-          printf 'Source commit: %s\nBranch: %s\nRun: %s\nShared core: 6c07648c6ae335eebadfe07f43a765bfa4e91c27\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" > BUILD-INFO.txt
+          printf 'Source commit: %s\nBranch: %s\nRun: %s\nShared core: 6796ca8b9334b73bda0afbe9fb6c1777b420fc2d\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" > BUILD-INFO.txt
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -71,6 +79,7 @@ jobs:
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/debug/SHA256SUMS
             android/app/build/outputs/apk/debug/BUILD-INFO.txt
+            android/native/Cargo.lock
           if-no-files-found: error
           retention-days: 30
       - name: Android unit tests, instrumentation APK compilation and lint
@@ -78,9 +87,9 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:lintDebug
       - name: Native tests
         working-directory: android
-        run: cargo test --manifest-path native/Cargo.toml
+        run: cargo test --locked --manifest-path native/Cargo.toml
       - name: Native formatting and lint
         working-directory: android
         run: |
           cargo fmt --manifest-path native/Cargo.toml -- --check
-          cargo clippy --manifest-path native/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
