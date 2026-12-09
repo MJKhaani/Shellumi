@@ -13,6 +13,7 @@ impl Shellumi {
             cx.new(|cx| TextInput::new(cx, "", "Path to Ansible inventory (INI/YAML)"));
 
         self.infra_modal = Some(InfraModalState {
+            managed: None,
             active_tab: InfraModalTab::Providers,
             providers: Vec::new(),
             selected_provider_id: None,

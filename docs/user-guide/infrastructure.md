@@ -50,3 +50,26 @@ web-02 ansible_host=203.0.113.11 ansible_user=deploy ansible_port=22
 - **Credential Hygiene:** Provider API tokens configured via `infra provider add --token <t>` are stored encrypted and excluded from plaintext diagnostics (prefer avoiding `--token` on shared hosts per [`SEC-001`](../project/known-issues.md#platform-security--operational-gaps)).
 - **Common Errors:**
   - *Parse Error:* Ensure AWS/Azure/DO files match standard CLI JSON output (`aws ec2 describe-instances`, `az vm list`, `doctl compute droplet list --output json`).
+
+
+## Managed Discovery (experimental development branch)
+
+Open **Infrastructure inventory → Discovery**. Choose Cisco CDP, Standalone
+ESXi, vCenter, or Proxmox. For CDP, choose a vault SSH identity and enter one
+switch IP with an already trusted SSH host key. The switch must support
+noninteractive CDP detail output. Enable **Multi-hop** to explicitly request
+another read from a reviewed neighbor; nothing automatically connects.
+
+For ESXi or vCenter use the HTTPS management origin and a scoped read-only
+account. Proxmox requires a privilege-separated API token. Every endpoint
+needs a certificate trusted by the OS, including a private management CA if
+applicable. Separately select or create the identities for VM SSH or RDP.
+A missing or ambiguous guest IP needs manual selection in the preview.
+Select the protocols you intend to use, name the destination group, and
+choose **Import selected profiles**. vCenter previews each VM's ESXi group
+and imports subgroups accordingly. Discovery does not probe VM services.
+
+Import requires an unlocked vault without active cloud synchronization.
+Existing profiles are not overwritten or silently moved. This flow does not
+change the vault schema. Live-provider and native Windows acceptance are
+still pending.

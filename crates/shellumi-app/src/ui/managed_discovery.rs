@@ -1,0 +1,1169 @@
+//! User-directed inventory and explicit vault import; management secrets never become guest credentials.
+
+use super::*;
+use crate::ui::components::{
+    notice_card, AppButton, ButtonSize, ButtonVariant, NoticeKind, PasswordField, TextField,
+};
+use gpui::Div;
+use shellumi_core::infrastructure::managed_discovery::{ImportRow, VmCandidate};
+use shellumi_core::{ConnectionProtocol, ProtocolCapabilities, SecretString, VaultScope};
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Provider {
+    Cdp,
+    Esxi,
+    Vcenter,
+    Proxmox,
+}
+
+impl Provider {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Cdp => "Cisco CDP",
+            Self::Esxi => "Standalone ESXi",
+            Self::Vcenter => "vCenter",
+            Self::Proxmox => "Proxmox",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Cdp => "cdp",
+            Self::Esxi => "esxi",
+            Self::Vcenter => "vcenter",
+            Self::Proxmox => "proxmox",
+        }
+    }
+}
+
+struct Row {
+    item: VmCandidate,
+    address: Entity<TextInput>,
+    ssh: bool,
+    rdp: bool,
+}
+
+struct IdentityDraft {
+    windows: bool,
+    name: Entity<TextInput>,
+    username: Entity<TextInput>,
+    password: Entity<TextInput>,
+}
+
+pub(crate) struct DiscoveryPanel {
+    scope: VaultScope,
+    id: uuid::Uuid,
+    provider: Provider,
+    endpoint: Entity<TextInput>,
+    username: Entity<TextInput>,
+    secret: Entity<TextInput>,
+    group: Entity<TextInput>,
+    ssh_identity: Option<i64>,
+    rdp_identity: Option<i64>,
+    identity_draft: Option<IdentityDraft>,
+    busy: bool,
+    issue: Option<String>,
+    result: Option<String>,
+    recursive: bool,
+    visited: BTreeSet<IpAddr>,
+    rows: Vec<Row>,
+}
+
+const MAX_MANAGED_HOPS: usize = 16;
+const MAX_PREVIEW_ROWS: usize = 1024;
+
+fn input(cx: &mut Context<Shellumi>, placeholder: &'static str) -> Entity<TextInput> {
+    cx.new(|cx| TextInput::new(cx, "", placeholder))
+}
+
+impl DiscoveryPanel {
+    pub(super) fn new(scope: VaultScope, cx: &mut Context<Shellumi>) -> Self {
+        Self {
+            scope,
+            id: uuid::Uuid::new_v4(),
+            provider: Provider::Cdp,
+            endpoint: input(cx, "192.0.2.10 or https://management.example"),
+            username: input(cx, "Management user or API token ID"),
+            secret: cx
+                .new(|cx| TextInput::new(cx, "", "Management password or token secret").masked()),
+            group: input(cx, "Name for the imported host group"),
+            ssh_identity: None,
+            rdp_identity: None,
+            identity_draft: None,
+            busy: false,
+            issue: None,
+            result: None,
+            recursive: false,
+            visited: BTreeSet::new(),
+            rows: Vec::new(),
+        }
+    }
+
+    fn reset_preview(&mut self, cx: &mut Context<Shellumi>) {
+        self.rows.clear();
+        self.visited.clear();
+        self.issue = None;
+        self.result = None;
+        self.secret.update(cx, |input, cx| input.set_value("", cx));
+    }
+}
+
+fn reviewed_ip(value: &str) -> Option<IpAddr> {
+    let addr = value.trim().parse::<IpAddr>().ok()?.to_canonical();
+    let usable = match addr {
+        IpAddr::V4(a) => {
+            !(a.is_unspecified()
+                || a.is_loopback()
+                || a.is_multicast()
+                || a.is_broadcast()
+                || a.is_link_local()
+                || a.octets()[0] == 0
+                || a.octets()[0] >= 240)
+        }
+        IpAddr::V6(a) => {
+            !(a.is_unspecified()
+                || a.is_loopback()
+                || a.is_multicast()
+                || a.is_unicast_link_local())
+        }
+    };
+    usable.then_some(addr)
+}
+
+impl Shellumi {
+    fn discovery_mut(&mut self) -> Option<&mut DiscoveryPanel> {
+        let scope = self.current_vault_scope();
+        self.infra_modal
+            .as_mut()?
+            .managed
+            .as_mut()
+            .filter(|panel| panel.scope == scope)
+    }
+
+    fn discovery_error(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
+        if let Some(panel) = self.discovery_mut() {
+            panel.issue = Some(error.into());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_discovery_panel(&mut self, cx: &mut Context<Self>) {
+        let scope = self.current_vault_scope();
+        if let Some(modal) = self.infra_modal.as_mut() {
+            modal.active_tab = InfraModalTab::Managed;
+            if modal
+                .managed
+                .as_ref()
+                .is_none_or(|panel| panel.scope != scope)
+            {
+                modal.managed = Some(DiscoveryPanel::new(scope, cx));
+            }
+            cx.notify();
+        }
+    }
+
+    fn collect_managed_inventory(&mut self, follow: Option<usize>, cx: &mut Context<Self>) {
+        let Some(panel) = self.discovery_mut() else {
+            return;
+        };
+        if panel.busy || panel.identity_draft.is_some() {
+            return;
+        }
+        let provider = panel.provider;
+        let endpoint = panel.endpoint.read(cx).value().trim().to_owned();
+        let username = panel.username.read(cx).value().trim().to_owned();
+        let id = panel.id;
+        let scope = panel.scope.clone();
+        let selected = panel.ssh_identity;
+        let hop = if provider == Provider::Cdp {
+            let value = match follow {
+                Some(index) if panel.recursive && panel.visited.len() < MAX_MANAGED_HOPS => {
+                    let Some(row) = panel.rows.get(index) else {
+                        return;
+                    };
+                    row.address.read(cx).value().to_owned()
+                }
+                Some(_) => return,
+                None => endpoint.clone(),
+            };
+            let Some(address) = reviewed_ip(&value) else {
+                self.discovery_error("Enter or select a usable switch IP address.", cx);
+                return;
+            };
+            if follow.is_some() && panel.visited.contains(&address) {
+                self.discovery_error("This switch was already visited in this preview.", cx);
+                return;
+            }
+            Some(address)
+        } else {
+            if shellumi_core::infrastructure::managed_discovery::https_origin_key(
+                &endpoint,
+                if provider == Provider::Proxmox {
+                    8006
+                } else {
+                    443
+                },
+            )
+            .is_none()
+                || username.is_empty()
+                || panel.secret.read(cx).value().is_empty()
+            {
+                self.discovery_error(
+                    "Enter the HTTPS management endpoint and its discovery credentials.",
+                    cx,
+                );
+                return;
+            }
+            None
+        };
+        let secret = SecretString::new(panel.secret.read(cx).value().to_owned());
+        let cdp_identity = if hop.is_some() {
+            let Some(identity) = self
+                .identities
+                .iter()
+                .find(|identity| Some(identity.id) == selected)
+                .filter(|identity| !identity.is_imported_ssh_key())
+                .map(SavedIdentity::to_identity)
+            else {
+                self.discovery_error(
+                    "Select a saved, device-usable SSH identity for the switches.",
+                    cx,
+                );
+                return;
+            };
+            let Ok(vault_id) = shellumi_core::VaultId::new(&scope.vault_id) else {
+                return;
+            };
+            let store = shellumi_core::default_credential_store();
+            let validator = shellumi_core::VaultCredentialStore::new(store.as_ref(), &vault_id);
+            if [
+                &identity.password_secret_ref,
+                &identity.passphrase_secret_ref,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|reference| validator.validate_reference(reference).is_err())
+            {
+                self.discovery_error(
+                    "The selected identity does not have vault-scoped credentials.",
+                    cx,
+                );
+                return;
+            }
+            Some(identity)
+        } else {
+            None
+        };
+        let legacy = self.desktop.preferences.allow_legacy_ssh_algorithms;
+        if let Some(panel) = self.discovery_mut() {
+            panel.busy = true;
+            panel.issue = None;
+            panel.result = None;
+            panel.secret.update(cx, |input, cx| input.set_value("", cx));
+            if follow.is_none() {
+                panel.rows.clear();
+                panel.visited.clear();
+            }
+        }
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "Could not start discovery.".to_owned())?;
+            runtime.block_on(async move {
+                use shellumi_core::infrastructure::{proxmox_discovery, vmware_discovery};
+                let mut inventory = match (provider, hop, cdp_identity) {
+                    (Provider::Cdp, Some(addr), Some(identity)) => {
+                        let destination = shellumi_core::SshDestination::new(
+                            &addr.to_string(),
+                            &identity.username,
+                            22,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        super::managed_discovery_cdp::collect(destination, identity, legacy)
+                            .await?
+                            .into_iter()
+                            .map(|switch| {
+                                let addresses = if switch.management_addresses.is_empty() {
+                                    switch.entry_addresses
+                                } else {
+                                    let mut all = switch.management_addresses;
+                                    for addr in switch.entry_addresses {
+                                        if !all.contains(&addr) {
+                                            all.push(addr);
+                                        }
+                                    }
+                                    all
+                                };
+                                VmCandidate {
+                                    stable_id: format!("cdp:{}", switch.device_id),
+                                    name: switch.device_id,
+                                    host: None,
+                                    addresses,
+                                }
+                            })
+                            .collect()
+                    }
+                    (Provider::Esxi | Provider::Vcenter, _, _) => {
+                        vmware_discovery::discover(
+                            &endpoint,
+                            &username,
+                            secret.expose_secret(),
+                            provider == Provider::Vcenter,
+                        )
+                        .await?
+                    }
+                    (Provider::Proxmox, _, _) => {
+                        proxmox_discovery::discover(&endpoint, &username, secret.expose_secret())
+                            .await?
+                    }
+                    _ => return Err("Missing switch identity.".into()),
+                };
+                if provider != Provider::Cdp {
+                    let source =
+                        shellumi_core::infrastructure::managed_discovery::https_origin_key(
+                            &endpoint,
+                            if provider == Provider::Proxmox {
+                                8006
+                            } else {
+                                443
+                            },
+                        )
+                        .ok_or("Invalid HTTPS origin.")?;
+                    for candidate in &mut inventory {
+                        candidate.stable_id =
+                            format!("{}:{source}/{}", provider.key(), candidate.stable_id);
+                    }
+                }
+                Ok(inventory)
+            })
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                let Some(panel) = app.discovery_mut().filter(|panel| panel.id == id) else {
+                    return;
+                };
+                panel.busy = false;
+                match result {
+                    Ok(items) => {
+                        if let Some(address) = hop {
+                            panel.visited.insert(address);
+                        }
+                        let mut seen = panel
+                            .rows
+                            .iter()
+                            .map(|row| row.item.stable_id.clone())
+                            .collect::<BTreeSet<_>>();
+                        for mut item in items {
+                            if panel.rows.len() == MAX_PREVIEW_ROWS {
+                                panel.issue = Some("Preview limit reached. Import or start a new discovery before collecting more devices.".into());
+                                break;
+                            }
+                            if !seen.insert(item.stable_id.clone()) {
+                                continue;
+                            }
+                            item.addresses.retain(|address| {
+                                Some(*address) != hop && reviewed_ip(&address.to_string()).is_some()
+                            });
+                            let initial = if item.addresses.len() == 1 {
+                                item.addresses[0].to_string()
+                            } else {
+                                String::new()
+                            };
+                            let address = cx.new(|cx| {
+                                TextInput::new(cx, &initial, "Choose or enter an IP address")
+                            });
+                            panel.rows.push(Row {
+                                item,
+                                address,
+                                ssh: false,
+                                rdp: false,
+                            });
+                        }
+                        panel.result = Some(format!(
+                            "{} candidates. Choose addresses and profiles to import.",
+                            panel.rows.len()
+                        ));
+                        tracing::debug!(
+                            count = panel.rows.len(),
+                            "Prepared managed discovery preview"
+                        );
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            provider = provider.key(),
+                            "Managed discovery did not complete"
+                        );
+                        panel.issue = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn import_managed_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.discovery_mut() else {
+            return;
+        };
+        if panel.busy || panel.identity_draft.is_some() {
+            return;
+        }
+        let group = panel.group.read(cx).value().trim().to_owned();
+        let ssh_identity = panel.ssh_identity;
+        let rdp_identity = panel.rdp_identity;
+        let id = panel.id;
+        let scope = panel.scope.clone();
+        let rows: Option<Vec<_>> = panel
+            .rows
+            .iter()
+            .filter(|row| row.ssh || row.rdp)
+            .map(|row| {
+                Some(ImportRow {
+                    stable_id: row.item.stable_id.clone(),
+                    name: row.item.name.clone(),
+                    host: row.item.host.clone(),
+                    address: reviewed_ip(row.address.read(cx).value())?,
+                    ssh: row.ssh,
+                    rdp: row.rdp,
+                })
+            })
+            .collect();
+        let Some(rows) = rows else {
+            self.discovery_error("Each selected profile needs a usable IP address.", cx);
+            return;
+        };
+        if group.is_empty() || rows.is_empty() {
+            self.discovery_error("Name the group and select at least one profile.", cx);
+            return;
+        }
+        if !self.allows_local_group_links() {
+            self.discovery_error(
+                "Discovery import is not available in a vault with active cloud synchronization.",
+                cx,
+            );
+            return;
+        }
+        let (Some(path), Some(key)) = (
+            self.active_vault_db_path(),
+            self.active_vault_keys.get(&scope.vault_id).cloned(),
+        ) else {
+            self.discovery_error("Unlock the active vault before importing profiles.", cx);
+            return;
+        };
+        if let Some(panel) = self.discovery_mut() {
+            panel.busy = true;
+            panel.issue = None;
+            panel.result = None;
+        }
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "Could not start the inventory import.".to_owned())?;
+            runtime.block_on(async {
+                let mut store = HostStore::open_with_key(&path, Some(&key))
+                    .await
+                    .map_err(|_| "Could not open the vault.")?;
+                store.set_vault_id(
+                    shellumi_core::VaultId::new(&scope.vault_id).map_err(|_| "Invalid vault.")?,
+                );
+                store
+                    .import_managed_discovery(&group, ssh_identity, rdp_identity, &rows)
+                    .await
+                    .map_err(|error| error.to_string())
+            })
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                let Some(panel) = app.discovery_mut().filter(|panel| panel.id == id) else {
+                    return;
+                };
+                panel.busy = false;
+                match result {
+                    Ok(count) => {
+                        panel.result = Some(format!("Imported {count} host profiles."));
+                        app.load_hosts(cx);
+                        app.desktop_command(shellumi_storage::desktop::Command::Refresh, cx);
+                        tracing::info!(count, "Imported managed host profiles");
+                    }
+                    Err(error) => {
+                        panel.issue = Some(error);
+                        tracing::warn!("Managed host import was not committed");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn save_discovery_identity(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.discovery_mut() else {
+            return;
+        };
+        let Some(draft) = panel.identity_draft.as_ref().filter(|_| !panel.busy) else {
+            return;
+        };
+        let id = panel.id;
+        let scope = panel.scope.clone();
+        let windows = draft.windows;
+        let name = draft.name.read(cx).value().trim().to_owned();
+        let user = draft.username.read(cx).value().trim().to_owned();
+        let password = SecretString::new(draft.password.read(cx).value().to_owned());
+        if name.is_empty()
+            || user.is_empty()
+            || user.chars().any(|c| c.is_whitespace() || c.is_control())
+            || password.expose_secret().is_empty()
+            || !shellumi_core::connection::is_askpass_secret_supported(password.expose_secret())
+        {
+            self.discovery_error(
+                "Enter an identity name, a username without spaces, and a single-line password.",
+                cx,
+            );
+            return;
+        }
+        if !self.allows_local_group_links() {
+            self.discovery_error(
+                "Inline discovery identity creation is unavailable with active cloud synchronization.",
+                cx,
+            );
+            return;
+        }
+        let (Some(path), Some(key)) = (
+            self.active_vault_db_path(),
+            self.active_vault_keys.get(&scope.vault_id).cloned(),
+        ) else {
+            self.discovery_error("Unlock the active vault before creating an identity.", cx);
+            return;
+        };
+        if let Some(panel) = self.discovery_mut() {
+            panel.busy = true;
+            panel.issue = None;
+            if let Some(draft) = &panel.identity_draft {
+                draft
+                    .password
+                    .update(cx, |input, cx| input.set_value("", cx));
+            }
+        }
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "Could not start identity creation.".to_owned())?;
+            runtime.block_on(create_discovery_identity(
+                &path, &scope, &key, name, user, password,
+            ))
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                let Some(panel) = app.discovery_mut().filter(|panel| panel.id == id) else {
+                    return;
+                };
+                panel.busy = false;
+                match result {
+                    Ok(identity) => {
+                        if windows {
+                            panel.rdp_identity = Some(identity);
+                        } else {
+                            panel.ssh_identity = Some(identity);
+                        }
+                        panel.identity_draft = None;
+                        panel.result = Some("Identity created and selected.".into());
+                        app.load_identities(cx);
+                        tracing::info!("Created a discovery group identity");
+                    }
+                    Err(error) => {
+                        panel.issue = Some(error);
+                        tracing::warn!("Could not create discovery group identity");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn discovery_identity_choices(
+        &self,
+        panel: &DiscoveryPanel,
+        windows: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let title = if windows {
+            "VM Windows / RDP identity"
+        } else if panel.provider == Provider::Cdp {
+            "Shared switch SSH identity"
+        } else {
+            "VM SSH identity"
+        };
+        let protocol = if windows {
+            ConnectionProtocol::Rdp
+        } else {
+            ConnectionProtocol::Ssh
+        };
+        let selected = if windows {
+            panel.rdp_identity
+        } else {
+            panel.ssh_identity
+        };
+        let mut choices = div().flex().flex_wrap().gap_1p5();
+        let mut identities = self
+            .identities
+            .iter()
+            .filter(|identity| {
+                ProtocolCapabilities::for_protocol(protocol)
+                    .is_auth_method_compatible(&identity.auth_method)
+                    && (panel.provider != Provider::Cdp || !identity.is_imported_ssh_key())
+            })
+            .collect::<Vec<_>>();
+        identities.sort_by_key(|identity| identity.name.to_lowercase());
+        for identity in identities {
+            let id = identity.id;
+            let label = identity.name.chars().take(42).collect::<String>();
+            choices = choices.child(
+                AppButton::control(
+                    (
+                        if windows {
+                            "discovery-rdp-identity"
+                        } else {
+                            "discovery-ssh-identity"
+                        },
+                        id as usize,
+                    ),
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    selected == Some(id),
+                )
+                .child(label)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy) {
+                        if windows {
+                            panel.rdp_identity = Some(id);
+                        } else {
+                            panel.ssh_identity = Some(id);
+                        }
+                        cx.notify();
+                    }
+                })),
+            );
+        }
+        if !panel.busy && panel.identity_draft.is_none() {
+            choices = choices.child(
+                AppButton::sized(
+                    if windows {
+                        "discovery-create-rdp-identity"
+                    } else {
+                        "discovery-create-ssh-identity"
+                    },
+                    "Create identity",
+                    ButtonVariant::Ghost,
+                    ButtonSize::Sm,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy) {
+                        panel.identity_draft = Some(IdentityDraft {
+                            windows,
+                            name: input(cx, "Identity name"),
+                            username: input(cx, "Login user"),
+                            password: cx
+                                .new(|cx| TextInput::new(cx, "", "Login password").masked()),
+                        });
+                        cx.notify();
+                    }
+                })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(div().text_sm().child(title))
+            .child(choices)
+    }
+
+    pub(super) fn render_managed_discovery(
+        &self,
+        panel: &DiscoveryPanel,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if panel.scope != self.current_vault_scope() {
+            return div().child(notice_card(
+                NoticeKind::Warning,
+                None,
+                "The active vault changed. Reopen Discovery to start again.",
+            ));
+        }
+        let mut modes = div().flex().flex_wrap().gap_2();
+        for provider in [
+            Provider::Cdp,
+            Provider::Esxi,
+            Provider::Vcenter,
+            Provider::Proxmox,
+        ] {
+            modes = modes.child(
+                AppButton::control(
+                    gpui::SharedString::from(format!("managed-provider-{}", provider.key())),
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    provider == panel.provider,
+                )
+                .child(provider.label())
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Some(panel) = app
+                        .discovery_mut()
+                        .filter(|panel| !panel.busy && panel.provider != provider)
+                    {
+                        panel.provider = provider;
+                        panel.reset_preview(cx);
+                        cx.notify();
+                    }
+                })),
+            );
+        }
+        let cdp = panel.provider == Provider::Cdp;
+        let mut body = div()
+            .id("managed-discovery-content")
+            .flex()
+            .min_h_0()
+            .flex_col()
+            .gap_3()
+            .max_h(px(500.0))
+            .overflow_y_scroll()
+            .child(modes)
+            .child(
+                TextField::new(
+                    if cdp {
+                        "Trusted seed switch IP (SSH port 22)"
+                    } else {
+                        "HTTPS management origin"
+                    },
+                    panel.endpoint.clone(),
+                )
+                .required(true),
+            )
+            .child(TextField::new("Import group name", panel.group.clone()).required(true));
+        if cdp {
+            body = body.child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child("The switch must already have a trusted SSH key. Discovery only reads CDP details."))
+                .child(AppButton::control("discovery-preview-hops", ButtonVariant::Secondary, ButtonSize::Sm, panel.recursive)
+                    .child(if panel.recursive { "Multi-hop: On" } else { "Multi-hop: Off" })
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy) {
+                            panel.recursive = !panel.recursive;
+                            cx.notify();
+                        }
+                    })));
+        } else {
+            body = body.child(TextField::new(if panel.provider == Provider::Proxmox { "API token ID (user@realm!token)" } else { "Discovery username" }, panel.username.clone()).required(true))
+                .child(PasswordField::new(if panel.provider == Provider::Proxmox { "API token secret" } else { "Discovery password" }, panel.secret.clone()).required(true))
+                .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child("Use an OS-trusted HTTPS certificate. Management credentials are not stored or assigned to VMs."));
+        }
+        body = body.child(self.discovery_identity_choices(panel, false, cx));
+        if !cdp {
+            body = body.child(self.discovery_identity_choices(panel, true, cx));
+        }
+        if let Some(draft) = &panel.identity_draft {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .rounded_md()
+                    .p_3()
+                    .bg(rgb(MacTheme::INPUT_BG))
+                    .child(TextField::new("New identity name", draft.name.clone()).required(true))
+                    .child(TextField::new("Login username", draft.username.clone()).required(true))
+                    .child(
+                        PasswordField::new("Login password", draft.password.clone()).required(true),
+                    )
+                    .when(!panel.busy, |body| {
+                        body.child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    AppButton::new(
+                                        "discovery-save-identity",
+                                        "Create and select",
+                                        ButtonVariant::Primary,
+                                    )
+                                    .on_click(
+                                        cx.listener(|app, _, _, cx| {
+                                            app.save_discovery_identity(cx)
+                                        }),
+                                    ),
+                                )
+                                .child(
+                                    AppButton::new(
+                                        "discovery-cancel-identity",
+                                        "Cancel",
+                                        ButtonVariant::Ghost,
+                                    )
+                                    .on_click(cx.listener(
+                                        |app, _, _, cx| {
+                                            if let Some(panel) =
+                                                app.discovery_mut().filter(|panel| !panel.busy)
+                                            {
+                                                panel.identity_draft = None;
+                                                cx.notify();
+                                            }
+                                        },
+                                    )),
+                                ),
+                        )
+                    }),
+            );
+        }
+        if panel.busy {
+            body = body.child(notice_card(NoticeKind::Info, None, "Working…"));
+        } else if panel.identity_draft.is_none() {
+            body = body.child(
+                AppButton::new(
+                    "discovery-collect",
+                    if cdp {
+                        "Read seed switch"
+                    } else {
+                        "Read VM inventory"
+                    },
+                    ButtonVariant::Primary,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.collect_managed_inventory(None, cx))),
+            );
+        }
+        if let Some(error) = &panel.issue {
+            body = body.child(notice_card(NoticeKind::Error, None, error.clone()));
+        }
+        if let Some(result) = &panel.result {
+            body = body.child(notice_card(NoticeKind::Info, None, result.clone()));
+        }
+        for (index, row) in panel.rows.iter().enumerate() {
+            let mut item = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .rounded_md()
+                .p_3()
+                .bg(rgb(MacTheme::INPUT_BG))
+                .child(
+                    div()
+                        .text_sm()
+                        .child(if let Some((_, host)) = &row.item.host {
+                            format!("{} · {}", row.item.name, host)
+                        } else {
+                            row.item.name.clone()
+                        }),
+                )
+                .child(row.address.clone());
+            let mut picks = div().flex().flex_wrap().gap_1p5();
+            for addr in &row.item.addresses {
+                let label = addr.to_string();
+                picks = picks.child(
+                    AppButton::sized(
+                        gpui::SharedString::from(format!("discovery-address-{index}-{addr}")),
+                        label.clone(),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Sm,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(row) = app
+                            .discovery_mut()
+                            .filter(|panel| !panel.busy)
+                            .and_then(|panel| panel.rows.get_mut(index))
+                        {
+                            row.address
+                                .update(cx, |input, cx| input.set_value(&label, cx));
+                            cx.notify();
+                        }
+                    })),
+                );
+            }
+            if !panel.busy {
+                for windows in [false, true] {
+                    if windows && cdp {
+                        continue;
+                    }
+                    let value = if windows { row.rdp } else { row.ssh };
+                    picks = picks.child(
+                        AppButton::control(
+                            (
+                                if windows {
+                                    "discovery-select-rdp"
+                                } else {
+                                    "discovery-select-ssh"
+                                },
+                                index,
+                            ),
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            value,
+                        )
+                        .child(if windows {
+                            if value {
+                                "✓ RDP"
+                            } else {
+                                "RDP"
+                            }
+                        } else if value {
+                            "✓ SSH"
+                        } else {
+                            "SSH"
+                        })
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if let Some(row) = app
+                                .discovery_mut()
+                                .filter(|panel| !panel.busy)
+                                .and_then(|panel| panel.rows.get_mut(index))
+                            {
+                                if windows {
+                                    row.rdp = !row.rdp;
+                                } else {
+                                    row.ssh = !row.ssh;
+                                }
+                                cx.notify();
+                            }
+                        })),
+                    );
+                }
+                if cdp
+                    && panel.recursive
+                    && panel.visited.len() < MAX_MANAGED_HOPS
+                    && reviewed_ip(row.address.read(cx).value())
+                        .is_some_and(|address| !panel.visited.contains(&address))
+                {
+                    picks = picks.child(
+                        AppButton::sized(
+                            ("discovery-read-neighbor", index),
+                            "Read this switch",
+                            ButtonVariant::Ghost,
+                            ButtonSize::Sm,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.collect_managed_inventory(Some(index), cx)
+                        })),
+                    );
+                }
+            }
+            item = item.child(picks);
+            body = body.child(item);
+        }
+        if !panel.busy && panel.rows.iter().any(|row| row.ssh || row.rdp) {
+            body = body.child(
+                AppButton::new(
+                    "discovery-import",
+                    "Import selected profiles",
+                    ButtonVariant::Primary,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.import_managed_preview(cx))),
+            );
+        }
+        div().flex().flex_col().min_h_0().child(body)
+    }
+}
+
+async fn create_discovery_identity(
+    path: &str,
+    scope: &VaultScope,
+    key: &shellumi_core::VaultKey,
+    name: String,
+    username: String,
+    password: SecretString,
+) -> Result<i64, String> {
+    use shellumi_storage::{CredentialCleanupStatus, CredentialOpPhase, CredentialOperationRecord};
+
+    let vid = shellumi_core::VaultId::new(&scope.vault_id).map_err(|_| "Invalid vault.")?;
+    let mut store = HostStore::open_with_key(path, Some(key))
+        .await
+        .map_err(|_| "Could not open the vault.")?;
+    store.set_vault_id(vid.clone());
+    let backend = shellumi_core::default_credential_store();
+    let access = shellumi_core::VaultCredentialStore::new(backend.as_ref(), &vid);
+    let operation = shellumi_core::VaultCredentialStore::generate_credential_id()
+        .map_err(|_| "Could not prepare identity creation.")?;
+    let reference = access
+        .plan_unique_ref("identity-password")
+        .map_err(|_| "Could not prepare identity creation.")?;
+    let _guard = HostStore::acquire_credential_op_guard(&operation);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    store
+        .record_credential_operation(&CredentialOperationRecord {
+            operation_id: operation.clone(),
+            vault_id: scope.vault_id.clone(),
+            target_host_id: None,
+            target_identity_id: None,
+            operation_type: "create_identity".into(),
+            old_refs: Vec::new(),
+            planned_new_refs: vec![reference.clone()],
+            phase: CredentialOpPhase::Planned,
+            cleanup_status: CredentialCleanupStatus::Pending,
+            last_error: None,
+            updated_at: now,
+        })
+        .await
+        .map_err(|_| "Could not journal identity creation.")?;
+    let save = async {
+        access
+            .store_planned(&reference, password.expose_secret())
+            .map_err(|_| "Could not save the password to the credential store.")?;
+        store
+            .update_credential_operation_phase(
+                &operation,
+                CredentialOpPhase::Staged,
+                CredentialCleanupStatus::Pending,
+                None,
+            )
+            .await
+            .map_err(|_| "Could not checkpoint identity creation.")?;
+        let identity = shellumi_core::NewIdentity {
+            name,
+            username,
+            auth_method: shellumi_core::AuthMethod::Password,
+            password_secret_ref: Some(reference.clone()),
+            passphrase_secret_ref: None,
+            key_path: None,
+            certificate_path: None,
+            tags: Vec::new(),
+            comment: None,
+        };
+        store
+            .save_identity_with_journal_tx(None, &identity, Some(&operation), false)
+            .await
+            .map_err(|_| "Could not save the identity.")
+    }
+    .await;
+    if save.is_ok() {
+        if store
+            .update_credential_operation_phase(
+                &operation,
+                CredentialOpPhase::Completed,
+                CredentialCleanupStatus::Completed,
+                None,
+            )
+            .await
+            .is_err()
+        {
+            tracing::warn!("Could not checkpoint discovery identity cleanup");
+        }
+    } else {
+        let cleaned = access.delete(&reference).is_ok();
+        if store
+            .update_credential_operation_phase(
+                &operation,
+                CredentialOpPhase::RolledBack,
+                if cleaned {
+                    CredentialCleanupStatus::Completed
+                } else {
+                    CredentialCleanupStatus::RetryPending
+                },
+                None,
+            )
+            .await
+            .is_err()
+        {
+            tracing::warn!("Could not checkpoint discovery identity rollback");
+        }
+    }
+    save.map_err(str::to_owned)
+}
+
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
+    use gpui::{size, WindowBounds, WindowOptions};
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(gpui::Bounds::centered(
+                    None,
+                    size(px(880.0), px(650.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+        )
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            app.navigate_page("Integrations", Some(window), cx);
+            if app.infra_modal.is_none() {
+                app.open_infra_modal(cx);
+            }
+            app.open_discovery_panel(cx);
+            assert!(matches!(
+                app.infra_modal.as_ref().map(|modal| modal.active_tab),
+                Some(InfraModalTab::Managed)
+            ));
+            let panel = app
+                .discovery_mut()
+                .expect("Discovery tab has vault-scoped state");
+            panel.provider = Provider::Vcenter;
+            let address = cx.new(|cx| TextInput::new(cx, "192.0.2.10", "IP"));
+            panel.rows.push(Row {
+                item: VmCandidate {
+                    stable_id: "vm-fixture".into(),
+                    name: "Test VM".into(),
+                    host: Some(("host-fixture".into(), "ESXi lab".into())),
+                    addresses: vec!["192.0.2.10".parse().unwrap()],
+                },
+                address,
+                ssh: true,
+                rdp: true,
+            });
+            panel
+                .group
+                .update(cx, |field, cx| field.set_value("Lab inventory", cx));
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            app.import_managed_preview(cx);
+            assert_eq!(
+                app.discovery_mut().unwrap().issue.as_deref(),
+                Some("Unlock the active vault before importing profiles.")
+            );
+            app.vault_load_generation = app.vault_load_generation.wrapping_add(1);
+            assert!(
+                app.discovery_mut().is_none(),
+                "old preview is not usable in a new vault generation"
+            );
+            window.remove_window();
+        })
+        .unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reviewed_ip;
+
+    #[test]
+    fn managed_discovery_accepts_reviewed_addresses_but_not_ssh_options_or_local_targets() {
+        assert!(reviewed_ip("192.0.2.19").is_some());
+        assert!(reviewed_ip("2001:db8::19").is_some());
+        for value in [
+            "-oProxyCommand=example",
+            "::ffff:127.0.0.1",
+            "fe80::a",
+            "224.1.1.1",
+            "192.0.2.9\nfoo",
+        ] {
+            assert!(reviewed_ip(value).is_none());
+        }
+    }
+}

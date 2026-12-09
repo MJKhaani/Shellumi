@@ -42,6 +42,7 @@ use turso::{transaction::TransactionBehavior, Connection, Database};
 
 const SCHEMA_VERSION: i64 = 37;
 mod host_password;
+mod managed_discovery;
 pub use host_password::{VaultHostPasswordEdit, VAULT_HOST_PASSWORD_MARKER};
 
 /// Registry identity reserved for the existing, unscoped local data.

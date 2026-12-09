@@ -27,7 +27,10 @@ fn main() {
         ledger.start_case("new_identity_ssh_key_review_preserves_draft");
         shellumi_app::verify_new_identity_ssh_key_review(cx);
         ledger.pass_case("new_identity_ssh_key_review_preserves_draft");
-        ledger.mark_assertions_completed(8);
+        ledger.start_case("managed_discovery_preview_uses_vault_scope");
+        shellumi_app::verify_managed_discovery_panel(cx);
+        ledger.pass_case("managed_discovery_preview_uses_vault_scope");
+        ledger.mark_assertions_completed(9);
         ledger.mark_cleanup_completed();
         ledger.mark_quit_requested();
     });

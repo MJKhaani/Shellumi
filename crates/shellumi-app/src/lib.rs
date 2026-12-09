@@ -20,6 +20,8 @@ pub use shellumi_storage::LegacyDiscardEngine;
 pub use terminal_resources::graph_acceptance::verify_terminal_resource_line_graphs;
 pub use ui::icon::ShellumiAssetSource;
 #[cfg(feature = "monitoring-acceptance")]
+pub use ui::managed_discovery::verify_managed_discovery_panel;
+#[cfg(feature = "monitoring-acceptance")]
 #[doc(hidden)]
 pub use ui::setup_wizard_window::appearance::acceptance::verify_monitoring_wizard;
 pub use ui::setup_wizard_window::SetupWizardView;
@@ -535,12 +537,14 @@ struct TeamModalState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InfraModalTab {
+    Managed,
     Providers,
     Discovered,
     Ansible,
 }
 
 struct InfraModalState {
+    managed: Option<ui::managed_discovery::DiscoveryPanel>,
     active_tab: InfraModalTab,
     providers: Vec<CloudProviderRecord>,
     selected_provider_id: Option<String>,

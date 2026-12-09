@@ -46,7 +46,7 @@ no secrets and does not connect to candidate addresses. Import uses the active
 vault, validates protocol-compatible identity references, and creates the
 group hierarchy and selected hosts in one transaction. It must not overwrite
 an existing manually edited host or silently move a host between groups on
-subsequent discoveries. All live providers and the GPUI entry point are planned.
+subsequent discoveries. The development branch exposes the providers through a GPUI Discovery tab; native live-provider acceptance is pending.
 
 - **Cisco CDP:** Start from one explicitly chosen, trusted SSH switch and run
   only the fixed read-only CDP detail command. CDP capabilities and management
@@ -86,8 +86,13 @@ identity, selected from the same vault or created in place; vCenter subgroups
 inherit those choices. SSH and RDP profiles are optional per guest. Do not
 infer enabled services from a guest OS or probe the guest.
 
-The first increment is the offline `shellumi_core::infrastructure::cdp`
-transcript decoder with synthetic unit fixtures. It rejects paged or
-unrecognized output and preserves address choices without any network access
-or storage mutations. Live sources, transactional import, and the desktop
-preview are not implemented in this increment.
+The CDP decoder also supports offline fixtures and rejects paged or
+unrecognized text. The desktop path issues one bounded read-only SSH exec to
+a switch whose host key is already trusted; it does not automatically enroll
+keys or retry on unsupported Cisco CLI modes. Each next-hop request is
+separately approved through **Read this switch**. Discovery runs no guest
+SSH/RDP service checks. Live import is currently limited to an unlocked
+vault without active cloud synchronization. Unchanged re-imports do not
+duplicate profiles; changed imports stop with a conflict instead of
+overwriting manual settings. Synthetic fixtures cover the parser, provider
+responses, and vault transaction. Live provider installations are not tested.

@@ -8,6 +8,9 @@ mod aws;
 mod azure;
 pub mod cdp;
 mod digitalocean;
+pub mod managed_discovery;
+pub mod proxmox_discovery;
+pub mod vmware_discovery;
 
 pub use ansible::{AnsibleInventoryEngine, HostExportItem};
 pub use aws::AwsEc2Parser;

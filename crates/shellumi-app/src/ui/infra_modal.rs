@@ -1,5 +1,7 @@
 //! Infra modal rendering.
 use super::*;
+use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use shellumi_ui::components::notice::{notice_card, NoticeKind};
 
 impl Shellumi {
     pub(crate) fn render_infra_modal(
@@ -66,188 +68,102 @@ impl Shellumi {
                     ),
             )
             .child(
-                div()
-                    .id("dismiss-infra-modal-btn")
-                    .when(self.page == Some("Integrations"), |element| {
-                        element.hidden()
-                    })
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(MacTheme::SEPARATOR))
-                    .bg(rgb(0x323236))
-                    .text_xs()
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.dismiss_infra_modal(cx);
-                    }))
-                    .child("✕ Close"),
+                AppButton::control(
+                    "dismiss-infra-modal-btn",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    false,
+                )
+                .when(self.page == Some("Integrations"), |element| {
+                    element.hidden()
+                })
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dismiss_infra_modal(cx);
+                }))
+                .child("✕ Close"),
             );
         modal_box = modal_box.child(header);
 
-        // Feedback / Error Banner
-        if let Some(err) = &modal.error {
-            modal_box = modal_box.child(
-                div()
-                    .p_2()
-                    .rounded_md()
-                    .bg(rgb(0x4a1818))
-                    .border_1()
-                    .border_color(rgb(MacTheme::DANGER))
-                    .text_xs()
-                    .text_color(rgb(MacTheme::DANGER))
-                    .child(format!("⚠️ {err}")),
-            );
+        if let Some(error) = &modal.error {
+            modal_box = modal_box.child(notice_card(NoticeKind::Error, None, error.clone()));
         }
         if let Some(status) = &modal.status_message {
-            modal_box = modal_box.child(
-                div()
-                    .p_2()
-                    .rounded_md()
-                    .bg(rgb(0x133820))
-                    .border_1()
-                    .border_color(rgb(MacTheme::SUCCESS))
-                    .text_xs()
-                    .text_color(rgb(MacTheme::SUCCESS))
-                    .child(format!("ℹ️ {status}")),
-            );
+            modal_box = modal_box.child(notice_card(NoticeKind::Info, None, status.clone()));
         }
 
         // Tab Strip
         let current_tab = modal.active_tab;
         let tabs = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .border_b_1()
             .border_color(rgb(MacTheme::SEPARATOR))
             .pb_2()
             .child(
-                div()
-                    .id("infra-tab-providers")
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(if current_tab == InfraModalTab::Providers {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(MacTheme::SEPARATOR)
-                    })
-                    .bg(if current_tab == InfraModalTab::Providers {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(0x323236)
-                    })
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(if current_tab == InfraModalTab::Providers {
-                        rgb(0xffffff)
-                    } else {
-                        rgb(MacTheme::TEXT_SECONDARY)
-                    })
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        if current_tab == InfraModalTab::Providers {
-                            s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                        } else {
-                            s.bg(rgb(MacTheme::SURFACE_HOVER))
-                        }
-                    })
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if let Some(m) = &mut app.infra_modal {
-                            m.active_tab = InfraModalTab::Providers;
-                            cx.notify();
-                        }
-                    }))
-                    .child("☁️ Providers"),
+                AppButton::control(
+                    "infra-tab-providers",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Md,
+                    current_tab == InfraModalTab::Providers,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Some(m) = &mut app.infra_modal {
+                        m.active_tab = InfraModalTab::Providers;
+                        cx.notify();
+                    }
+                }))
+                .child("☁️ Providers"),
             )
             .child(
-                div()
-                    .id("infra-tab-discovered")
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(if current_tab == InfraModalTab::Discovered {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(MacTheme::SEPARATOR)
-                    })
-                    .bg(if current_tab == InfraModalTab::Discovered {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(0x323236)
-                    })
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(if current_tab == InfraModalTab::Discovered {
-                        rgb(0xffffff)
-                    } else {
-                        rgb(MacTheme::TEXT_SECONDARY)
-                    })
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        if current_tab == InfraModalTab::Discovered {
-                            s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                        } else {
-                            s.bg(rgb(MacTheme::SURFACE_HOVER))
-                        }
-                    })
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if let Some(m) = &mut app.infra_modal {
-                            m.active_tab = InfraModalTab::Discovered;
-                            cx.notify();
-                        }
-                    }))
-                    .child(format!("🖥 Discovered Hosts ({})", modal.discovered.len())),
+                AppButton::control(
+                    "infra-tab-discovered",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Md,
+                    current_tab == InfraModalTab::Discovered,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Some(m) = &mut app.infra_modal {
+                        m.active_tab = InfraModalTab::Discovered;
+                        cx.notify();
+                    }
+                }))
+                .child(format!("🖥 Discovered Hosts ({})", modal.discovered.len())),
             )
             .child(
-                div()
-                    .id("infra-tab-ansible")
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(if current_tab == InfraModalTab::Ansible {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(MacTheme::SEPARATOR)
-                    })
-                    .bg(if current_tab == InfraModalTab::Ansible {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(0x323236)
-                    })
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(if current_tab == InfraModalTab::Ansible {
-                        rgb(0xffffff)
-                    } else {
-                        rgb(MacTheme::TEXT_SECONDARY)
-                    })
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        if current_tab == InfraModalTab::Ansible {
-                            s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                        } else {
-                            s.bg(rgb(MacTheme::SURFACE_HOVER))
-                        }
-                    })
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if let Some(m) = &mut app.infra_modal {
-                            m.active_tab = InfraModalTab::Ansible;
-                            cx.notify();
-                        }
-                    }))
-                    .child("🅰️ Ansible Inventory"),
+                AppButton::control(
+                    "infra-tab-ansible",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Md,
+                    current_tab == InfraModalTab::Ansible,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Some(m) = &mut app.infra_modal {
+                        m.active_tab = InfraModalTab::Ansible;
+                        cx.notify();
+                    }
+                }))
+                .child("🅰️ Ansible Inventory"),
             );
+        let tabs = tabs.child(
+            crate::ui::components::AppButton::control(
+                "infra-tab-managed-discovery",
+                crate::ui::components::ButtonVariant::Secondary,
+                crate::ui::components::ButtonSize::Md,
+                current_tab == InfraModalTab::Managed,
+            )
+            .child("Discovery")
+            .on_click(cx.listener(|app, _, _, cx| app.open_discovery_panel(cx))),
+        );
         modal_box = modal_box.child(tabs);
 
         match current_tab {
+            InfraModalTab::Managed => {
+                if let Some(panel) = &modal.managed {
+                    modal_box = modal_box.child(self.render_managed_discovery(panel, cx));
+                }
+            }
             InfraModalTab::Providers => {
                 // Add Provider Form
                 let current_kind = modal.new_provider_kind;
@@ -256,160 +172,64 @@ impl Shellumi {
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .id("kind-aws")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(if current_kind == CloudProviderKind::Aws {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(MacTheme::SEPARATOR)
-                            })
-                            .bg(if current_kind == CloudProviderKind::Aws {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(0x323236)
-                            })
-                            .text_xs()
-                            .text_color(if current_kind == CloudProviderKind::Aws {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(MacTheme::TEXT_PRIMARY)
-                            })
-                            .cursor_pointer()
-                            .hover(move |s| {
-                                if current_kind == CloudProviderKind::Aws {
-                                    s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                                } else {
-                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                }
-                            })
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Some(m) = &mut app.infra_modal {
-                                    m.new_provider_kind = CloudProviderKind::Aws;
-                                    cx.notify();
-                                }
-                            }))
-                            .child("☁️ AWS"),
+                        AppButton::control(
+                            "kind-aws",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            current_kind == CloudProviderKind::Aws,
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            if let Some(m) = &mut app.infra_modal {
+                                m.new_provider_kind = CloudProviderKind::Aws;
+                                cx.notify();
+                            }
+                        }))
+                        .child("☁️ AWS"),
                     )
                     .child(
-                        div()
-                            .id("kind-azure")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(if current_kind == CloudProviderKind::Azure {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(MacTheme::SEPARATOR)
-                            })
-                            .bg(if current_kind == CloudProviderKind::Azure {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(0x323236)
-                            })
-                            .text_xs()
-                            .text_color(if current_kind == CloudProviderKind::Azure {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(MacTheme::TEXT_PRIMARY)
-                            })
-                            .cursor_pointer()
-                            .hover(move |s| {
-                                if current_kind == CloudProviderKind::Azure {
-                                    s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                                } else {
-                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                }
-                            })
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Some(m) = &mut app.infra_modal {
-                                    m.new_provider_kind = CloudProviderKind::Azure;
-                                    cx.notify();
-                                }
-                            }))
-                            .child("🔷 Azure"),
+                        AppButton::control(
+                            "kind-azure",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            current_kind == CloudProviderKind::Azure,
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            if let Some(m) = &mut app.infra_modal {
+                                m.new_provider_kind = CloudProviderKind::Azure;
+                                cx.notify();
+                            }
+                        }))
+                        .child("🔷 Azure"),
                     )
                     .child(
-                        div()
-                            .id("kind-do")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(if current_kind == CloudProviderKind::DigitalOcean {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(MacTheme::SEPARATOR)
-                            })
-                            .bg(if current_kind == CloudProviderKind::DigitalOcean {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(0x323236)
-                            })
-                            .text_xs()
-                            .text_color(if current_kind == CloudProviderKind::DigitalOcean {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(MacTheme::TEXT_PRIMARY)
-                            })
-                            .cursor_pointer()
-                            .hover(move |s| {
-                                if current_kind == CloudProviderKind::DigitalOcean {
-                                    s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                                } else {
-                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                }
-                            })
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Some(m) = &mut app.infra_modal {
-                                    m.new_provider_kind = CloudProviderKind::DigitalOcean;
-                                    cx.notify();
-                                }
-                            }))
-                            .child("🌊 DigitalOcean"),
+                        AppButton::control(
+                            "kind-do",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            current_kind == CloudProviderKind::DigitalOcean,
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            if let Some(m) = &mut app.infra_modal {
+                                m.new_provider_kind = CloudProviderKind::DigitalOcean;
+                                cx.notify();
+                            }
+                        }))
+                        .child("🌊 DigitalOcean"),
                     )
                     .child(
-                        div()
-                            .id("kind-ansible")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(if current_kind == CloudProviderKind::Ansible {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(MacTheme::SEPARATOR)
-                            })
-                            .bg(if current_kind == CloudProviderKind::Ansible {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(0x323236)
-                            })
-                            .text_xs()
-                            .text_color(if current_kind == CloudProviderKind::Ansible {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(MacTheme::TEXT_PRIMARY)
-                            })
-                            .cursor_pointer()
-                            .hover(move |s| {
-                                if current_kind == CloudProviderKind::Ansible {
-                                    s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER))
-                                } else {
-                                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                }
-                            })
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Some(m) = &mut app.infra_modal {
-                                    m.new_provider_kind = CloudProviderKind::Ansible;
-                                    cx.notify();
-                                }
-                            }))
-                            .child("🅰️ Ansible"),
+                        AppButton::control(
+                            "kind-ansible",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            current_kind == CloudProviderKind::Ansible,
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            if let Some(m) = &mut app.infra_modal {
+                                m.new_provider_kind = CloudProviderKind::Ansible;
+                                cx.notify();
+                            }
+                        }))
+                        .child("🅰️ Ansible"),
                     );
 
                 let add_form = div()
@@ -442,23 +262,16 @@ impl Shellumi {
                             .gap_2()
                             .child(div().flex_1().child(modal.new_provider_path.clone()))
                             .child(
-                                div()
-                                    .id("create-provider-btn")
-                                    .px_4()
-                                    .py_1p5()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(rgb(MacTheme::ACCENT_BLUE))
-                                    .bg(rgb(MacTheme::ACCENT_BLUE))
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(0xffffff))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.create_infra_provider(cx);
-                                    }))
-                                    .child("+ Add Provider"),
+                                AppButton::control(
+                                    "create-provider-btn",
+                                    ButtonVariant::Primary,
+                                    ButtonSize::Md,
+                                    false,
+                                )
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.create_infra_provider(cx);
+                                }))
+                                .child("+ Add Provider"),
                             ),
                     );
                 modal_box = modal_box.child(add_form);
@@ -525,9 +338,9 @@ impl Shellumi {
                                                 .px_1p5()
                                                 .py_0p5()
                                                 .rounded_sm()
-                                                .bg(rgb(0x183048))
+                                                .bg(rgb(MacTheme::SURFACE_HOVER))
                                                 .text_xs()
-                                                .text_color(rgb(MacTheme::ACCENT_BLUE))
+                                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
                                                 .child(p.provider_kind.to_uppercase()),
                                         ),
                                 ),
@@ -538,40 +351,28 @@ impl Shellumi {
                                     .items_center()
                                     .gap_2()
                                     .child(
-                                        div()
-                                            .id(("sync-prov-btn", p_idx))
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .border_1()
-                                            .border_color(rgb(MacTheme::SEPARATOR))
-                                            .bg(rgb(0x323236))
-                                            .text_xs()
-                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.sync_infra_provider(sync_pid.clone(), cx);
-                                            }))
-                                            .child("⚡ Sync"),
+                                        AppButton::control(
+                                            ("sync-prov-btn", p_idx),
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                            false,
+                                        )
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.sync_infra_provider(sync_pid.clone(), cx);
+                                        }))
+                                        .child("⚡ Sync"),
                                     )
                                     .child(
-                                        div()
-                                            .id(("del-prov-btn", p_idx))
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .border_1()
-                                            .border_color(rgb(MacTheme::SEPARATOR))
-                                            .bg(rgb(0x323236))
-                                            .text_xs()
-                                            .text_color(rgb(MacTheme::DANGER))
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(rgb(0x4a1818)))
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.delete_infra_provider(pid.clone(), cx);
-                                            }))
-                                            .child("🗑 Delete"),
+                                        AppButton::control(
+                                            ("del-prov-btn", p_idx),
+                                            ButtonVariant::Danger,
+                                            ButtonSize::Sm,
+                                            false,
+                                        )
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            app.delete_infra_provider(pid.clone(), cx);
+                                        }))
+                                        .child("🗑 Delete"),
                                     ),
                             );
                         prov_list = prov_list.child(card);
@@ -676,33 +477,26 @@ impl Shellumi {
                                         .px_2p5()
                                         .py_1()
                                         .rounded_md()
-                                        .bg(rgb(0x133820))
+                                        .bg(rgb(MacTheme::SURFACE_HOVER))
                                         .border_1()
                                         .border_color(rgb(MacTheme::SUCCESS))
                                         .text_xs()
-                                        .text_color(rgb(MacTheme::SUCCESS))
+                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
                                         .child(format!(
                                             "✅ Imported (ID: {})",
                                             h.imported_host_id.unwrap_or(0)
                                         ))
                                 } else {
-                                    div()
-                                        .id(("import-host-btn", h_idx))
-                                        .px_3()
-                                        .py_1()
-                                        .rounded_md()
-                                        .border_1()
-                                        .border_color(rgb(MacTheme::ACCENT_BLUE))
-                                        .bg(rgb(MacTheme::ACCENT_BLUE))
-                                        .text_xs()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(0xffffff))
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.import_discovered_host_into_inventory(h_idx, cx);
-                                        }))
-                                        .child("📥 Import Host")
+                                    AppButton::control(
+                                        ("import-host-btn", h_idx),
+                                        ButtonVariant::Primary,
+                                        ButtonSize::Sm,
+                                        false,
+                                    )
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.import_discovered_host_into_inventory(h_idx, cx);
+                                    }))
+                                    .child("📥 Import Host")
                                 }
                             });
                         disc_list = disc_list.child(row);
@@ -738,39 +532,15 @@ impl Shellumi {
                             .flex()
                             .gap_3()
                             .child(
-                                div()
-                                    .id("export-ansible-ini-btn")
-                                    .px_4()
-                                    .py_2()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(rgb(MacTheme::ACCENT_BLUE))
-                                    .bg(rgb(MacTheme::ACCENT_BLUE))
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(0xffffff))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
-                                    .on_click(cx.listener(|app, _, _, cx| {
+                                AppButton::control("export-ansible-ini-btn", ButtonVariant::Primary, ButtonSize::Md, false)
+                    .on_click(cx.listener(|app, _, _, cx| {
                                         app.export_ansible_inventory_file(false, cx);
                                     }))
                                     .child("📤 Export to Ansible INI"),
                             )
                             .child(
-                                div()
-                                    .id("export-ansible-yaml-btn")
-                                    .px_4()
-                                    .py_2()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(rgb(MacTheme::SEPARATOR))
-                                    .bg(rgb(0x323236))
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                                    .on_click(cx.listener(|app, _, _, cx| {
+                                AppButton::control("export-ansible-yaml-btn", ButtonVariant::Secondary, ButtonSize::Md, false)
+                    .on_click(cx.listener(|app, _, _, cx| {
                                         app.export_ansible_inventory_file(true, cx);
                                     }))
                                     .child("📤 Export to Ansible YAML"),
