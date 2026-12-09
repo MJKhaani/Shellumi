@@ -33,8 +33,9 @@ internal class DeviceVaultUnlock(private val activity: FragmentActivity) {
         get() = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             (if (Build.VERSION.SDK_INT >= 30) BiometricManager.Authenticators.DEVICE_CREDENTIAL else 0)
 
-    fun available(): Boolean = BiometricManager.from(context).canAuthenticate(authenticators) ==
-        BiometricManager.BIOMETRIC_SUCCESS
+    fun available(): Boolean = try {
+        BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+    } catch (_: Exception) { false }
 
     fun methodsLabel(): String = if (Build.VERSION.SDK_INT >= 30)
         "Fingerprint, supported face unlock, or device PIN/pattern/password"
@@ -175,7 +176,6 @@ internal class DeviceVaultUnlock(private val activity: FragmentActivity) {
             associated = binding(root, id)
             cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, createKey(id))
-            cipher.updateAAD(associated)
         } catch (_: Exception) {
             verified.fill(0)
             disable(id)
@@ -189,6 +189,7 @@ internal class DeviceVaultUnlock(private val activity: FragmentActivity) {
                 try {
                     check(VaultNative.epoch() == epoch)
                     check(binding(root, id).contentEquals(associated))
+                    authorized.updateAAD(associated)
                     val encrypted = authorized.doFinal(verified)
                     check(authorized.iv.size == 12)
                     val target = file(id)
@@ -227,6 +228,7 @@ internal class DeviceVaultUnlock(private val activity: FragmentActivity) {
                     try {
                         check(VaultNative.epoch() == epoch)
                         check(binding(root, id).contentEquals(associated))
+                        authorized.updateAAD(associated)
                         plaintext = authorized.doFinal(bytes, 45, bytes.size - 45)
                         require(plaintext.size in 1..1024)
                     } catch (_: Exception) {
