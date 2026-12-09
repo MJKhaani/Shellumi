@@ -353,8 +353,10 @@ impl MobileLocalVault {
         if default_vault_state(root)? != LocalVaultState::Missing {
             return Err(MobileVaultError::AlreadyExists);
         }
-        if bytes.is_empty() || bytes.len() > 16 * 1024 * 1024
-            || backup_password.is_empty() || backup_password.len() > 1024
+        if bytes.is_empty()
+            || bytes.len() > 16 * 1024 * 1024
+            || backup_password.is_empty()
+            || backup_password.len() > 1024
         {
             return Err(MobileVaultError::InvalidBackup);
         }
@@ -379,10 +381,8 @@ impl MobileLocalVault {
             .map_err(|_| MobileVaultError::Storage)?
             .is_none()
         {
-            let context = shellumi_core::VaultContext::new(
-                default_id(),
-                shellumi_core::VaultLocation::Local,
-            );
+            let context =
+                shellumi_core::VaultContext::new(default_id(), shellumi_core::VaultLocation::Local);
             vault
                 .store
                 .register_vault_context("Default Vault", &context)
@@ -616,27 +616,51 @@ mod tests {
             .export_recovery_snapshot("Backup-password-123!", &credentials)
             .await
             .unwrap();
-        assert!(!std::str::from_utf8(&bytes).unwrap().contains("Restorable host"));
+        assert!(!std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains("Restorable host"));
         assert!(MobileLocalVault::restore_default_snapshot(
-            target.path(), &bytes, "wrong password", &code, &credentials,
+            target.path(),
+            &bytes,
+            "wrong password",
+            &code,
+            &credentials,
         )
         .await
         .is_err());
-        assert_eq!(default_vault_state(target.path()), Ok(LocalVaultState::Missing));
+        assert_eq!(
+            default_vault_state(target.path()),
+            Ok(LocalVaultState::Missing)
+        );
         assert!(MobileLocalVault::restore_default_snapshot(
-            target.path(), &bytes, "Backup-password-123!", &"0".repeat(64), &credentials,
+            target.path(),
+            &bytes,
+            "Backup-password-123!",
+            &"0".repeat(64),
+            &credentials,
         )
         .await
         .is_err());
         let (restored, recovery_code) = MobileLocalVault::restore_default_snapshot(
-            target.path(), &bytes, "Backup-password-123!", &code, &credentials,
+            target.path(),
+            &bytes,
+            "Backup-password-123!",
+            &code,
+            &credentials,
         )
         .await
         .unwrap();
-        assert_eq!(restored.store().list().await.unwrap()[0].name, "Restorable host");
+        assert_eq!(
+            restored.store().list().await.unwrap()[0].name,
+            "Restorable host"
+        );
         restored.lock().await.unwrap();
         assert!(MobileLocalVault::restore_default_snapshot(
-            target.path(), &bytes, "Backup-password-123!", &code, &credentials,
+            target.path(),
+            &bytes,
+            "Backup-password-123!",
+            &code,
+            &credentials,
         )
         .await
         .is_err());
