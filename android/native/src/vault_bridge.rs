@@ -7,7 +7,8 @@ use jni::{
     JNIEnv,
 };
 use serde_json::{json, Value};
-use shellumi_core::parse_quick_connect_target;
+use shellumi_core::{parse_quick_connect_target, HostGroup, Snippet};
+use shellumi_storage::SavedHost;
 use shellumi_storage::mobile_vault::{default_vault_state, LocalVaultState, MobileLocalVault};
 use std::{
     path::PathBuf,
@@ -25,6 +26,7 @@ type Reply = Sender<Value>;
 enum Request {
     Inventory(Reply),
     AddSsh(String, String, Reply),
+    Mutate(Value, Reply),
     Stop,
 }
 
@@ -66,6 +68,157 @@ fn worker_current(token: i64) -> bool {
     })
 }
 
+fn editable_host(h: &SavedHost) -> bool {
+    h.protocol == "ssh"
+        && h.identity_id.is_none()
+        && h.jump_host.is_none()
+        && h.startup_snippet_id.is_none()
+        && h.protocol_config.is_none()
+        && !h.auth_dependency_unresolved
+        && h.unresolved_identity_name.is_none()
+}
+
+fn field<'a>(value: &'a Value, key: &str, max: usize) -> Option<&'a str> {
+    value.get(key)?.as_str().filter(|s| s.len() <= max)
+}
+
+async fn mutate(vault: &mut MobileLocalVault, value: Value) -> Value {
+    let store = vault.store_mut();
+    match value["op"].as_str() {
+        Some("save_host") => {
+            let Some(name) = field(&value, "name", 128).filter(|s| !s.trim().is_empty()) else {
+                return failure("invalid_host");
+            };
+            let Some(target) = field(&value, "target", 1024) else {
+                return failure("invalid_host");
+            };
+            let Ok(dest) = parse_quick_connect_target(target) else {
+                return failure("invalid_host");
+            };
+            let group = value["group"].as_str().filter(|s| !s.is_empty());
+            if let Some(group) = group {
+                if group.len() > 128 || !matches!(store.get_group(group).await, Ok(Some(_))) {
+                    return failure("invalid_group");
+                }
+            }
+            if let Some(id) = value["id"].as_i64() {
+                let Ok(Some(old)) = store.get_host(id).await else {
+                    return failure("not_found");
+                };
+                if !editable_host(&old) {
+                    return failure("unsupported_edit");
+                }
+                match store
+                    .update_full(id, name, &dest, group, &old.tags, None, None, "ssh", None, None)
+                    .await
+                {
+                    Ok(true) => json!({"ok": true}),
+                    _ => failure("save_failed"),
+                }
+            } else {
+                match store.add(name, &dest, group, &[], None, None).await {
+                    Ok(id) => json!({"ok": true, "id": id}),
+                    Err(_) => failure("save_failed"),
+                }
+            }
+        }
+        Some("delete_host") => {
+            let Some(id) = value["id"].as_i64() else {
+                return failure("invalid_host");
+            };
+            let Ok(Some(host)) = store.get_host(id).await else {
+                return failure("not_found");
+            };
+            if !editable_host(&host) {
+                return failure("unsupported_edit");
+            }
+            if !matches!(store.list_tunnels().await, Ok(t) if !t.iter().any(|t| t.host_id == Some(id))) {
+                return failure("dependent_records");
+            }
+            // Workspaces may reference host IDs. Do not delete hosts while any
+            // workspace exists until the shared dependency checks are integrated.
+            if !matches!(store.list_workspaces().await, Ok(w) if w.is_empty()) {
+                return failure("dependent_records");
+            }
+            match store.delete(id).await {
+                Ok(true) => json!({"ok": true}),
+                _ => failure("save_failed"),
+            }
+        }
+        Some("save_group") => {
+            let Some(name) = field(&value, "name", 128) else {
+                return failure("invalid_group");
+            };
+            let parent = value["parent"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+            if parent.as_ref().is_some_and(|p| p.len() > 128) {
+                return failure("invalid_group");
+            }
+            let original = value["original"].as_str();
+            let mut group = if let Some(original) = original {
+                match store.get_group(original).await {
+                    Ok(Some(g)) => g,
+                    _ => return failure("not_found"),
+                }
+            } else {
+                match HostGroup::new(name, None, None, &[]) {
+                    Ok(g) => g,
+                    Err(_) => return failure("invalid_group"),
+                }
+            };
+            group.name = name.trim().to_owned();
+            group.parent_group = parent;
+            match store.save_group_with_links(original, &group).await {
+                Ok(true) => json!({"ok": true}),
+                _ => failure("save_failed"),
+            }
+        }
+        Some("delete_group") => {
+            let Some(name) = field(&value, "name", 128) else {
+                return failure("invalid_group");
+            };
+            if !matches!(store.list().await, Ok(h) if !h.iter().any(|h| h.group_name.as_deref() == Some(name))) {
+                return failure("dependent_records");
+            }
+            match store.delete_group(name).await {
+                Ok(true) => json!({"ok": true}),
+                _ => failure("dependent_records"),
+            }
+        }
+        Some("save_snippet") => {
+            let (Some(name), Some(command)) = (field(&value, "name", 128), field(&value, "command", 8192)) else {
+                return failure("invalid_snippet");
+            };
+            let description = field(&value, "description", 2048).filter(|s| !s.is_empty()).map(str::to_owned);
+            if let Some(id) = value["id"].as_i64() {
+                let Ok(Some(old)) = store.get_snippet(id).await else {
+                    return failure("not_found");
+                };
+                // Preserve desktop variable metadata by refusing edits to
+                // parameterized snippets until the variable editor exists.
+                if !old.variables.is_empty() {
+                    return failure("unsupported_edit");
+                }
+                let Ok(snippet) = Snippet::new(name, command, description, &old.tags) else {
+                    return failure("invalid_snippet");
+                };
+                match store.update_snippet(id, &snippet).await {
+                    Ok(true) => json!({"ok": true}),
+                    _ => failure("save_failed"),
+                }
+            } else {
+                let Ok(snippet) = Snippet::new(name, command, description, &[]) else {
+                    return failure("invalid_snippet");
+                };
+                match store.add_snippet(&snippet).await {
+                    Ok(id) => json!({"ok": true, "id": id}),
+                    Err(_) => failure("save_failed"),
+                }
+            }
+        }
+        _ => failure("invalid_operation"),
+    }
+}
+
 async fn inventory(vault: &MobileLocalVault) -> Result<Value, shellumi_storage::StorageError> {
     let store = vault.store();
     let hosts = store
@@ -79,6 +232,7 @@ async fn inventory(vault: &MobileLocalVault) -> Result<Value, shellumi_storage::
             } else {
                 host.to_owned()
             };
+            let editable = editable_host(&h);
             let direct = h.protocol == "ssh"
                 && h.group_name.is_none()
                 && h.identity_id.is_none()
@@ -89,7 +243,7 @@ async fn inventory(vault: &MobileLocalVault) -> Result<Value, shellumi_storage::
             json!({
                 "id": h.id, "name": h.name,
                 "target": format!("{}@{}:{}", h.destination.username(), address, h.destination.port()),
-                "protocol": h.protocol, "group": h.group_name, "direct": direct
+                "protocol": h.protocol, "group": h.group_name, "direct": direct, "editable": editable
             })
         })
         .collect::<Vec<_>>();
@@ -109,7 +263,7 @@ async fn inventory(vault: &MobileLocalVault) -> Result<Value, shellumi_storage::
         .list_snippets()
         .await?
         .into_iter()
-        .map(|s| json!({"name": s.name}))
+        .map(|s| json!({"id": s.id, "name": s.name, "command": s.command, "description": s.description, "editable": s.variables.is_empty()}))
         .collect::<Vec<_>>();
     let workspaces = store
         .list_workspaces()
@@ -260,6 +414,10 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
                             };
                             let _ = tx.send(value);
                         }
+                        Request::Mutate(value, tx) => {
+                            let result = runtime.block_on(mutate(&mut vault, value));
+                            let _ = tx.send(result);
+                        }
                         Request::Stop => break,
                     }
                 }
@@ -346,4 +504,20 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_closeAll(
 #[no_mangle]
 pub extern "system" fn Java_org_shellumi_android_VaultNative_epoch(_: JNIEnv, _: JClass) -> jlong {
     registry().lock().map(|r| r.epoch).unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_mutate(
+    mut env: JNIEnv,
+    _: JClass,
+    token: jlong,
+    payload: JString,
+) -> jstring {
+    let Some(payload) = jtext(&mut env, &payload).filter(|s| s.len() <= 32768) else {
+        return reply(&mut env, failure("invalid_operation"));
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&payload) else {
+        return reply(&mut env, failure("invalid_operation"));
+    };
+    reply(&mut env, request(token, |tx| Request::Mutate(value, tx)))
 }
