@@ -53,7 +53,7 @@ private fun message(code: String): String = when (code) {
 }
 
 @Composable
-internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, onLock: () -> Unit) {
+internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, onLock: () -> Unit, deviceUnlock: DeviceVaultUnlock) {
     val context = LocalContext.current
     val root = remember { File(context.noBackupFilesDir, "shared-vault").absolutePath }
     val backend = remember { AndroidCredentialBackend(context.applicationContext) }
@@ -71,6 +71,18 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
+    var enrollDevice by remember { mutableStateOf(false) }
+    var deviceEnabled by remember { mutableStateOf(false) }
+    var deviceAvailable by remember { mutableStateOf(false) }
+    var deviceNotice by remember { mutableStateOf("") }
+
+    LaunchedEffect(foreground, selectedVaultId, revision) {
+        if (foreground) {
+            deviceAvailable = deviceUnlock.available()
+            deviceEnabled = deviceUnlock.enabled(selectedVaultId)
+        }
+    }
+    DisposableEffect(deviceUnlock) { onDispose { deviceUnlock.cancel() } }
 
     LaunchedEffect(foreground, revision) {
         if (foreground && token == 0L && !busy) {
@@ -78,52 +90,110 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
         }
     }
 
-    fun open(create: Boolean, backup: ByteArray = ByteArray(0), publication: String = "", backupPassword: String? = null) {
-        if (!foreground || busy) { backup.fill(0); return }
-        val epoch = VaultNative.epoch()
-        val bytes = (backupPassword ?: password).toByteArray(Charsets.UTF_8)
+    fun open(create: Boolean, backup: ByteArray = ByteArray(0), publication: String = "",
+             backupPassword: String? = null, deviceSecret: ByteArray? = null, deviceEpoch: Long? = null) {
+        if (!foreground || busy) { backup.fill(0); deviceSecret?.fill(0); return }
+        val epoch = deviceEpoch ?: VaultNative.epoch()
+        if (VaultNative.epoch() != epoch) { backup.fill(0); deviceSecret?.fill(0); return }
+        val bytes = deviceSecret ?: (backupPassword ?: password).toByteArray(Charsets.UTF_8)
+        val shouldEnroll = enrollDevice && deviceSecret == null && deviceAvailable && !deviceEnabled
+        val vaultId = selectedVaultId
         password = ""
         confirm = ""
         busy = true
         notice = ""
         scope.launch {
+            var handedOff = false
             try {
                 val result = withContext(Dispatchers.IO) {
-                    try { JSONObject(VaultNative.open(root, name.trim(), bytes, create, epoch, backend, selectedVaultId, backup, publication)) }
-                    finally { bytes.fill(0); backup.fill(0) }
+                    JSONObject(VaultNative.open(root, name.trim(), bytes, create, epoch, backend, vaultId, backup, publication))
                 }
+                if (VaultNative.epoch() != epoch) return@launch
                 if (result.optBoolean("ok")) {
                     restoredRecoveryCode = if (result.isNull("recovery_code")) "" else result.optString("recovery_code")
-                    token = result.getLong("token")
-                }
-                else {
+                    val opened = result.getLong("token")
+                    if (shouldEnroll) {
+                        // The native engine has verified the supplied unlock secret.
+                        // Keep the workspace hidden until the optional prompt finishes.
+                        val verified = bytes.copyOf()
+                        handedOff = true
+                        deviceUnlock.enroll(root, vaultId, verified, epoch) { failure ->
+                            if (VaultNative.epoch() == epoch) {
+                                deviceEnabled = deviceUnlock.enabled(vaultId)
+                                deviceNotice = failure ?: "Device unlock enabled on this device."
+                                enrollDevice = false
+                                token = opened
+                                busy = false
+                            }
+                        }
+                    } else {
+                        token = opened
+                    }
+                } else {
                     notice = message(result.optString("error"))
-                    diskState = withContext(Dispatchers.IO) { VaultNative.state(root) }
+                    if (deviceSecret != null) notice = "Device unlock did not open the vault. Enter the vault password or recovery code."
+                    diskState = if (vaultId.isNotEmpty()) "ready" else withContext(Dispatchers.IO) { VaultNative.state(root) }
                     page = if (diskState == "missing" && publication.isEmpty()) 1 else 0
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 notice = "Could not open the shared vault."
-                diskState = withContext(Dispatchers.IO) { VaultNative.state(root) }
+                diskState = if (vaultId.isNotEmpty()) "ready" else withContext(Dispatchers.IO) { VaultNative.state(root) }
             } finally {
                 bytes.fill(0)
                 backup.fill(0)
-                busy = false
+                if (!handedOff) busy = false
             }
+        }
+    }
+
+    fun unlockWithDevice() {
+        if (!foreground || busy || !deviceEnabled || !deviceAvailable) return
+        val epoch = VaultNative.epoch()
+        val id = selectedVaultId
+        busy = true
+        notice = ""
+        password = ""
+        confirm = ""
+        deviceUnlock.unlock(root, id, epoch) { secret, failure ->
+            if (VaultNative.epoch() != epoch || selectedVaultId != id) {
+                secret?.fill(0)
+                return@unlock
+            }
+            busy = false
+            if (secret != null) open(false, deviceSecret = secret, deviceEpoch = epoch)
+            else notice = failure ?: "Use your vault password."
         }
     }
 
     if (token > 0L) {
         key(token) {
-            VaultWorkspace(token, foreground, onPicking, onLock, selectedVaultName, selectedVaultId.isEmpty(), onSwitch = { id, label ->
+            VaultWorkspace(token, foreground, onPicking, onLock, selectedVaultName, selectedVaultId.isEmpty(),
+                deviceEnabled, deviceAvailable, onDeviceSettings = {
+                    if (deviceEnabled) {
+                        deviceNotice = if (deviceUnlock.disable(selectedVaultId)) "Device unlock disabled. Your vault password is unchanged." else "Could not remove device unlock. Try again."
+                        deviceEnabled = deviceUnlock.enabled(selectedVaultId)
+                    } else {
+                        deviceNotice = ""
+                        // Enabling requires a new verified password open, not just an unlocked UI.
+                        onLock()
+                    }
+                }, onSwitch = { id, label ->
                 token = 0L
                 selectedVaultId = id
                 selectedVaultName = label
+                enrollDevice = false
+                deviceEnabled = deviceUnlock.enabled(id)
+                deviceNotice = ""
                 password = ""
                 confirm = ""
                 notice = ""
                 diskState = "ready"
             })
+        }
+        if (deviceNotice.isNotEmpty() && restoredRecoveryCode.isEmpty()) {
+            AlertDialog(onDismissRequest = { deviceNotice = "" }, title = { Text("Device unlock") },
+                text = { Text(deviceNotice) }, confirmButton = { TextButton(onClick = { deviceNotice = "" }) { Text("OK") } })
         }
         if (restoredRecoveryCode.isNotEmpty()) {
             AlertDialog(onDismissRequest = {}, title = { Text("Save your new recovery code") },
@@ -163,6 +233,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
                             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             enabled = !busy, singleLine = true)
                         Text("Use at least 12 characters with uppercase, lowercase, a number and a symbol. The shared engine verifies the actual policy.")
+                        DeviceUnlockOption(enrollDevice, deviceAvailable && !busy, deviceUnlock.methodsLabel()) { enrollDevice = it }
                         Button(enabled = foreground && !busy && name.isNotBlank() && password.length >= 12 && password == confirm,
                             onClick = { page = 2 }, modifier = Modifier.fillMaxWidth()) { Text("Review") }
                         TextButton(onClick = { password = ""; confirm = ""; page = 0 }, enabled = !busy) { Text("Back") }
@@ -171,6 +242,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
                         Text("Review and finish", style = MaterialTheme.typography.titleLarge)
                         Text("Vault: $name")
                         Text("Mode: local encrypted vault. Cloud providers are not configured.")
+                        Text("Device unlock: " + if (enrollDevice) "Enable after setup (system authentication required)" else "Off")
                         Text("The vault will lock when the app leaves the foreground. Keep your password safe. You can generate a recovery code from the Vaults section after setup.")
                         Button(enabled = foreground && !busy, onClick = { open(true) }, modifier = Modifier.fillMaxWidth()) { Text("Initialize vault") }
                         TextButton(enabled = !busy, onClick = { page = 1 }) { Text("Back") }
@@ -179,9 +251,18 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
             }
             "ready" -> {
                 Text("Unlock " + selectedVaultName, style = MaterialTheme.typography.titleLarge)
+                if (deviceEnabled) {
+                    Button(enabled = foreground && !busy && deviceAvailable, onClick = { unlockWithDevice() }, modifier = Modifier.fillMaxWidth()) { Text("Unlock with device security") }
+                    Text(deviceUnlock.methodsLabel(), style = MaterialTheme.typography.bodySmall)
+                    TextButton(enabled = foreground && !busy, onClick = {
+                        notice = if (deviceUnlock.disable(selectedVaultId)) "Device unlock disabled. Enter your vault password to re-enable it." else "Could not remove the device shortcut."
+                        deviceEnabled = deviceUnlock.enabled(selectedVaultId)
+                    }) { Text("Remove device unlock") }
+                }
                 OutlinedTextField(password, { password = it }, label = { Text("Vault password or recovery code") },
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     enabled = !busy, singleLine = true)
+                if (!deviceEnabled) DeviceUnlockOption(enrollDevice, deviceAvailable && !busy, deviceUnlock.methodsLabel()) { enrollDevice = it }
                 Button(enabled = foreground && !busy && password.isNotEmpty(), onClick = { open(false) },
                     modifier = Modifier.fillMaxWidth()) { Text("Unlock") }
                 if (selectedVaultId.isNotEmpty()) TextButton(enabled = !busy, onClick = onLock) { Text("Return to default vault") }
@@ -209,7 +290,8 @@ private data class VaultSession(val id: Long, val title: String, val sftp: Boole
 private data class ConnectionRequest(val target: String, val label: String, val sftp: Boolean, val hostId: Long? = null)
 
 @Composable
-private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean) -> Unit, onLock: () -> Unit, vaultName: String, isDefault: Boolean, onSwitch: (String, String) -> Unit) {
+private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean) -> Unit, onLock: () -> Unit, vaultName: String, isDefault: Boolean,
+    deviceEnabled: Boolean, deviceAvailable: Boolean, onDeviceSettings: () -> Unit, onSwitch: (String, String) -> Unit) {
     val scope = rememberCoroutineScope()
     var inventory by remember { mutableStateOf<JSONObject?>(null) }
     var directory by remember { mutableStateOf(emptyList<JSONObject>()) }
@@ -423,6 +505,11 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 Text("Passwords are encrypted using Android Keystore. Vault records contain references only.", style = MaterialTheme.typography.bodySmall)
             } else if (section == "Vaults") {
                 Text("Current vault: " + vaultName, style = MaterialTheme.typography.titleMedium)
+                Text("Device unlock: " + if (deviceEnabled) "Enabled on this device" else "Off")
+                if (!deviceEnabled) Text("To enable, lock the vault, unlock using your password, and select the device unlock option.", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(enabled = foreground && !saving && (deviceEnabled || deviceAvailable), onClick = onDeviceSettings) {
+                    Text(if (deviceEnabled) "Disable device unlock" else "Lock to enable device unlock")
+                }
                 OutlinedButton(enabled = foreground && !saving, onClick = { dialogError = ""; recoveryDialog = true }) { Text("Generate recovery code") }
                 if (!isDefault) {
                     Text("Vault directory is stored in the default vault. Switching locks the current vault and closes sessions.")
@@ -1066,4 +1153,17 @@ private fun BackupRestoreDialog(
                 onRestore(payload, publication.trim(), secret)
             }) { Text("Verify and restore") } },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } })
+}
+
+@Composable
+private fun DeviceUnlockOption(checked: Boolean, enabled: Boolean, methods: String, onChange: (Boolean) -> Unit) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = checked && enabled, onCheckedChange = onChange, enabled = enabled)
+            Text("Enable device security unlock")
+        }
+        Text(if (enabled) methods + ". Optional, device-local. Keep the vault password and recovery code."
+            else "Set up a supported screen lock or strong biometric in Android settings to enable this option.",
+            style = MaterialTheme.typography.bodySmall)
+    }
 }
