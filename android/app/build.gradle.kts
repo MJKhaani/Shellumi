@@ -10,8 +10,8 @@ android {
         applicationId = "org.shellumi.android.vaultpreview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.0.7-vault-alpha"
+        versionCode = 8
+        versionName = "0.0.8-vault-alpha"
         ndk { abiFilters.addAll(listOf("arm64-v8a", "x86_64")) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
