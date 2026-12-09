@@ -38,6 +38,7 @@ struct Worker {
 #[derive(Default)]
 struct Registry {
     last_token: i64,
+    epoch: i64,
     worker: Option<Worker>,
 }
 
@@ -153,6 +154,7 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
     name: JString,
     password: JByteArray,
     create: jboolean,
+    expected_epoch: jlong,
 ) -> jstring {
     let Some(root) = jtext(&mut env, &root) else {
         return reply(&mut env, failure("invalid_path"));
@@ -176,6 +178,9 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_open(
         let Ok(mut r) = registry().lock() else {
             return reply(&mut env, failure("worker_unavailable"));
         };
+        if r.epoch != expected_epoch {
+            return reply(&mut env, failure("locked"));
+        }
         if r.worker.as_ref().is_some_and(|w| !w.done.load(Ordering::Acquire)) {
             return reply(&mut env, failure("vault_busy"));
         }
@@ -329,10 +334,16 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_closeAll(
     _: JNIEnv,
     _: JClass,
 ) {
-    if let Ok(r) = registry().lock() {
+    if let Ok(mut r) = registry().lock() {
+        r.epoch = r.epoch.wrapping_add(1);
         if let Some(worker) = &r.worker {
             worker.canceled.store(true, Ordering::Release);
             let _ = worker.tx.send(Request::Stop);
         }
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_epoch(_: JNIEnv, _: JClass) -> jlong {
+    registry().lock().map(|r| r.epoch).unwrap_or(-1)
 }
