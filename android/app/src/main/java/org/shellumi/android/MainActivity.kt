@@ -1,7 +1,5 @@
 package org.shellumi.android
 
-import android.app.Activity
-import android.app.KeyguardManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -39,119 +37,61 @@ import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     private var foreground by mutableStateOf(false)
-    private var access by mutableStateOf(AppAccess.SETUP)
-    private var accessNotice by mutableStateOf("")
-    private var authPending by mutableStateOf(false)
-    private var lockEnabled = false
-    private var configuringLock = false
-    private val preferences by lazy { getSharedPreferences("shellumi-onboarding-v1", MODE_PRIVATE) }
-    private val deviceSecurity by lazy { getSystemService(KeyguardManager::class.java) }
-    private val credentialPrompt = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        authPending = false
-        val setup = configuringLock
-        configuringLock = false
-        if (result.resultCode == Activity.RESULT_OK && deviceSecurity.isDeviceSecure) {
-            val permitted = if (setup && access == AppAccess.SETUP) saveSetup(true)
-                else access == AppAccess.LOCKED && lockEnabled && preferences.getBoolean("completed", false)
-            if (permitted) { accessNotice = ""; access = AppAccess.OPEN }
-            else accessNotice = "Authentication context expired. Try again."
-        } else accessNotice = "Device authentication was canceled or unavailable. Shellumi remains locked."
-    }
-
-    private fun saveSetup(enableLock: Boolean): Boolean {
-        if (!preferences.edit().putBoolean("device_lock", enableLock).putBoolean("completed", true).commit()) {
-            accessNotice = "Could not save setup. Try again."
-            return false
-        }
-        lockEnabled = enableLock
-        return true
-    }
-
-    @Suppress("DEPRECATION")
-    private fun requestUnlock(setup: Boolean) {
-        if (authPending) return
-        if (!deviceSecurity.isDeviceSecure) {
-            accessNotice = "Configure a PIN, pattern or password in Android settings first."
-            return
-        }
-        val intent = deviceSecurity.createConfirmDeviceCredentialIntent("Unlock Shellumi", "Confirm your Android device credential")
-        if (intent == null) { accessNotice = "Device authentication unavailable."; return }
-        if (setup && access == AppAccess.OPEN) { closeNative(); access = AppAccess.SETUP }
-        configuringLock = setup
-        authPending = true
-        accessNotice = ""
-        try { credentialPrompt.launch(intent) }
-        catch (_: Exception) { authPending = false; configuringLock = false; accessNotice = "Could not open device authentication." }
-    }
-
-    private fun lockApp() {
-        pickerPending = false
-        retainingPicker = false
-        closeNative()
-        if (lockEnabled) access = AppAccess.LOCKED
-    }
-    private var retainingPicker by mutableStateOf(false)
+    private var lockGeneration by mutableIntStateOf(0)
     private var pickerPending = false
     private val pickerHandler = Handler(Looper.getMainLooper())
     private val pickerExpiry = Runnable { lockApp() }
 
     private fun pickerChanged(active: Boolean) { pickerPending = active }
-    private fun closeNative() {
-        try { NativeBridge.stopAll() } catch (_: LinkageError) {
-            Log.e("Shellumi", "event=native_stop_unavailable")
+    private fun lockApp() {
+        pickerPending = false
+        pickerHandler.removeCallbacks(pickerExpiry)
+        try {
+            VaultNative.closeAll()
+            NativeBridge.stopAll()
+        } catch (_: LinkageError) {
+            Log.e("Shellumi", "event=native_lock_unavailable")
+        } finally {
+            lockGeneration++
         }
     }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
-        lockEnabled = preferences.getBoolean("device_lock", false)
-        access = if (!preferences.getBoolean("completed", false)) AppAccess.SETUP
-            else if (lockEnabled) AppAccess.LOCKED else AppAccess.OPEN
-        val nativeReady = try { NativeBridge.snapshot(0, false); true }
-        catch (_: LinkageError) {
-            Log.e("Shellumi", "event=native_library_unavailable")
-            false
-        }
+        val nativeReady = try { VaultNative.epoch(); NativeBridge.snapshot(0, false); true }
+        catch (_: LinkageError) { false }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFF79E3BA), background = Color(0xFF11191F),
                 surface = Color(0xFF1B272F)
             )) {
                 Surface(Modifier.fillMaxSize()) {
-                    if (nativeReady && access != AppAccess.OPEN) {
-                        AccessScreen(access, accessNotice, authPending,
-                            onEnable = { requestUnlock(true) },
-                            onSkip = { if (!authPending && access == AppAccess.SETUP && saveSetup(false)) access = AppAccess.OPEN },
-                            onUnlock = { requestUnlock(false) })
-                    } else if (nativeReady) {
-                        val store = remember { HostStore(applicationContext) }
-                        val identities = remember { IdentityStore(applicationContext) }
-                        ShellumiApp(store, identities, foreground, retainingPicker, ::pickerChanged, lockEnabled,
-                            onLock = { lockApp() }, onEnableLock = { requestUnlock(true) })
-                    }
-                    else Text("Native engine could not load. Reinstall a complete APK.",
+                    if (nativeReady) key(lockGeneration) {
+                        SharedVaultRoot(foreground, ::pickerChanged, ::lockApp)
+                    } else Text("Native vault engine could not load. Reinstall a complete APK.",
                         Modifier.safeDrawingPadding().padding(24.dp))
                 }
             }
         }
     }
+
     override fun onStart() {
         super.onStart()
         pickerHandler.removeCallbacks(pickerExpiry)
         foreground = true
-        retainingPicker = false
     }
+
     override fun onStop() {
-        retainingPicker = pickerPending
         foreground = false
-        if (retainingPicker) pickerHandler.postDelayed(pickerExpiry, 120_000L)
+        if (pickerPending) pickerHandler.postDelayed(pickerExpiry, 120_000L)
         else lockApp()
         super.onStop()
     }
+
     override fun onDestroy() {
-        pickerHandler.removeCallbacks(pickerExpiry)
-        closeNative()
+        lockApp()
         super.onDestroy()
     }
 }
@@ -449,7 +389,7 @@ private fun ShellumiApp(store: HostStore, identities: IdentityStore, foreground:
     }
 }
 
-private fun validTarget(value: String): Boolean =
+internal fun validTarget(value: String): Boolean =
     value.length <= 1024 && JSONObject(NativeBridge.validate(value)).optBoolean("ok")
 
 internal fun validPinShape(value: String): Boolean =
@@ -710,7 +650,7 @@ private fun ConnectDialog(
 }
 
 @Composable
-private fun ColumnScope.TerminalScreen(id: Long, status: SessionStatus) {
+internal fun ColumnScope.TerminalScreen(id: Long, status: SessionStatus) {
     var inputError by remember { mutableStateOf("") }
     var ctrl by remember { mutableStateOf(false) }
     var alt by remember { mutableStateOf(false) }
