@@ -76,7 +76,7 @@ impl MobileLocalVault {
         name: &str,
         password: &str,
     ) -> Result<Self, MobileVaultError> {
-        if password.chars().count() < 12 || password.len() > 1024 {
+        if password.len() > 1024 || shellumi_core::sync::validate_vault_password(password).is_err() {
             return Err(MobileVaultError::InvalidPassword);
         }
         if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
@@ -109,7 +109,12 @@ impl MobileLocalVault {
         let mut store = HostStore::open_with_key(db_path, Some(&key))
             .await
             .map_err(|_| MobileVaultError::Storage)?;
-        store.set_vault_id(id);
+        store.set_vault_id(id.clone());
+        let context = shellumi_core::VaultContext::new(id, shellumi_core::VaultLocation::Local);
+        store
+            .register_vault_context(name.trim(), &context)
+            .await
+            .map_err(|_| MobileVaultError::Storage)?;
         store
             .checkpoint_truncate()
             .await
@@ -174,7 +179,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
         assert_eq!(default_vault_state(root), Ok(LocalVaultState::Missing));
-        let mut vault = MobileLocalVault::create_default(root, "Default", "test password 123")
+        let mut vault = MobileLocalVault::create_default(root, "Default", "Test-password-123!")
             .await
             .unwrap();
         assert_eq!(default_vault_state(root), Ok(LocalVaultState::Ready));
@@ -189,7 +194,7 @@ mod tests {
         let (db, manifest_path) = paths(root);
         let manifest_before = std::fs::read(&manifest_path).unwrap();
         assert!(matches!(
-            MobileLocalVault::create_default(root, "Other", "another password 123").await,
+            MobileLocalVault::create_default(root, "Other", "Another-password-123!").await,
             Err(MobileVaultError::AlreadyExists)
         ));
         assert!(matches!(
@@ -199,7 +204,7 @@ mod tests {
         assert_eq!(std::fs::read(&manifest_path).unwrap(), manifest_before);
 
         let manifest = VaultManifest::load_from_path(&manifest_path).unwrap();
-        let key = manifest.unlock("test password 123").unwrap();
+        let key = manifest.unlock("Test-password-123!").unwrap();
         let desktop = HostStore::open_existing_with_key(db.to_str().unwrap(), Some(&key))
             .await
             .unwrap();
@@ -208,11 +213,24 @@ mod tests {
         assert_eq!(hosts[0].name, "Test SSH");
         drop(desktop);
 
-        let reopened = MobileLocalVault::unlock_default(root, "test password 123")
+        let reopened = MobileLocalVault::unlock_default(root, "Test-password-123!")
             .await
             .unwrap();
         assert_eq!(reopened.store().list().await.unwrap().len(), 1);
         reopened.lock().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mobile_vault_rejects_invalid_password_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            MobileLocalVault::create_default(dir.path(), "Default", "test password 123").await,
+            Err(MobileVaultError::InvalidPassword)
+        ));
+        assert_eq!(
+            default_vault_state(dir.path()),
+            Ok(LocalVaultState::Missing)
+        );
     }
 
     #[tokio::test]
@@ -226,11 +244,11 @@ mod tests {
             Ok(LocalVaultState::Incomplete)
         );
         assert!(matches!(
-            MobileLocalVault::create_default(dir.path(), "Default", "test password 123").await,
+            MobileLocalVault::create_default(dir.path(), "Default", "Test-password-123!").await,
             Err(MobileVaultError::AlreadyExists)
         ));
         assert!(matches!(
-            MobileLocalVault::unlock_default(dir.path(), "test password 123").await,
+            MobileLocalVault::unlock_default(dir.path(), "Test-password-123!").await,
             Err(MobileVaultError::MissingOrIncomplete)
         ));
         assert_eq!(std::fs::read(db).unwrap(), b"existing data");
