@@ -196,7 +196,7 @@ internal class DeviceVaultUnlock(private val activity: FragmentActivity) {
                     check(target.baseFile.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
                     val output = target.startWrite()
                     try {
-                        output.write(byteArrayOf(1) + associated + authorized.iv + encrypted)
+                        output.write(DeviceUnlockEnvelope.encode(associated, authorized.iv, encrypted))
                         target.finishWrite(output)
                         saved = true
                     } catch (e: Exception) { target.failWrite(output); throw e }
@@ -215,12 +215,20 @@ internal class DeviceVaultUnlock(private val activity: FragmentActivity) {
         }
         try {
             val associated = binding(root, id)
-            val bytes = file(id).openRead().use { it.readBytes() }
-            require(bytes.size in 62..1085 && bytes[0] == 1.toByte())
-            require(bytes.copyOfRange(1, 33).contentEquals(associated))
+            val bytes = file(id).openRead().use { input ->
+                val buffer = ByteArray(DeviceUnlockEnvelope.MAX_BYTES + 1)
+                var count = 0
+                while (count < buffer.size) {
+                    val n = input.read(buffer, count, buffer.size - count)
+                    if (n <= 0) break
+                    count += n
+                }
+                buffer.copyOf(count)
+            }
+            val envelope = DeviceUnlockEnvelope.decode(bytes, associated)
             val key = keyStore().getKey(alias(id), null) as? SecretKey ?: error("Missing key")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes.copyOfRange(33, 45)))
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, envelope.iv))
             cipher.updateAAD(associated)
             authenticate(cipher, "Unlock Shellumi vault", onCancel = {},
                 success = { authorized ->
@@ -229,7 +237,7 @@ internal class DeviceVaultUnlock(private val activity: FragmentActivity) {
                         check(VaultNative.epoch() == epoch)
                         check(binding(root, id).contentEquals(associated))
                         authorized.updateAAD(associated)
-                        plaintext = authorized.doFinal(bytes, 45, bytes.size - 45)
+                        plaintext = authorized.doFinal(envelope.ciphertext)
                         require(plaintext.size in 1..1024)
                     } catch (_: Exception) {
                         plaintext?.fill(0)
@@ -252,5 +260,22 @@ internal class DeviceVaultUnlock(private val activity: FragmentActivity) {
         cancelOperation = null
         previous?.cancelAuthentication()
         cleanup?.invoke()
+    }
+}
+
+/** Small, versioned binary format; the binding is also authenticated as GCM AAD. */
+internal object DeviceUnlockEnvelope {
+    const val MAX_BYTES = 1085
+    data class Parts(val iv: ByteArray, val ciphertext: ByteArray)
+
+    fun encode(binding: ByteArray, iv: ByteArray, ciphertext: ByteArray): ByteArray {
+        require(binding.size == 32 && iv.size == 12 && ciphertext.size in 17..1040)
+        return byteArrayOf(1) + binding + iv + ciphertext
+    }
+
+    fun decode(bytes: ByteArray, binding: ByteArray): Parts {
+        require(binding.size == 32 && bytes.size in 62..MAX_BYTES && bytes[0] == 1.toByte())
+        require(MessageDigest.isEqual(bytes.copyOfRange(1, 33), binding))
+        return Parts(bytes.copyOfRange(33, 45), bytes.copyOfRange(45, bytes.size))
     }
 }
