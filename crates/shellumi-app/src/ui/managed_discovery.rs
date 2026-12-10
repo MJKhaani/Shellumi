@@ -1244,9 +1244,11 @@ impl Shellumi {
                 )
         };
         let menu = expanded.then(|| {
-            let query = panel.identity_query.as_str();
+            // Read the current field during render. The observer resets the
+            // highlight, but its notification may not have flushed yet.
+            let query = panel.identity_search.read(cx).value().trim().to_lowercase();
             let mut options = self.identities.iter().filter(compatible)
-                .filter(|identity| identity.name.to_lowercase().contains(query))
+                .filter(|identity| identity.name.to_lowercase().contains(&query))
                 .map(|identity| (IdentityChoice::Existing(identity.id), identity.name.clone()))
                 .collect::<Vec<_>>();
             options.sort_by_cached_key(|(_, name)| name.to_lowercase());
@@ -1269,6 +1271,16 @@ impl Shellumi {
                     let Some(panel) = app.discovery_mut().filter(|panel| panel.id == id && !panel.busy) else { return; };
                     let Some((which, current)) = panel.identity_picker else { return; };
                     if which != windows { return; }
+                    let key = event.keystroke.key.as_str();
+                    if matches!(key, "down" | "up" | "enter")
+                        && panel.identity_search.read(cx).value().trim().to_lowercase() != query
+                    {
+                        // Never act on results from a previous search frame.
+                        panel.identity_picker = Some((windows, None));
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
+                    }
                     let count = keyboard_options.len();
                     match event.keystroke.key.as_str() {
                         "down" | "up" => {
