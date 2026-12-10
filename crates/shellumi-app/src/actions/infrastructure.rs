@@ -17,7 +17,10 @@ impl Shellumi {
             #[cfg(feature = "monitoring-acceptance")]
             layout: gpui::ScrollHandle::new(),
             managed: None,
-            active_tab: InfraModalTab::Providers,
+            active_tab: InfraModalTab::Managed,
+            tab_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            providers_requested: false,
+            show_provider_form: false,
             providers: Vec::new(),
             selected_provider_id: None,
             discovered: Vec::new(),
@@ -29,10 +32,9 @@ impl Shellumi {
             ansible_is_yaml: false,
             error: None,
             status_message: None,
-            is_loading: true,
+            is_loading: false,
         });
         cx.notify();
-        self.load_infra_providers(cx);
     }
 
     pub(crate) fn open_infrastructure_tab(
@@ -51,15 +53,27 @@ impl Shellumi {
         if self.infra_modal.is_none() {
             self.initialize_infrastructure_page(cx);
         }
+        self.show_infrastructure_tab(tab, cx);
+    }
+
+    pub(crate) fn show_infrastructure_tab(&mut self, tab: InfraModalTab, cx: &mut Context<Self>) {
         if tab == InfraModalTab::Managed {
             self.open_discovery_panel(cx);
         } else if let Some(state) = &mut self.infra_modal {
             state.active_tab = tab;
+            let load_providers = tab == InfraModalTab::Providers && !state.providers_requested;
             cx.notify();
+            if load_providers {
+                self.load_infra_providers(cx);
+            }
         }
     }
 
     fn load_infra_providers(&mut self, cx: &mut Context<Self>) {
+        let scope = self.current_vault_scope();
+        if let Some(modal) = &mut self.infra_modal {
+            modal.providers_requested = true;
+        }
         let Some(path) = self.active_vault_db_path() else {
             if let Some(m) = &mut self.infra_modal {
                 m.is_loading = false;
@@ -102,15 +116,20 @@ impl Shellumi {
         cx.spawn(async move |app, cx| {
             let result = task.await;
             let _ = app.update(cx, |app, cx| {
+                if app.current_vault_scope() != scope {
+                    tracing::debug!("Discarded provider inventory after vault context changed");
+                    return;
+                }
                 if let Some(modal) = &mut app.infra_modal {
                     modal.is_loading = false;
                     match result {
                         Ok((providers, discovered)) => {
-                            let first_id = providers.first().map(|p| p.id.clone());
+                            // Keep the current result filter unless its source disappeared.
+                            modal.selected_provider_id = modal
+                                .selected_provider_id
+                                .take()
+                                .filter(|id| providers.iter().any(|provider| &provider.id == id));
                             modal.providers = providers;
-                            if modal.selected_provider_id.is_none() {
-                                modal.selected_provider_id = first_id;
-                            }
                             modal.discovered = discovered;
                         }
                         Err(e) => {
@@ -396,7 +415,7 @@ impl Shellumi {
 
     pub(crate) fn import_discovered_host_into_inventory(
         &mut self,
-        host_idx: usize,
+        record_id: &str,
         cx: &mut Context<Self>,
     ) {
         let Some(path) = self.active_vault_db_path() else {
@@ -408,7 +427,11 @@ impl Shellumi {
             let Some(m) = &self.infra_modal else {
                 return;
             };
-            let Some(h) = m.discovered.get(host_idx) else {
+            let Some(h) = m
+                .discovered
+                .iter()
+                .find(|h| h.id == record_id && h.imported_host_id.is_none())
+            else {
                 return;
             };
             h.clone()

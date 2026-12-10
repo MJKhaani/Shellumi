@@ -539,8 +539,31 @@ struct TeamModalState {
 enum InfraModalTab {
     Managed,
     Providers,
-    Discovered,
     Ansible,
+}
+
+impl InfraModalTab {
+    const ALL: [Self; 3] = [Self::Managed, Self::Providers, Self::Ansible];
+
+    fn index(self) -> usize {
+        match self {
+            Self::Managed => 0,
+            Self::Providers => 1,
+            Self::Ansible => 2,
+        }
+    }
+
+    fn navigation_target(self, key: &str) -> Option<Self> {
+        let count = Self::ALL.len();
+        let index = match key {
+            "left" => (self.index() + count - 1) % count,
+            "right" => (self.index() + 1) % count,
+            "home" => 0,
+            "end" => count - 1,
+            _ => return None,
+        };
+        Some(Self::ALL[index])
+    }
 }
 
 struct InfraModalState {
@@ -548,6 +571,9 @@ struct InfraModalState {
     layout: gpui::ScrollHandle,
     managed: Option<ui::managed_discovery::DiscoveryPanel>,
     active_tab: InfraModalTab,
+    tab_focus: [FocusHandle; 3],
+    providers_requested: bool,
+    show_provider_form: bool,
     providers: Vec<CloudProviderRecord>,
     selected_provider_id: Option<String>,
     discovered: Vec<DiscoveredHostRecord>,

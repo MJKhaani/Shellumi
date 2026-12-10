@@ -1928,6 +1928,7 @@ fn inventory_route_has_motion(page: &str, playback: bool) -> bool {
                 | "Port Forwarding"
                 | "Snippets"
                 | "Session Logs"
+                | "Integrations"
                 | "Settings"
         )
 }
@@ -2343,6 +2344,7 @@ mod motion_tests {
             "Overview",
             "Keychain",
             "Session Logs",
+            "Integrations",
             "Workspaces",
         ] {
             assert!(inventory_route_has_motion(page, false));

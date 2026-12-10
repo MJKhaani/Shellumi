@@ -1280,6 +1280,8 @@ impl Shellumi {
         let mut source = div()
             .flex()
             .flex_col()
+            .w_full()
+            .max_w(px(760.0))
             .gap_3()
             .p_3()
             .rounded_lg()
@@ -1301,14 +1303,14 @@ impl Shellumi {
         if cdp {
             source = source.child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
                 .child("Each switch needs a verified SSH host key. Discovery reads CDP details only."))
-                .child(AppButton::control("discovery-preview-hops", ButtonVariant::Secondary, ButtonSize::Sm, panel.recursive)
+                .child(div().flex().child(AppButton::control("discovery-preview-hops", ButtonVariant::Secondary, ButtonSize::Sm, panel.recursive)
                     .child(if panel.recursive { "Multi-hop: On" } else { "Multi-hop: Off" })
                     .on_click(cx.listener(|app, _, _, cx| {
                         if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy) {
                             panel.recursive = !panel.recursive;
                             cx.notify();
                         }
-                    })));
+                    }))));
         } else {
             source = source.child(
                 div().flex().flex_wrap().gap_3()
@@ -2241,6 +2243,43 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
         window.draw(cx).clear();
     })
     .unwrap();
+    let (initial_layout, preview_id) = handle
+        .update(cx, |app, window, _| {
+            let modal = app
+                .infra_modal
+                .as_ref()
+                .expect("Infrastructure page opened");
+            assert_eq!(modal.active_tab, InfraModalTab::Managed);
+            assert!(
+                !modal.providers_requested,
+                "Discovery must not load the Providers tab"
+            );
+            window.focus(&modal.tab_focus[InfraModalTab::Managed.index()]);
+            (modal.layout.bounds(), modal.managed.as_ref().unwrap().id)
+        })
+        .unwrap();
+    for (key, expected) in [
+        ("right", InfraModalTab::Providers),
+        ("right", InfraModalTab::Ansible),
+        ("home", InfraModalTab::Managed),
+    ] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.draw(cx).clear();
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+            window.draw(cx).clear();
+        })
+        .unwrap();
+        handle
+            .update(cx, |app, _, _| {
+                let modal = app.infra_modal.as_ref().unwrap();
+                assert_eq!(app.page, Some("Integrations"));
+                assert_eq!(modal.active_tab, expected);
+                assert_eq!(modal.layout.bounds().size, initial_layout.size);
+                assert_eq!(modal.managed.as_ref().unwrap().id, preview_id);
+                assert!(modal.providers_requested);
+            })
+            .unwrap();
+    }
     handle
         .update(cx, |app, _, cx| {
             assert_eq!(app.page, Some("Integrations"));

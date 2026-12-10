@@ -3,6 +3,7 @@ pub mod form;
 pub mod inspector_shell;
 pub mod inventory_toolbar;
 pub mod notice;
+pub mod page_tabs;
 pub mod popover;
 pub mod safety_alert;
 pub mod status;

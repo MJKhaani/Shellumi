@@ -93,8 +93,7 @@ for name in (
 
 infra = (APP / "ui/infra_modal.rs").read_text(encoding="utf-8")
 for name in (
-    "infra-tab-providers", "infra-tab-discovered",
-    "infra-tab-ansible", "kind-aws", "kind-azure", "kind-do", "kind-ansible",
+    "kind-aws", "kind-azure", "kind-do", "kind-ansible",
     "create-provider-btn", "sync-prov-btn", "del-prov-btn", "import-host-btn",
     "export-ansible-ini-btn", "export-ansible-yaml-btn",
 ):
@@ -104,6 +103,14 @@ for name in (
     )
 require(not re.search(r"\brgb\(0x", infra), "Infrastructure inventory uses literal RGB colors")
 require("infra-modal-overlay" not in infra, "Infrastructure must render as a shared page")
+require(
+    'page_tab_strip("infrastructure-tabs")' in infra and bool(re.search(r"page_tab\(\s*id,\s*label,", infra)),
+    "Infrastructure sections must use the shared page tabs",
+)
+require(
+    "infra-tab-discovered" not in infra and "InfraModalTab::Discovered" not in infra,
+    "Provider results belong in Providers, not a separate tab",
+)
 
 for dialog, names in {
     "diagnostics_modal": ("dismiss-diagnostics-modal-btn", "diag-tab-health", "diag-tab-benchmarks", "rerun-diagnostics-btn", "rerun-benchmarks-btn"),
