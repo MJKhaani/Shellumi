@@ -62,7 +62,11 @@ subsequent discoveries. The development branch exposes the providers through a G
   API at the user-entered HTTPS endpoint. Verify HostAgent versus VirtualCenter.
   Support ordinary and session-qualified container-view references as returned
   by vSphere. Report failed response stages without logging payloads or session
-  identifiers. Fetch VM and ESXi host metadata with the paginated PropertyCollector; for
+  identifiers. Request up to 50 objects per PropertyCollector page while bounding
+  each response (2 MiB, 100,000 XML nodes) and each inventory (200 pages, 5,000
+  objects, 40 seconds). Cap each guest's address hints at 128, retaining the
+  reported primary address when valid; excess guest addresses do not abort
+  inventory. For
   vCenter join each VM's runtime host reference to a subgroup. VMs with no
   visible host go under an Unassigned subgroup. Identify each VM independently
   of its current host and address. Re-importing a VM after a host and address

@@ -9,6 +9,10 @@ use gpui::Div;
 use shellumi_core::infrastructure::managed_discovery::{https_origin_key, ImportRow, VmCandidate};
 use shellumi_core::infrastructure::vmware_discovery::DiscoveryTarget;
 use shellumi_core::{ConnectionProtocol, ProtocolCapabilities, SecretString, VaultScope};
+use shellumi_ui::components::{
+    button::AppTooltip,
+    form::{combo_box, combo_box_option},
+};
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
@@ -73,6 +77,9 @@ pub(crate) struct DiscoveryPanel {
     reviewed_source: Option<String>,
     pending_switch_key: Option<PendingSwitchKey>,
     filter: Entity<TextInput>,
+    address_picker: Option<(usize, Option<usize>)>,
+    address_trigger_bounds: gpui::ScrollHandle,
+    address_menu_scroll: gpui::ScrollHandle,
     /// Exact reviewed form value, never saved or applied to another provider.
     unverified_vmware_endpoint: Option<(Provider, String)>,
     username: Entity<TextInput>,
@@ -104,7 +111,13 @@ impl DiscoveryPanel {
     pub(super) fn new(scope: VaultScope, cx: &mut Context<Shellumi>) -> Self {
         let endpoint = input(cx, "192.0.2.10 or https://management.example");
         let filter = input(cx, "Filter name, address, or OS");
-        cx.observe(&filter, |_, _, cx| cx.notify()).detach();
+        cx.observe(&filter, |app, field, cx| {
+            if let Some(panel) = app.discovery_mut().filter(|panel| panel.filter == field) {
+                panel.address_picker = None;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe(&endpoint, |app, changed, cx| {
             if let Some(panel) = app
                 .discovery_mut()
@@ -132,6 +145,9 @@ impl DiscoveryPanel {
             reviewed_source: None,
             pending_switch_key: None,
             filter,
+            address_picker: None,
+            address_trigger_bounds: gpui::ScrollHandle::new(),
+            address_menu_scroll: gpui::ScrollHandle::new(),
             unverified_vmware_endpoint: None,
             username: input(cx, "Management user or API token ID"),
             secret: cx
@@ -153,9 +169,21 @@ impl DiscoveryPanel {
         }
     }
 
+    fn choose_address_hint(&mut self, row: usize, item: usize, cx: &mut Context<Shellumi>) {
+        if let Some((field, ip)) = self
+            .rows
+            .get(row)
+            .and_then(|row| Some((&row.address, row.item.addresses.get(item)?)))
+        {
+            field.update(cx, |input, cx| input.set_value(&ip.to_string(), cx));
+        }
+        self.address_picker = None;
+    }
+
     fn reset_preview(&mut self, cx: &mut Context<Shellumi>) {
         self.unverified_vmware_endpoint = None;
         self.rows.clear();
+        self.address_picker = None;
         self.reviewed_source = None;
         self.pending_switch_key = None;
         self.filter.update(cx, |input, cx| input.set_value("", cx));
@@ -350,6 +378,7 @@ impl Shellumi {
         let legacy = self.desktop.preferences.allow_legacy_ssh_algorithms;
         if let Some(panel) = self.discovery_mut() {
             panel.busy = true;
+            panel.address_picker = None;
             panel.unverified_vmware_endpoint = None;
             panel.issue = None;
             panel.result = None;
@@ -1308,33 +1337,6 @@ impl Shellumi {
                     ),
             );
             let mut picks = div().flex().flex_wrap().gap_1p5();
-            for addr in row
-                .item
-                .addresses
-                .iter()
-                .filter(|_| row.item.addresses.len() > 1)
-            {
-                let label = addr.to_string();
-                picks = picks.child(
-                    AppButton::sized(
-                        gpui::SharedString::from(format!("discovery-address-{index}-{addr}")),
-                        label.clone(),
-                        ButtonVariant::Secondary,
-                        ButtonSize::Sm,
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(row) = app
-                            .discovery_mut()
-                            .filter(|panel| !panel.busy)
-                            .and_then(|panel| panel.rows.get_mut(index))
-                        {
-                            row.address
-                                .update(cx, |input, cx| input.set_value(&label, cx));
-                            cx.notify();
-                        }
-                    })),
-                );
-            }
             if !panel.busy && panel.pending_switch_key.is_none() {
                 for windows in [false, true] {
                     if windows && cdp {
@@ -1414,7 +1416,7 @@ impl Shellumi {
                     line.bg(rgb(MacTheme::SURFACE_ACTIVE))
                 })
                 .child(name_cell)
-                .child(div().w(px(190.0)).max_w_full().child(row.address.clone()))
+                .child(self.discovery_address_field(panel, row, index, cx))
                 .child(picks);
             result_list = result_list.child(line);
         }
@@ -1518,6 +1520,142 @@ impl Shellumi {
         }
         container = container.child(footer.child(actions));
         container
+    }
+}
+
+impl Shellumi {
+    fn discovery_address_field(
+        &self,
+        panel: &DiscoveryPanel,
+        row: &Row,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        const WIDTH: f32 = 224.0;
+        let field = div().w(px(WIDTH)).max_w_full().min_w_0();
+        if panel.busy || row.item.addresses.len() < 2 {
+            return field.child(row.address.clone());
+        }
+
+        let panel_id = panel.id;
+        let highlight = panel
+            .address_picker
+            .filter(|(open_row, _)| *open_row == index)
+            .map(|(_, item)| item);
+        let expanded = highlight.is_some();
+        let current = reviewed_ip(row.address.read(cx).value());
+        let count = row.item.addresses.len();
+        let caret = AppButton::control(
+            ("discovery-address-picker", index),
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            expanded,
+        )
+        .child(if expanded { "▴" } else { "▾" })
+        .tooltip(|_, cx| {
+            cx.new(|_| AppTooltip("Discovered IP addresses".into()))
+                .into()
+        })
+        .on_click(cx.listener(move |app, _, window, cx| {
+            let Some(panel) = app
+                .discovery_mut()
+                .filter(|panel| panel.id == panel_id && !panel.busy)
+            else {
+                return;
+            };
+            if panel.address_picker.is_some_and(|(row, _)| row == index) {
+                panel.address_picker = None;
+            } else if let Some(row) = panel.rows.get(index) {
+                row.address.focus_handle(cx).focus(window);
+                panel.address_menu_scroll = gpui::ScrollHandle::new();
+                panel.address_picker = Some((index, None));
+            }
+            cx.notify();
+        }));
+
+        let mut trigger = div()
+            .id(("discovery-address-field", index))
+            .flex()
+            .items_center()
+            .gap_1()
+            .on_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, _, cx| {
+                let Some(panel) = app
+                    .discovery_mut()
+                    .filter(|panel| panel.id == panel_id && !panel.busy)
+                else {
+                    return;
+                };
+                let highlight = panel
+                    .address_picker
+                    .filter(|(row, _)| *row == index)
+                    .map(|(_, item)| item);
+                match (event.keystroke.key.as_str(), highlight) {
+                    ("down" | "up", current) => {
+                        if current.is_none() {
+                            panel.address_menu_scroll = gpui::ScrollHandle::new();
+                        }
+                        let item = match (event.keystroke.key.as_str(), current.flatten()) {
+                            ("down", Some(item)) => (item + 1).min(count - 1),
+                            ("up", Some(item)) => item.saturating_sub(1),
+                            ("up", None) => count - 1,
+                            _ => 0,
+                        };
+                        panel.address_picker = Some((index, Some(item)));
+                        panel.address_menu_scroll.scroll_to_item(item);
+                    }
+                    ("enter", Some(Some(item))) => {
+                        panel.choose_address_hint(index, item, cx);
+                    }
+                    ("enter" | "escape", Some(_)) => panel.address_picker = None,
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(div().flex_1().min_w_0().child(row.address.clone()))
+            .child(caret);
+        if expanded {
+            trigger = trigger.track_scroll(&panel.address_trigger_bounds);
+        }
+
+        let menu = expanded.then(|| {
+            let anchor = panel.address_trigger_bounds.clone();
+            let mut menu = div()
+                .id(("discovery-address-options", index))
+                .track_scroll(&panel.address_menu_scroll)
+                .on_mouse_down_out(
+                    cx.listener(move |app, event: &gpui::MouseDownEvent, _, cx| {
+                        if anchor.bounds().contains(&event.position) {
+                            return;
+                        }
+                        if let Some(panel) =
+                            app.discovery_mut().filter(|panel| panel.id == panel_id)
+                        {
+                            panel.address_picker = None;
+                            cx.notify();
+                        }
+                    }),
+                );
+            for (item, ip) in row.item.addresses.iter().copied().enumerate() {
+                let active = highlight
+                    .flatten()
+                    .map_or(current == Some(ip), |highlighted| highlighted == item);
+                menu = menu.child(
+                    combo_box_option(("discovery-address-option", item), ip.to_string(), active)
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if let Some(panel) = app
+                                .discovery_mut()
+                                .filter(|panel| panel.id == panel_id && !panel.busy)
+                            {
+                                panel.choose_address_hint(index, item, cx);
+                                cx.notify();
+                            }
+                        })),
+                );
+            }
+            menu
+        });
+        field.child(combo_box(trigger, menu, WIDTH))
     }
 }
 
@@ -1728,7 +1866,13 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
                         stable_id: format!("switch-fixture-{index}"),
                         name: format!("Test switch {index}"),
                         host: None,
-                        addresses: ip.parse().into_iter().collect(),
+                        addresses: if index == 0 {
+                            (10..=137)
+                                .map(|end| IpAddr::from([192, 0, 2, end]))
+                                .collect()
+                        } else {
+                            ip.parse().into_iter().collect()
+                        },
                         os_icon: Some("os_cisco_ios".into()),
                     },
                     address,
@@ -1746,6 +1890,23 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
         .unwrap();
     handle
         .update(cx, |app, window, cx| {
+            let address = app.discovery_mut().unwrap().rows[0].address.clone();
+            address.focus_handle(cx).focus(window);
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        for key in ["up", "enter", "down", "escape"] {
+            window.draw(cx).clear();
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+        }
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            let panel = app.discovery_mut().unwrap();
+            assert_eq!(panel.rows[0].address.read(cx).value(), "192.0.2.137");
+            assert!(panel.address_picker.is_none());
             let viewport = window.viewport_size().height;
             let footer = app.discovery_mut().unwrap().import_footer_bounds.bounds();
             assert!(footer.size.height > px(16.0));

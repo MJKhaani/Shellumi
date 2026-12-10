@@ -12,10 +12,18 @@ use zeroize::Zeroizing;
 const SOAP: &str = "http://schemas.xmlsoap.org/soap/envelope/";
 const VIM: &str = "urn:vim25";
 const MALFORMED: &str = "vSphere returned an unexpected inventory response.";
-const LIMIT: &str = "vSphere inventory exceeded the discovery limit.";
+const XML_LIMIT: &str = "The vSphere response exceeded the XML complexity limit.";
+const OBJECT_LIMIT: &str =
+    "vSphere inventory exceeded 5,000 objects. Use an account scoped to a smaller inventory.";
+const PAGE_LIMIT: &str =
+    "vSphere inventory exceeded 200 pages. Use an account scoped to a smaller inventory.";
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
-const MAX_PAGES: usize = 30;
+// A single guest.net property can contain extensive NIC and address metadata.
+// Request smaller pages without reducing the total supported inventory size.
+const PAGE_SIZE: usize = 50;
+const MAX_PAGES: usize = 200;
 const MAX_OBJECTS: usize = 5_000;
+const MAX_GUEST_ADDRESSES: usize = 128;
 
 /// Select both the expected vSphere API kind and the HTTPS trust policy.
 /// Certificate exceptions are available only for user-directed VMware attempts.
@@ -144,6 +152,23 @@ fn rejected_request_at(operation: &str) -> &'static str {
     }
 }
 
+fn oversized_response_at(operation: &'static str) -> &'static str {
+    tracing::debug!(
+        operation,
+        limit_bytes = BODY_LIMIT,
+        "vSphere response too large"
+    );
+    match operation {
+        "RetrievePropertiesEx" => {
+            "The first vSphere inventory page exceeded 2 MiB (RetrievePropertiesEx)."
+        }
+        "ContinueRetrievePropertiesEx" => {
+            "A later vSphere inventory page exceeded 2 MiB (ContinueRetrievePropertiesEx)."
+        }
+        _ => "A vSphere management response exceeded 2 MiB.",
+    }
+}
+
 async fn call(
     client: &reqwest::Client,
     url: &Url,
@@ -175,7 +200,7 @@ async fn call(
         .content_length()
         .is_some_and(|len| len > BODY_LIMIT as u64)
     {
-        return Err(LIMIT);
+        return Err(oversized_response_at(operation));
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response
@@ -184,7 +209,7 @@ async fn call(
         .map_err(|_| unexpected_response_at(operation, MALFORMED))?
     {
         if chunk.len() > BODY_LIMIT - bytes.len() {
-            return Err(LIMIT);
+            return Err(oversized_response_at(operation));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -202,7 +227,10 @@ fn xml(input: &str) -> Result<Document<'_>, &'static str> {
             nodes_limit: 100_000,
         },
     )
-    .map_err(|_| MALFORMED)
+    .map_err(|error| match error {
+        roxmltree::Error::NodesLimitReached => XML_LIMIT,
+        _ => MALFORMED,
+    })
 }
 
 fn response<'a, 'i>(doc: &'a Document<'i>, operation: &str) -> Result<Node<'a, 'i>, &'static str> {
@@ -364,6 +392,50 @@ fn guest_address(raw: &str) -> Option<IpAddr> {
     usable.then_some(ip)
 }
 
+fn guest_addresses(data: Node<'_, '_>) -> Vec<IpAddr> {
+    let primary = simple(data, "guest.ipAddress").and_then(guest_address);
+    let remaining = MAX_GUEST_ADDRESSES - usize::from(primary.is_some());
+    let mut addresses = BTreeSet::new();
+    let mut capped = false;
+    if let Some(networks) = property(data, "guest.net") {
+        for nic in networks
+            .children()
+            .filter(|node| node.has_tag_name((VIM, "GuestNicInfo")))
+        {
+            // Modern tools report nested IpAddress entries; older tools may
+            // publish directly repeated, deprecated ipAddress strings.
+            let modern = kid(nic, "ipConfig").into_iter().flat_map(|config| {
+                config
+                    .children()
+                    .filter(|node| node.has_tag_name((VIM, "ipAddress")))
+                    .filter_map(|entry| field(entry, "ipAddress"))
+            });
+            let legacy = nic
+                .children()
+                .filter(|node| node.has_tag_name((VIM, "ipAddress")))
+                .filter_map(|entry| entry.text());
+            for ip in modern
+                .chain(legacy)
+                .filter_map(guest_address)
+                .filter(|ip| Some(*ip) != primary)
+            {
+                addresses.insert(ip);
+                if addresses.len() > remaining {
+                    addresses.pop_last();
+                    capped = true;
+                }
+            }
+        }
+    }
+    if capped {
+        tracing::trace!(
+            limit = MAX_GUEST_ADDRESSES,
+            "Capped vSphere guest address hints"
+        );
+    }
+    primary.into_iter().chain(addresses).collect()
+}
+
 struct Vm {
     stable_id: String,
     name: String,
@@ -407,7 +479,7 @@ impl Inventory {
             }
             let id = ref_id(reference, kind).ok_or(MALFORMED)?;
             if self.seen.len() >= MAX_OBJECTS {
-                return Err(LIMIT);
+                return Err(OBJECT_LIMIT);
             }
             if !self.seen.insert((kind.to_string(), id.clone())) {
                 return Err(MALFORMED);
@@ -445,37 +517,11 @@ impl Inventory {
                     simple(data, "guest.toolsRunningStatus"),
                     Some("guestToolsRunning" | "guestToolsExecutingScripts")
                 );
-            let mut addresses = BTreeSet::new();
-            if tools_running {
-                addresses.extend(simple(data, "guest.ipAddress").and_then(guest_address));
-                if let Some(networks) = property(data, "guest.net") {
-                    for nic in networks
-                        .children()
-                        .filter(|node| node.has_tag_name((VIM, "GuestNicInfo")))
-                    {
-                        // Modern GuestNicInfo.ipConfig uses nested IpAddress entries; older guests
-                        // publish a directly repeated deprecated ipAddress string.
-                        if let Some(config) = kid(nic, "ipConfig") {
-                            addresses.extend(
-                                config
-                                    .children()
-                                    .filter(|node| node.has_tag_name((VIM, "ipAddress")))
-                                    .filter_map(|entry| field(entry, "ipAddress"))
-                                    .filter_map(guest_address),
-                            );
-                        }
-                        addresses.extend(
-                            nic.children()
-                                .filter(|node| node.has_tag_name((VIM, "ipAddress")))
-                                .filter_map(|entry| entry.text())
-                                .filter_map(guest_address),
-                        );
-                        if addresses.len() > 32 {
-                            return Err(LIMIT);
-                        }
-                    }
-                }
-            }
+            let addresses = if tools_running {
+                guest_addresses(data)
+            } else {
+                Vec::new()
+            };
             // Prefer current guest-tools evidence; VM settings are a fallback
             // and do not imply a working login or an enabled guest service.
             let os_icon = tools_running
@@ -499,7 +545,7 @@ impl Inventory {
                 ),
                 name,
                 host: property(data, "runtime.host").and_then(|node| ref_id(node, "HostSystem")),
-                addresses: addresses.into_iter().collect(),
+                addresses,
                 os_icon,
             });
         }
@@ -561,7 +607,7 @@ fn inventory_filter(service: &Service, view: &str) -> String {
         vm.push_str("</pathSet>");
     }
     format!(
-        r#"<_this type="PropertyCollector">{}</_this><specSet><propSet><type>VirtualMachine</type><all>false</all>{vm}</propSet><propSet><type>HostSystem</type><all>false</all><pathSet>name</pathSet></propSet><objectSet><obj type="ContainerView">{view}</obj><skip>true</skip><selectSet xsi:type="vim:TraversalSpec"><name>discoverView</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet></specSet><options><maxObjects>200</maxObjects></options>"#,
+        r#"<_this type="PropertyCollector">{}</_this><specSet><propSet><type>VirtualMachine</type><all>false</all>{vm}</propSet><propSet><type>HostSystem</type><all>false</all><pathSet>name</pathSet></propSet><objectSet><obj type="ContainerView">{view}</obj><skip>true</skip><selectSet xsi:type="vim:TraversalSpec"><name>discoverView</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet></specSet><options><maxObjects>{PAGE_SIZE}</maxObjects></options>"#,
         service.collector
     )
 }
@@ -604,7 +650,7 @@ async fn collect(
             escape_xml(&token).as_str()
         );
     }
-    Err(LIMIT)
+    Err(PAGE_LIMIT)
 }
 
 async fn discover_inner(
@@ -815,7 +861,11 @@ mod tests {
         ] {
             assert!(unexpected_response_at(operation, MALFORMED).contains(operation));
             assert!(rejected_request_at(operation).contains(operation));
-            assert_eq!(unexpected_response_at(operation, LIMIT), LIMIT);
+            assert_eq!(unexpected_response_at(operation, XML_LIMIT), XML_LIMIT);
+            assert_eq!(
+                unexpected_response_at(operation, OBJECT_LIMIT),
+                OBJECT_LIMIT
+            );
         }
         assert!(
             !unexpected_response_at("untrusted external text", MALFORMED).contains("untrusted")
@@ -879,6 +929,94 @@ mod tests {
                 "2001:db8::11".parse::<IpAddr>().unwrap()
             ]
         );
+    }
+
+    #[test]
+    fn many_guest_addresses_do_not_abort_inventory_or_drop_the_primary() {
+        let service = Service {
+            folder: "root".into(),
+            collector: "collector".into(),
+            session: "session".into(),
+            views: "views".into(),
+            scope: "test".into(),
+        };
+        let extra = (1..=160)
+            .rev()
+            .map(|n| format!("<ipAddress>192.0.2.{n}</ipAddress>"))
+            .collect::<Vec<_>>()
+            .concat();
+        let vm = |id, primary, extra| {
+            format!(
+                r#"<objects><obj type="VirtualMachine">{id}</obj>
+<propSet><name>config.template</name><val>false</val></propSet>
+<propSet><name>runtime.powerState</name><val>poweredOn</val></propSet>
+<propSet><name>guest.toolsRunningStatus</name><val>guestToolsRunning</val></propSet>
+<propSet><name>guest.ipAddress</name><val>{primary}</val></propSet>
+<propSet><name>guest.net</name><val><GuestNicInfo>{extra}</GuestNicInfo></val></propSet>
+</objects>"#
+            )
+        };
+        let first = envelope(
+            "RetrievePropertiesExResponse",
+            &format!(
+                "<returnval><token>next-page</token>{}</returnval>",
+                vm("vm-many", "2001:db8::1", extra.as_str())
+            ),
+        );
+        let second = envelope(
+            "ContinueRetrievePropertiesExResponse",
+            &format!(
+                "<returnval>{}</returnval>",
+                vm("vm-next", "192.0.2.200", "")
+            ),
+        );
+        for vcenter in [false, true] {
+            let mut inventory = Inventory::default();
+            assert_eq!(
+                inventory
+                    .parse_page(&first, "RetrievePropertiesEx", &service, vcenter)
+                    .unwrap()
+                    .as_deref(),
+                Some("next-page")
+            );
+            assert_eq!(
+                inventory
+                    .parse_page(&second, "ContinueRetrievePropertiesEx", &service, vcenter)
+                    .unwrap(),
+                None
+            );
+            let rows = inventory.candidates(&service, vcenter);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].addresses.len(), MAX_GUEST_ADDRESSES);
+            assert_eq!(
+                rows[0].addresses[0],
+                "2001:db8::1".parse::<IpAddr>().unwrap()
+            );
+            assert_eq!(
+                rows[0].addresses[127],
+                "192.0.2.127".parse::<IpAddr>().unwrap()
+            );
+            assert_eq!(
+                rows[1].addresses,
+                ["192.0.2.200".parse::<IpAddr>().unwrap()]
+            );
+        }
+    }
+
+    #[test]
+    fn asks_for_smaller_inventory_pages_and_names_response_limits() {
+        let service = Service {
+            folder: "root".into(),
+            collector: "collector".into(),
+            session: "session".into(),
+            views: "views".into(),
+            scope: "test".into(),
+        };
+        assert!(inventory_filter(&service, "view-1").contains("<maxObjects>50</maxObjects>"));
+        assert!(oversized_response_at("RetrievePropertiesEx").contains("first"));
+        assert!(oversized_response_at("ContinueRetrievePropertiesEx").contains("later"));
+        let too_complex = format!("<root>{}</root>", "<n/>".repeat(100_000));
+        assert_eq!(xml(&too_complex).unwrap_err(), XML_LIMIT);
     }
 
     #[test]

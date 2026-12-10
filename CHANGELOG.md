@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Use a scrollable, editable IP picker in discovery results instead of inline address buttons.
+- Request smaller vSphere inventory pages, cap address hints without failing discovery, and report the exact inventory limit if reached.
 - Accept session-qualified vSphere inventory views and distinguish discovery errors by API operation.
 - Share one Infrastructure page for Discovery and provider inventory, with a full-height review list.
 - Review first-use SSH fingerprints for individual CDP neighbors and show inherited group logins without the internal username marker.

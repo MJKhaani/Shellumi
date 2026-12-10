@@ -79,7 +79,12 @@ off. Prefer installing the trusted CA. If VMware discovery fails, the error
 identifies the API operation where the server rejected the request or returned
 an unexpected response. You can report the operation without sharing credentials
 or the raw response. Separately select or create the identities for VM SSH or RDP.
-A missing or ambiguous guest IP needs manual selection in the preview.
+A missing or ambiguous guest IP needs manual selection in the preview. VMware
+shows up to 128 reported address hints per VM, keeping the primary IP when
+available. Use the scrollable IP picker for multiple hints, or enter another verified
+address by hand. If the page or
+object limit is reached, or the preview reaches its 1,024-row cap, use a
+management account with narrower inventory permissions.
 Reading inventory only makes a preview. Review the filterable list, choose
 addresses and SSH or RDP profiles, then name the destination group. The Cisco
 bulk selection includes only shown switches with a usable address. Import
