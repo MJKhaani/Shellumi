@@ -77,9 +77,11 @@ subsequent discoveries. The development branch exposes the providers through a G
   [Proxmox API](https://pve.proxmox.com/wiki/Proxmox_VE_API) and
   [guest-agent permissions](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu/Agent.pm#L76-L79).
 
-For all hypervisors, verify the management HTTPS certificate and hostname,
-support an explicitly trusted private CA, and do not follow redirects with
-credentials. Keep management passwords or tokens separate from guest
+Hypervisor HTTPS verifies the management certificate and hostname by default,
+supports OS-trusted private CAs, and does not follow redirects. Only the
+vCenter Discovery form can request a one-attempt certificate exception for
+the exact reviewed origin; the client still uses direct HTTPS, but the
+server identity is not verified. Keep management passwords or tokens separate from guest
 identities. The source credentials are operation-scoped and never written to
 the generated group. The group uses only the chosen SSH and/or Windows (RDP)
 identity, selected from the same vault or created in place; vCenter subgroups
@@ -88,8 +90,10 @@ infer enabled services from a guest OS or probe the guest.
 
 The CDP decoder also supports offline fixtures and rejects paged or
 unrecognized text. The desktop path issues one bounded read-only SSH exec to
-a switch whose host key is already trusted; it does not automatically enroll
-keys or retry on unsupported Cisco CLI modes. Each next-hop request is
+a switch whose host key is already trusted. If OpenSSH explicitly reports
+that exec is unavailable, it tries one fixed session-only Cisco CLI script
+on that same switch. Host-key, credential, algorithm and other failures do
+not trigger a retry, and raw diagnostics are never logged. Each next-hop request is
 separately approved through **Read this switch**. Discovery runs no guest
 SSH/RDP service checks. Live import is currently limited to an unlocked
 vault without active cloud synchronization. Unchanged re-imports do not

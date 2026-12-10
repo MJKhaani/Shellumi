@@ -5,7 +5,8 @@ use crate::ui::components::{
     notice_card, AppButton, ButtonSize, ButtonVariant, NoticeKind, PasswordField, TextField,
 };
 use gpui::Div;
-use shellumi_core::infrastructure::managed_discovery::{ImportRow, VmCandidate};
+use shellumi_core::infrastructure::managed_discovery::{https_origin_key, ImportRow, VmCandidate};
+use shellumi_core::infrastructure::vmware_discovery::DiscoveryTarget;
 use shellumi_core::{ConnectionProtocol, ProtocolCapabilities, SecretString, VaultScope};
 use std::collections::BTreeSet;
 use std::net::IpAddr;
@@ -57,6 +58,8 @@ pub(crate) struct DiscoveryPanel {
     id: uuid::Uuid,
     provider: Provider,
     endpoint: Entity<TextInput>,
+    /// Exact reviewed form value, never saved or applied to another provider.
+    unverified_vcenter_endpoint: Option<String>,
     username: Entity<TextInput>,
     secret: Entity<TextInput>,
     group: Entity<TextInput>,
@@ -80,11 +83,32 @@ fn input(cx: &mut Context<Shellumi>, placeholder: &'static str) -> Entity<TextIn
 
 impl DiscoveryPanel {
     pub(super) fn new(scope: VaultScope, cx: &mut Context<Shellumi>) -> Self {
+        let endpoint = input(cx, "192.0.2.10 or https://management.example");
+        cx.observe(&endpoint, |app, changed, cx| {
+            if let Some(panel) = app
+                .discovery_mut()
+                .filter(|panel| panel.endpoint == changed)
+            {
+                if panel
+                    .unverified_vcenter_endpoint
+                    .as_deref()
+                    .is_some_and(|reviewed| reviewed != changed.read(cx).value())
+                {
+                    panel.unverified_vcenter_endpoint = None;
+                }
+                // Recalculate vCenter certificate control validity as the endpoint is edited.
+                if panel.provider == Provider::Vcenter {
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
         Self {
             scope,
             id: uuid::Uuid::new_v4(),
             provider: Provider::Cdp,
-            endpoint: input(cx, "192.0.2.10 or https://management.example"),
+            endpoint,
+            unverified_vcenter_endpoint: None,
             username: input(cx, "Management user or API token ID"),
             secret: cx
                 .new(|cx| TextInput::new(cx, "", "Management password or token secret").masked()),
@@ -102,11 +126,29 @@ impl DiscoveryPanel {
     }
 
     fn reset_preview(&mut self, cx: &mut Context<Shellumi>) {
+        self.unverified_vcenter_endpoint = None;
         self.rows.clear();
         self.visited.clear();
         self.issue = None;
         self.result = None;
         self.secret.update(cx, |input, cx| input.set_value("", cx));
+    }
+}
+
+fn vmware_target(
+    provider: Provider,
+    endpoint: &str,
+    reviewed_endpoint: Option<&str>,
+) -> DiscoveryTarget {
+    match provider {
+        Provider::Vcenter
+            if reviewed_endpoint == Some(endpoint)
+                && https_origin_key(endpoint.trim(), 443).is_some() =>
+        {
+            DiscoveryTarget::VcenterWithoutCertificateVerification
+        }
+        Provider::Vcenter => DiscoveryTarget::Vcenter,
+        _ => DiscoveryTarget::Esxi,
     }
 }
 
@@ -173,7 +215,13 @@ impl Shellumi {
             return;
         }
         let provider = panel.provider;
-        let endpoint = panel.endpoint.read(cx).value().trim().to_owned();
+        let typed_endpoint = panel.endpoint.read(cx).value();
+        let vmware_target = vmware_target(
+            provider,
+            typed_endpoint,
+            panel.unverified_vcenter_endpoint.as_deref(),
+        );
+        let endpoint = typed_endpoint.trim().to_owned();
         let username = panel.username.read(cx).value().trim().to_owned();
         let id = panel.id;
         let scope = panel.scope.clone();
@@ -260,6 +308,7 @@ impl Shellumi {
         let legacy = self.desktop.preferences.allow_legacy_ssh_algorithms;
         if let Some(panel) = self.discovery_mut() {
             panel.busy = true;
+            panel.unverified_vcenter_endpoint = None;
             panel.issue = None;
             panel.result = None;
             panel.secret.update(cx, |input, cx| input.set_value("", cx));
@@ -313,7 +362,7 @@ impl Shellumi {
                             &endpoint,
                             &username,
                             secret.expose_secret(),
-                            provider == Provider::Vcenter,
+                            vmware_target,
                         )
                         .await?
                     }
@@ -770,6 +819,58 @@ impl Shellumi {
                 .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
                     .child("Use an OS-trusted HTTPS certificate. Management credentials are not stored or assigned to VMs."));
         }
+        if panel.provider == Provider::Vcenter && !panel.busy {
+            let endpoint = panel.endpoint.read(cx).value();
+            let certificate_skip = vmware_target(
+                panel.provider,
+                endpoint,
+                panel.unverified_vcenter_endpoint.as_deref(),
+            ) == DiscoveryTarget::VcenterWithoutCertificateVerification;
+            if https_origin_key(endpoint.trim(), 443).is_some() {
+                body = body.child(
+                    AppButton::control(
+                        "vcenter-skip-certificate-verification",
+                        ButtonVariant::Secondary,
+                        ButtonSize::Sm,
+                        certificate_skip,
+                    )
+                    .child(if certificate_skip {
+                        "Skip TLS verification once: On"
+                    } else {
+                        "Skip TLS verification once: Off"
+                    })
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if let Some(panel) = app
+                            .discovery_mut()
+                            .filter(|panel| !panel.busy && panel.provider == Provider::Vcenter)
+                        {
+                            let endpoint = panel.endpoint.read(cx).value();
+                            if https_origin_key(endpoint.trim(), 443).is_some() {
+                                panel.unverified_vcenter_endpoint =
+                                    (panel.unverified_vcenter_endpoint.as_deref()
+                                        != Some(endpoint))
+                                    .then(|| endpoint.to_owned());
+                                cx.notify();
+                            }
+                        }
+                    })),
+                );
+            } else {
+                body = body.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .child("Enter a vCenter HTTPS origin to review the one-time TLS option."),
+                );
+            }
+            if certificate_skip {
+                body = body.child(notice_card(
+                    NoticeKind::Warning,
+                    None,
+                    "The next attempt will not verify the vCenter server identity. Someone intercepting the connection could read your management credentials. Prefer trusting your vCenter CA.",
+                ));
+            }
+        }
         body = body.child(self.discovery_identity_choices(panel, false, cx));
         if !cdp {
             body = body.child(self.discovery_identity_choices(panel, true, cx));
@@ -834,6 +935,13 @@ impl Shellumi {
                     "discovery-collect",
                     if cdp {
                         "Read seed switch"
+                    } else if vmware_target(
+                        panel.provider,
+                        panel.endpoint.read(cx).value(),
+                        panel.unverified_vcenter_endpoint.as_deref(),
+                    ) == DiscoveryTarget::VcenterWithoutCertificateVerification
+                    {
+                        "Read VM inventory without verification"
                     } else {
                         "Read VM inventory"
                     },
@@ -1167,7 +1275,36 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
 
 #[cfg(test)]
 mod tests {
-    use super::reviewed_ip;
+    use super::{reviewed_ip, vmware_target, DiscoveryTarget, Provider};
+
+    #[test]
+    fn vcenter_tls_exception_applies_only_to_reviewed_endpoint_and_provider() {
+        let endpoint = "https://vcenter.example";
+        assert_eq!(
+            vmware_target(Provider::Vcenter, endpoint, None),
+            DiscoveryTarget::Vcenter
+        );
+        assert_eq!(
+            vmware_target(Provider::Vcenter, endpoint, Some(endpoint)),
+            DiscoveryTarget::VcenterWithoutCertificateVerification
+        );
+        assert_eq!(
+            vmware_target(Provider::Vcenter, "https://other.example", Some(endpoint)),
+            DiscoveryTarget::Vcenter
+        );
+        assert_eq!(
+            vmware_target(Provider::Esxi, endpoint, Some(endpoint)),
+            DiscoveryTarget::Esxi
+        );
+        assert_eq!(
+            vmware_target(
+                Provider::Vcenter,
+                "http://vcenter.example",
+                Some("http://vcenter.example")
+            ),
+            DiscoveryTarget::Vcenter
+        );
+    }
 
     #[test]
     fn managed_discovery_accepts_reviewed_addresses_but_not_ssh_options_or_local_targets() {

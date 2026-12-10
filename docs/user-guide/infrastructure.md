@@ -57,14 +57,23 @@ web-02 ansible_host=203.0.113.11 ansible_user=deploy ansible_port=22
 Choose **Open Discovery** in the command palette, or open **Integrations → Discovery**
 in the sidebar. This tab is available in builds from the `discovery` branch. Choose Cisco CDP, Standalone
 ESXi, vCenter, or Proxmox. For CDP, choose a vault SSH identity and enter one
-switch IP with an already trusted SSH host key. The switch must support
-noninteractive CDP detail output. Enable **Multi-hop** to explicitly request
-another read from a reviewed neighbor; nothing automatically connects.
+switch IP with an already trusted SSH host key. If the switch refuses an SSH
+exec request, Shellumi retries once using a normal Cisco CLI session on the
+same switch. It disables paging for that session only and runs the same CDP
+read. Discovery reports host-key, authentication, algorithm, and channel
+failures separately; it does not answer keyboard-interactive or MFA prompts.
+Enable **Multi-hop** to explicitly request another read from a reviewed
+neighbor; nothing automatically connects.
 
 For ESXi or vCenter use the HTTPS management origin and a scoped read-only
-account. Proxmox requires a privilege-separated API token. Every endpoint
-needs a certificate trusted by the OS, including a private management CA if
-applicable. Separately select or create the identities for VM SSH or RDP.
+account. Proxmox requires a privilege-separated API token. Use the server's
+certificate hostname and trust its certificate chain in the OS, including
+your private CA if needed. For vCenter only, enter its HTTPS origin and select
+**Skip TLS verification once**, then **Read VM inventory without verification**.
+This exception clears after each attempt or endpoint/provider change.
+An intermediary could intercept the management password while verification is
+off. Prefer installing the trusted CA. Separately select or create the
+identities for VM SSH or RDP.
 A missing or ambiguous guest IP needs manual selection in the preview.
 Select the protocols you intend to use, name the destination group, and
 choose **Import selected profiles**. vCenter previews each VM's ESXi group

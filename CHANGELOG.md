@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Show actionable CDP SSH failures and support switches that require a Cisco CLI session instead of SSH exec.
+- Offer a vCenter-only, one-attempt TLS verification exception with an interception warning.
 - Expose Discovery directly in the command palette and via the Integrations sidebar, and fix hidden Infrastructure inventory dialogs on Hosts and sessions.
 - Fix Light and Midnight contrast for Diagnostics and Team Collaboration controls, notices, and status badges.
 

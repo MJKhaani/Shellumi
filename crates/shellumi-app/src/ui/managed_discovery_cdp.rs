@@ -4,7 +4,7 @@ use shellumi_core::connection::{
 };
 use shellumi_core::infrastructure::cdp::{parse_detailed_switches, CdpSwitch};
 use shellumi_core::{AuthMethod, Identity, SshDestination};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::Stdio;
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant};
@@ -12,8 +12,101 @@ use std::time::{Duration, Instant};
 const CDP_COMMAND: &str = "show cdp neighbors detail";
 const CDP_CAPTURE_LIMIT: usize = 1024 * 1024;
 const CDP_DEADLINE: Duration = Duration::from_secs(20);
-const CAPTURE_ERROR: &str =
-    "CDP could not be read. Verify this switch’s SSH host key, saved identity, and support for running a CDP detail command over SSH.";
+const CDP_STDERR_LIMIT: usize = 16 * 1024;
+// These are session-only CLI commands; nothing from the target or form is
+// interpolated. Disabling the pager does not change the running configuration.
+const CDP_CLI_INPUT: &[u8] = b"terminal length 0\nshow cdp neighbors detail\nexit\n";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureMode {
+    Exec,
+    CiscoCli,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SshFailure {
+    ChangedHostKey,
+    UnknownHostKey,
+    Authentication,
+    Algorithms,
+    Connection,
+    ExecUnavailable,
+    CliUnavailable,
+    Other,
+}
+
+impl SshFailure {
+    fn classify(stderr: &[u8]) -> Self {
+        let message = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+        if message.contains("remote host identification has changed")
+            || message.contains("offending ")
+            || message.contains("possible dns spoofing")
+        {
+            Self::ChangedHostKey
+        } else if message.contains("host key verification failed")
+            || message.contains("you have requested strict checking")
+        {
+            Self::UnknownHostKey
+        } else if message.contains("permission denied")
+            || message.contains("too many authentication failures")
+            || message.contains("credential helper:")
+        {
+            Self::Authentication
+        } else if message.contains("no matching ") || message.contains("unable to negotiate") {
+            Self::Algorithms
+        } else if message.contains("connection timed out")
+            || message.contains("connection refused")
+            || message.contains("connection reset")
+            || message.contains("could not resolve hostname")
+            || message.contains("network is unreachable")
+        {
+            Self::Connection
+        } else if message.lines().any(|line| {
+            line.trim()
+                .strip_prefix("exec request failed on channel ")
+                .is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        }) {
+            Self::ExecUnavailable
+        } else if message.contains("shell request failed")
+            || message.contains("pty allocation request failed")
+            || message.contains("open failed: resource shortage")
+            || message.contains("administratively prohibited")
+        {
+            Self::CliUnavailable
+        } else {
+            Self::Other
+        }
+    }
+
+    fn guidance(self) -> &'static str {
+        match self {
+            Self::ChangedHostKey => "The switch SSH host key changed. Verify the new fingerprint independently before updating your trusted key.",
+            Self::UnknownHostKey => "The switch SSH host key is not trusted. Connect normally to this same IP and verify its fingerprint before retrying.",
+            Self::Authentication => "SSH authentication failed. Check the selected identity. CDP does not answer keyboard-interactive or MFA prompts.",
+            Self::Algorithms => "OpenSSH and the switch could not agree on algorithms. For a trusted legacy switch, check Settings → Connections → Legacy SSH algorithms.",
+            Self::Connection => "OpenSSH could not reach the switch. Check the management IP and SSH port 22.",
+            Self::ExecUnavailable | Self::CliUnavailable => "The switch refused the SSH command or CLI session. Check that the selected account can open a Cisco CLI and run show cdp neighbors detail.",
+            Self::Other => "OpenSSH exited before completing CDP. Try the same IP and identity in a normal SSH session; check that it can run show cdp neighbors detail.",
+        }
+    }
+}
+
+#[derive(Debug)]
+enum CaptureError {
+    Local(&'static str),
+    Ssh {
+        kind: SshFailure,
+        exit_code: Option<i32>,
+    },
+}
+
+impl From<&'static str> for CaptureError {
+    fn from(reason: &'static str) -> Self {
+        Self::Local(reason)
+    }
+}
 
 fn is_direct_host(host: &str) -> bool {
     if host.parse::<std::net::IpAddr>().is_ok() {
@@ -32,8 +125,20 @@ fn is_direct_host(host: &str) -> bool {
         })
 }
 
-fn capture_arguments(plan: &ConnectionPlan, legacy_options: &[(String, String)]) -> Vec<String> {
-    let mut args = vec!["-F".to_owned(), "none".into(), "-T".into()];
+fn capture_arguments(
+    plan: &ConnectionPlan,
+    legacy_options: &[(String, String)],
+    mode: CaptureMode,
+) -> Vec<String> {
+    let mut args = vec!["-F".to_owned(), "none".into(), "-e".into(), "none".into()];
+    args.push(
+        if mode == CaptureMode::Exec {
+            "-T"
+        } else {
+            "-tt"
+        }
+        .into(),
+    );
     for option in [
         "StrictHostKeyChecking=yes",
         "UpdateHostKeys=no",
@@ -69,77 +174,130 @@ fn capture_arguments(plan: &ConnectionPlan, legacy_options: &[(String, String)])
     }
     args.extend(launch);
     append_legacy_ssh_options(&mut args, legacy_options);
-    args.push(CDP_COMMAND.into());
+    if mode == CaptureMode::Exec {
+        args.push(CDP_COMMAND.into());
+    }
     args
 }
 
-fn read_cdp_report(plan: &ConnectionPlan, legacy: bool) -> Result<String, &'static str> {
-    let legacy_options = if legacy {
-        supported_legacy_ssh_options()
-    } else {
-        Vec::new()
-    };
+fn read_pipe(
+    mut stream: impl Read + Send + 'static,
+    limit: usize,
+    name: &str,
+) -> std::io::Result<mpsc::Receiver<std::io::Result<Vec<u8>>>> {
+    let (send, receive) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            let result = (&mut stream)
+                .take(limit as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes);
+            // A timeout can drop the receiving end before this reader finishes.
+            if send.send(result).is_err() {
+                tracing::debug!("CDP capture reader was cancelled");
+            }
+        })?;
+    Ok(receive)
+}
+
+fn poll_pipe(
+    receive: &mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, CaptureError> {
+    match receive.try_recv() {
+        Ok(Ok(bytes)) if bytes.len() <= limit => Ok(Some(bytes)),
+        Ok(Ok(_)) => Err("SSH output exceeded the CDP capture limit".into()),
+        Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+            Err("Could not read SSH output for CDP".into())
+        }
+        Err(TryRecvError::Empty) => Ok(None),
+    }
+}
+
+fn read_cdp_report(
+    plan: &ConnectionPlan,
+    legacy_options: &[(String, String)],
+    mode: CaptureMode,
+) -> Result<String, CaptureError> {
     let mut command = shellumi_core::process::background_command("ssh");
     command
-        .args(capture_arguments(plan, &legacy_options))
-        .stdin(Stdio::null())
+        .args(capture_arguments(plan, legacy_options, mode))
+        .stdin(if mode == CaptureMode::Exec {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
+    if mode == CaptureMode::CiscoCli {
+        command.env("TERM", "dumb");
+    }
     if !plan.uses_askpass() {
         command.env_remove("SSH_ASKPASS");
         command.env_remove("SSH_ASKPASS_REQUIRE");
     }
     for (name, value) in
-        crate::askpass::environment(plan).map_err(|_| "credential helper unavailable")?
+        crate::askpass::environment(plan).map_err(|_| "SSH credential helper unavailable")?
     {
         command.env(name, value);
     }
-    let mut child = command.spawn().map_err(|_| "cannot start OpenSSH")?;
-    let result = (|| {
-        let stdout = child.stdout.take().ok_or("unable to read command output")?;
-        let (send, receive) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
-            .name("discovery-cdp-output".into())
-            .spawn(move || {
-                let mut bytes = Vec::new();
-                let result = stdout
-                    .take(CDP_CAPTURE_LIMIT as u64 + 1)
-                    .read_to_end(&mut bytes)
-                    .map(|_| bytes);
-                let _ = send.send(result);
-            })
-            .map_err(|_| "unable to start output reader")?;
+    let mut child = command.spawn().map_err(|_| "Could not start OpenSSH")?;
+    let result = (|| -> Result<String, CaptureError> {
+        let stdout = read_pipe(
+            child.stdout.take().ok_or("Could not open SSH output")?,
+            CDP_CAPTURE_LIMIT,
+            "discovery-cdp-output",
+        )
+        .map_err(|_| "Could not start CDP output reader")?;
+        let stderr = read_pipe(
+            child
+                .stderr
+                .take()
+                .ok_or("Could not open SSH diagnostics")?,
+            CDP_STDERR_LIMIT,
+            "discovery-cdp-diagnostics",
+        )
+        .map_err(|_| "Could not start CDP diagnostic reader")?;
+        if mode == CaptureMode::CiscoCli {
+            // The short fixed script fits in the pipe even before SSH connects.
+            // A closed input pipe does not override more useful SSH diagnostics.
+            if let Some(mut input) = child.stdin.take() {
+                if let Err(error) = input.write_all(CDP_CLI_INPUT) {
+                    tracing::debug!(kind = ?error.kind(), "Could not write fixed Cisco CLI input");
+                }
+            }
+        }
 
         let deadline = Instant::now() + CDP_DEADLINE;
         let mut output = None;
-        let mut completed = false;
+        let mut diagnostics = None;
+        let mut status = None;
         while Instant::now() < deadline {
             if output.is_none() {
-                match receive.try_recv() {
-                    Ok(Ok(bytes)) if bytes.len() <= CDP_CAPTURE_LIMIT => output = Some(bytes),
-                    Ok(Ok(_)) => return Err("command output exceeded size limit"),
-                    Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
-                        return Err("could not read command output")
-                    }
-                    Err(TryRecvError::Empty) => (),
-                }
+                output = poll_pipe(&stdout, CDP_CAPTURE_LIMIT)?;
             }
-            if !completed {
-                if let Some(status) = child.try_wait().map_err(|_| "could not wait for OpenSSH")? {
-                    if !status.success() {
-                        return Err("OpenSSH did not complete successfully");
-                    }
-                    completed = true;
-                }
+            if diagnostics.is_none() {
+                diagnostics = poll_pipe(&stderr, CDP_STDERR_LIMIT)?;
             }
-            if completed {
+            if status.is_none() {
+                status = child.try_wait().map_err(|_| "Could not wait for OpenSSH")?;
+            }
+            if let (Some(status), Some(stderr)) = (status, diagnostics.as_deref()) {
+                if !status.success() {
+                    return Err(CaptureError::Ssh {
+                        kind: SshFailure::classify(stderr),
+                        exit_code: status.code(),
+                    });
+                }
                 if let Some(bytes) = output.take() {
-                    return String::from_utf8(bytes).map_err(|_| "command output was not UTF-8");
+                    return String::from_utf8(bytes).map_err(|_| "CDP output was not UTF-8".into());
                 }
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        Err("command deadline exceeded")
+        Err("CDP command timed out. Check that the switch can display the complete report without paging.".into())
     })();
     if result.is_err() {
         if let Err(error) = child.kill() {
@@ -181,16 +339,42 @@ pub(super) async fn collect(
         return Err("The selected identity does not have a saved SSH password.".into());
     }
     tracing::debug!("Starting bounded CDP capture for one explicitly selected switch");
-    let output = read_cdp_report(&plan, legacy).map_err(|reason| {
-        tracing::warn!(reason, "CDP capture stopped");
-        CAPTURE_ERROR.to_owned()
+    let legacy_options = if legacy {
+        supported_legacy_ssh_options()
+    } else {
+        Vec::new()
+    };
+    let first = read_cdp_report(&plan, &legacy_options, CaptureMode::Exec);
+    let capture = if matches!(
+        &first,
+        Err(CaptureError::Ssh {
+            kind: SshFailure::ExecUnavailable,
+            ..
+        })
+    ) {
+        tracing::debug!("Cisco switch refused SSH exec; retrying fixed command via CLI on the same trusted target");
+        read_cdp_report(&plan, &legacy_options, CaptureMode::CiscoCli)
+    } else {
+        first
+    };
+    let output = capture.map_err(|error| match error {
+        CaptureError::Ssh { kind, exit_code } => {
+            tracing::warn!(?kind, ?exit_code, "CDP capture stopped");
+            kind.guidance().to_owned()
+        }
+        CaptureError::Local(reason) => {
+            tracing::warn!(reason, "CDP capture stopped");
+            reason.to_owned()
+        }
     })?;
     parse_detailed_switches(&output).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{capture_arguments, is_direct_host, CDP_COMMAND};
+    use super::{
+        capture_arguments, is_direct_host, CaptureMode, SshFailure, CDP_CLI_INPUT, CDP_COMMAND,
+    };
     use shellumi_core::{connection::ConnectionPlan, SshDestination};
 
     #[test]
@@ -216,8 +400,8 @@ mod tests {
         let destination = SshDestination::new("192.0.2.1", "demo", 22).unwrap();
         let plan = ConnectionPlan::new(destination, None, None).unwrap();
         let options = &[("HostKeyAlgorithms".into(), "+ssh-rsa".into())];
-        let args = capture_arguments(&plan, options);
-        assert_eq!(&args[..3], ["-F", "none", "-T"]);
+        let args = capture_arguments(&plan, options, CaptureMode::Exec);
+        assert_eq!(&args[..5], ["-F", "none", "-e", "none", "-T"]);
         let strict = args
             .iter()
             .find(|arg| arg.starts_with("StrictHostKeyChecking="));
@@ -232,5 +416,51 @@ mod tests {
         assert!(args.iter().any(|arg| arg == "HostKeyAlgorithms=+ssh-rsa"));
         let target = args.iter().position(|arg| arg == "--").unwrap();
         assert_eq!(&args[target..], ["--", "192.0.2.1", CDP_COMMAND]);
+    }
+
+    #[test]
+    fn cisco_cli_uses_fixed_input_and_the_same_strict_destination() {
+        let destination = SshDestination::new("192.0.2.1", "demo", 22).unwrap();
+        let plan = ConnectionPlan::new(destination, None, None).unwrap();
+        let args = capture_arguments(&plan, &[], CaptureMode::CiscoCli);
+        assert!(args.iter().any(|arg| arg == "-tt"));
+        assert!(args.iter().any(|arg| arg == "StrictHostKeyChecking=yes"));
+        let target = args.iter().position(|arg| arg == "--").unwrap();
+        assert_eq!(&args[target..], ["--", "192.0.2.1"]);
+        assert_eq!(
+            CDP_CLI_INPUT,
+            format!("terminal length 0\n{CDP_COMMAND}\nexit\n").as_bytes()
+        );
+    }
+
+    #[test]
+    fn classifies_failures_without_echoing_server_supplied_text() {
+        for (diagnostics, expected) in [
+            (
+                "exec request failed on channel 0\r\n",
+                SshFailure::ExecUnavailable,
+            ),
+            (
+                "Permission denied (keyboard-interactive).",
+                SshFailure::Authentication,
+            ),
+            (
+                "no matching host key type found. Their offer: ssh-rsa",
+                SshFailure::Algorithms,
+            ),
+            ("Host key verification failed.", SshFailure::UnknownHostKey),
+            (
+                "REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.",
+                SshFailure::ChangedHostKey,
+            ),
+            (
+                "channel 0: open failed: resource shortage",
+                SshFailure::CliUnavailable,
+            ),
+            ("exec request failed on channel 0 extra", SshFailure::Other),
+        ] {
+            assert_eq!(SshFailure::classify(diagnostics.as_bytes()), expected);
+            assert!(!expected.guidance().contains(diagnostics));
+        }
     }
 }

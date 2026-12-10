@@ -1,4 +1,4 @@
-//! Scoped read-only vSphere Web Services inventory for one trusted HTTPS origin.
+//! Scoped read-only vSphere Web Services inventory for one HTTPS origin.
 use super::managed_discovery::VmCandidate;
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use roxmltree::{Document, Node};
@@ -16,6 +16,25 @@ const LIMIT: &str = "vSphere inventory exceeded the discovery limit.";
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
 const MAX_PAGES: usize = 30;
 const MAX_OBJECTS: usize = 5_000;
+
+/// Select both the expected vSphere API kind and the HTTPS trust policy.
+/// A certificate exception is available only for a user-directed vCenter attempt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DiscoveryTarget {
+    Esxi,
+    Vcenter,
+    VcenterWithoutCertificateVerification,
+}
+
+impl DiscoveryTarget {
+    fn is_vcenter(self) -> bool {
+        self != Self::Esxi
+    }
+
+    fn skips_certificate_verification(self) -> bool {
+        self == Self::VcenterWithoutCertificateVerification
+    }
+}
 
 fn sdk_url(endpoint: &str) -> Result<Url, &'static str> {
     let bad = "Enter a vSphere HTTPS origin or its /sdk URL, without credentials.";
@@ -493,9 +512,10 @@ async fn discover_inner(
     endpoint: &str,
     username: &str,
     secret: &str,
-    vcenter: bool,
+    target: DiscoveryTarget,
 ) -> Result<Vec<VmCandidate>, &'static str> {
     let url = sdk_url(endpoint)?;
+    let vcenter = target.is_vcenter();
     if username.trim().is_empty()
         || secret.is_empty()
         || username.len() > 1024
@@ -504,8 +524,13 @@ async fn discover_inner(
     {
         return Err("Enter valid vSphere management credentials.");
     }
+    let skip_verification = target.skips_certificate_verification();
+    if skip_verification {
+        tracing::warn!("User enabled a one-attempt vCenter HTTPS certificate exception");
+    }
     let client = reqwest::Client::builder()
         .https_only(true)
+        .danger_accept_invalid_certs(skip_verification)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
@@ -575,9 +600,10 @@ pub async fn discover(
     endpoint: &str,
     username: &str,
     secret: &str,
-    vcenter: bool,
+    target: DiscoveryTarget,
 ) -> Result<Vec<VmCandidate>, String> {
-    match discover_inner(endpoint, username, secret, vcenter).await {
+    let vcenter = target.is_vcenter();
+    match discover_inner(endpoint, username, secret, target).await {
         Ok(rows) => {
             tracing::debug!(count = rows.len(), vcenter, "Collected vSphere inventory.");
             Ok(rows)
@@ -592,6 +618,18 @@ pub async fn discover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn certificate_verification_exception_is_vcenter_only() {
+        assert!(!DiscoveryTarget::Esxi.is_vcenter());
+        assert!(!DiscoveryTarget::Esxi.skips_certificate_verification());
+        assert!(DiscoveryTarget::Vcenter.is_vcenter());
+        assert!(!DiscoveryTarget::Vcenter.skips_certificate_verification());
+        assert!(DiscoveryTarget::VcenterWithoutCertificateVerification.is_vcenter());
+        assert!(
+            DiscoveryTarget::VcenterWithoutCertificateVerification.skips_certificate_verification()
+        );
+    }
 
     #[test]
     fn only_a_single_https_sdk_origin_is_accepted() {
