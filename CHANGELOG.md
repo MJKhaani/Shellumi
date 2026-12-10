@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Use interlocking Hosts path segments with Shellumi theme colors and shape-aware clicks.
 - Remove the redundant invitation banner from Hosts. Use the team and profile button in the Hosts toolbar to invite members.
 - Show the full nested group path in a clickable chevron bar in Hosts.
 - Show subgroup labels in Hosts without repeating the parent name.

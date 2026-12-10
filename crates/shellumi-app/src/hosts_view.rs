@@ -2,7 +2,7 @@
 use super::*;
 use crate::ui::icon::{Icon, IconName};
 use shellumi_core::HostGroup;
-use shellumi_ui::components::button::{AppButton, AppTooltip, ButtonSize, ButtonVariant};
+use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 use shellumi_ui::components::inventory_toolbar::{action_group, inventory_toolbar};
 use shellumi_ui::components::status::nested_groups_indicator;
 use std::collections::{HashMap, HashSet};
@@ -451,76 +451,39 @@ impl Shellumi {
         );
 
         let breadcrumbs = self.selected_group.as_deref().map(|selected| {
+            use shellumi_ui::components::path_bar::path_segment;
+
             let path = group_tree.path(selected);
+            let go_root = cx.listener(|app, _, _, cx| app.browse_host_group_path(None, cx));
             let mut bar = div()
                 .id("hosts-group-path-bar")
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_x_1()
                 .gap_y_1()
                 .px_2()
-                .py_1()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .bg(rgb(MacTheme::SURFACE))
-                .child(
-                    AppButton::control(
-                        "hosts-path-all",
-                        ButtonVariant::Ghost,
-                        ButtonSize::Sm,
-                        false,
-                    )
-                    .child(Icon::new(IconName::Hosts).size(15.0))
-                    .child("All hosts")
-                    .on_click(cx.listener(|app, _, _, cx| app.browse_host_group_path(None, cx))),
-                );
-            for (index, (key, label)) in path.into_iter().enumerate() {
-                let current = key == selected;
-                let label: gpui::SharedString = label.to_owned().into();
-                let tooltip = label.clone();
-                let caption = div().max_w(px(152.0)).truncate().child(label);
-                let segment = if current {
-                    div()
-                        .id("hosts-path-current")
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                        .tooltip(move |_, cx| cx.new(|_| AppTooltip(tooltip.clone())).into())
-                        .child(caption)
-                } else {
-                    let target = key.to_owned();
-                    AppButton::control(
-                        ("hosts-path-ancestor", index),
-                        ButtonVariant::Ghost,
-                        ButtonSize::Sm,
-                        false,
-                    )
-                    .tooltip(move |_, cx| cx.new(|_| AppTooltip(tooltip.clone())).into())
-                    .child(caption)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.browse_host_group_path(Some(&target), cx)
-                    }))
-                };
-                bar = bar.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_sm()
-                                .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                                .child("›"),
-                        )
-                        .child(segment),
-                );
+                .child(path_segment(
+                    "hosts-path-all",
+                    "All hosts".into(),
+                    true,
+                    false,
+                    window,
+                    cx,
+                    go_root,
+                ));
+            for (key, label) in path {
+                let target = key.to_owned();
+                let navigate =
+                    cx.listener(move |app, _, _, cx| app.browse_host_group_path(Some(&target), cx));
+                bar = bar.child(path_segment(
+                    gpui::SharedString::from(format!("hosts-path-group-{key}")),
+                    label.to_owned().into(),
+                    false,
+                    key == selected,
+                    window,
+                    cx,
+                    navigate,
+                ));
             }
             bar
         });

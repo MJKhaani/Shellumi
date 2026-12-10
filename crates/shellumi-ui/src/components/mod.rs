@@ -8,3 +8,5 @@ pub mod safety_alert;
 pub mod status;
 
 pub mod timeline;
+
+pub mod path_bar;
