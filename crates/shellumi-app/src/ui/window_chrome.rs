@@ -30,6 +30,16 @@ pub enum ChromeMode {
     ClientFallback,
 }
 
+/// The workspace bar already has normal edge padding; only actual traffic
+/// lights require a second inset.
+fn workspace_traffic_light_inset(mode: ChromeMode, is_fullscreen: bool) -> f32 {
+    if mode == ChromeMode::MacTransparent && !is_fullscreen {
+        80.0
+    } else {
+        0.0
+    }
+}
+
 /// Measured chrome space consumed inside the top bar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChromeMetrics {
@@ -99,12 +109,15 @@ impl ChromeMetrics {
         if !window.is_fullscreen() && !native_workspace_chrome() {
             return Self {
                 mode: ChromeMode::ClientFallback,
-                left_reserved_width: 12.0,
+                left_reserved_width: 0.0,
                 right_reserved_width: 104.0,
                 is_fullscreen: false,
             };
         }
-        Self::from_window(window)
+        let mut metrics = Self::from_window(window);
+        metrics.left_reserved_width =
+            workspace_traffic_light_inset(metrics.mode, metrics.is_fullscreen);
+        metrics
     }
 
     /// Total horizontal chrome width consumed inside the top bar.
@@ -226,8 +239,12 @@ pub(crate) fn render_client_window_controls(
                     s.bg(rgb(MacTheme::SURFACE_HOVER))
                         .text_color(rgb(MacTheme::TEXT_PRIMARY))
                 })
-                .on_click(|_, window, _| {
-                    window.zoom_window();
+                .when(!cfg!(target_os = "windows"), |button| {
+                    // On Windows, GPUI maps this hit target to HTMAXBUTTON and
+                    // consumes the corresponding non-client events. Its native
+                    // handler toggles both directions and exposes Snap Layouts.
+                    // An extra zoom_window() would queue another maximize.
+                    button.on_click(|_, window, _| window.zoom_window())
                 })
                 .child(if is_maximized { "❐" } else { "□" }),
         );
@@ -288,6 +305,39 @@ fn start_windows_move(window: &Window) {
     }
 }
 
+/// Client-area titlebar gestures don't use the Windows native caption button.
+/// GPUI's Windows zoom_window() only maximizes, so choose the native system
+/// command explicitly and let Windows restore its original placement.
+#[cfg(target_os = "windows")]
+fn toggle_windows_workspace_size(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_SYSCOMMAND};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    let command = windows_workspace_size_command(window.is_maximized());
+    // The handle comes from this live GPUI window. Post instead of reentering
+    // its procedure during input dispatch.
+    if unsafe { PostMessageW(hwnd, WM_SYSCOMMAND, command as usize, 0) } == 0 {
+        tracing::warn!("Unable to queue native window maximize or restore");
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_workspace_size_command(is_maximized: bool) -> u32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SC_MAXIMIZE, SC_RESTORE};
+    if is_maximized {
+        SC_RESTORE
+    } else {
+        SC_MAXIMIZE
+    }
+}
+
 /// Associate the executable's embedded icon with each native workspace window.
 #[cfg(target_os = "windows")]
 pub(crate) fn set_windows_app_icon(window: &Window) {
@@ -332,7 +382,7 @@ pub(crate) fn configure_topbar_drag(
     if mode == ChromeMode::ClientFallback {
         return bar.on_mouse_down(MouseButton::Left, |event, window, _| {
             if event.click_count >= 2 {
-                window.zoom_window();
+                toggle_windows_workspace_size(window);
             } else {
                 start_windows_move(window);
             }
@@ -355,6 +405,37 @@ pub(crate) fn configure_topbar_drag(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_inset_is_only_for_visible_mac_traffic_lights() {
+        assert_eq!(
+            workspace_traffic_light_inset(ChromeMode::MacTransparent, false),
+            80.0
+        );
+        for mode in [
+            ChromeMode::MacTransparent,
+            ChromeMode::NativeDecorated,
+            ChromeMode::ClientFallback,
+        ] {
+            assert_eq!(workspace_traffic_light_inset(mode, true), 0.0);
+        }
+        assert_eq!(
+            workspace_traffic_light_inset(ChromeMode::NativeDecorated, false),
+            0.0
+        );
+        assert_eq!(
+            workspace_traffic_light_inset(ChromeMode::ClientFallback, false),
+            0.0
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_titlebar_gestures_toggle_the_native_size_command() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SC_MAXIMIZE, SC_RESTORE};
+        assert_eq!(windows_workspace_size_command(false), SC_MAXIMIZE);
+        assert_eq!(windows_workspace_size_command(true), SC_RESTORE);
+    }
 
     #[test]
     fn test_window_options_enforces_minimum_size_and_platform_titlebar() {
