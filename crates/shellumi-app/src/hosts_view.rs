@@ -104,6 +104,17 @@ pub(crate) fn visible_inventory_hosts<'a>(
 #[cfg(feature = "monitoring-acceptance")]
 pub(crate) mod acceptance;
 
+/// Discovery groups may have a parent-qualified storage name to stay unique.
+/// Strip only the verified parent prefix for display; navigation uses the full key.
+fn subgroup_display_name<'a>(name: &'a str, parent: Option<&str>) -> &'a str {
+    parent
+        .filter(|parent| !parent.is_empty())
+        .and_then(|parent| name.strip_prefix(parent))
+        .and_then(|rest| rest.strip_prefix(" / "))
+        .filter(|label| !label.trim().is_empty())
+        .unwrap_or(name)
+}
+
 fn inventory_group_name(name: &str, has_subgroups: bool) -> gpui::Div {
     let name = gpui::SharedString::from(name.to_owned());
     div()
@@ -413,13 +424,13 @@ impl Shellumi {
 
         // Breadcrumbs if a group is currently filtered
         let breadcrumbs = if let Some(selected_grp) = &self.selected_group {
-            let grp_clone = selected_grp.clone();
             let parent = self
                 .desktop
                 .groups
                 .iter()
                 .find(|group| &group.name == selected_grp)
                 .and_then(|group| group.parent_group.clone());
+            let label = subgroup_display_name(selected_grp, parent.as_deref()).to_owned();
             Some(
                 div()
                     .flex()
@@ -443,7 +454,7 @@ impl Shellumi {
                         div()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .child(grp_clone),
+                            .child(label),
                     ),
             )
         } else {
@@ -580,6 +591,8 @@ impl Shellumi {
             for (idx, group) in groups.iter().enumerate() {
                 let grp_name = group.to_string();
                 let browse_name = grp_name.clone();
+                // This list contains only verified direct children (or root groups).
+                let label = subgroup_display_name(group, self.selected_group.as_deref());
                 let count: usize = group_tree
                     .subtree(group)
                     .iter()
@@ -617,7 +630,7 @@ impl Shellumi {
                                             .flex_shrink_0()
                                             .child(Icon::new(IconName::Groups).size(22.0)),
                                     )
-                                    .child(inventory_group_name(group, has_subgroups)),
+                                    .child(inventory_group_name(label, has_subgroups)),
                             )
                             .child(
                                 div()
@@ -717,7 +730,7 @@ impl Shellumi {
                                     .flex()
                                     .flex_col()
                                     .gap_0p5()
-                                    .child(inventory_group_name(group, has_subgroups))
+                                    .child(inventory_group_name(label, has_subgroups))
                                     .child(
                                         div()
                                             .text_xs()
@@ -1195,6 +1208,44 @@ mod inventory_tests {
             auth_dependency_unresolved: false,
             unresolved_identity_name: None,
         }
+    }
+
+    #[test]
+    fn subgroup_labels_hide_only_the_verified_parent_prefix() {
+        let groups = [
+            group("Lab", None),
+            group("Lab / ESXi 1", Some("Lab")),
+            group("Lab / ESXi 1 / Nested", Some("Lab / ESXi 1")),
+            group("Lab / A / B", Some("Lab")),
+            group("Lab2 / Elsewhere", Some("Lab")),
+            group("Lab / Unrelated root", None),
+        ];
+        let display: Vec<_> = groups
+            .iter()
+            .map(|group| subgroup_display_name(&group.name, group.parent_group.as_deref()))
+            .collect();
+        assert_eq!(
+            display,
+            [
+                "Lab",
+                "ESXi 1",
+                "Nested",
+                "A / B",
+                "Lab2 / Elsewhere",
+                "Lab / Unrelated root"
+            ]
+        );
+        let tree = GroupTree::new(&groups);
+        let host = saved_host(1, "vm", Some("Lab / ESXi 1"), "ops");
+        let members = [host];
+        let scope = tree.subtree("Lab / ESXi 1");
+        assert_eq!(
+            visible_inventory_hosts(&members, Some(&scope), None, "").len(),
+            1
+        );
+        assert!(
+            visible_inventory_hosts(&members, Some(&tree.subtree("ESXi 1")), None, "").is_empty()
+        );
     }
 
     #[test]

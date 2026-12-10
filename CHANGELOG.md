@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Show subgroup labels in Hosts without repeating the parent name.
 - Offer only RDP for Windows guests in Discovery and label guests whose OS is unknown.
 - Match Discovery’s background to the Hosts view and add bulk selection for reviewed addresses.
 - Fill the Discovery workspace with a virtualized VM list, address filters and multi-IP navigation; omit vCenter vCLS agents and suppress RDP for known non-Windows guests.
