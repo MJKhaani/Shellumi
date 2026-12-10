@@ -15,6 +15,10 @@ Workspaces save multi-session arrangements—associated hosts, preset or nested 
 
 ---
 
+In **New workspace**, use **Add terminal pane…** under **Terminal sessions**.
+The search field and matching hosts stay below that control. Type to narrow
+the list, choose a host or **Local shell**, and repeat for each pane.
+
 ## Step-by-Step: Creating & Opening a Workspace
 
 1. Open **Workspaces** and click **New Workspace**.

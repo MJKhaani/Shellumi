@@ -180,6 +180,47 @@ pub fn combo_box(trigger: impl IntoElement, menu: Option<Stateful<Div>>, menu_wi
     root
 }
 
+/// A list attached to its field in the inspector's scrollable form. Unlike
+/// a floating combo menu, it never covers neighboring fields or the footer.
+pub fn inline_picker(trigger: impl IntoElement, options: Option<Stateful<Div>>) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(trigger)
+        .children(options.map(|list| {
+            list.w_full()
+                .min_w_0()
+                .max_h(px(168.0))
+                .overflow_y_scroll()
+                .p_1()
+                .rounded(px(ShellumiTheme::CONTROL_RADIUS))
+                .border_1()
+                .border_color(rgb(ShellumiTheme::BORDER))
+                .bg(rgb(ShellumiTheme::SURFACE))
+                .flex()
+                .flex_col()
+                .gap_0p5()
+        }))
+}
+
+/// A trailing action drawn inside an input's frame. Reserve space for it
+/// in the text editor so it never covers the text or insertion cursor.
+pub fn input_trailing_action(input: impl IntoElement, action: impl IntoElement) -> Div {
+    div().relative().w_full().min_w_0().child(input).child(
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_1()
+            .flex()
+            .items_center()
+            .child(action),
+    )
+}
+
 /// A structured form field container with label, required indicator, input widget, and optional error.
 pub fn form_field(
     label: impl Into<SharedString>,

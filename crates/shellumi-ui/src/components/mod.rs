@@ -7,6 +7,7 @@ pub mod notice;
 pub mod page_tabs;
 pub mod popover;
 pub mod safety_alert;
+pub mod scrollbar;
 pub mod segmented_control;
 pub mod status;
 

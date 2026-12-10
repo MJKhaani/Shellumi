@@ -3,7 +3,7 @@
 
 use super::action_icon::ActionIcon;
 use super::button::{AppButton, AppTooltip, ButtonSize, ButtonVariant};
-use crate::theme::{danger, rgb, sidebar_bg, text_primary, text_secondary, ShellumiTheme};
+use crate::theme::{rgb, sidebar_bg, text_primary, text_secondary, ShellumiTheme};
 use gpui::{
     div, prelude::*, px, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
     Stateful,
@@ -103,11 +103,28 @@ impl InspectorShell {
     /// Destructive saved-record action; the caller still owns confirmation.
     pub fn trash(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
         let label = label.into();
+        let light =
+            crate::theme::AppScheme::current().effective() == crate::theme::AppScheme::Light;
+        let (border, foreground, hover, pressed) = if light {
+            (0xb4232b, 0xa41d25, 0xfde5e5, 0xf6c7ca)
+        } else {
+            (0xe27a81, 0xffb4b8, 0x55262e, 0x72323d)
+        };
         AppButton::control(id, ButtonVariant::Ghost, ButtonSize::Md, false)
             .w(px(25.0))
             .px_0()
-            .text_color(danger())
-            .hover(|s| s.text_color(danger()))
+            .border_color(gpui::rgb(border))
+            .text_color(gpui::rgb(foreground))
+            .hover(move |s| {
+                s.bg(gpui::rgb(hover))
+                    .border_color(gpui::rgb(border))
+                    .text_color(gpui::rgb(foreground))
+            })
+            .active(move |s| {
+                s.bg(gpui::rgb(pressed))
+                    .border_color(gpui::rgb(border))
+                    .text_color(gpui::rgb(foreground))
+            })
             .tooltip(move |_, cx| cx.new(|_| AppTooltip(label.clone())).into())
             .child(ActionIcon::Trash.render())
     }

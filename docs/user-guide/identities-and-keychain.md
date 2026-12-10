@@ -31,8 +31,8 @@ Shellumi separates **reusable identities** from **host-specific credentials** an
 
 ### Choose a private key file
 
-In **Keychain → New identity**, select **SSH key**, then choose **Browse…**
-beside the private-key path or enter the path manually. **Browse…** is also
+In **Keychain → New identity**, select **SSH key**, then choose the **folder icon**
+at the right end of the private-key field or enter the path manually. The folder action is also
 available when entering an SSH key for a Host or creating an SSH identity
 in the Group Inspector. Choosing a file sets the draft path only; it does
 not copy the key, change its permissions, or save the draft.

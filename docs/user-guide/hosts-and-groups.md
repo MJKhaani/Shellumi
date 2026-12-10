@@ -6,6 +6,8 @@
 
 Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and VNC—into vault-scoped host profiles and named groups managed through the **Unified Right-Hand Inspector**.
 
+When the Hosts grid or list is longer than the viewport, use the scrollbar on the right to jump or drag to a position. Mouse wheel and trackpad scrolling still work.
+
 ## Prerequisites & Access
 
 - An unlocked local or remote vault.
@@ -36,7 +38,7 @@ To invite someone to a server-backed team vault, use **Team and profile options 
 1. Click **New Host** in the **Hosts** view.
 2. Enter a **Label** (display name, e.g. `prod-api-01`) and choose the **Protocol**.
 3. Enter **Hostname / IP** and verify or customize **Port**.
-4. Choose **Group** above **Username**. Focusing the field offers up to five groups ranked by the number of hosts in each group and its subgroups. Type to filter by name, or type a new name to create a root group when you save the host. Use Up/Down and Enter to choose an option. Tags remain under **Organization**.
+4. Choose **Group** above **Username**. Focusing the field offers up to five groups ranked by the number of hosts in each group and its subgroups. Type to filter by name, or type a new name to create a root group when you save the host. Use Up/Down and Enter to choose an option. The matching groups appear directly below the field. **Tags** and **Host logo** are separate fields.
 5. Under **Sign in with**, choose how Shellumi should sign in:
    - **Use group sign-in:** New hosts default to this when a compatible group identity is available. For SSH/Mosh or RDP, leave **Username** blank to use that identity’s username. Explicit authentication choices are preserved.
    - **Use a saved identity:** Select a protocol-compatible reusable identity from the current vault.
@@ -97,7 +99,7 @@ shellumi-cli ~/vault.db export-csv
 
 ### Host editor layout
 
-Select the protocol and fill the essential connection fields. Group comes before **Sign in with**. Saved identities can be searched by name or username. The group and saved-identity modes show the default username and an optional override. Saving an unrelated field keeps existing secrets; **Replace** and **Remove** are explicit choices. Expand Organization, Serial Settings, Proxy / Jump Host or Advanced Settings as needed. Collapsing a section does not remove its settings. Use **Copy full error** if a save fails, then review the corresponding fields before retrying.
+Select the protocol and fill the essential connection fields. Group comes before **Sign in with**. Saved identities can be searched by name or username. The group and saved-identity modes show the default username and an optional override. Saving an unrelated field keeps existing secrets; **Replace** and **Remove** are explicit choices. Expand Serial Settings, Proxy / Jump Host or Advanced Settings as needed. Collapsing a section does not remove its settings. Use **Copy full error** if a save fails, then review the corresponding fields before retrying.
 
 ## Nested groups and group identities (Schema 34)
 

@@ -774,7 +774,7 @@ impl Shellumi {
                             if neighbor {
                                 "Host key saved. Select Read neighbor again to collect CDP."
                             } else {
-                                "Host key saved. Select Read seed switch again."
+                                "Host key saved. Select Discover neighbors again."
                             }
                             .into(),
                         );
@@ -1656,7 +1656,7 @@ impl Shellumi {
                     AppButton::new(
                         "discovery-collect",
                         if cdp {
-                            "Read seed switch"
+                            "Discover neighbors"
                         } else if vmware_target(
                             panel.provider,
                             panel.endpoint.read(cx).value(),

@@ -482,10 +482,58 @@ fn verify_inspector_dock_layout(cx: &mut App) {
         .unwrap();
 }
 
+#[derive(Default)]
+struct InlineInspectorPickerFixture {
+    bounds: std::rc::Rc<std::cell::RefCell<InspectorDockBounds>>,
+}
+
+impl Render for InlineInspectorPickerFixture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let marker = |index| {
+            let slots = self.bounds.clone();
+            gpui::canvas(
+                move |bounds, _, _| slots.borrow_mut()[index] = Some(bounds),
+                |_, (), _, _| {},
+            )
+            .w_full()
+            .h(px(25.0))
+        };
+        div()
+            .w(px(320.0))
+            .flex()
+            .flex_col()
+            .child(shellumi_ui::components::form::inline_picker(
+                marker(0),
+                Some(div().id("inline-inspector-picker-test").child(marker(1))),
+            ))
+            .child(marker(2))
+    }
+}
+
+fn verify_inline_inspector_picker_layout(cx: &mut App) {
+    let handle = cx
+        .open_window(WindowOptions::default(), |_, cx| {
+            cx.new(|_| InlineInspectorPickerFixture::default())
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |fixture, window, _| {
+            let [trigger, list, next_field] = fixture.bounds.borrow().map(Option::unwrap);
+            assert!(list.top() >= trigger.bottom());
+            assert!(list.left() >= trigger.left() && list.right() <= trigger.right());
+            assert!(next_field.top() >= list.bottom());
+            window.remove_window();
+        })
+        .unwrap();
+}
+
 /// Verify the key-review entry point is inside the new identity inspector
 /// and cannot silently replace an edited identity draft.
 pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
     verify_inspector_dock_layout(cx);
+    verify_inline_inspector_picker_layout(cx);
     use crate::ui::inspector::coordinator::InspectorMode;
     let handle = cx
         .open_window(

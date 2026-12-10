@@ -43,7 +43,9 @@ impl Shellumi {
         let name_input =
             cx.new(|cx| TextInput::new(cx, name, "Identity name (e.g. aldaleel ssh key login)"));
         let user_input = cx.new(|cx| TextInput::new(cx, user, "Username (e.g. root)"));
-        let key_input = cx.new(|cx| TextInput::new(cx, key, "Key path (e.g. ~/.ssh/id_ed25519)"));
+        let key_input = cx.new(|cx| {
+            TextInput::new(cx, key, "Key path (e.g. ~/.ssh/id_ed25519)").with_trailing_action()
+        });
         let password_input =
             cx.new(|cx| TextInput::new(cx, "", "Password (leave blank to keep existing)").masked());
         let pass_input = cx

@@ -283,11 +283,14 @@ impl Shellumi {
         } else {
             host.tags.join(", ")
         };
-        let mut org_items = div().flex().flex_col().gap_1();
-        org_items = org_items
-            .child(group_row)
-            .child(self.render_detail_row("Tags", tags_str));
-        body = body.child(simple_section("Organization", org_items));
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(group_row)
+                .child(self.render_detail_row("Tags", tags_str)),
+        );
 
         // Authentication & Security (protocol-aware)
         let caps = shellumi_core::ProtocolCapabilities::for_protocol(host.protocol());
@@ -585,21 +588,9 @@ impl Shellumi {
             form_body = form_body.child(required_field("Username", form.username.clone()));
         }
 
-        form_body = form_body.child(
-            self.host_inspector_disclosure(
-                form,
-                0,
-                "Organization",
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(simple_field("Tags (comma separated)", form.tags.clone()))
-                    .child(self.render_host_logo_picker(form, cx)),
-                cx,
-            ),
-        );
+        form_body = form_body
+            .child(simple_field("Tags (optional)", form.tags.clone()))
+            .child(self.render_host_logo_picker(form, cx));
 
         if proto == ConnectionProtocol::Serial {
             let options = self.render_serial_options(
@@ -882,7 +873,7 @@ impl Shellumi {
         });
         let field = simple_field(
             "Group (optional)",
-            combo_box(trigger, menu, self.host_combo_width()),
+            shellumi_ui::components::form::inline_picker(trigger, menu),
         );
         if is_new && !form.group_picker_open {
             field.child(caption(

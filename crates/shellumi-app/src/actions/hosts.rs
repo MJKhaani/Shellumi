@@ -306,6 +306,7 @@ impl Shellumi {
             }),
             auth_key_path: cx.new(|cx| {
                 TextInput::new(cx, &initial_key_path, "Key path (e.g. ~/.ssh/id_ed25519)")
+                    .with_trailing_action()
             }),
             auth_passphrase: cx.new(|cx| {
                 TextInput::new(

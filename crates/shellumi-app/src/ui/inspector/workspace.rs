@@ -335,7 +335,7 @@ impl Shellumi {
             );
         }
         if !captured && !custom_layout {
-            use crate::ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+            use crate::ui::components::form::{combo_box_option, combo_box_trigger, inline_picker};
             let trigger = combo_box_trigger(
                 "workspace-add-pane-picker",
                 "Add terminal pane…",
@@ -347,16 +347,38 @@ impl Shellumi {
                     if form.host_picker_open {
                         form.host_search
                             .update(cx, |field, cx| field.set_value("", cx));
-                        form.host_search.focus_handle(cx).focus(window);
+                        let focus = form.host_search.focus_handle(cx);
+                        window.defer(cx, move |window, _| focus.focus(window));
                     }
                     cx.notify();
                 }
             }));
+            let trigger = div()
+                .id("workspace-add-pane-field")
+                .flex()
+                .flex_col()
+                .gap_1()
+                .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        if let Some(form) = app
+                            .workspace_form
+                            .as_mut()
+                            .filter(|form| form.host_picker_open)
+                        {
+                            form.host_picker_open = false;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }
+                }))
+                .child(trigger)
+                .when(form.host_picker_open, |field| {
+                    field.child(form.host_search.clone())
+                });
             let menu = form.host_picker_open.then(|| {
                 let query = form.host_search.read(cx).value().trim().to_lowercase();
-                let mut list = div()
-                    .id("workspace-add-pane-options")
-                    .child(form.host_search.clone());
+                let mut list = div().id("workspace-add-pane-options");
+                let mut shown = 0usize;
                 if "local shell".contains(&query) {
                     list = list.child(
                         combo_box_option("workspace-add-local", "Local shell", false).on_click(
@@ -395,6 +417,11 @@ impl Shellumi {
                             }
                             _ => continue,
                         };
+                        if shown == 48 {
+                            list = list.child(caption("Type more to narrow the host list."));
+                            break;
+                        }
+                        shown += 1;
                         let session = WorkspaceSession::new(&host.name, kind, 0)
                             .with_host(host.id)
                             .with_destination(host.destination.clone());
@@ -420,9 +447,12 @@ impl Shellumi {
                         );
                     }
                 }
+                if shown == 0 && !"local shell".contains(&query) {
+                    list = list.child(caption("No matching terminal hosts."));
+                }
                 list
             });
-            sessions = sessions.child(combo_box(trigger, menu, 280.0));
+            sessions = sessions.child(inline_picker(trigger, menu));
         }
         if form.sessions.len() < 2 {
             sessions = sessions.child(div().text_sm().text_color(text_secondary()).child(

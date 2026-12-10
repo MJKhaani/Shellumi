@@ -93,35 +93,39 @@ impl Shellumi {
         field: &Entity<TextInput>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let row = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().flex_1().min_w_0().child(field.clone()));
-        let row = if self
+        let enabled = self
             .inspector_key_path(owner)
-            .is_some_and(|active| active == field)
-        {
+            .is_some_and(|active| active == field);
+        let action = if enabled {
             let field = field.clone();
-            row.child(
-                AppButton::with_icon_sized(
-                    id,
-                    "Browse…",
-                    ButtonVariant::Secondary,
-                    ButtonSize::Sm,
-                    ActionIcon::Folder,
-                )
+            AppButton::control(id, ButtonVariant::Ghost, ButtonSize::Sm, false)
+                .size(px(20.0))
+                .px_0()
+                .tooltip(|_, cx| {
+                    cx.new(|_| {
+                        shellumi_ui::components::button::AppTooltip(
+                            "Browse for a private key".into(),
+                        )
+                    })
+                    .into()
+                })
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.browse_inspector_key_path(owner, &field, cx);
-                })),
-            )
+                }))
+                .child(ActionIcon::Folder.render())
+                .into_any_element()
         } else {
-            row.child(AppButton::disabled_action(
-                "Browse…",
-                ButtonSize::Sm,
-                Some(ActionIcon::Folder),
-            ))
+            div()
+                .size(px(20.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(MacTheme::TEXT_TERTIARY))
+                .child(ActionIcon::Folder.render())
+                .into_any_element()
         };
+        let row = crate::ui::components::form::input_trailing_action(field.clone(), action);
         if required {
             crate::ui::components::form::required_field(label, row)
         } else {

@@ -56,6 +56,7 @@ pub(crate) struct TextInput {
     /// Secret classification (true = password/passphrase/token; blocks copy/cut even when revealed).
     is_secret: bool,
     variant: TextInputVariant,
+    trailing_action: bool,
     disabled: bool,
     read_only: bool,
     has_error: bool,
@@ -809,6 +810,7 @@ impl Render for TextInput {
                 .w_full()
                 .min_h(px(shellumi_ui::density::field_height(34.0)))
                 .px(px(8.))
+                .when(self.trailing_action, |row| row.pr(px(30.0)))
                 .py(px(if dense { 3.0 } else { 4.0 }))
                 .gap_1p5()
                 .bg(bg_color)
@@ -902,6 +904,7 @@ impl TextInput {
             masked: false,
             is_secret: false,
             variant: TextInputVariant::Framed,
+            trailing_action: false,
             disabled: false,
             read_only: false,
             has_error: false,
@@ -924,6 +927,7 @@ impl TextInput {
             masked: false,
             is_secret: false,
             variant: TextInputVariant::Framed,
+            trailing_action: false,
             disabled: false,
             read_only: false,
             has_error: false,
@@ -938,6 +942,11 @@ impl TextInput {
         self.variant = TextInputVariant::Embedded;
         self
     }
+    pub(crate) fn with_trailing_action(mut self) -> Self {
+        self.trailing_action = true;
+        self
+    }
+
     pub(crate) fn masked(mut self) -> Self {
         self.masked = true;
         self.is_secret = true;
