@@ -9,6 +9,8 @@ impl Shellumi {
         modal: &InfraModalState,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let dedicated_discovery = self.page == Some("Discovery");
+        let embedded = matches!(self.page, Some("Integrations" | "Discovery"));
         let overlay = div()
             .id("infra-modal-overlay")
             .occlude()
@@ -54,7 +56,15 @@ impl Shellumi {
                     .items_center()
                     .gap_2()
                     .child(
-                        if let Some(p) = resolve_icon_path("infrastructure", false, 48) {
+                        if let Some(p) = resolve_icon_path(
+                            if dedicated_discovery {
+                                "discovery"
+                            } else {
+                                "infrastructure"
+                            },
+                            false,
+                            48,
+                        ) {
                             div()
                                 .w(px(22.0))
                                 .h(px(22.0))
@@ -69,7 +79,11 @@ impl Shellumi {
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .child("Infrastructure inventory"),
+                            .child(if dedicated_discovery {
+                                "Discovery"
+                            } else {
+                                "Infrastructure inventory"
+                            }),
                     ),
             )
             .child(
@@ -79,9 +93,7 @@ impl Shellumi {
                     ButtonSize::Sm,
                     false,
                 )
-                .when(self.page == Some("Integrations"), |element| {
-                    element.hidden()
-                })
+                .when(embedded, |element| element.hidden())
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.dismiss_infra_modal(cx);
                 }))
@@ -161,7 +173,9 @@ impl Shellumi {
             .child("Discovery")
             .on_click(cx.listener(|app, _, _, cx| app.open_discovery_panel(cx))),
         );
-        modal_box = modal_box.child(tabs);
+        if !dedicated_discovery {
+            modal_box = modal_box.child(tabs);
+        }
 
         match current_tab {
             InfraModalTab::Managed => {
@@ -555,7 +569,7 @@ impl Shellumi {
             }
         }
 
-        if self.page == Some("Integrations") {
+        if embedded {
             div()
                 .size_full()
                 .min_h_0()

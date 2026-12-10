@@ -88,6 +88,13 @@ identity, selected from the same vault or created in place; vCenter subgroups
 inherit those choices. SSH and RDP profiles are optional per guest. Do not
 infer enabled services from a guest OS or probe the guest.
 
+Discovery maps Cisco platform and version fields, VMware guest metadata and
+configured guest types, and available Proxmox guest-agent OS metadata to
+allowlisted bundled icons. Proxmox reads its OS metadata through the same
+bounded management API session. Host labels are not used to infer an OS.
+New imports carry a separate advisory hint in the existing protocol config;
+it does not override manual artwork or modify an existing import.
+
 The CDP decoder also supports offline fixtures and rejects paged or
 unrecognized text. The desktop path issues one bounded read-only SSH exec to
 a switch whose host key is already trusted. If OpenSSH explicitly reports

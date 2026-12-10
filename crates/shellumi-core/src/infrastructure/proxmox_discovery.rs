@@ -1,6 +1,6 @@
 //! Read-only inventory of QEMU guests from a single Proxmox management origin.
 
-use super::managed_discovery::VmCandidate;
+use super::managed_discovery::{provider_os_icon, VmCandidate};
 use futures_util::{stream, StreamExt};
 use reqwest::{
     header::{HeaderValue, AUTHORIZATION},
@@ -17,6 +17,7 @@ const MAX_VMS: usize = 256;
 const IN_FLIGHT: usize = 8;
 const INVENTORY_LIMIT: usize = 2 * 1024 * 1024;
 const INTERFACE_LIMIT: usize = 128 * 1024;
+const OS_INFO_LIMIT: usize = 16 * 1024;
 const GUEST_READ_BUDGET: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
@@ -54,6 +55,33 @@ impl TemplateFlag {
 #[derive(Deserialize)]
 struct AgentResult {
     result: Vec<Interface>,
+}
+
+#[derive(Deserialize)]
+struct AgentOsInfo {
+    result: OsInfo,
+}
+
+#[derive(Deserialize)]
+struct OsInfo {
+    id: Option<String>,
+    name: Option<String>,
+    #[serde(rename = "pretty-name")]
+    pretty_name: Option<String>,
+}
+
+impl OsInfo {
+    fn icon(&self) -> Option<String> {
+        [
+            self.pretty_name.as_deref(),
+            self.id.as_deref(),
+            self.name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(provider_os_icon)
+        .map(str::to_owned)
+    }
 }
 
 #[derive(Deserialize)]
@@ -230,31 +258,31 @@ async fn guest(
         ..
     } = resource;
     let valid_node = valid_node(&node);
-    let addresses = if valid_node
+    let (addresses, os_icon) = if valid_node
         && status.as_deref() == Some("running")
         && tokio::time::Instant::now() < deadline
     {
-        let mut path = origin.clone();
         let vmid = vmid.to_string();
-        {
+        let guest_path = |operation| {
+            let mut path = origin.clone();
             // Path segments on the fixed HTTPS origin; the node is not a DNS destination.
             let mut segments = path
                 .path_segments_mut()
                 .expect("HTTPS origin has path segments");
             segments.clear().extend([
-                "api2",
-                "json",
-                "nodes",
-                &node,
-                "qemu",
-                &vmid,
-                "agent",
-                "network-get-interfaces",
+                "api2", "json", "nodes", &node, "qemu", &vmid, "agent", operation,
             ]);
-        }
-        match tokio::time::timeout_at(
+            drop(segments);
+            path
+        };
+        let addresses = match tokio::time::timeout_at(
             deadline,
-            get::<AgentResult>(client, path, auth, INTERFACE_LIMIT),
+            get::<AgentResult>(
+                client,
+                guest_path("network-get-interfaces"),
+                auth,
+                INTERFACE_LIMIT,
+            ),
         )
         .await
         {
@@ -267,9 +295,29 @@ async fn guest(
                 tracing::debug!("Proxmox guest address lookup reached its time limit");
                 Vec::new()
             }
-        }
+        };
+        // Best effort within the existing request budget and concurrency cap.
+        // This is a structured read, not guest execution or guest credentials.
+        let os_icon = if tokio::time::Instant::now() >= deadline {
+            None
+        } else {
+            match tokio::time::timeout_at(
+                deadline,
+                get::<AgentOsInfo>(client, guest_path("get-osinfo"), auth, OS_INFO_LIMIT),
+            )
+            .await
+            {
+                Ok(Ok(info)) => info.result.icon(),
+                Ok(Err(reason)) => {
+                    tracing::debug!(?reason, "Proxmox guest OS metadata unavailable");
+                    None
+                }
+                Err(_) => None,
+            }
+        };
+        (addresses, os_icon)
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
     let name: String = name
         .unwrap_or_default()
@@ -287,6 +335,7 @@ async fn guest(
         },
         host: None,
         addresses,
+        os_icon,
     }
 }
 
@@ -356,6 +405,21 @@ pub async fn discover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guest_os_info_uses_specific_guest_agent_metadata() {
+        let envelope: Envelope<AgentOsInfo> = serde_json::from_str(
+            r#"{"data":{"result":{"id":"debian","name":"Debian GNU/Linux","pretty-name":"Debian GNU/Linux 12 (bookworm)"}}}"#,
+        ).unwrap();
+        assert_eq!(envelope.data.result.icon().as_deref(), Some("os_debian"));
+        let envelope: Envelope<AgentOsInfo> = serde_json::from_str(
+            r#"{"data":{"result":{"id":"mswindows","pretty-name":"Microsoft Windows Server 2025"}}}"#,
+        ).unwrap();
+        assert_eq!(
+            envelope.data.result.icon().as_deref(),
+            Some("os_windows_server")
+        );
+    }
 
     #[test]
     fn management_origin_requires_a_single_https_origin() {

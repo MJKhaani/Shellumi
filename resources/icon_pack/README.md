@@ -24,6 +24,11 @@ The generated icon source sheets were **misnamed/assigned to the wrong groups** 
 - `agent_catalog/` — the original agent report from the ZIP
 - `qa_report.json`
 
+## Discovery additions
+Six hand-authored vector designs extend the original v10 artwork: Discovery, Cisco switch, Cisco IOS, Cisco NX-OS, VMware ESXi, and Proxmox VE. The original source-sheet mappings and contact sheets are historical and do not include these additions.
+
+To regenerate only these icon families, run `python3 resources/icon_pack/generate_discovery_icons.py` with Inkscape and ImageMagick 7 on PATH. The bundled runtime assets remain transparent PNG files; no renderer is needed to build or run Shellumi.
+
 ## QC disclaimer
 Generated art is not guaranteed to match brand identity perfectly or remain legible at the smallest sizes. This repair validates the **source-to-icon names and extraction geometry** against the supplied catalog. Branding and icon semantics should still receive a human review before shipping.
 

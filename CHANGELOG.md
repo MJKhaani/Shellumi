@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Put Discovery above Session Logs with separate source and review sections, filterable results, and operating-system icons.
 - Keep the Discovery import action visible, make Cisco SSH selection easier, and add a shortcut to the saved group.
 - Show actionable CDP SSH failures and support switches that require a Cisco CLI session instead of SSH exec.
 - Offer a VMware (vCenter and standalone ESXi) one-attempt TLS verification exception with an interception warning.

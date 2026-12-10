@@ -4,8 +4,10 @@ use std::{collections::HashSet, net::IpAddr};
 
 use ring::digest::{digest, SHA256};
 use shellumi_core::{
-    group::INHERITED_USERNAME, infrastructure::managed_discovery::ImportRow, AuthMethod,
-    ConnectionProtocol, HostGroup, ProtocolCapabilities, SshDestination,
+    group::INHERITED_USERNAME,
+    host_logo::{icon_name, DISCOVERED_HOST_LOGO_KEY},
+    infrastructure::managed_discovery::ImportRow,
+    AuthMethod, ConnectionProtocol, HostGroup, ProtocolCapabilities, SshDestination,
 };
 use turso::transaction::TransactionBehavior;
 use uuid::Uuid;
@@ -271,6 +273,10 @@ impl HostStore {
                 group.to_owned()
             };
 
+            let protocol_config =
+                row.os_icon.as_deref().and_then(icon_name).map(|icon| {
+                    serde_json::json!({ (DISCOVERED_HOST_LOGO_KEY): icon }).to_string()
+                });
             for (enabled, protocol, port) in [
                 (row.ssh, ConnectionProtocol::Ssh, 22),
                 (row.rdp, ConnectionProtocol::Rdp, 3389),
@@ -320,11 +326,11 @@ impl HostStore {
                     continue;
                 }
                 tx.execute(
-                    "INSERT INTO hosts (name, hostname, username, port, group_name, tags, protocol, vault_id, sync_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8)",
+                    "INSERT INTO hosts (name, hostname, username, port, group_name, tags, protocol, vault_id, sync_id, protocol_config)
+                     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9)",
                     (
                         name, destination.host(), destination.username(), i64::from(destination.port().get()),
-                        subgroup.as_str(), protocol.as_str(), vault, id.as_str(),
+                        subgroup.as_str(), protocol.as_str(), vault, id.as_str(), protocol_config.as_deref(),
                     ),
                 ).await?;
                 imported += 1;
@@ -350,6 +356,7 @@ mod tests {
             name: format!("VM {id}"),
             host: Some(("host-1".into(), "ESXi 1".into())),
             address: address.parse().unwrap(),
+            os_icon: Some("os_windows_server".into()),
             ssh: true,
             rdp: true,
         }
@@ -368,14 +375,16 @@ mod tests {
         let ssh_identity = identity(&mut store, "SSH").await;
         let rdp_identity = identity(&mut store, "Windows").await;
         let original = row("provider/source/machine", "192.0.2.10");
-        for count in [2, 0] {
+        let mut rediscovered = original.clone();
+        rediscovered.os_icon = Some("os_ubuntu".into());
+        for (proposal, count) in [(&original, 2), (&rediscovered, 0)] {
             assert_eq!(
                 store
                     .import_managed_discovery(
                         "Discovered",
                         Some(ssh_identity),
                         Some(rdp_identity),
-                        std::slice::from_ref(&original),
+                        std::slice::from_ref(proposal),
                     )
                     .await
                     .unwrap(),
@@ -387,6 +396,10 @@ mod tests {
         for host in &hosts {
             assert_eq!(host.group_name.as_deref(), Some("Discovered / ESXi 1"));
             assert!(host.identity_id.is_none());
+            let cfg: serde_json::Value =
+                serde_json::from_str(host.protocol_config.as_deref().unwrap()).unwrap();
+            assert_eq!(cfg[DISCOVERED_HOST_LOGO_KEY], "os_windows_server");
+            assert!(cfg.get("host_logo").is_none());
             let group = store
                 .effective_group(host.group_name.as_deref().unwrap())
                 .await
@@ -427,6 +440,7 @@ mod tests {
         let shared = identity(&mut store, "Shared").await;
         let first = row("provider/source/first", "192.0.2.3");
         let mut second = row("provider/source/second", "192.0.2.4");
+        second.os_icon = Some("../../unsafe".into());
         second.host = Some(("host-2".into(), "ESXi 1".into()));
         let mut rows = vec![first, second];
         assert_eq!(
@@ -444,6 +458,13 @@ mod tests {
                 .unwrap(),
             0
         );
+        assert!(store
+            .list()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|host| host.destination.host() == "192.0.2.4")
+            .all(|host| host.protocol_config.is_none()));
         let groups = store.list_groups().await.unwrap();
         assert_eq!(groups.len(), 3);
         assert_eq!(

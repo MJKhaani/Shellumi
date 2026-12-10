@@ -14,6 +14,8 @@ pub struct CdpSwitch {
     pub management_addresses: Vec<IpAddr>,
     /// Entry addresses on IOS, or advertised interface addresses on NX-OS.
     pub entry_addresses: Vec<IpAddr>,
+    /// Cisco-advertised platform/software hint, never inferred from device ID.
+    pub os_icon: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +53,7 @@ struct Draft {
     row: CdpSwitch,
     is_switch: bool,
     section: AddressSection,
+    version_follows: bool,
 }
 
 fn append_switch(switches: &mut Vec<CdpSwitch>, draft: Option<Draft>) -> Result<(), CdpParseError> {
@@ -130,9 +133,11 @@ fn parse_transcript(input: &str) -> Result<Vec<CdpSwitch>, CdpParseError> {
                             device_id: name.to_owned(),
                             management_addresses: Vec::new(),
                             entry_addresses: Vec::new(),
+                            os_icon: None,
                         },
                         is_switch: false,
                         section: AddressSection::None,
+                        version_follows: false,
                     });
                 }
                 continue;
@@ -141,6 +146,38 @@ fn parse_transcript(input: &str) -> Result<Vec<CdpSwitch>, CdpParseError> {
         let Some(draft) = &mut current else {
             continue;
         };
+        let version = lower
+            .split_once(':')
+            .and_then(|(field, value)| (field.trim() == "version").then_some(value.trim()));
+        let version_line = version.or_else(|| draft.version_follows.then_some(lower.as_str()));
+        if let Some(version) = version_line.filter(|line| !line.is_empty()) {
+            let icon = if version.starts_with("cisco")
+                && (version.contains("nx-os") || version.contains("nexus operating system"))
+            {
+                Some("os_cisco_nxos")
+            } else if version.starts_with("cisco")
+                && (version.contains("ios software")
+                    || version.contains("ios xe")
+                    || version.starts_with("cisco internetwork operating system"))
+            {
+                Some("os_cisco_ios")
+            } else {
+                None
+            };
+            if let Some(icon) = icon {
+                draft.row.os_icon = Some(icon.into());
+            }
+        }
+        if !lower.is_empty() {
+            draft.version_follows = version == Some("");
+        }
+        if draft.row.os_icon.is_none()
+            && lower.split_once(':').is_some_and(|(field, value)| {
+                field.trim() == "platform" && value.trim_start().starts_with("cisco")
+            })
+        {
+            draft.row.os_icon = Some("os_cisco_switch".into());
+        }
         if let Some((_, caps)) = lower.split_once("capabilities:") {
             draft.is_switch = caps
                 .split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -191,6 +228,25 @@ pub fn parse_detailed_switches(input: &str) -> Result<Vec<CdpSwitch>, CdpParseEr
 #[cfg(test)]
 mod tests {
     use super::{parse_detailed_switches, CdpParseError};
+
+    #[test]
+    fn cdp_uses_version_and_platform_fields_not_device_labels() {
+        let rows = parse_detailed_switches(
+            "Device ID: nxos-label\nPlatform: cisco WS-C3750, Capabilities: Switch\nVersion :\nCisco IOS Software, C3750 Software\nDevice ID: ios-label\nPlatform: cisco N9K, Capabilities: Switch\nVersion : Cisco Nexus Operating System (NX-OS) Software\nDevice ID: generic\nPlatform: cisco Switch, Capabilities: Switch\nDevice ID: Cisco IOS Software\nPlatform: Other, Capabilities: Switch",
+        )
+        .unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.os_icon.as_deref())
+                .collect::<Vec<_>>(),
+            [
+                Some("os_cisco_ios"),
+                Some("os_cisco_nxos"),
+                Some("os_cisco_switch"),
+                None
+            ],
+        );
+    }
 
     #[test]
     fn preserves_multiple_advertised_addresses_and_omits_non_switches() {

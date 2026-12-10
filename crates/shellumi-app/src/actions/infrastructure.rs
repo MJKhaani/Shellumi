@@ -12,7 +12,8 @@ impl Shellumi {
         let ansible_file_path =
             cx.new(|cx| TextInput::new(cx, "", "Path to Ansible inventory (INI/YAML)"));
 
-        tracing::debug!("Opening Infrastructure inventory");
+        let dedicated_discovery = self.page == Some("Discovery");
+        tracing::debug!(dedicated_discovery, "Opening Infrastructure inventory");
         self.infra_modal = Some(InfraModalState {
             #[cfg(feature = "monitoring-acceptance")]
             layout: gpui::ScrollHandle::new(),
@@ -29,10 +30,12 @@ impl Shellumi {
             ansible_is_yaml: false,
             error: None,
             status_message: None,
-            is_loading: true,
+            is_loading: !dedicated_discovery,
         });
         cx.notify();
-        self.load_infra_providers(cx);
+        if !dedicated_discovery {
+            self.load_infra_providers(cx);
+        }
     }
 
     pub(crate) fn dismiss_infra_modal(&mut self, cx: &mut Context<Self>) {

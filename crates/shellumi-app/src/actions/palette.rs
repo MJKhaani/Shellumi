@@ -439,15 +439,25 @@ impl Shellumi {
             PaletteAction::OpenConflictResolver
             | PaletteAction::SyncCloudInfrastructure
             | PaletteAction::ToggleMultiplayerCollaboration => {}
-            PaletteAction::OpenInfrastructureManager => self.open_infra_modal(cx),
-            PaletteAction::OpenManagedDiscovery => {
-                if self.infra_modal.is_none() {
+            PaletteAction::OpenInfrastructureManager => {
+                if self.page == Some("Discovery") {
+                    self.navigate_page("Integrations", Some(window), cx);
+                } else {
                     self.open_infra_modal(cx);
                 }
-                self.open_discovery_panel(cx);
+            }
+            PaletteAction::OpenManagedDiscovery => {
+                self.navigate_page("Discovery", Some(window), cx);
             }
             PaletteAction::ImportAnsibleInventory => {
-                self.open_infra_modal(cx);
+                if self.page == Some("Discovery") {
+                    self.navigate_page("Integrations", Some(window), cx);
+                    if self.page != Some("Integrations") {
+                        return;
+                    }
+                } else {
+                    self.open_infra_modal(cx);
+                }
                 if let Some(ref mut m) = self.infra_modal {
                     m.active_tab = InfraModalTab::Ansible;
                 }

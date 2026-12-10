@@ -1,4 +1,4 @@
-//! Generated embedded icon asset fallback for all 168 Shellumi icons across all resolutions.
+//! Generated embedded icon asset fallback for all 174 Shellumi icons across all resolutions.
 //! Automatically generated from resources/icon_pack/manifest.json.
 
 pub fn get_embedded_icon(name: &str, is_hover: bool, size_px: u32) -> Option<&'static [u8]> {
@@ -5051,6 +5051,211 @@ pub fn get_embedded_icon(name: &str, is_hover: bool, size_px: u32) -> Option<&'s
         ("os_ios", "hover", 256) => Some(include_bytes!(
             "../../../resources/icon_pack/icons/256/hover/os_ios.png"
         )),
+        ("discovery", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/discovery.png"
+        )),
+        ("discovery", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/discovery.png"
+        )),
+        ("discovery", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/discovery.png"
+        )),
+        ("discovery", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/discovery.png"
+        )),
+        ("discovery", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/discovery.png"
+        )),
+        ("discovery", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/discovery.png"
+        )),
+        ("discovery", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/discovery.png"
+        )),
+        ("discovery", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/discovery.png"
+        )),
+        ("discovery", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/discovery.png"
+        )),
+        ("discovery", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/discovery.png"
+        )),
+        ("os_cisco_switch", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/os_cisco_switch.png"
+        )),
+        ("os_cisco_switch", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/os_cisco_switch.png"
+        )),
+        ("os_cisco_switch", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/os_cisco_switch.png"
+        )),
+        ("os_cisco_switch", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/os_cisco_switch.png"
+        )),
+        ("os_cisco_switch", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/os_cisco_switch.png"
+        )),
+        ("os_cisco_switch", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/os_cisco_switch.png"
+        )),
+        ("os_cisco_switch", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/os_cisco_switch.png"
+        )),
+        ("os_cisco_switch", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/os_cisco_switch.png"
+        )),
+        ("os_cisco_switch", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/os_cisco_switch.png"
+        )),
+        ("os_cisco_switch", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/os_cisco_switch.png"
+        )),
+        ("os_cisco_ios", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/os_cisco_ios.png"
+        )),
+        ("os_cisco_ios", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/os_cisco_ios.png"
+        )),
+        ("os_cisco_ios", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/os_cisco_ios.png"
+        )),
+        ("os_cisco_ios", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/os_cisco_ios.png"
+        )),
+        ("os_cisco_ios", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/os_cisco_ios.png"
+        )),
+        ("os_cisco_ios", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/os_cisco_ios.png"
+        )),
+        ("os_cisco_ios", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/os_cisco_ios.png"
+        )),
+        ("os_cisco_ios", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/os_cisco_ios.png"
+        )),
+        ("os_cisco_ios", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/os_cisco_ios.png"
+        )),
+        ("os_cisco_ios", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/os_cisco_ios.png"
+        )),
+        ("os_cisco_nxos", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/os_cisco_nxos.png"
+        )),
+        ("os_cisco_nxos", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/os_cisco_nxos.png"
+        )),
+        ("os_cisco_nxos", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/os_cisco_nxos.png"
+        )),
+        ("os_cisco_nxos", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/os_cisco_nxos.png"
+        )),
+        ("os_cisco_nxos", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/os_cisco_nxos.png"
+        )),
+        ("os_cisco_nxos", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/os_cisco_nxos.png"
+        )),
+        ("os_cisco_nxos", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/os_cisco_nxos.png"
+        )),
+        ("os_cisco_nxos", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/os_cisco_nxos.png"
+        )),
+        ("os_cisco_nxos", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/os_cisco_nxos.png"
+        )),
+        ("os_cisco_nxos", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/os_cisco_nxos.png"
+        )),
+        ("os_vmware_esxi", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/os_vmware_esxi.png"
+        )),
+        ("os_vmware_esxi", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/os_vmware_esxi.png"
+        )),
+        ("os_vmware_esxi", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/os_vmware_esxi.png"
+        )),
+        ("os_vmware_esxi", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/os_vmware_esxi.png"
+        )),
+        ("os_vmware_esxi", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/os_vmware_esxi.png"
+        )),
+        ("os_vmware_esxi", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/os_vmware_esxi.png"
+        )),
+        ("os_vmware_esxi", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/os_vmware_esxi.png"
+        )),
+        ("os_vmware_esxi", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/os_vmware_esxi.png"
+        )),
+        ("os_vmware_esxi", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/os_vmware_esxi.png"
+        )),
+        ("os_vmware_esxi", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/os_vmware_esxi.png"
+        )),
+        ("os_proxmox", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/os_proxmox.png"
+        )),
+        ("os_proxmox", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/os_proxmox.png"
+        )),
+        ("os_proxmox", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/os_proxmox.png"
+        )),
+        ("os_proxmox", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/os_proxmox.png"
+        )),
+        ("os_proxmox", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/os_proxmox.png"
+        )),
+        ("os_proxmox", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/os_proxmox.png"
+        )),
+        ("os_proxmox", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/os_proxmox.png"
+        )),
+        ("os_proxmox", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/os_proxmox.png"
+        )),
+        ("os_proxmox", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/os_proxmox.png"
+        )),
+        ("os_proxmox", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/os_proxmox.png"
+        )),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn discovery_artwork_has_embedded_regular_and_hover_variants() {
+        for name in [
+            "discovery",
+            "os_cisco_switch",
+            "os_cisco_ios",
+            "os_cisco_nxos",
+            "os_vmware_esxi",
+            "os_proxmox",
+        ] {
+            assert!(crate::ui::icon::IconName::from_name(name).is_some());
+            for size in [32u32, 48, 64, 128, 256] {
+                for hover in [false, true] {
+                    let data = super::get_embedded_icon(name, hover, size).expect("embedded PNG");
+                    assert_eq!(&data[0..8], b"\x89PNG\r\n\x1a\n");
+                    assert_eq!(&data[16..20], &size.to_be_bytes());
+                    assert_eq!(&data[20..24], &size.to_be_bytes());
+                }
+            }
+        }
     }
 }

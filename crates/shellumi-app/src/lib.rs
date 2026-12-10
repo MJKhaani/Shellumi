@@ -2929,6 +2929,7 @@ impl Shellumi {
             ("Snippets", "snippets", "{ }"),
             ("Workspaces", "workspaces", "▦"),
             ("Known Hosts", "known_hosts", "◉"),
+            ("Discovery", "discovery", "◎"),
             ("Session Logs", "log", "⏱"),
             ("Integrations", "infrastructure", "☁"),
         ];
@@ -2983,6 +2984,10 @@ impl Shellumi {
                     .hover(|s| {
                         s.bg(rgb(MacTheme::SURFACE_HOVER))
                             .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                    })
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| shellumi_ui::components::button::AppTooltip(page.into()))
+                            .into()
                     })
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.navigate_page(page, Some(window), cx);

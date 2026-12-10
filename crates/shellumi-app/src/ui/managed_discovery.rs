@@ -58,6 +58,8 @@ pub(crate) struct DiscoveryPanel {
     id: uuid::Uuid,
     provider: Provider,
     endpoint: Entity<TextInput>,
+    reviewed_source: Option<String>,
+    filter: Entity<TextInput>,
     /// Exact reviewed form value, never saved or applied to another provider.
     unverified_vmware_endpoint: Option<(Provider, String)>,
     username: Entity<TextInput>,
@@ -67,6 +69,7 @@ pub(crate) struct DiscoveryPanel {
     rdp_identity: Option<i64>,
     identity_draft: Option<IdentityDraft>,
     busy: bool,
+    source_expanded: bool,
     issue: Option<String>,
     result: Option<String>,
     imported_group: Option<String>,
@@ -87,6 +90,8 @@ fn input(cx: &mut Context<Shellumi>, placeholder: &'static str) -> Entity<TextIn
 impl DiscoveryPanel {
     pub(super) fn new(scope: VaultScope, cx: &mut Context<Shellumi>) -> Self {
         let endpoint = input(cx, "192.0.2.10 or https://management.example");
+        let filter = input(cx, "Filter name, address, or OS");
+        cx.observe(&filter, |_, _, cx| cx.notify()).detach();
         cx.observe(&endpoint, |app, changed, cx| {
             if let Some(panel) = app
                 .discovery_mut()
@@ -111,6 +116,8 @@ impl DiscoveryPanel {
             id: uuid::Uuid::new_v4(),
             provider: Provider::Cdp,
             endpoint,
+            reviewed_source: None,
+            filter,
             unverified_vmware_endpoint: None,
             username: input(cx, "Management user or API token ID"),
             secret: cx
@@ -120,6 +127,7 @@ impl DiscoveryPanel {
             rdp_identity: None,
             identity_draft: None,
             busy: false,
+            source_expanded: true,
             issue: None,
             result: None,
             imported_group: None,
@@ -134,6 +142,17 @@ impl DiscoveryPanel {
     fn reset_preview(&mut self, cx: &mut Context<Shellumi>) {
         self.unverified_vmware_endpoint = None;
         self.rows.clear();
+        self.reviewed_source = None;
+        self.filter.update(cx, |input, cx| input.set_value("", cx));
+        self.source_expanded = true;
+        self.recursive = false;
+        self.identity_draft = None;
+        self.ssh_identity = None;
+        self.rdp_identity = None;
+        self.endpoint
+            .update(cx, |input, cx| input.set_value("", cx));
+        self.username
+            .update(cx, |input, cx| input.set_value("", cx));
         self.visited.clear();
         self.issue = None;
         self.result = None;
@@ -327,6 +346,7 @@ impl Shellumi {
             }
         }
         cx.notify();
+        let requested_source = endpoint.clone();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -362,6 +382,7 @@ impl Shellumi {
                                     name: switch.device_id,
                                     host: None,
                                     addresses,
+                                    os_icon: switch.os_icon,
                                 }
                             })
                             .collect()
@@ -443,10 +464,12 @@ impl Shellumi {
                                 rdp: false,
                             });
                         }
-                        panel.result = Some(format!(
-                            "{} candidates found. Nothing is saved until you import.",
-                            panel.rows.len()
-                        ));
+                        if follow.is_none() {
+                            panel.reviewed_source = Some(requested_source);
+                            panel.filter.update(cx, |input, cx| input.set_value("", cx));
+                        }
+                        panel.source_expanded = panel.rows.is_empty();
+                        panel.result = panel.rows.is_empty().then(|| "No import candidates were returned. Check the source or try a different endpoint.".into());
                         tracing::debug!(
                             count = panel.rows.len(),
                             "Prepared managed discovery preview"
@@ -490,6 +513,7 @@ impl Shellumi {
                     address: reviewed_ip(row.address.read(cx).value())?,
                     ssh: row.ssh,
                     rdp: row.rdp,
+                    os_icon: row.item.os_icon.clone(),
                 })
             })
             .collect();
@@ -584,8 +608,11 @@ impl Shellumi {
         if let Some(panel) = self.discovery_mut().filter(|panel| {
             panel.provider == Provider::Cdp && !panel.busy && panel.identity_draft.is_none()
         }) {
+            let query = panel.filter.read(cx).value().trim().to_lowercase();
             for row in &mut panel.rows {
-                if reviewed_ip(row.address.read(cx).value()).is_some() {
+                if matches_discovery_filter(row, &query, cx)
+                    && reviewed_ip(row.address.read(cx).value()).is_some()
+                {
                     row.ssh = true;
                 }
             }
@@ -823,6 +850,16 @@ impl Shellumi {
                     ButtonSize::Sm,
                     provider == panel.provider,
                 )
+                .child(crate::ui::icon::render_icon(
+                    match provider {
+                        Provider::Cdp => "os_cisco_switch",
+                        Provider::Esxi => "os_vmware_esxi",
+                        Provider::Vcenter => "infrastructure",
+                        Provider::Proxmox => "os_proxmox",
+                    },
+                    false,
+                    16.0,
+                ))
                 .child(provider.label())
                 .on_click(cx.listener(move |app, _, _, cx| {
                     if let Some(panel) = app
@@ -845,6 +882,47 @@ impl Shellumi {
             .gap_3()
             .max_h(px(500.0))
             .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(discovery_section_title(
+                        "1. Connect to a source",
+                        "Read inventory from one switch or hypervisor without importing anything.",
+                    ))
+                    .when(!panel.rows.is_empty() && !panel.busy, |header| {
+                        header.child(
+                            AppButton::sized(
+                                "discovery-toggle-source",
+                                if panel.source_expanded {
+                                    "Hide source"
+                                } else {
+                                    "Edit source"
+                                },
+                                ButtonVariant::Secondary,
+                                ButtonSize::Sm,
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy)
+                                {
+                                    panel.source_expanded = !panel.source_expanded;
+                                    cx.notify();
+                                }
+                            })),
+                        )
+                    }),
+            );
+
+        let mut source = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .rounded_lg()
+            .bg(rgb(MacTheme::INPUT_BG))
             .child(modes)
             .child(
                 TextField::new(
@@ -856,10 +934,9 @@ impl Shellumi {
                     panel.endpoint.clone(),
                 )
                 .required(true),
-            )
-            .child(TextField::new("Import group name", panel.group.clone()).required(true));
+            );
         if cdp {
-            body = body.child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
+            source = source.child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
                 .child("The switch must already have a trusted SSH key. Discovery only reads CDP details."))
                 .child(AppButton::control("discovery-preview-hops", ButtonVariant::Secondary, ButtonSize::Sm, panel.recursive)
                     .child(if panel.recursive { "Multi-hop: On" } else { "Multi-hop: Off" })
@@ -870,8 +947,11 @@ impl Shellumi {
                         }
                     })));
         } else {
-            body = body.child(TextField::new(if panel.provider == Provider::Proxmox { "API token ID (user@realm!token)" } else { "Discovery username" }, panel.username.clone()).required(true))
-                .child(PasswordField::new(if panel.provider == Provider::Proxmox { "API token secret" } else { "Discovery password" }, panel.secret.clone()).required(true))
+            source = source.child(
+                div().flex().flex_wrap().gap_3()
+                    .child(div().flex_1().min_w(px(190.0)).child(TextField::new(if panel.provider == Provider::Proxmox { "API token ID (user@realm!token)" } else { "Discovery username" }, panel.username.clone()).required(true)))
+                    .child(div().flex_1().min_w(px(190.0)).child(PasswordField::new(if panel.provider == Provider::Proxmox { "API token secret" } else { "Discovery password" }, panel.secret.clone()).required(true))),
+            )
                 .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
                     .child("Use an OS-trusted HTTPS certificate. Management credentials are not stored or assigned to VMs."));
         }
@@ -884,7 +964,7 @@ impl Shellumi {
             )
             .skips_certificate_verification();
             if https_origin_key(endpoint.trim(), 443).is_some() {
-                body = body.child(
+                source = source.child(
                     AppButton::control(
                         "vmware-skip-certificate-verification",
                         ButtonVariant::Secondary,
@@ -917,7 +997,7 @@ impl Shellumi {
                     })),
                 );
             } else {
-                body = body.child(
+                source = source.child(
                     div()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_SECONDARY))
@@ -925,92 +1005,125 @@ impl Shellumi {
                 );
             }
             if certificate_skip {
-                body = body.child(notice_card(
+                source = source.child(notice_card(
                     NoticeKind::Warning,
                     None,
                     "The next attempt will not verify the VMware server identity. Someone intercepting the connection could read your management credentials. Prefer trusting your management CA.",
                 ));
             }
         }
-        body = body.child(self.discovery_identity_choices(panel, false, cx));
-        if !cdp {
-            body = body.child(self.discovery_identity_choices(panel, true, cx));
+        if cdp {
+            source = source.child(self.discovery_identity_choices(panel, false, cx));
         }
-        if let Some(draft) = &panel.identity_draft {
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .rounded_md()
-                    .p_3()
-                    .bg(rgb(MacTheme::INPUT_BG))
-                    .child(TextField::new("New identity name", draft.name.clone()).required(true))
-                    .child(TextField::new("Login username", draft.username.clone()).required(true))
-                    .child(
-                        PasswordField::new("Login password", draft.password.clone()).required(true),
-                    )
-                    .when(!panel.busy, |body| {
-                        body.child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .child(
-                                    AppButton::new(
-                                        "discovery-save-identity",
-                                        "Create and select",
-                                        ButtonVariant::Primary,
-                                    )
-                                    .on_click(
-                                        cx.listener(|app, _, _, cx| {
-                                            app.save_discovery_identity(cx)
-                                        }),
-                                    ),
+        let identity_editor = panel.identity_draft.as_ref().map(|draft| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .rounded_md()
+                .p_3()
+                .bg(rgb(MacTheme::INPUT_BG))
+                .child(TextField::new("New identity name", draft.name.clone()).required(true))
+                .child(TextField::new("Login username", draft.username.clone()).required(true))
+                .child(PasswordField::new("Login password", draft.password.clone()).required(true))
+                .when(!panel.busy, |body| {
+                    body.child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                AppButton::new(
+                                    "discovery-save-identity",
+                                    "Create and select",
+                                    ButtonVariant::Primary,
                                 )
-                                .child(
-                                    AppButton::new(
-                                        "discovery-cancel-identity",
-                                        "Cancel",
-                                        ButtonVariant::Ghost,
-                                    )
-                                    .on_click(cx.listener(
-                                        |app, _, _, cx| {
-                                            if let Some(panel) =
-                                                app.discovery_mut().filter(|panel| !panel.busy)
-                                            {
-                                                panel.identity_draft = None;
-                                                cx.notify();
-                                            }
-                                        },
-                                    )),
+                                .on_click(
+                                    cx.listener(|app, _, _, cx| app.save_discovery_identity(cx)),
                                 ),
-                        )
-                    }),
-            );
-        }
+                            )
+                            .child(
+                                AppButton::new(
+                                    "discovery-cancel-identity",
+                                    "Cancel",
+                                    ButtonVariant::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    |app, _, _, cx| {
+                                        if let Some(panel) =
+                                            app.discovery_mut().filter(|panel| !panel.busy)
+                                        {
+                                            panel.identity_draft = None;
+                                            cx.notify();
+                                        }
+                                    },
+                                )),
+                            ),
+                    )
+                })
+        });
         if panel.busy {
             body = body.child(notice_card(NoticeKind::Info, None, "Working…"));
         } else if panel.identity_draft.is_none() {
-            body = body.child(
-                AppButton::new(
-                    "discovery-collect",
-                    if cdp {
-                        "Read seed switch"
-                    } else if vmware_target(
-                        panel.provider,
-                        panel.endpoint.read(cx).value(),
-                        panel.unverified_vmware_endpoint.as_ref(),
+            source = source.child(
+                div().flex().items_center().child(
+                    AppButton::new(
+                        "discovery-collect",
+                        if cdp {
+                            "Read seed switch"
+                        } else if vmware_target(
+                            panel.provider,
+                            panel.endpoint.read(cx).value(),
+                            panel.unverified_vmware_endpoint.as_ref(),
+                        )
+                        .skips_certificate_verification()
+                        {
+                            "Read VM inventory without verification"
+                        } else {
+                            "Read VM inventory"
+                        },
+                        ButtonVariant::Primary,
                     )
-                    .skips_certificate_verification()
-                    {
-                        "Read VM inventory without verification"
-                    } else {
-                        "Read VM inventory"
-                    },
-                    ButtonVariant::Primary,
-                )
-                .on_click(cx.listener(|app, _, _, cx| app.collect_managed_inventory(None, cx))),
+                    .on_click(cx.listener(|app, _, _, cx| app.collect_managed_inventory(None, cx))),
+                ),
             );
+        }
+        if panel.source_expanded {
+            body = body.child(source);
+        } else {
+            body = body.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child(format!(
+                        "{} · {}",
+                        panel.provider.label(),
+                        panel.reviewed_source.as_deref().unwrap_or_default()
+                    )),
+            );
+        }
+
+        if !panel.rows.is_empty() {
+            let mut review = div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_3()
+                .rounded_lg()
+                .bg(rgb(MacTheme::INPUT_BG))
+                .child(discovery_section_title(
+                    "2. Review and import",
+                    "Name the group, choose addresses and select the connection types to save.",
+                ))
+                .child(TextField::new("Import group name", panel.group.clone()).required(true));
+            if !cdp {
+                review = review
+                    .child(self.discovery_identity_choices(panel, false, cx))
+                    .child(self.discovery_identity_choices(panel, true, cx));
+            }
+            body = body.child(review).child(panel.filter.clone());
+        }
+        if let Some(editor) = identity_editor {
+            body = body.child(editor);
         }
         if let Some(error) = panel.issue.as_ref().filter(|_| panel.rows.is_empty()) {
             body = body.child(notice_card(NoticeKind::Error, None, error.clone()));
@@ -1018,24 +1131,70 @@ impl Shellumi {
         if let Some(result) = &panel.result {
             body = body.child(notice_card(NoticeKind::Info, None, result.clone()));
         }
+        let query = panel.filter.read(cx).value().trim().to_lowercase();
+        let mut visible = 0;
         for (index, row) in panel.rows.iter().enumerate() {
+            if !matches_discovery_filter(row, &query, cx) {
+                continue;
+            }
+            visible += 1;
+            let logo = row
+                .item
+                .os_icon
+                .as_deref()
+                .and_then(shellumi_core::host_logo::icon_name);
+            let description = [
+                logo.and_then(shellumi_core::host_logo::label),
+                row.item.host.as_ref().map(|(_, host)| host.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
             let mut item = div()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .rounded_md()
                 .p_3()
+                .border_1()
+                .border_color(rgb(if row.ssh || row.rdp {
+                    MacTheme::ACCENT_BLUE
+                } else {
+                    MacTheme::SEPARATOR
+                }))
                 .bg(rgb(MacTheme::INPUT_BG))
                 .child(
                     div()
-                        .text_sm()
-                        .child(if let Some((_, host)) = &row.item.host {
-                            format!("{} · {}", row.item.name, host)
-                        } else {
-                            row.item.name.clone()
-                        }),
-                )
-                .child(row.address.clone());
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().flex_shrink_0().child(crate::ui::icon::render_icon(
+                            logo.unwrap_or(if cdp { "os_cisco_switch" } else { "hosts" }),
+                            false,
+                            22.0,
+                        )))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(row.item.name.clone()),
+                                )
+                                .when(!description.is_empty(), |row| {
+                                    row.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                            .child(description),
+                                    )
+                                }),
+                        ),
+                );
             let mut picks = div().flex().flex_wrap().gap_1p5();
             for addr in &row.item.addresses {
                 let label = addr.to_string();
@@ -1125,8 +1284,24 @@ impl Shellumi {
                     );
                 }
             }
-            item = item.child(picks);
+            item = item.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(218.0)).max_w_full().child(row.address.clone()))
+                    .child(picks),
+            );
             body = body.child(item);
+        }
+        if visible == 0 && !panel.rows.is_empty() {
+            body = body.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child("No results match this filter."),
+            );
         }
         let mut container = div().flex().flex_col().min_h_0().child(body);
         if panel.rows.is_empty() {
@@ -1146,9 +1321,12 @@ impl Shellumi {
         {
             result.clone()
         } else if selected == 0 {
-            "Select a connection type on a result to create the group.".to_owned()
+            format!(
+                "{visible} of {} results · Select SSH or RDP to enable import.",
+                panel.rows.len()
+            )
         } else {
-            format!("{selected} host profiles selected")
+            format!("{selected} profiles selected across all results")
         };
         let mut footer = div()
             .id("discovery-import-footer")
@@ -1174,11 +1352,11 @@ impl Shellumi {
             footer = footer.child(notice_card(NoticeKind::Error, None, error.clone()));
         }
         let mut actions = div().flex().flex_wrap().gap_2();
-        if cdp && interactive {
+        if cdp && interactive && visible > 0 {
             actions = actions.child(
                 AppButton::sized(
                     "discovery-select-addressed",
-                    "Select SSH for switches with an IP",
+                    "Select SSH for shown switches with an IP",
                     ButtonVariant::Secondary,
                     ButtonSize::Sm,
                 )
@@ -1216,6 +1394,47 @@ impl Shellumi {
         container = container.child(footer.child(actions));
         container
     }
+}
+
+fn matches_discovery_filter(row: &Row, query: &str, cx: &Context<Shellumi>) -> bool {
+    query.is_empty()
+        || row.item.name.to_lowercase().contains(query)
+        || row.address.read(cx).value().contains(query)
+        || row
+            .item
+            .addresses
+            .iter()
+            .any(|address| address.to_string().contains(query))
+        || row
+            .item
+            .os_icon
+            .as_deref()
+            .and_then(shellumi_core::host_logo::label)
+            .is_some_and(|label| label.to_lowercase().contains(query))
+        || row
+            .item
+            .host
+            .as_ref()
+            .is_some_and(|(_, name)| name.to_lowercase().contains(query))
+}
+
+fn discovery_section_title(title: &'static str, description: &'static str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child(description),
+        )
 }
 
 async fn create_discovery_identity(
@@ -1364,7 +1583,8 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
     .unwrap();
     handle
         .update(cx, |app, _, cx| {
-            assert!(app.page.is_none() && app.active_tab_idx.is_none());
+            assert_eq!(app.page, Some("Discovery"));
+            assert!(app.active_tab_idx.is_none());
             assert!(app.infra_modal.as_ref().unwrap().layout.bounds().size.width > px(300.0));
             assert!(matches!(
                 app.infra_modal.as_ref().map(|modal| modal.active_tab),
@@ -1374,6 +1594,7 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
                 .discovery_mut()
                 .expect("Discovery tab has vault-scoped state");
             panel.provider = Provider::Cdp;
+            panel.source_expanded = false;
             for index in 0..7 {
                 let ip = if index == 6 { "" } else { "192.0.2.10" };
                 let address = cx.new(|cx| TextInput::new(cx, ip, "IP"));
@@ -1383,6 +1604,7 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
                         name: format!("Test switch {index}"),
                         host: None,
                         addresses: ip.parse().into_iter().collect(),
+                        os_icon: Some("os_cisco_ios".into()),
                     },
                     address,
                     ssh: false,
@@ -1406,6 +1628,17 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
                 footer.bottom() <= viewport,
                 "import footer must remain on screen"
             );
+            app.discovery_mut()
+                .unwrap()
+                .filter
+                .update(cx, |input, cx| input.set_value("switch 1", cx));
+            app.select_addressed_cdp_profiles(cx);
+            let panel = app.discovery_mut().unwrap();
+            assert_eq!(panel.rows.iter().filter(|row| row.ssh).count(), 1);
+            assert!(panel.rows[1].ssh);
+            panel
+                .filter
+                .update(cx, |input, cx| input.set_value("cisco ios", cx));
             app.select_addressed_cdp_profiles(cx);
             let panel = app.discovery_mut().unwrap();
             assert_eq!(panel.rows.iter().filter(|row| row.ssh).count(), 6);

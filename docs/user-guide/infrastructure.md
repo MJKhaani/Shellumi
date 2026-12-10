@@ -54,8 +54,8 @@ web-02 ansible_host=203.0.113.11 ansible_user=deploy ansible_port=22
 
 ## Managed Discovery (experimental development branch)
 
-Choose **Open Discovery** in the command palette, or open **Integrations → Discovery**
-in the sidebar. This tab is available in builds from the `discovery` branch. Choose Cisco CDP, Standalone
+Choose **Discovery** in the sidebar above **Session Logs**, or **Open Discovery**
+in the command palette. The **Integrations** inventory window also has a Discovery tab. This tab is available in builds from the `discovery` branch. Choose Cisco CDP, Standalone
 ESXi, vCenter, or Proxmox. For CDP, choose a vault SSH identity and enter one
 switch IP with an already trusted SSH host key. If the switch refuses an SSH
 exec request, Shellumi retries once using a normal Cisco CLI session on the
@@ -75,11 +75,17 @@ An intermediary could intercept the management password while verification is
 off. Prefer installing the trusted CA. Separately select or create the
 identities for VM SSH or RDP.
 A missing or ambiguous guest IP needs manual selection in the preview.
-Reading inventory only makes a preview. Select SSH or RDP on the rows you want
-(or select SSH for Cisco switches with a usable address), name the destination
-group, and use **Import selected profiles** in the footer. After saving, choose
+Reading inventory only makes a preview. Review the filterable results, choose
+addresses and SSH or RDP profiles, then name the destination group. The Cisco
+bulk selection includes only shown switches with a usable address. Import
+with the pinned footer; filtered-out selections still count toward the import. After saving, choose
 **Open group in Hosts**. vCenter previews each VM's ESXi group
 and imports subgroups accordingly. Discovery does not probe VM services.
+Supported operating systems get a matching icon when CDP or the management
+API provides enough information. VMware uses guest metadata or the configured
+guest type; Proxmox can use available QEMU guest-agent OS metadata. If the OS
+is unknown, the app uses its generic icon. A manual host-logo choice always
+takes priority over the discovered hint.
 
 Import requires an unlocked vault without active cloud synchronization.
 Existing profiles are not overwritten or silently moved. This flow does not

@@ -1,5 +1,5 @@
 //! Scoped read-only vSphere Web Services inventory for one HTTPS origin.
-use super::managed_discovery::VmCandidate;
+use super::managed_discovery::{provider_os_icon, VmCandidate};
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE, COOKIE, SET_COOKIE};
 use roxmltree::{Document, Node};
 use std::collections::{BTreeMap, BTreeSet};
@@ -302,6 +302,7 @@ struct Vm {
     name: String,
     host: Option<String>,
     addresses: Vec<IpAddr>,
+    os_icon: Option<String>,
 }
 
 #[derive(Default)]
@@ -372,13 +373,13 @@ impl Inventory {
                 // ESXi managed object IDs are independent of guest network addresses.
                 format!("mor:{id}")
             };
-            let mut addresses = BTreeSet::new();
-            if simple(data, "runtime.powerState") == Some("poweredOn")
+            let tools_running = simple(data, "runtime.powerState") == Some("poweredOn")
                 && matches!(
                     simple(data, "guest.toolsRunningStatus"),
                     Some("guestToolsRunning" | "guestToolsExecutingScripts")
-                )
-            {
+                );
+            let mut addresses = BTreeSet::new();
+            if tools_running {
                 addresses.extend(simple(data, "guest.ipAddress").and_then(guest_address));
                 if let Some(networks) = property(data, "guest.net") {
                     for nic in networks
@@ -408,6 +409,21 @@ impl Inventory {
                     }
                 }
             }
+            // Prefer current guest-tools evidence; VM settings are a fallback
+            // and do not imply a working login or an enabled guest service.
+            let os_icon = tools_running
+                .then(|| {
+                    ["guest.guestFullName", "guest.guestId"]
+                        .into_iter()
+                        .find_map(|path| simple(data, path).and_then(provider_os_icon))
+                })
+                .flatten()
+                .or_else(|| {
+                    ["config.guestFullName", "config.guestId"]
+                        .into_iter()
+                        .find_map(|path| simple(data, path).and_then(provider_os_icon))
+                })
+                .map(str::to_owned);
             self.vms.push(Vm {
                 stable_id: format!(
                     "{}:{}:{vm_id}",
@@ -417,6 +433,7 @@ impl Inventory {
                 name,
                 host: property(data, "runtime.host").and_then(|node| ref_id(node, "HostSystem")),
                 addresses: addresses.into_iter().collect(),
+                os_icon,
             });
         }
         let token = field(page, "token");
@@ -449,6 +466,7 @@ impl Inventory {
                     name: vm.name,
                     host,
                     addresses: vm.addresses,
+                    os_icon: vm.os_icon,
                 }
             })
             .collect()
@@ -460,6 +478,10 @@ fn inventory_filter(service: &Service, view: &str) -> String {
     for path in [
         "name",
         "config.instanceUuid",
+        "config.guestId",
+        "config.guestFullName",
+        "guest.guestId",
+        "guest.guestFullName",
         "config.template",
         "runtime.host",
         "runtime.powerState",
@@ -672,7 +694,7 @@ mod tests {
             views: "views".into(),
             scope: "vc".into(),
         };
-        let fixture = |host, addr| {
+        let fixture = |host, addr, tools_status| {
             envelope(
                 "RetrievePropertiesExResponse",
                 &format!(
@@ -682,18 +704,20 @@ mod tests {
 <propSet><name>config.template</name><val>false</val></propSet>
 <propSet><name>runtime.host</name><val type="HostSystem">{host}</val></propSet>
 <propSet><name>runtime.powerState</name><val>poweredOn</val></propSet>
-<propSet><name>guest.toolsRunningStatus</name><val>guestToolsRunning</val></propSet>
+<propSet><name>guest.toolsRunningStatus</name><val>{tools_status}</val></propSet>
+<propSet><name>guest.guestFullName</name><val>Ubuntu Linux (64-bit)</val></propSet>
+<propSet><name>config.guestId</name><val>windows9Server64Guest</val></propSet>
 <propSet><name>guest.ipAddress</name><val>{addr}</val></propSet>
 <propSet><name>guest.net</name><val><GuestNicInfo><ipConfig><ipAddress><ipAddress>2001:db8::11</ipAddress></ipAddress></ipConfig><ipAddress>fe80::1</ipAddress></GuestNicInfo></val></propSet>
 </objects><objects><obj type="VirtualMachine">vm-template</obj><propSet><name>config.template</name><val>true</val></propSet></objects></returnval>"#
                 ),
             )
         };
-        let parse = |host, address| {
+        let parse = |host, address, tools_status| {
             let mut inventory = Inventory::default();
             inventory
                 .parse_page(
-                    &fixture(host, address),
+                    &fixture(host, address, tools_status),
                     "RetrievePropertiesEx",
                     &service,
                     true,
@@ -703,8 +727,11 @@ mod tests {
             assert_eq!(candidates.len(), 1);
             candidates.remove(0)
         };
-        let one = parse("host-9", "192.0.2.11");
-        let two = parse("host-10", "192.0.2.12");
+        let one = parse("host-9", "192.0.2.11", "guestToolsRunning");
+        let two = parse("host-10", "192.0.2.12", "guestToolsNotRunning");
+        assert_eq!(one.os_icon.as_deref(), Some("os_ubuntu"));
+        assert_eq!(two.os_icon.as_deref(), Some("os_windows_server"));
+        assert!(two.addresses.is_empty());
         assert_eq!(one.stable_id, two.stable_id);
         assert_ne!(one.host, two.host);
         assert_eq!(one.host.unwrap().1, "esxi.local");

@@ -38,6 +38,8 @@ pub const ICON_NAMES: &[&str] = &[
     "storage_test", "os_debian", "os_fedora", "os_rhel", "os_centos",
     "os_rocky", "os_almalinux", "os_alpine", "os_opensuse", "os_kali",
     "os_windows_server", "os_android", "os_ios",
+    "discovery", "os_cisco_switch", "os_cisco_ios", "os_cisco_nxos",
+    "os_vmware_esxi", "os_proxmox",
 ];
 
 pub fn shellumi_icon(root: &Path, name: &str, hovered: bool, size_pt: f32) -> Img {

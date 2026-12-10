@@ -625,8 +625,11 @@ impl Shellumi {
         if self.page == Some("Session Logs") {
             self.open_session_replay_modal(cx);
         }
-        if self.page == Some("Integrations") {
+        if matches!(self.page, Some("Integrations" | "Discovery")) {
             self.open_infra_modal(cx);
+            if self.page == Some("Discovery") {
+                self.open_discovery_panel(cx);
+            }
         }
         if page == "Keychain" || page == "Known Hosts" {
             self.refresh_public_inventory(cx);
@@ -1133,7 +1136,9 @@ impl Shellumi {
             "Port Forwarding" => (self.tools_page(page, cx), true),
             "Session Logs" => (self.session_logs_page(cx), true),
             "Overview" => (self.overview_page(cx), false),
-            "Integrations" if self.infra_modal.is_some() => (self.tools_page(page, cx), true),
+            "Integrations" | "Discovery" if self.infra_modal.is_some() => {
+                (self.tools_page(page, cx), true)
+            }
             "Terminal" => (self.sessions_page(false, cx), false),
             _ => (self.tools_page(page, cx), false),
         };
@@ -1254,7 +1259,7 @@ impl Shellumi {
                 return div().child(self.render_team_modal(modal, cx));
             }
         }
-        if page == "Integrations" {
+        if matches!(page, "Integrations" | "Discovery") {
             if let Some(modal) = &self.infra_modal {
                 return div()
                     .size_full()
@@ -1844,7 +1849,7 @@ impl Shellumi {
             }
         }
         if let Some(modal) = &self.infra_modal {
-            if self.page != Some("Integrations") {
+            if !matches!(self.page, Some("Integrations" | "Discovery")) {
                 root = root.child(self.render_infra_modal(modal, cx));
             }
         }
