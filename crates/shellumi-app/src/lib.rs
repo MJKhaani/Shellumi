@@ -572,6 +572,7 @@ struct InfraModalState {
     managed: Option<ui::managed_discovery::DiscoveryPanel>,
     active_tab: InfraModalTab,
     tab_focus: [FocusHandle; 3],
+    cloud_kind_focus: [FocusHandle; 4],
     providers_requested: bool,
     show_provider_form: bool,
     providers: Vec<CloudProviderRecord>,
@@ -2973,7 +2974,7 @@ impl Shellumi {
 
             for (page, icon_name, glyph) in nav_items {
                 let label = if page == "Integrations" {
-                    "Infrastructure"
+                    "Discovery"
                 } else {
                     page
                 };
@@ -3106,7 +3107,7 @@ impl Shellumi {
 
         for (page, icon_name, glyph) in nav_items {
             let label = if page == "Integrations" {
-                "Infrastructure"
+                "Discovery"
             } else {
                 page
             };

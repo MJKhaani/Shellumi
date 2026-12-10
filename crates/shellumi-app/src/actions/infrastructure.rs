@@ -19,6 +19,7 @@ impl Shellumi {
             managed: None,
             active_tab: InfraModalTab::Managed,
             tab_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            cloud_kind_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             providers_requested: false,
             show_provider_form: false,
             providers: Vec::new(),

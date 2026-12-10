@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Flatten Discovery into Self-Hosted, Cloud Providers, and Ansible tabs, with shared segmented source choices, searchable identity pickers, and explicit CDP neighbor review status.
 - Give Infrastructure a consistent inventory layout with underlined tabs and keep provider setup and results on one page.
 - Use interlocking Hosts path segments with Shellumi theme colors and shape-aware clicks.
 - Remove the redundant invitation banner from Hosts. Use the team and profile button in the Hosts toolbar to invite members.

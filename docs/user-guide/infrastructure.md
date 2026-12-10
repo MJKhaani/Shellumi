@@ -14,8 +14,8 @@ Shellumi provides file- and CLI-based infrastructure inventory parsers (`AwsEc2P
 
 ## Supported Providers & Workflows
 
-- **GUI:** Open **Infrastructure** in the sidebar. **Discovery** reads switches and hypervisors, **Providers** manages saved inventory sources and shows their results on the same page, and **Ansible** exports the current vault inventory. The active tab is underlined; use Left/Right to switch tabs when the tab strip has keyboard focus.
-- In **Providers**, add an inventory source, then choose **Sync** to review results below the saved providers without switching tabs. Use **View results** to filter to one source, or **All providers** to clear the filter. Importing a result still takes an explicit click. **Open Infrastructure & Cloud Manager** opens this tab directly.
+- **GUI:** Open **Discovery** from the sidebar. **Self-Hosted** reads switches and hypervisors, **Cloud Providers** manages saved inventory sources and shows their results on the same page, and **Ansible** exports the current vault inventory. The active tab is underlined; use Left/Right to switch tabs when the tab strip has keyboard focus.
+- In **Cloud Providers**, add an inventory source, then choose **Sync** to review results below the saved providers without switching tabs. Use **View results** to filter to one source, or **All providers** to clear the filter. Importing a result still takes an explicit click. **Open Infrastructure & Cloud Manager** opens this tab directly.
 - **CLI:** Use `shellumi-cli <database-path> infra ...` to add/sync provider records, discover from exported files, and import/export Ansible inventories.
 
 ### Practical Examples (Sanitized)
@@ -55,16 +55,19 @@ web-02 ansible_host=203.0.113.11 ansible_user=deploy ansible_port=22
 
 ## Managed Discovery (experimental development branch)
 
-Open **Infrastructure** above **Session Logs** and choose the **Discovery**
-tab. **Open Discovery** in the command palette opens the same page and selects
-that tab. Choose Cisco CDP, standalone ESXi, vCenter, or Proxmox. For CDP,
-choose a vault SSH identity and enter one switch IP. If the switch refuses an SSH
+Open **Discovery** above **Session Logs** and select **Self-Hosted**.
+**Open Discovery** in the command palette opens the same tab. Choose Cisco CDP,
+Standalone ESXi, vCenter, or Proxmox with the **Source type** segmented control.
+Use Left/Right or Home/End when the control has focus. For CDP, enter one switch IP
+and use the searchable **SSH identity** combo box to select a compatible vault
+identity or choose **Create identity…**. VM import identities use the same picker. If the switch refuses an SSH
 exec request, Shellumi retries once using a normal Cisco CLI session on the
 same switch. It disables paging for that session only and runs the same CDP
 read. Discovery reports host-key, authentication, algorithm, and channel
 failures separately; it does not answer keyboard-interactive or MFA prompts.
-Enable **Multi-hop** in **Seed switch & SSH settings** to use **Read neighbor**
-on a selected IP. Each switch has its own SSH host key. For a first-use key,
+Enable **Multi-hop** in **Seed switch & SSH settings** to see a count of reported
+neighbors waiting for review. Choose **Read neighbor** on the row you want to
+read. A reported neighbor is not a trusted SSH endpoint. Each switch has its own SSH host key. For a first-use key,
 compare the shown fingerprint with a trusted source, choose **Save verified
 key**, and then choose **Read neighbor** again. Changed keys stay blocked.
 No neighbors are contacted or trusted automatically.

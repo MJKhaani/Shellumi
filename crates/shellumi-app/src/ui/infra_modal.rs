@@ -3,6 +3,9 @@ use super::*;
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 use shellumi_ui::components::notice::{notice_card, NoticeKind};
 use shellumi_ui::components::page_tabs::{page_tab, page_tab_strip};
+use shellumi_ui::components::segmented_control::{
+    segment, segment_navigation, segmented_group, SegmentSize,
+};
 
 fn provider_result_indices<'a>(
     results: &'a [DiscoveredHostRecord],
@@ -47,16 +50,20 @@ impl Shellumi {
                 div()
                     .text_lg()
                     .font_weight(FontWeight::BOLD)
-                    .child("Infrastructure inventory"),
+                    .child("Discovery"),
             );
         let mut tabs = page_tab_strip("infrastructure-tabs");
         for (tab, id, label) in [
             (
                 InfraModalTab::Managed,
                 "infra-tab-managed-discovery",
-                "Discovery",
+                "Self-Hosted",
             ),
-            (InfraModalTab::Providers, "infra-tab-providers", "Providers"),
+            (
+                InfraModalTab::Providers,
+                "infra-tab-providers",
+                "Cloud Providers",
+            ),
             (InfraModalTab::Ansible, "infra-tab-ansible", "Ansible"),
         ] {
             tabs = tabs.child(
@@ -153,84 +160,68 @@ impl Shellumi {
                         }),
                 );
                 if show_add {
-                    let current_kind = modal.new_provider_kind;
-                    let kind_picker = div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            AppButton::control(
-                                "kind-aws",
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                                current_kind == CloudProviderKind::Aws,
+                    let kinds = [
+                        ("AWS", CloudProviderKind::Aws),
+                        ("Azure", CloudProviderKind::Azure),
+                        ("DigitalOcean", CloudProviderKind::DigitalOcean),
+                        ("Ansible file", CloudProviderKind::Ansible),
+                    ];
+                    let mut kind_picker =
+                        segmented_group("cloud-provider-kinds", SegmentSize::Standard)
+                            .max_w(px(620.0));
+                    for (index, (name, kind)) in kinds.into_iter().enumerate() {
+                        kind_picker = kind_picker.child(
+                            segment(
+                                ("cloud-provider-kind", index),
+                                name,
+                                SegmentSize::Standard,
+                                kind == modal.new_provider_kind,
+                                index == 0,
+                                !modal.is_loading,
+                                &modal.cloud_kind_focus[index],
                             )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Some(m) = &mut app.infra_modal {
-                                    m.new_provider_kind = CloudProviderKind::Aws;
-                                    cx.notify();
-                                }
-                            }))
-                            .child("AWS"),
-                        )
-                        .child(
-                            AppButton::control(
-                                "kind-azure",
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                                current_kind == CloudProviderKind::Azure,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Some(m) = &mut app.infra_modal {
-                                    m.new_provider_kind = CloudProviderKind::Azure;
-                                    cx.notify();
-                                }
-                            }))
-                            .child("Azure"),
-                        )
-                        .child(
-                            AppButton::control(
-                                "kind-do",
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                                current_kind == CloudProviderKind::DigitalOcean,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Some(m) = &mut app.infra_modal {
-                                    m.new_provider_kind = CloudProviderKind::DigitalOcean;
-                                    cx.notify();
-                                }
-                            }))
-                            .child("DigitalOcean"),
-                        )
-                        .child(
-                            AppButton::control(
-                                "kind-ansible",
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                                current_kind == CloudProviderKind::Ansible,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Some(m) = &mut app.infra_modal {
-                                    m.new_provider_kind = CloudProviderKind::Ansible;
-                                    cx.notify();
-                                }
-                            }))
-                            .child("Ansible"),
+                            .when(!modal.is_loading, |control| {
+                                control
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        if let Some(modal) =
+                                            app.infra_modal.as_mut().filter(|m| !m.is_loading)
+                                        {
+                                            modal.new_provider_kind = kind;
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .on_key_down(cx.listener(
+                                        move |app, event: &gpui::KeyDownEvent, window, cx| {
+                                            if event.keystroke.modifiers.modified() {
+                                                return;
+                                            }
+                                            let Some(next) = segment_navigation(
+                                                index,
+                                                kinds.len(),
+                                                &event.keystroke.key,
+                                            ) else {
+                                                return;
+                                            };
+                                            if let Some(modal) =
+                                                app.infra_modal.as_mut().filter(|m| !m.is_loading)
+                                            {
+                                                modal.new_provider_kind = kinds[next].1;
+                                                modal.cloud_kind_focus[next].focus(window);
+                                                cx.notify();
+                                                cx.stop_propagation();
+                                            }
+                                        },
+                                    ))
+                            }),
                         );
+                    }
 
                     let add_form = div()
                         .flex()
                         .flex_col()
                         .flex_shrink_0()
-                        .max_w(px(760.0))
+                        .max_w(px(1000.0))
                         .gap_2()
-                        .p_3()
-                        .bg(rgb(MacTheme::SURFACE))
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(MacTheme::SEPARATOR))
                         .child(
                             div()
                                 .text_xs()
@@ -572,13 +563,7 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .flex_shrink_0()
-                    .max_w(px(760.0))
                     .gap_4()
-                    .p_4()
-                    .rounded_md()
-                    .bg(rgb(MacTheme::SURFACE))
-                    .border_1()
-                    .border_color(rgb(MacTheme::SEPARATOR))
                     .child(
                         div()
                             .text_sm()
