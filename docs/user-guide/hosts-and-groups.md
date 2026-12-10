@@ -6,6 +6,8 @@
 
 Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and VNC—into vault-scoped host profiles and named groups managed through the **Unified Right-Hand Inspector**.
 
+When the Hosts grid or list is longer than the viewport, use the scrollbar on the right to jump or drag to a position. Mouse wheel and trackpad scrolling still work.
+
 ## Prerequisites & Access
 
 - An unlocked local or remote vault.

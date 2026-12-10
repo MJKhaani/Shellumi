@@ -4,6 +4,7 @@ use crate::ui::icon::{Icon, IconName};
 use shellumi_core::HostGroup;
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 use shellumi_ui::components::inventory_toolbar::{action_group, inventory_toolbar};
+use shellumi_ui::components::scrollbar::with_vertical_scrollbar;
 use shellumi_ui::components::status::nested_groups_indicator;
 use std::collections::{HashMap, HashSet};
 
@@ -1016,7 +1017,9 @@ impl Shellumi {
                     .child(hosts_display),
             );
 
-        let hosts_content = self.inventory_route_entrance(content_scroll, "Hosts", false);
+        let inventory =
+            with_vertical_scrollbar("hosts-inventory-scrollbar", content_scroll, window, cx);
+        let hosts_content = self.inventory_route_entrance(inventory, "Hosts", false);
         let main_hosts_area = self.compose_workspace_with_inspector(hosts_content, window, cx);
 
         let mut content = div()

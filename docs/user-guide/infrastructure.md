@@ -65,6 +65,7 @@ exec request, Shellumi retries once using a normal Cisco CLI session on the
 same switch. It disables paging for that session only and runs the same CDP
 read. Discovery reports host-key, authentication, algorithm, and channel
 failures separately; it does not answer keyboard-interactive or MFA prompts.
+Choose **Discover neighbors** to read the first switch’s CDP neighbors.
 Enable **Multi-hop** in **Seed switch & SSH settings** to see a count of reported
 neighbors waiting for review. Choose **Read neighbor** on the row you want to
 read. A reported neighbor is not a trusted SSH endpoint. Each switch has its own SSH host key. For a first-use key,
