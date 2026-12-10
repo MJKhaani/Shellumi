@@ -46,3 +46,8 @@ layouts (24 px high, with smaller text and padding). The app owns selection,
 focus wiring, and side effects; `shellumi-ui` provides styling and a shared
 keyboard navigation helper. Use a combo box instead for long or searchable
 lists.
+
+The unified Inspector scopes compact density to its own rendering subtree.
+Shared button, field, and combo metrics retain their standard size outside
+that scope. Disclosures and compact segmented controls do not change draft
+authorization, storage, or inspector navigation semantics.

@@ -70,7 +70,9 @@ pub fn combo_box_trigger(
         .id(id)
         .w_full()
         .min_w_0()
-        .h(px(ShellumiTheme::CONTROL_HEIGHT))
+        .h(px(crate::density::field_height(
+            ShellumiTheme::CONTROL_HEIGHT,
+        )))
         .flex()
         .items_center()
         .gap_2()
@@ -143,7 +145,7 @@ pub fn combo_box(trigger: impl IntoElement, menu: Option<Stateful<Div>>, menu_wi
                 gpui::anchored()
                     .offset(gpui::point(
                         px(0.0),
-                        px(ShellumiTheme::CONTROL_HEIGHT + 4.0),
+                        px(crate::density::field_height(ShellumiTheme::CONTROL_HEIGHT) + 4.0),
                     ))
                     .snap_to_window()
                     .child(

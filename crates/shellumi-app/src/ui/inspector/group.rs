@@ -163,19 +163,13 @@ impl Shellumi {
             .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx))),
         );
 
-        body = body.child(
-            AppButton::new(
-                "group-show-hosts-btn",
-                "View group hosts",
-                ButtonVariant::Secondary,
-            )
-            .on_click(cx.listener({
-                let group = name_str.clone();
-                move |app, _, _, cx| {
-                    app.browse_host_group(&group, cx);
-                }
-            })),
-        );
+        let open_group =
+            AppButton::new("group-show-hosts-btn", "Open group", ButtonVariant::Primary).on_click(
+                cx.listener({
+                    let group = name_str.clone();
+                    move |app, _, _, cx| app.browse_host_group(&group, cx)
+                }),
+            );
 
         // Group inheritance and defaults section
         let mut defaults_items = div().flex().flex_col().gap_1();
@@ -315,18 +309,30 @@ impl Shellumi {
             member_items,
         ));
 
-        let footer = div().p_3().child(
-            AppButton::new(
-                "group-view-delete-btn",
-                "Remove group",
-                ButtonVariant::Danger,
-            )
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.delete_confirm = Some(crate::DeleteTarget::Group(name_for_delete.clone()));
-                cx.notify();
-            })),
+        body = body.child(
+            div()
+                .pt_2()
+                .border_t_1()
+                .border_color(rgb(MacTheme::BORDER))
+                .child(
+                    AppButton::new(
+                        "group-view-delete-btn",
+                        "Remove group",
+                        ButtonVariant::Danger,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.delete_confirm =
+                            Some(crate::DeleteTarget::Group(name_for_delete.clone()));
+                        cx.notify();
+                    })),
+                ),
         );
-        InspectorShell::new(header, body, Some(footer), self.active_inspector_width())
+        InspectorShell::new(
+            header,
+            body,
+            Some(InspectorShell::footer(open_group, None::<Div>, None)),
+            self.active_inspector_width(),
+        )
     }
 
     /// Render group inspector in Edit or Create mode.
@@ -338,8 +344,8 @@ impl Shellumi {
     ) -> Div {
         let Some(ins) = &self.group_inspector else {
             return InspectorShell::new(
-                div().p_4().child("Group inspector not initialized"),
-                div().p_4().child("Group draft state is missing."),
+                div().p_3().child("Group inspector not initialized"),
+                div().p_3().child("Group draft state is missing."),
                 None::<Div>,
                 self.active_inspector_width(),
             );
@@ -376,23 +382,39 @@ impl Shellumi {
                 ins.name.clone(),
             ))
             .child(self.render_group_parent_picker(cx))
-            .child(simple_field(
-                "Default Username (optional)",
-                ins.default_username.clone(),
-            ))
-            .child(simple_field(
-                "Default Port (blank inherits)",
-                ins.default_port.clone(),
-            ))
             .child(self.render_group_identity_picker(ins.identity_id, false, cx));
         form_body = form_body.child(if self.allows_local_group_links() {
             self.render_group_identity_picker(ins.windows_identity_id, true, cx)
         } else {
             caption("Windows / RDP group identities require a local vault without sync.")
         });
+        form_body = form_body.child(
+            crate::ui::components::form::disclosure_header(
+                "inspector-group-connection-defaults",
+                "Connection defaults",
+                ins.advanced_defaults_open,
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                if let Some(group) = app.group_inspector.as_mut() {
+                    group.advanced_defaults_open = !group.advanced_defaults_open;
+                    cx.notify();
+                }
+            })),
+        );
+        if ins.advanced_defaults_open {
+            form_body = form_body
+                .child(simple_field(
+                    "Default username (optional)",
+                    ins.default_username.clone(),
+                ))
+                .child(simple_field(
+                    "Default port (blank inherits)",
+                    ins.default_port.clone(),
+                ));
+        }
 
         let mut footer = div()
-            .p_4()
+            .p_3()
             .border_t_1()
             .border_color(rgb(MacTheme::BORDER))
             .bg(surface())
@@ -414,8 +436,12 @@ impl Shellumi {
             );
         }
         buttons_row = buttons_row.child(if can_save {
-            AppButton::new("group-inspector-save-btn", "Save", ButtonVariant::Primary)
-                .on_click(cx.listener(|app, _, _, cx| app.save_group_inspector(cx)))
+            AppButton::new(
+                "group-inspector-save-btn",
+                if is_create { "Create" } else { "Save" },
+                ButtonVariant::Primary,
+            )
+            .on_click(cx.listener(|app, _, _, cx| app.save_group_inspector(cx)))
         } else {
             AppButton::new(
                 "group-inspector-save-btn",

@@ -739,6 +739,7 @@ impl Element for TextElement {
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dense = shellumi_ui::density::is_compact();
         let focus_handle = self.focus_handle(cx);
         let is_focused = focus_handle.is_focused(window);
         if self.is_secret
@@ -781,8 +782,8 @@ impl Render for TextInput {
 
         if self.variant == TextInputVariant::Embedded {
             base.text_color(crate::theme::text_primary())
-                .line_height(px(22.))
-                .text_size(px(13.))
+                .line_height(px(if dense { 18.0 } else { 22.0 }))
+                .text_size(shellumi_ui::density::input_text_size())
                 .w_full()
                 .child(div().w_full().child(TextElement { input: cx.entity() }))
         } else {
@@ -806,17 +807,17 @@ impl Render for TextInput {
 
             let mut row = base
                 .w_full()
-                .min_h(px(34.))
+                .min_h(px(shellumi_ui::density::field_height(34.0)))
                 .px(px(8.))
-                .py(px(4.))
+                .py(px(if dense { 3.0 } else { 4.0 }))
                 .gap_1p5()
                 .bg(bg_color)
                 .text_color(text_color)
                 .rounded_md()
                 .border_1()
                 .border_color(border_color)
-                .line_height(px(22.))
-                .text_size(px(13.))
+                .line_height(px(if dense { 18.0 } else { 22.0 }))
+                .text_size(shellumi_ui::density::input_text_size())
                 .child(
                     div()
                         .flex_1()
@@ -835,8 +836,8 @@ impl Render for TextInput {
                     div()
                         .id("secret-visibility-toggle")
                         .flex_shrink_0()
-                        .w(px(24.))
-                        .h(px(24.))
+                        .w(px(if dense { 20.0 } else { 24.0 }))
+                        .h(px(if dense { 20.0 } else { 24.0 }))
                         .rounded_sm()
                         .flex()
                         .items_center()

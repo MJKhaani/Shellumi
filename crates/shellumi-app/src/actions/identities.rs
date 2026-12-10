@@ -1,6 +1,32 @@
 //! Identities actions.
 use super::*;
 
+fn inspector_identity_auth_method(
+    existing: Option<&shellumi_core::AuthMethod>,
+    method: Option<InspectorIdentityMethod>,
+    has_key: bool,
+    has_password: bool,
+    name: &str,
+) -> shellumi_core::AuthMethod {
+    use shellumi_core::AuthMethod;
+    if let Some(method) = existing {
+        // Updating an identity’s ordinary fields cannot convert a certificate,
+        // agent, or interactive identity into a different credential type.
+        return method.clone();
+    }
+    if method == Some(InspectorIdentityMethod::Agent) {
+        AuthMethod::Agent
+    } else if has_key {
+        AuthMethod::PublicKey {
+            key_name: name.into(),
+        }
+    } else if has_password {
+        AuthMethod::Password
+    } else {
+        AuthMethod::Interactive
+    }
+}
+
 impl Shellumi {
     pub(crate) fn open_identity_modal(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
         self.identity_modal = Some(self.build_identity_draft(id, cx));
@@ -38,6 +64,7 @@ impl Shellumi {
             .detach();
 
         IdentityModalState {
+            method: None,
             editing_id: id,
             name: name_input,
             username: user_input,
@@ -101,7 +128,12 @@ impl Shellumi {
         let active_vid = self.active_vault_id.clone();
         let name = modal.name.read(cx).value().trim().to_string();
         let username = modal.username.read(cx).value().trim().to_string();
-        let key_path = modal.key_path.read(cx).value().trim().to_string();
+        let method = modal.method;
+        let key_path = if method.is_none() || method == Some(InspectorIdentityMethod::Key) {
+            modal.key_path.read(cx).value().trim().to_string()
+        } else {
+            String::new()
+        };
         let tags: Vec<String> = modal
             .tags
             .read(cx)
@@ -111,8 +143,16 @@ impl Shellumi {
             .filter(|s| !s.is_empty())
             .collect();
         let editing_id = modal.editing_id;
-        let password = modal.password.read(cx).value().to_string();
-        let passphrase = modal.passphrase.read(cx).value().to_string();
+        let password = if method.is_none() || method == Some(InspectorIdentityMethod::Password) {
+            modal.password.read(cx).value().to_string()
+        } else {
+            String::new()
+        };
+        let passphrase = if method.is_none() || method == Some(InspectorIdentityMethod::Key) {
+            modal.passphrase.read(cx).value().to_string()
+        } else {
+            String::new()
+        };
         let existing = editing_id
             .and_then(|id| self.identities.iter().find(|identity| identity.id == id))
             .cloned();
@@ -127,6 +167,15 @@ impl Shellumi {
             );
             return;
         }
+        let method_error = match method {
+            Some(InspectorIdentityMethod::Password) if password.is_empty() => {
+                Some("Enter the password for this identity.")
+            }
+            Some(InspectorIdentityMethod::Key) if key_path.is_empty() => {
+                Some("Enter the SSH private key path.")
+            }
+            _ => None,
+        };
         let inline_error = match group_slot {
             Some(true) if password.is_empty() => Some("Enter the Windows password."),
             Some(false) if password.is_empty() && key_path.is_empty() => {
@@ -140,23 +189,18 @@ impl Shellumi {
             }
             _ => None,
         };
-        if let Some(error) = inline_error {
+        if let Some(error) = method_error.or(inline_error) {
             self.fail_inspector_identity_save(group_slot, &active_vid, gen, error.into(), cx);
             return;
         }
 
-        let auth_method = if !key_path.is_empty() {
-            shellumi_core::AuthMethod::PublicKey {
-                key_name: name.clone(),
-            }
-        } else if !password.is_empty() {
-            shellumi_core::AuthMethod::Password
-        } else {
-            existing
-                .as_ref()
-                .map(|identity| identity.auth_method.clone())
-                .unwrap_or(shellumi_core::AuthMethod::Interactive)
-        };
+        let auth_method = inspector_identity_auth_method(
+            existing.as_ref().map(|identity| &identity.auth_method),
+            method,
+            !key_path.is_empty(),
+            !password.is_empty(),
+            &name,
+        );
         let mut new_id = shellumi_core::NewIdentity {
             name: name.clone(),
             username: username.clone(),
@@ -644,5 +688,55 @@ impl Shellumi {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod compact_identity_tests {
+    use super::*;
+    use shellumi_core::AuthMethod;
+
+    #[test]
+    fn compact_identity_forms_preserve_existing_methods_and_create_agent_explicitly() {
+        let cert = AuthMethod::Certificate {
+            cert_path: "example-cert.pub".into(),
+            key_path: Some("example-key".into()),
+        };
+        assert_eq!(
+            inspector_identity_auth_method(Some(&cert), None, true, false, "renamed"),
+            cert
+        );
+        assert_eq!(
+            inspector_identity_auth_method(
+                None,
+                Some(InspectorIdentityMethod::Agent),
+                false,
+                false,
+                "agent"
+            ),
+            AuthMethod::Agent
+        );
+        assert_eq!(
+            inspector_identity_auth_method(
+                None,
+                Some(InspectorIdentityMethod::Password),
+                false,
+                true,
+                "password"
+            ),
+            AuthMethod::Password
+        );
+        assert_eq!(
+            inspector_identity_auth_method(
+                None,
+                Some(InspectorIdentityMethod::Key),
+                true,
+                false,
+                "work"
+            ),
+            AuthMethod::PublicKey {
+                key_name: "work".into()
+            }
+        );
     }
 }

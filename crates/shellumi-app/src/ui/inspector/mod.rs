@@ -1,6 +1,7 @@
 #![allow(dead_code, unused_imports)]
 //! Unified Inspector state machine, coordinator, and typed drafts.
 
+mod choices;
 pub mod coordinator;
 pub mod drafts;
 pub mod group;
@@ -289,7 +290,7 @@ impl Shellumi {
                 Some(geom.inspector_width)
             };
 
-        match target {
+        let content = shellumi_ui::density::compact_scope(|| match target {
             InspectorTarget::Host(host_id) => self.render_host_inspector(host_id, mode, window, cx),
             InspectorTarget::Group(group_name) => self.render_group_inspector(group_name, mode, cx),
             InspectorTarget::Identity(identity_id) => {
@@ -312,7 +313,12 @@ impl Shellumi {
             InspectorTarget::Session(session_id) => {
                 self.render_session_inspector(session_id, window, cx)
             }
-        }
+        });
+        div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(shellumi_ui::density::inspector_density(content))
     }
 
     /// Render delete confirmation dialog if requested.

@@ -109,9 +109,9 @@ impl Shellumi {
 
         let Some(host) = host else {
             return InspectorShell::new(
-                div().p_4().child("Host not found"),
+                div().p_3().child("Host not found"),
                 div()
-                    .p_4()
+                    .p_3()
                     .child("The selected host does not exist or was deleted."),
                 None::<Div>,
                 self.active_inspector_width(),
@@ -246,8 +246,6 @@ impl Shellumi {
                 app.duplicate_host(&dup_host, cx);
             })),
         );
-
-        body = body.child(actions_row);
 
         // Connection section
         let mut conn_items = div().flex().flex_col().gap_1();
@@ -473,8 +471,8 @@ impl Shellumi {
             );
         InspectorShell::new(
             header,
-            body,
-            Some(delete_row.px_4().pb_3()),
+            body.child(delete_row),
+            Some(InspectorShell::footer(actions_row, None::<Div>, None)),
             self.active_inspector_width(),
         )
     }
@@ -490,8 +488,8 @@ impl Shellumi {
         self.observe_host_group_focus(window, cx);
         let Some(form) = &self.form else {
             return InspectorShell::new(
-                div().p_4().child("Form not initialized"),
-                div().p_4().child("Host form data is missing."),
+                div().p_3().child("Form not initialized"),
+                div().p_3().child("Host form data is missing."),
                 None::<Div>,
                 self.active_inspector_width(),
             );
@@ -528,9 +526,8 @@ impl Shellumi {
             .flex()
             .flex_col()
             .gap_3()
-            .child(self.render_protocol_selector(form, cx))
-            .child(required_field("Host Name", form.name.clone()))
-            .child(self.render_host_logo_picker(form, cx));
+            .child(required_field("Name", form.name.clone()))
+            .child(self.render_protocol_selector(form, cx));
 
         if let Some(warning_msg) = caps.cleartext_warning {
             form_body = form_body.child(inline_notice(None, warning_msg, true));
@@ -568,34 +565,27 @@ impl Shellumi {
                 false,
             ));
         } else {
-            form_body = form_body
-                .child(required_field("Hostname or IP", form.hostname.clone()))
-                .child(required_field(
-                    if proto == ConnectionProtocol::Mosh {
-                        "SSH Bootstrap Port"
-                    } else {
-                        "Port"
-                    },
-                    form.port.clone(),
-                ));
+            form_body = form_body.child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(required_field("Address", form.hostname.clone())),
+                    )
+                    .child(
+                        div()
+                            .w(px(82.0))
+                            .flex_shrink_0()
+                            .child(required_field("Port", form.port.clone())),
+                    ),
+            );
         }
 
         form_body = form_body.child(self.render_host_group_picker(form, cx));
-
-        if caps.supports_username {
-            let inherited_user = self.host_inherited_username(form, cx);
-            let optional = inherited_user.is_some()
-                || (proto == ConnectionProtocol::Vnc
-                    && form.credential_kind != shellumi_core::CredentialKind::VncUsernamePassword);
-            form_body = form_body.child(if optional {
-                simple_field("Username (optional)", form.username.clone())
-            } else {
-                required_field("Username", form.username.clone())
-            });
-            if let Some(username) = inherited_user {
-                form_body = form_body.child(caption(format!("Leave blank to use {username}.")));
-            }
-        }
 
         if proto == ConnectionProtocol::WinRm {
             form_body = form_body.child(inline_notice(
@@ -609,16 +599,9 @@ impl Shellumi {
             || caps.supports_domain
             || caps.cleartext_warning.is_some()
         {
-            let auth = match self.effective_host_auth_source(form, cx) {
-                crate::HostAuthSourceKind::AskOnConnect => "Authentication · Ask on Connect",
-                crate::HostAuthSourceKind::ExistingIdentity => "Authentication · Saved Identity",
-                crate::HostAuthSourceKind::EnterCredentials => "Authentication · Credentials",
-                crate::HostAuthSourceKind::InheritGroup => "Authentication · Group Defaults",
-                crate::HostAuthSourceKind::NoAuthentication => "Authentication · None",
-            };
-            let auth_body = self.render_host_auth_section(form, &caps, cx);
-            form_body =
-                form_body.child(self.host_inspector_disclosure(form, 2, auth, auth_body, cx));
+            form_body = form_body.child(self.render_host_auth_section(form, &caps, cx));
+        } else if caps.supports_username {
+            form_body = form_body.child(required_field("Username", form.username.clone()));
         }
 
         form_body = form_body.child(
@@ -631,7 +614,8 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(simple_field("Tags (comma separated)", form.tags.clone())),
+                    .child(simple_field("Tags (comma separated)", form.tags.clone()))
+                    .child(self.render_host_logo_picker(form, cx)),
                 cx,
             ),
         );
@@ -718,7 +702,7 @@ impl Shellumi {
 
         // Footer with Cancel, Save, and optional error notice
         let mut footer = div()
-            .p_4()
+            .p_3()
             .border_t_1()
             .border_color(rgb(MacTheme::BORDER))
             .bg(surface())
@@ -748,11 +732,14 @@ impl Shellumi {
             .child(if is_saving {
                 AppButton::new("inspector-save-btn", "Saving…", ButtonVariant::Secondary)
             } else {
-                AppButton::new("inspector-save-btn", "Save", ButtonVariant::Primary).on_click(
-                    cx.listener(|app, _, _, cx| {
-                        app.save_host(cx);
-                    }),
+                AppButton::new(
+                    "inspector-save-btn",
+                    if is_create { "Create" } else { "Save" },
+                    ButtonVariant::Primary,
                 )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.save_host(cx);
+                }))
             });
 
         footer = footer.child(buttons_row);
@@ -1078,7 +1065,7 @@ impl Shellumi {
             list
         });
         required_field(
-            "Connection Type",
+            "Protocol",
             combo_box(trigger, menu, self.host_combo_width()),
         )
     }
@@ -1098,25 +1085,37 @@ impl Shellumi {
         let mut section = div().flex().flex_col().gap_3();
         let auth_source = self.effective_host_auth_source(form, cx);
 
-        if caps.supports_domain {
-            section = section.child(simple_field("Domain (optional)", form.rd_domain.clone()));
-        }
-
         if !caps.allows_saved_identity && !caps.allows_ask_on_connect {
-            return section.child(crate::ui::components::inline_notice(
-                None::<gpui::AnyElement>,
-                "Credentials are entered directly in the remote session after connecting.",
-                false,
+            if caps.supports_username {
+                section = section.child(required_field("Username", form.username.clone()));
+            }
+            if caps.supports_domain {
+                section = section.child(simple_field("Domain (optional)", form.rd_domain.clone()));
+            }
+            return section.child(caption(
+                "Enter credentials in the remote session after connecting.",
             ));
         }
-
-        // Credential source selector
+        use crate::HostAuthSourceKind as Source;
+        let inherited = self.host_group_identity(form, cx);
         let mut sources = Vec::new();
-        if caps.allows_saved_identity {
+        if caps.allows_group_inheritance
+            && (inherited.is_some() || auth_source == Source::InheritGroup)
+        {
             sources.push((
-                crate::HostAuthSourceKind::ExistingIdentity,
-                "Existing Identity",
+                Source::InheritGroup,
+                if inherited.is_some() {
+                    "Use group sign-in (recommended)"
+                } else {
+                    "Use group sign-in"
+                },
             ));
+        }
+        if caps.allows_saved_identity {
+            sources.push((Source::ExistingIdentity, "Use a saved identity"));
+        }
+        if caps.allows_ask_on_connect {
+            sources.push((Source::AskOnConnect, "Ask when connecting"));
         }
         if caps.allows_saved_identity
             || (form.protocol == ConnectionProtocol::WinRm
@@ -1124,71 +1123,79 @@ impl Shellumi {
                 && !self.is_active_vault_remote()
                 && !matches!(&self.drive_consent, Some((id, true)) if id == &self.active_vault_id))
         {
-            sources.push((
-                crate::HostAuthSourceKind::EnterCredentials,
-                "Enter Credentials",
-            ));
-        }
-        if caps.allows_ask_on_connect {
-            sources.push((crate::HostAuthSourceKind::AskOnConnect, "Ask on Connect"));
-        }
-        if caps.allows_group_inheritance {
-            sources.push((crate::HostAuthSourceKind::InheritGroup, "Inherit Group"));
+            sources.push((Source::EnterCredentials, "Enter credentials"));
         }
         if caps.allows_no_auth {
-            sources.push((crate::HostAuthSourceKind::NoAuthentication, "No Auth"));
+            sources.push((Source::NoAuthentication, "No authentication"));
         }
-
-        let mut source_row = div().flex().flex_wrap().gap_1p5();
-        for (idx, (src, label)) in sources.into_iter().enumerate() {
-            let is_sel = auth_source == src;
-            source_row = source_row.child(
-                div()
-                    .id(("host-auth-src", idx))
-                    .px_2p5()
-                    .py_1()
-                    .rounded_md()
-                    .text_xs()
-                    .font_weight(if is_sel {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .bg(if is_sel {
-                        accent_blue()
-                    } else {
-                        rgb(MacTheme::INPUT_BG)
-                    })
-                    .text_color(if is_sel {
-                        rgb(0xffffff)
-                    } else {
-                        text_secondary()
-                    })
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.apply_host_edit(
-                            draft_gen,
-                            crate::HostEditEvent::SetAuthSource(src),
-                            cx,
-                        );
-                    }))
-                    .child(label),
-            );
-        }
-
-        section = section.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(text_secondary())
-                        .child("Credential Source"),
-                )
-                .child(source_row),
+        let expanded = form.auth_source_picker_open;
+        let label = sources
+            .iter()
+            .find(|(kind, _)| *kind == auth_source)
+            .map_or("Choose sign-in method", |(_, label)| *label);
+        let trigger = combo_box_trigger("host-sign-in-choice", label, expanded).on_click(
+            cx.listener(move |app, _, _, cx| {
+                if let Some(form) = app
+                    .form
+                    .as_mut()
+                    .filter(|f| f.draft_generation == draft_gen)
+                {
+                    form.auth_source_picker_open = !form.auth_source_picker_open;
+                    form.identity_picker_open = false;
+                    form.auth_storage_picker_open = false;
+                    form.protocol_picker_open = false;
+                    cx.notify();
+                }
+            }),
         );
+        let menu = expanded.then(|| {
+            let mut list = div().id("host-sign-in-options");
+            for (index, (source, label)) in sources.into_iter().enumerate() {
+                list = list.child(
+                    combo_box_option(("host-auth-src", index), label, source == auth_source)
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if source == auth_source {
+                                if let Some(form) = app
+                                    .form
+                                    .as_mut()
+                                    .filter(|form| form.draft_generation == draft_gen)
+                                {
+                                    form.auth_source_picker_open = false;
+                                    cx.notify();
+                                }
+                            } else {
+                                app.apply_host_edit(
+                                    draft_gen,
+                                    crate::HostEditEvent::SetAuthSource(source),
+                                    cx,
+                                );
+                            }
+                        })),
+                );
+            }
+            list
+        });
+        section = section.child(simple_field(
+            "Sign in with",
+            combo_box(trigger, menu, self.host_combo_width()),
+        ));
+
+        if caps.supports_username
+            && auth_source != Source::NoAuthentication
+            && !matches!(auth_source, Source::InheritGroup | Source::ExistingIdentity)
+        {
+            let optional = self.host_inherited_username(form, cx).is_some()
+                || (form.protocol == ConnectionProtocol::Vnc
+                    && form.credential_kind != shellumi_core::CredentialKind::VncUsernamePassword);
+            section = section.child(if optional {
+                simple_field("Username (optional)", form.username.clone())
+            } else {
+                required_field("Username", form.username.clone())
+            });
+        }
+        if caps.supports_domain && auth_source != Source::NoAuthentication {
+            section = section.child(simple_field("Domain (optional)", form.rd_domain.clone()));
+        }
 
         match auth_source {
             crate::HostAuthSourceKind::ExistingIdentity => {
@@ -1200,55 +1207,40 @@ impl Shellumi {
                 ));
             }
             crate::HostAuthSourceKind::EnterCredentials => {
-                // Method selector when multiple methods exist
-                if caps.supported_credentials.len() > 1 {
-                    let mut method_row = div().flex().flex_wrap().gap_1p5();
-                    for (idx, &kind) in caps.supported_credentials.iter().enumerate() {
-                        if kind == shellumi_core::CredentialKind::None {
-                            continue;
-                        }
-                        let is_sel = form.credential_kind == kind;
-                        method_row = method_row.child(
-                            div()
-                                .id(("host-cred-kind", idx))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .text_xs()
-                                .bg(if is_sel {
-                                    rgb(MacTheme::SURFACE_ACTIVE)
-                                } else {
-                                    rgb(MacTheme::INPUT_BG)
-                                })
-                                .text_color(if is_sel {
-                                    accent_blue()
-                                } else {
-                                    text_secondary()
-                                })
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.apply_host_edit(
-                                        draft_gen,
-                                        crate::HostEditEvent::SetCredentialKind(kind),
-                                        cx,
-                                    );
-                                }))
-                                .child(kind.display_name()),
-                        );
-                    }
-                    section = section.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(text_secondary())
-                                    .child("Authentication Method"),
-                            )
-                            .child(method_row),
-                    );
+                let methods = caps
+                    .supported_credentials
+                    .iter()
+                    .copied()
+                    .filter(|kind| *kind != shellumi_core::CredentialKind::None)
+                    .map(|kind| {
+                        (
+                            kind,
+                            match kind {
+                                shellumi_core::CredentialKind::SshKey => "SSH key",
+                                shellumi_core::CredentialKind::SshAgent => "Agent",
+                                shellumi_core::CredentialKind::Interactive => "Interactive",
+                                _ => kind.display_name(),
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if methods.len() > 1 {
+                    section = section.child(simple_field(
+                        "Method",
+                        super::choices::compact_choices(
+                            "inspector-credential-method",
+                            methods,
+                            Some(form.credential_kind),
+                            cx,
+                            move |app, kind, cx| {
+                                app.apply_host_edit(
+                                    draft_gen,
+                                    crate::HostEditEvent::SetCredentialKind(kind),
+                                    cx,
+                                )
+                            },
+                        ),
+                    ));
                 }
 
                 let has_vault_password = form
@@ -1256,116 +1248,55 @@ impl Shellumi {
                     .as_deref()
                     .and_then(|value| serde_json::from_str::<crate::HostAuthMetadata>(value).ok())
                     .is_some_and(|metadata| metadata.vault_host_password);
-                if (form.host_secret_ref.is_some() || has_vault_password)
-                    && form.credential_kind != shellumi_core::CredentialKind::SshKey
-                {
-                    let mut action_row = div().flex().gap_1p5();
-                    for (idx, (act, label)) in [
-                        (shellumi_core::SecretUpdateAction::Keep, "Keep Saved"),
-                        (shellumi_core::SecretUpdateAction::Replace, "Replace"),
-                        (shellumi_core::SecretUpdateAction::Remove, "Remove"),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        let is_sel = form.secret_update_action == act;
-                        action_row = action_row.child(
-                            div()
-                                .id(("host-secret-act", idx))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .text_xs()
-                                .bg(if is_sel {
-                                    rgb(MacTheme::SURFACE_ACTIVE)
-                                } else {
-                                    rgb(MacTheme::INPUT_BG)
-                                })
-                                .text_color(if is_sel {
-                                    accent_blue()
-                                } else {
-                                    text_secondary()
-                                })
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.apply_host_edit(
-                                        draft_gen,
-                                        crate::HostEditEvent::SetSecretUpdateAction(act),
-                                        cx,
-                                    );
-                                }))
-                                .child(label),
-                        );
-                    }
-                    section = section.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(text_secondary())
-                                    .child("Saved Host Password"),
-                            )
-                            .child(action_row),
-                    );
+                use shellumi_core::SecretUpdateAction as SecretChange;
+                let has_password = (form.host_secret_ref.is_some() || has_vault_password)
+                    && form.credential_kind != shellumi_core::CredentialKind::SshKey;
+                let has_passphrase = form.has_host_passphrase
+                    && form.credential_kind == shellumi_core::CredentialKind::SshKey;
+                let secret_actions = [
+                    (SecretChange::Keep, "Keep"),
+                    (SecretChange::Replace, "Replace"),
+                    (SecretChange::Remove, "Remove"),
+                ];
+                if has_password {
+                    section = section.child(simple_field(
+                        if has_vault_password {
+                            "Password saved in local vault"
+                        } else {
+                            "Password saved on this device"
+                        },
+                        super::choices::compact_choices(
+                            "inspector-saved-password",
+                            secret_actions,
+                            Some(form.secret_update_action),
+                            cx,
+                            move |app, action, cx| {
+                                app.apply_host_edit(
+                                    draft_gen,
+                                    crate::HostEditEvent::SetSecretUpdateAction(action),
+                                    cx,
+                                )
+                            },
+                        ),
+                    ));
                 }
-
-                if form.has_host_passphrase
-                    && form.credential_kind == shellumi_core::CredentialKind::SshKey
-                {
-                    let mut pass_action_row = div().flex().gap_1p5();
-                    for (idx, (act, label)) in [
-                        (shellumi_core::SecretUpdateAction::Keep, "Keep Saved"),
-                        (shellumi_core::SecretUpdateAction::Replace, "Replace"),
-                        (shellumi_core::SecretUpdateAction::Remove, "Remove"),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        let is_sel = form.passphrase_update_action == act;
-                        pass_action_row = pass_action_row.child(
-                            div()
-                                .id(("host-passphrase-act", idx))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .text_xs()
-                                .bg(if is_sel {
-                                    rgb(MacTheme::SURFACE_ACTIVE)
-                                } else {
-                                    rgb(MacTheme::INPUT_BG)
-                                })
-                                .text_color(if is_sel {
-                                    accent_blue()
-                                } else {
-                                    text_secondary()
-                                })
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.apply_host_edit(
-                                        draft_gen,
-                                        crate::HostEditEvent::SetPassphraseUpdateAction(act),
-                                        cx,
-                                    );
-                                }))
-                                .child(label),
-                        );
-                    }
-                    section = section.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(text_secondary())
-                                    .child("Saved Key Passphrase"),
-                            )
-                            .child(pass_action_row),
-                    );
+                if has_passphrase {
+                    section = section.child(simple_field(
+                        "Saved key passphrase",
+                        super::choices::compact_choices(
+                            "inspector-saved-key-passphrase",
+                            secret_actions,
+                            Some(form.passphrase_update_action),
+                            cx,
+                            move |app, action, cx| {
+                                app.apply_host_edit(
+                                    draft_gen,
+                                    crate::HostEditEvent::SetPassphraseUpdateAction(action),
+                                    cx,
+                                )
+                            },
+                        ),
+                    ));
                 }
 
                 match form.credential_kind {
@@ -1381,15 +1312,21 @@ impl Shellumi {
                                         == crate::HostPersistenceChoice::SaveAsIdentity,
                                 ),
                             )
-                            .child(crate::ui::components::PasswordField::new(
-                                "Key Passphrase (optional)",
-                                form.auth_passphrase.clone(),
-                            ));
+                            .when(
+                                !has_passphrase
+                                    || form.passphrase_update_action == SecretChange::Replace,
+                                |section| {
+                                    section.child(crate::ui::components::PasswordField::new(
+                                        "Key passphrase (optional)",
+                                        form.auth_passphrase.clone(),
+                                    ))
+                                },
+                            );
                     }
                     shellumi_core::CredentialKind::SshAgent
                     | shellumi_core::CredentialKind::Interactive
                     | shellumi_core::CredentialKind::None => {}
-                    _ => {
+                    _ if !has_password || form.secret_update_action == SecretChange::Replace => {
                         section = section.child(
                             crate::ui::components::PasswordField::new(
                                 "Password",
@@ -1401,6 +1338,7 @@ impl Shellumi {
                             ),
                         );
                     }
+                    _ => {}
                 }
 
                 let password_entered = matches!(
@@ -1410,45 +1348,13 @@ impl Shellumi {
                         | shellumi_core::CredentialKind::VncUsernamePassword
                 ) && !form.auth_password.read(cx).value().is_empty()
                     && !form.username.read(cx).value().trim().is_empty();
-                if password_entered
-                    && form.persistence_choice != crate::HostPersistenceChoice::SaveAsIdentity
-                {
-                    section = section.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(caption(
-                                "Use these credentials on other hosts without typing them again.",
-                            ))
-                            .child(
-                                AppButton::new(
-                                    "host-suggest-reusable-identity",
-                                    "Save as reusable identity",
-                                    ButtonVariant::Ghost,
-                                )
-                                .on_click(cx.listener(
-                                    move |app, _, _, cx| {
-                                        app.apply_host_edit(
-                                            draft_gen,
-                                            crate::HostEditEvent::SetPersistence(
-                                                crate::HostPersistenceChoice::SaveAsIdentity,
-                                            ),
-                                            cx,
-                                        )
-                                    },
-                                )),
-                            ),
-                    );
-                }
-
-                if form.persistence_choice == crate::HostPersistenceChoice::SaveInLocalVault {
-                    section = section.child(div().text_xs().text_color(text_secondary()).child(
-                        "This password stays in the encrypted local vault. Sync and snapshot export are blocked until the vault no longer contains local-only passwords.",
-                    ));
-                }
-                // Persistence choice
-                let mut persist_row = div().flex().flex_wrap().gap_1p5();
+                use crate::HostPersistenceChoice as Storage;
+                let stores = [
+                    (Storage::SessionOnly, "Do not save"),
+                    (Storage::SaveForThisHost, "This device only"),
+                    (Storage::SaveInLocalVault, "Encrypted local vault"),
+                    (Storage::SaveAsIdentity, "Save as reusable identity"),
+                ];
                 let can_offer_vault_password = matches!(
                     form.protocol,
                     ConnectionProtocol::Rdp | ConnectionProtocol::Vnc | ConnectionProtocol::WinRm
@@ -1456,78 +1362,77 @@ impl Shellumi {
                     == shellumi_storage::LEGACY_LOCAL_VAULT_ID
                     && !self.is_active_vault_remote()
                     && !matches!(&self.drive_consent, Some((vault_id, true)) if vault_id == &self.active_vault_id);
-                for (idx, (choice, label)) in [
-                    (crate::HostPersistenceChoice::SessionOnly, "Session Only"),
-                    (
-                        crate::HostPersistenceChoice::SaveForThisHost,
-                        "Save on This Device",
-                    ),
-                    (
-                        crate::HostPersistenceChoice::SaveInLocalVault,
-                        "Save in Vault (Local Only)",
-                    ),
-                    (
-                        crate::HostPersistenceChoice::SaveAsIdentity,
-                        "Save as Identity",
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if form.protocol == ConnectionProtocol::WinRm
-                        && choice != crate::HostPersistenceChoice::SaveInLocalVault
-                    {
-                        continue;
-                    }
-                    if choice == crate::HostPersistenceChoice::SaveInLocalVault
-                        && !can_offer_vault_password
-                    {
-                        continue;
-                    }
-                    let is_sel = form.persistence_choice == choice;
-                    persist_row = persist_row.child(
-                        div()
-                            .id(("host-persist-opt", idx))
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .text_xs()
-                            .bg(if is_sel {
-                                accent_blue()
-                            } else {
-                                rgb(MacTheme::INPUT_BG)
-                            })
-                            .text_color(if is_sel {
-                                rgb(0xffffff)
-                            } else {
-                                text_secondary()
-                            })
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.apply_host_edit(
-                                    draft_gen,
-                                    crate::HostEditEvent::SetPersistence(choice),
-                                    cx,
-                                );
-                            }))
-                            .child(label),
-                    );
+                let storage_options = stores
+                    .into_iter()
+                    .filter(|(choice, _)| {
+                        if form.protocol == ConnectionProtocol::WinRm {
+                            return *choice == Storage::SaveInLocalVault
+                                && can_offer_vault_password;
+                        }
+                        *choice != Storage::SaveInLocalVault || can_offer_vault_password
+                    })
+                    .collect::<Vec<_>>();
+                let editing_secret = (!has_password
+                    || form.secret_update_action == SecretChange::Replace)
+                    && (!has_passphrase || form.passphrase_update_action == SecretChange::Replace);
+                let has_new_material = !form.auth_password.read(cx).value().is_empty()
+                    || !form.auth_key_path.read(cx).value().trim().is_empty()
+                    || !form.auth_passphrase.read(cx).value().is_empty();
+                let show_storage = (editing_secret && has_new_material)
+                    || form.persistence_choice == Storage::SaveAsIdentity;
+                if show_storage && !storage_options.is_empty() {
+                    let expanded = form.auth_storage_picker_open;
+                    let label = storage_options
+                        .iter()
+                        .find(|(choice, _)| *choice == form.persistence_choice)
+                        .map_or("Choose storage", |(_, label)| *label);
+                    let trigger = combo_box_trigger("inspector-secret-storage", label, expanded)
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if let Some(form) = app
+                                .form
+                                .as_mut()
+                                .filter(|f| f.draft_generation == draft_gen)
+                            {
+                                form.auth_storage_picker_open = !form.auth_storage_picker_open;
+                                form.auth_source_picker_open = false;
+                                cx.notify();
+                            }
+                        }));
+                    let menu = expanded.then(|| {
+                        let mut list = div().id("inspector-secret-storage-options");
+                        for (index, (choice, label)) in storage_options.into_iter().enumerate() {
+                            list = list.child(
+                                combo_box_option(
+                                    ("host-persist-opt", index),
+                                    label,
+                                    form.persistence_choice == choice,
+                                )
+                                .on_click(cx.listener(
+                                    move |app, _, _, cx| {
+                                        app.apply_host_edit(
+                                            draft_gen,
+                                            crate::HostEditEvent::SetPersistence(choice),
+                                            cx,
+                                        );
+                                    },
+                                )),
+                            );
+                        }
+                        list
+                    });
+                    section = section.child(simple_field(
+                        "Save credential to",
+                        combo_box(trigger, menu, self.host_combo_width()),
+                    ));
                 }
-                section = section.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(text_secondary())
-                                .child("Credential Persistence"),
-                        )
-                        .child(persist_row),
-                );
-
-                if form.persistence_choice == crate::HostPersistenceChoice::SessionOnly {
+                if show_storage && form.persistence_choice == Storage::SaveInLocalVault {
+                    section = section.child(caption(
+                        "This password stays in this encrypted vault. While it is stored, cloud sync and snapshot export are unavailable.",
+                    ));
+                }
+                if show_storage
+                    && form.persistence_choice == crate::HostPersistenceChoice::SessionOnly
+                {
                     section = section.child(crate::ui::components::inline_notice(
                         None::<gpui::AnyElement>,
                         "Entered secrets are not saved to the vault; future sessions will prompt again.",
@@ -1579,6 +1484,30 @@ impl Shellumi {
             }
         }
 
+        if matches!(auth_source, Source::InheritGroup | Source::ExistingIdentity)
+            && caps.supports_username
+        {
+            let inherited = self.host_inherited_username(form, cx);
+            if let Some(user) = inherited {
+                let override_user = form.username.read(cx).value().trim();
+                section = section.child(caption(if override_user.is_empty() {
+                    format!("Default username: {user}.")
+                } else {
+                    format!("Username override: {override_user}.")
+                }));
+            }
+            if inherited.is_none() {
+                section = section.child(required_field("Username", form.username.clone()));
+            } else {
+                section = section.child(self.host_inspector_disclosure(
+                    form,
+                    2,
+                    "Username override",
+                    simple_field("Username (blank uses default)", form.username.clone()),
+                    cx,
+                ));
+            }
+        }
         section
     }
 
@@ -1590,47 +1519,68 @@ impl Shellumi {
         caps: &shellumi_core::ProtocolCapabilities,
         cx: &mut Context<Self>,
     ) -> Div {
-        let compatible: Vec<_> = self
+        let Some(form) = self
+            .form
+            .as_ref()
+            .filter(|form| form.draft_generation == draft_gen)
+        else {
+            return div();
+        };
+        let mut compatible: Vec<_> = self
             .identities
             .iter()
             .filter(|id| caps.is_auth_method_compatible(&id.auth_method))
             .collect();
-        let expanded = self
-            .form
-            .as_ref()
-            .is_some_and(|form| form.identity_picker_open);
+        compatible.sort_by_cached_key(|identity| identity.name.to_lowercase());
+        let expanded = form.identity_picker_open;
+        let search = form.identity_search.clone();
+        let query = search.read(cx).value().trim().to_lowercase();
         let selected_label = compatible
             .iter()
             .find(|identity| Some(identity.id) == selected_id)
             .map(|identity| identity.name.clone())
             .unwrap_or_else(|| "Select an identity…".into());
         let trigger = combo_box_trigger("host-inspector-identity-picker", selected_label, expanded)
-            .on_click(cx.listener(move |app, _, _, cx| {
-                if let Some(form) = app.form.as_mut() {
-                    if form.draft_generation == draft_gen {
-                        form.identity_picker_open = !form.identity_picker_open;
-                        form.protocol_picker_open = false;
-                        cx.notify();
+            .on_click(cx.listener(move |app, _, window, cx| {
+                if let Some(form) = app
+                    .form
+                    .as_mut()
+                    .filter(|f| f.draft_generation == draft_gen)
+                {
+                    form.identity_picker_open = !form.identity_picker_open;
+                    form.protocol_picker_open = false;
+                    form.auth_source_picker_open = false;
+                    form.auth_storage_picker_open = false;
+                    if form.identity_picker_open {
+                        form.identity_search
+                            .update(cx, |input, cx| input.set_value("", cx));
+                        form.identity_search.focus_handle(cx).focus(window);
                     }
+                    cx.notify();
                 }
             }));
         let menu = expanded.then(|| {
-            let mut list = div().id("host-identity-options");
-            if compatible.is_empty() {
-                list = list.child(
-                    div()
-                        .p_2()
-                        .text_xs()
-                        .text_color(text_secondary())
-                        .child("No compatible identities in this vault. Choose Enter Credentials to create one."),
-                );
+            let mut list = div().id("host-identity-options").child(search);
+            let filtered = compatible
+                .into_iter()
+                .filter(|identity| {
+                    query.is_empty()
+                        || identity.name.to_lowercase().contains(&query)
+                        || identity.username.to_lowercase().contains(&query)
+                })
+                .collect::<Vec<_>>();
+            if filtered.is_empty() {
+                list = list.child(caption("No matching compatible identities."));
             }
-            for identity in compatible {
+            for identity in filtered {
                 let id = identity.id;
                 list = list.child(
                     combo_box_option(
                         ("host-id-opt", id as u64),
-                        format!("{} · {} ({})", identity.name, identity.username, identity.auth_method),
+                        format!(
+                            "{} · {} ({})",
+                            identity.name, identity.username, identity.auth_method
+                        ),
                         selected_id == Some(id),
                     )
                     .on_click(cx.listener(move |app, _, _, cx| {
@@ -1650,7 +1600,25 @@ impl Shellumi {
                     })),
                 );
             }
-            list
+            list.child(
+                combo_box_option("host-create-identity-inline", "Create identity…", false)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.apply_host_edit(
+                            draft_gen,
+                            crate::HostEditEvent::SetAuthSource(
+                                crate::HostAuthSourceKind::EnterCredentials,
+                            ),
+                            cx,
+                        );
+                        app.apply_host_edit(
+                            draft_gen,
+                            crate::HostEditEvent::SetPersistence(
+                                crate::HostPersistenceChoice::SaveAsIdentity,
+                            ),
+                            cx,
+                        );
+                    })),
+            )
         });
         required_field(
             "Identity",

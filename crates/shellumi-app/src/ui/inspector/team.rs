@@ -302,7 +302,7 @@ impl Shellumi {
             return InspectorShell::new(
                 header,
                 div()
-                    .p_4()
+                    .p_3()
                     .text_color(text_secondary())
                     .child("No team collaborator selected or enrolled yet.")
                     .children(self.team_enrollment_error.clone().map(error_notice))
@@ -860,7 +860,7 @@ impl Shellumi {
         let Some(form) = &self.team_form else {
             return InspectorShell::new(
                 header,
-                div().p_4().child("Form not initialized"),
+                div().p_3().child("Form not initialized"),
                 None::<Div>,
                 self.active_inspector_width(),
             );
@@ -887,50 +887,28 @@ impl Shellumi {
 
         // Role selector
         let current_role = form.role.clone();
-        let mut role_selector = div().flex().gap_1p5().py_1();
-        for (idx, (role_id, label)) in [
-            ("editor", "Editor"),
-            ("admin", "Administrator"),
+        let roles = [
             ("viewer", "Viewer"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let is_sel = current_role == *role_id;
-            let r_val = role_id.to_string();
-            role_selector = role_selector.child(
-                div()
-                    .id(("team-role", idx))
-                    .px_2p5()
-                    .py_1()
-                    .rounded_md()
-                    .text_xs()
-                    .font_weight(if is_sel {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .bg(if is_sel {
-                        rgb(MacTheme::SURFACE_ACTIVE)
-                    } else {
-                        surface()
-                    })
-                    .text_color(if is_sel {
-                        accent_blue()
-                    } else {
-                        text_secondary()
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(ref mut f) = app.team_form {
-                            f.role = r_val.clone();
-                            app.inspector_mark_dirty(cx);
-                        }
-                    }))
-                    .child(*label),
-            );
-        }
+            ("editor", "Editor"),
+            ("admin", "Admin"),
+        ];
+        let selected = roles
+            .iter()
+            .find(|(key, _)| *key == current_role)
+            .map(|(key, _)| *key);
+        let role_selector = super::choices::compact_choices(
+            "inspector-team-roles",
+            roles,
+            selected,
+            cx,
+            |app, value, cx| {
+                if let Some(form) = app.team_form.as_mut() {
+                    form.role = value.into();
+                    app.inspector_mark_dirty(cx);
+                    cx.notify();
+                }
+            },
+        );
         body = body.child(crate::ui::components::form::required_field(
             "Vault Role",
             role_selector,
@@ -951,7 +929,7 @@ impl Shellumi {
 
         let is_sending = form.sending;
         let footer = div()
-            .p_4()
+            .p_3()
             .border_t_1()
             .border_color(rgb(MacTheme::BORDER))
             .bg(surface())

@@ -479,12 +479,36 @@ impl Shellumi {
 
     pub(crate) fn dismiss_top_dialog(&mut self, cx: &mut Context<Self>) -> bool {
         if let Some(form) = self.form.as_mut() {
-            if form.protocol_picker_open || form.identity_picker_open {
+            if form.protocol_picker_open
+                || form.identity_picker_open
+                || form.auth_source_picker_open
+                || form.auth_storage_picker_open
+            {
                 form.protocol_picker_open = false;
                 form.identity_picker_open = false;
+                form.auth_source_picker_open = false;
+                form.auth_storage_picker_open = false;
                 cx.notify();
                 return true;
             }
+        }
+        if let Some(form) = self
+            .tunnel_form
+            .as_mut()
+            .filter(|form| form.host_picker_open)
+        {
+            form.host_picker_open = false;
+            cx.notify();
+            return true;
+        }
+        if let Some(form) = self
+            .workspace_form
+            .as_mut()
+            .filter(|form| form.host_picker_open)
+        {
+            form.host_picker_open = false;
+            cx.notify();
+            return true;
         }
         let dismissed = if self.pending_terminal_split.take().is_some()
             || self.desktop.confirm.take().is_some()

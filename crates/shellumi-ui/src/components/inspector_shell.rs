@@ -27,6 +27,7 @@ impl InspectorShell {
             .flex()
             .flex_col()
             .h_full()
+            .text_size(px(13.0))
             .min_h_0()
             .min_w_0()
             .bg(sidebar_bg())
@@ -49,7 +50,7 @@ impl InspectorShell {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p_4()
+            .p_3()
             .child(div().w_full().min_w_0().child(body));
 
         shell = shell.child(scrollable_body);
@@ -71,8 +72,8 @@ impl InspectorShell {
         let close_icon_glyph = if is_back { "←" } else { "✕" };
         div()
             .id(id)
-            .w(px(28.0))
-            .h(px(28.0))
+            .w(px(24.0))
+            .h(px(24.0))
             .rounded(px(ShellumiTheme::CONTROL_RADIUS))
             .flex()
             .items_center()
@@ -136,8 +137,8 @@ impl InspectorShell {
         }
 
         div()
-            .h(px(52.0))
-            .px_4()
+            .h(px(44.0))
+            .px_3()
             .border_b_1()
             .border_color(rgb(ShellumiTheme::SEPARATOR))
             .flex()
@@ -167,9 +168,9 @@ impl InspectorShell {
         right = right.child(primary_action);
 
         div()
-            .min_h(px(56.0))
+            .min_h(px(46.0))
             .py_2()
-            .px_4()
+            .px_3()
             .border_t_1()
             .border_color(rgb(ShellumiTheme::SEPARATOR))
             .flex()

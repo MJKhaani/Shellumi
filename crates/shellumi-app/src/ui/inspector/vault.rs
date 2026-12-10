@@ -49,9 +49,9 @@ impl Shellumi {
 
         let Some(vault) = vault else {
             return InspectorShell::new(
-                div().p_4().child("Vault not found"),
+                div().p_3().child("Vault not found"),
                 div()
-                    .p_4()
+                    .p_3()
                     .child("The requested vault does not exist or has been removed."),
                 None::<Div>,
                 self.active_inspector_width(),
@@ -220,7 +220,7 @@ impl Shellumi {
         let Some(form) = &self.vault_form else {
             return InspectorShell::new(
                 header,
-                div().p_4().child("Form not initialized"),
+                div().p_3().child("Form not initialized"),
                 None::<Div>,
                 self.active_inspector_width(),
             );
@@ -247,77 +247,30 @@ impl Shellumi {
 
         // Storage Mode selector (Local vs Remote)
         let is_remote = form.is_remote;
-        let mode_selector = div()
-            .flex()
-            .gap_2()
-            .child(
-                div()
-                    .id("vault-mode-local")
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .text_xs()
-                    .font_weight(if !is_remote {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .bg(if !is_remote {
-                        rgb(MacTheme::SURFACE_ACTIVE)
-                    } else {
-                        surface()
-                    })
-                    .text_color(if !is_remote {
-                        accent_blue()
-                    } else {
-                        text_secondary()
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if let Some(ref mut f) = app.vault_form {
-                            f.is_remote = false;
-                            app.inspector_mark_dirty(cx);
-                        }
-                    }))
-                    .child("Local Encrypted"),
-            )
-            .child(
-                div()
-                    .id("vault-mode-remote")
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .text_xs()
-                    .font_weight(if is_remote {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .bg(if is_remote {
-                        rgb(MacTheme::SURFACE_ACTIVE)
-                    } else {
-                        surface()
-                    })
-                    .text_color(if is_remote {
-                        accent_blue()
-                    } else {
-                        text_secondary()
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        if let Some(ref mut f) = app.vault_form {
-                            f.is_remote = true;
-                            app.inspector_mark_dirty(cx);
-                        }
-                    }))
-                    .child("Remote / Cloud Sync"),
-            );
-        body = body.child(crate::ui::components::form::required_field(
-            "Storage Mode",
-            mode_selector,
-        ));
+        let mode_selector = super::choices::compact_choices(
+            "inspector-vault-mode",
+            [(false, "Local"), (true, "Server")],
+            Some(is_remote),
+            cx,
+            |app, is_remote, cx| {
+                if let Some(form) = app.vault_form.as_mut() {
+                    form.is_remote = is_remote;
+                    app.inspector_mark_dirty(cx);
+                    cx.notify();
+                }
+            },
+        );
+        body = if is_create {
+            body.child(crate::ui::components::form::required_field(
+                "Vault type",
+                mode_selector,
+            ))
+        } else {
+            body.child(self.render_detail_row(
+                "Vault type",
+                if is_remote { "Server" } else { "Local" }.to_owned(),
+            ))
+        };
 
         if is_remote {
             let server_input = form.server_url.clone();
@@ -333,50 +286,47 @@ impl Shellumi {
             ));
         }
 
-        // Passphrase
-        if !is_create {
-            let current_pass_input = form.current_passphrase.clone();
-            body = body.child(simple_field(
-                "Current Passphrase (required to change password)",
-                div()
-                    .border_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .rounded_md()
-                    .bg(surface())
-                    .p_2()
-                    .child(current_pass_input),
+        if is_create {
+            body = body.child(crate::ui::components::form::required_field(
+                "Vault password",
+                form.passphrase.clone(),
             ));
-        }
-
-        let pass_input = form.passphrase.clone();
-        let pass_label = if is_create {
-            "Passphrase *"
         } else {
-            "New Passphrase (leave blank to keep current)"
-        };
-        body = body.child(simple_field(
-            pass_label,
-            div()
-                .border_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .rounded_md()
-                .bg(surface())
-                .p_2()
-                .child(pass_input),
-        ));
-
-        if !is_create {
-            let confirm_pass_input = form.confirm_passphrase.clone();
-            body = body.child(simple_field(
-                "Confirm New Passphrase",
-                div()
-                    .border_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .rounded_md()
-                    .bg(surface())
-                    .p_2()
-                    .child(confirm_pass_input),
-            ));
+            let expanded = form.change_passphrase_open;
+            body = body.child(
+                crate::ui::components::form::disclosure_header(
+                    "inspector-vault-change-password",
+                    "Change vault password",
+                    expanded,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Some(form) = app.vault_form.as_mut().filter(|form| !form.saving) {
+                        form.change_passphrase_open = !form.change_passphrase_open;
+                        if !form.change_passphrase_open {
+                            for input in [
+                                &form.current_passphrase,
+                                &form.passphrase,
+                                &form.confirm_passphrase,
+                            ] {
+                                input.update(cx, |field, cx| field.set_value("", cx));
+                            }
+                        }
+                        cx.notify();
+                    }
+                })),
+            );
+            if expanded {
+                body = body
+                    .child(simple_field(
+                        "Current password",
+                        form.current_passphrase.clone(),
+                    ))
+                    .child(simple_field("New password", form.passphrase.clone()))
+                    .child(simple_field(
+                        "Confirm new password",
+                        form.confirm_passphrase.clone(),
+                    ));
+            }
         }
 
         // Emergency Recovery Code presentation for new vaults
@@ -385,7 +335,7 @@ impl Shellumi {
                 let rec_code_str = rec_code.clone();
                 let is_confirmed = form.recovery_code_confirmed;
                 let recovery_box = div()
-                    .p_4()
+                    .p_3()
                     .rounded_lg()
                     .bg(rgb(MacTheme::SURFACE_ACTIVE))
                     .border_1()
@@ -483,7 +433,7 @@ impl Shellumi {
         };
 
         let footer = div()
-            .p_4()
+            .p_3()
             .border_t_1()
             .border_color(rgb(MacTheme::BORDER))
             .bg(surface())
@@ -565,6 +515,7 @@ impl Shellumi {
                 .detach();
 
                 self.vault_form = Some(VaultFormState {
+                    change_passphrase_open: false,
                     vault_id,
                     name,
                     is_remote: is_rem,

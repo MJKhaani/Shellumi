@@ -134,6 +134,13 @@ impl ButtonPalette {
 
 impl ButtonSize {
     fn metrics(self) -> (f32, f32, f32) {
+        if crate::density::is_compact() {
+            return match self {
+                Self::Sm => (23.0, 7.0, 0.75),
+                Self::Md => (28.0, 9.0, 0.875),
+                Self::Lg => (31.0, 11.0, 0.95),
+            };
+        }
         match self {
             Self::Sm => (26.0, 8.0, 0.75),
             Self::Md => (32.0, 12.0, 0.875),

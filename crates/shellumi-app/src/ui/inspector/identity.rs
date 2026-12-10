@@ -9,7 +9,7 @@ use crate::ui::components::form::{error_notice, simple_field, simple_section};
 use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
-use crate::{SavedIdentity, Shellumi};
+use crate::{InspectorIdentityMethod, SavedIdentity, Shellumi};
 use gpui::{
     div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
     Window,
@@ -41,9 +41,9 @@ impl Shellumi {
 
         let Some(identity) = identity else {
             return InspectorShell::new(
-                div().p_4().child("Identity not found"),
+                div().p_3().child("Identity not found"),
                 div()
-                    .p_4()
+                    .p_3()
                     .child("The selected identity does not exist or was deleted."),
                 None::<Div>,
                 self.active_inspector_width(),
@@ -60,7 +60,19 @@ impl Shellumi {
             identity
                 .key_path
                 .clone()
-                .unwrap_or_else(|| "— (None/Agent)".into())
+                .unwrap_or_else(|| "No linked key file".into())
+        };
+        let kind = identity.auth_method.to_string();
+        let credential_status = if imported {
+            "Encrypted key in personal vault"
+        } else if identity.password_secret_ref.is_some() {
+            "Password saved in the system credential store"
+        } else if identity.key_path.is_some() {
+            "Key file linked on this device"
+        } else if matches!(&identity.auth_method, shellumi_core::AuthMethod::Agent) {
+            "Uses your SSH agent"
+        } else {
+            "No stored password or private key"
         };
         let tags_str = if identity.tags.is_empty() {
             "—".into()
@@ -76,7 +88,11 @@ impl Shellumi {
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(MacTheme::ACCENT_BLUE))
-            .child(if imported { "Vault SSH key" } else { "Key" });
+            .child(if imported {
+                "Vault SSH key"
+            } else {
+                identity.auth_method.as_str()
+            });
 
         let edit_btn = div()
             .id("inspector-edit-identity-btn")
@@ -119,14 +135,10 @@ impl Shellumi {
         let mut actions_row = div().flex().gap_2();
         if !imported {
             actions_row = actions_row.child(
-                AppButton::new(
-                    "identity-view-edit-btn",
-                    "Edit Key",
-                    ButtonVariant::Secondary,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.open_identity_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
-                })),
+                AppButton::new("identity-view-edit-btn", "Edit", ButtonVariant::Secondary)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.open_identity_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
+                    })),
             );
         }
         let actions_row = actions_row.child(
@@ -151,9 +163,13 @@ impl Shellumi {
         details_items = details_items
             .child(self.render_detail_row("Identity Name", id_name))
             .child(self.render_detail_row("Default Username", username_str))
-            .child(self.render_detail_row("Private Key Path", key_path_str))
+            .child(self.render_detail_row("Method", kind))
+            .child(self.render_detail_row("Credential", credential_status.to_owned()))
+            .when(identity.key_path.is_some() || imported, |rows| {
+                rows.child(self.render_detail_row("Key storage", key_path_str))
+            })
             .child(self.render_detail_row("Tags", tags_str));
-        body = body.child(simple_section("Key Details", details_items));
+        body = body.child(simple_section("Sign-in details", details_items));
 
         InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
     }
@@ -167,8 +183,8 @@ impl Shellumi {
     ) -> Div {
         let Some(modal) = &self.identity_modal else {
             return InspectorShell::new(
-                div().p_4().child("Identity form not initialized"),
-                div().p_4().child("Draft state is missing."),
+                div().p_3().child("Identity form not initialized"),
+                div().p_3().child("Draft state is missing."),
                 None::<Div>,
                 self.active_inspector_width(),
             );
@@ -191,7 +207,7 @@ impl Shellumi {
 
         let header = InspectorShell::header(
             title,
-            Some("Configure reusable SSH key and credentials"),
+            Some("Reusable sign-in settings"),
             None,
             None,
             Some(back_btn),
@@ -208,17 +224,102 @@ impl Shellumi {
                 "Identity Name",
                 modal.name.clone(),
             ))
-            .child(simple_field("Username (e.g. root)", modal.username.clone()))
-            .child(simple_field("Private Key Path", modal.key_path.clone()))
-            .child(simple_field("Password (optional)", modal.password.clone()))
-            .child(simple_field(
-                "Passphrase (optional)",
-                modal.passphrase.clone(),
-            ))
-            .child(simple_field("Tags (comma separated)", modal.tags.clone()));
+            .child(crate::ui::components::form::required_field(
+                "Username",
+                modal.username.clone(),
+            ));
+        if is_create {
+            form_body = form_body.child(simple_field(
+                "Credential type",
+                super::choices::compact_choices(
+                    "inspector-identity-methods",
+                    [
+                        (InspectorIdentityMethod::Password, "Password"),
+                        (InspectorIdentityMethod::Key, "SSH key"),
+                        (InspectorIdentityMethod::Agent, "Agent"),
+                    ],
+                    modal.method,
+                    cx,
+                    |app, method, cx| {
+                        if app.inspector_coordinator.is_saving() {
+                            return;
+                        }
+                        if let Some(draft) = app
+                            .identity_modal
+                            .as_mut()
+                            .filter(|draft| draft.editing_id.is_none())
+                        {
+                            if draft.method != Some(method) {
+                                draft.method = Some(method);
+                                draft
+                                    .password
+                                    .update(cx, |input, cx| input.set_value("", cx));
+                                draft
+                                    .passphrase
+                                    .update(cx, |input, cx| input.set_value("", cx));
+                                draft.error = None;
+                                app.inspector_mark_dirty(cx);
+                                cx.notify();
+                            }
+                        }
+                    },
+                ),
+            ));
+        }
+        let existing = modal
+            .editing_id
+            .and_then(|id| self.identities.iter().find(|identity| identity.id == id));
+        let method = modal.method.or_else(|| {
+            existing.and_then(|identity| match identity.auth_method {
+                shellumi_core::AuthMethod::Password => Some(InspectorIdentityMethod::Password),
+                shellumi_core::AuthMethod::PublicKey { .. }
+                | shellumi_core::AuthMethod::Certificate { .. } => {
+                    Some(InspectorIdentityMethod::Key)
+                }
+                shellumi_core::AuthMethod::Agent => Some(InspectorIdentityMethod::Agent),
+                shellumi_core::AuthMethod::Interactive => None,
+            })
+        });
+        if let Some(identity) = existing {
+            form_body = form_body.child(caption(format!(
+                "Credential type: {}. Create a new identity to use a different method.",
+                identity.auth_method
+            )));
+        }
+        match method {
+            Some(InspectorIdentityMethod::Password) => {
+                form_body = form_body
+                    .child(simple_field(
+                        if is_create {
+                            "Password"
+                        } else {
+                            "Replace password (optional)"
+                        },
+                        modal.password.clone(),
+                    ))
+                    .child(caption(if is_create {
+                        "The password is saved in this device’s system credential store."
+                    } else {
+                        "A blank password keeps the saved credential."
+                    }));
+            }
+            Some(InspectorIdentityMethod::Key) => {
+                form_body = form_body
+                    .child(crate::ui::components::form::required_field("SSH private key path", modal.key_path.clone()))
+                    .child(simple_field("Key passphrase (optional)", modal.passphrase.clone()))
+                    .child(caption("Shellumi links to the key file on this device. A blank passphrase keeps any saved one."));
+            }
+            Some(InspectorIdentityMethod::Agent) => {
+                form_body = form_body.child(caption(
+                    "Use your SSH agent. No password or key file is stored.",
+                ));
+            }
+            None => {}
+        }
+        form_body = form_body.child(simple_field("Tags (optional)", modal.tags.clone()));
 
         let mut footer = div()
-            .p_4()
+            .p_3()
             .border_t_1()
             .border_color(rgb(MacTheme::BORDER))
             .bg(surface())
@@ -248,7 +349,7 @@ impl Shellumi {
             .child(
                 AppButton::new(
                     "identity-inspector-save-btn",
-                    "Save",
+                    if is_create { "Create" } else { "Save" },
                     ButtonVariant::Primary,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
@@ -296,6 +397,11 @@ impl Shellumi {
                     self.reset_identity_key_review();
                 }
                 self.open_identity_modal(identity_id, cx);
+                if mode == InspectorMode::Create {
+                    if let Some(draft) = self.identity_modal.as_mut() {
+                        draft.method = Some(InspectorIdentityMethod::Password);
+                    }
+                }
             }
             self.invalidate_layout();
         }

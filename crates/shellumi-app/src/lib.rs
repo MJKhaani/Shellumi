@@ -816,12 +816,21 @@ struct GroupInspectorState {
     identity_id: Option<i64>,
     windows_identity_id: Option<i64>,
     group_picker: Option<&'static str>,
+    advanced_defaults_open: bool,
     inline_identity: Option<(bool, IdentityModalState)>,
     cloud_sync: bool,
     error: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InspectorIdentityMethod {
+    Password,
+    Key,
+    Agent,
+}
+
 struct IdentityModalState {
+    method: Option<InspectorIdentityMethod>,
     editing_id: Option<i64>,
     name: Entity<TextInput>,
     username: Entity<TextInput>,
@@ -851,6 +860,8 @@ pub(crate) struct SnippetFormState {
 
 #[allow(dead_code)]
 pub(crate) struct TunnelFormState {
+    pub(crate) host_picker_open: bool,
+    pub(crate) host_search: Entity<TextInput>,
     pub(crate) id: Option<i64>,
     pub(crate) name: Entity<TextInput>,
     pub(crate) forwarding_type: ForwardingType,
@@ -865,6 +876,8 @@ pub(crate) struct TunnelFormState {
 
 #[allow(dead_code)]
 pub(crate) struct WorkspaceFormState {
+    pub(crate) host_picker_open: bool,
+    pub(crate) host_search: Entity<TextInput>,
     pub(crate) id: Option<i64>,
     pub(crate) sessions: Vec<WorkspaceSession>,
     pub(crate) original: Option<SavedWorkspace>,
@@ -878,6 +891,7 @@ pub(crate) struct WorkspaceFormState {
 
 #[allow(dead_code)]
 pub(crate) struct VaultFormState {
+    pub(crate) change_passphrase_open: bool,
     pub(crate) vault_id: Option<String>,
     pub(crate) name: Entity<TextInput>,
     pub(crate) is_remote: bool,
@@ -1999,6 +2013,9 @@ struct HostForm {
     inspector_expanded: [bool; 5],
     protocol_picker_open: bool,
     identity_picker_open: bool,
+    identity_search: Entity<TextInput>,
+    auth_source_picker_open: bool,
+    auth_storage_picker_open: bool,
     group_picker_open: bool,
     group_search_base: String,
     group_highlight: Option<usize>,

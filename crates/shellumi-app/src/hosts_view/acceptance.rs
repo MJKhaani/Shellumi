@@ -435,12 +435,21 @@ pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
             app.hosts = crate::HostState::Loaded(Vec::new());
             app.open_identity_inspector_mode(None, InspectorMode::Create, cx);
             assert!(app.render_identity_key_review(cx).is_some());
+            assert_eq!(
+                app.identity_modal.as_ref().unwrap().method,
+                Some(crate::InspectorIdentityMethod::Password),
+                "a new identity starts with one explicit credential type",
+            );
         })
         .unwrap();
     cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
         .unwrap();
     handle
         .update(cx, |app, window, cx| {
+            assert!(
+                !shellumi_ui::density::is_compact(),
+                "desktop density must not leak from Inspector painting"
+            );
             app.inspector_mark_dirty(cx);
             assert!(app.render_identity_key_review(cx).is_none());
             assert!(app.inspector_coordinator.is_dirty());

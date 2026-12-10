@@ -11,8 +11,8 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout::{self, InspectorPresentation};
 use crate::{HostState, SavedWorkspace, Shellumi, TextInput, WorkspaceFormState};
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
-    Window,
+    div, prelude::*, px, Context, Div, Focusable, FontWeight, IntoElement, ParentElement, Stateful,
+    Styled, Window,
 };
 use shellumi_core::workspace::WorkspaceSplitTree;
 use shellumi_core::{WorkspaceLayout, WorkspaceSession, WorkspaceSessionKind};
@@ -46,9 +46,9 @@ impl Shellumi {
 
         let Some(ws) = ws else {
             return InspectorShell::new(
-                div().p_4().child("Workspace not found"),
+                div().p_3().child("Workspace not found"),
                 div()
-                    .p_4()
+                    .p_3()
                     .child("The selected workspace layout does not exist or was deleted."),
                 None::<Div>,
                 self.active_inspector_width(),
@@ -197,7 +197,7 @@ impl Shellumi {
         let Some(form) = &self.workspace_form else {
             return InspectorShell::new(
                 header,
-                div().p_4().child("Form not initialized"),
+                div().p_3().child("Form not initialized"),
                 None::<Div>,
                 self.active_inspector_width(),
             );
@@ -242,51 +242,38 @@ impl Shellumi {
                     div().text_sm().child("Exact pane arrangement and split ratios are saved. Choose a preset to change membership."),
                 ));
             }
-            let mut layout_selector = div().flex().flex_wrap().gap_1p5().py_1();
             let presets = [
                 ("vertical", "Vertical"),
                 ("horizontal", "Horizontal"),
-                ("grid", "4-Grid"),
+                ("grid", "Grid"),
             ];
-            for (idx, (l_id, label)) in presets.iter().enumerate() {
-                let is_sel =
-                    WorkspaceLayout::parse(&current_layout) == WorkspaceLayout::parse(l_id);
-                let l_val = l_id.to_string();
-                layout_selector = layout_selector.child(
-                    div()
-                        .id(("workspace-layout", idx))
-                        .px_2p5()
-                        .py_1()
-                        .rounded_md()
-                        .text_xs()
-                        .font_weight(if is_sel {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
+            let selected = (!custom_layout)
+                .then(|| {
+                    presets
+                        .iter()
+                        .find(|(key, _)| {
+                            WorkspaceLayout::parse(&current_layout) == WorkspaceLayout::parse(key)
                         })
-                        .bg(if is_sel {
-                            rgb(MacTheme::SURFACE_ACTIVE)
-                        } else {
-                            surface()
-                        })
-                        .text_color(if is_sel {
-                            accent_blue()
-                        } else {
-                            text_secondary()
-                        })
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            if let Some(ref mut f) = app.workspace_form {
-                                if !f.capture_from_terminal {
-                                    f.layout = l_val.clone();
-                                    app.inspector_mark_dirty(cx);
-                                }
-                            }
-                        }))
-                        .child(*label),
-                );
-            }
+                        .map(|(key, _)| *key)
+                })
+                .flatten();
+            let layout_selector = super::choices::compact_choices(
+                "inspector-workspace-presets",
+                presets,
+                selected,
+                cx,
+                |app, value, cx| {
+                    if let Some(form) = app
+                        .workspace_form
+                        .as_mut()
+                        .filter(|form| !form.capture_from_terminal)
+                    {
+                        form.layout = value.into();
+                        app.inspector_mark_dirty(cx);
+                        cx.notify();
+                    }
+                },
+            );
             body = body.child(crate::ui::components::form::required_field(
                 "Layout Preset",
                 layout_selector,
@@ -369,51 +356,94 @@ impl Shellumi {
             );
         }
         if !captured && !custom_layout {
-            sessions = sessions.child(
-                AppButton::new(
-                    "workspace-add-local",
-                    "Add local shell",
-                    ButtonVariant::Secondary,
-                )
-                .on_click(cx.listener(|app, _, _, cx| {
-                    if let Some(form) = &mut app.workspace_form {
-                        let index = form.sessions.len();
-                        form.sessions.push(WorkspaceSession::new(
-                            "Local shell",
-                            WorkspaceSessionKind::Local,
-                            index,
-                        ));
-                        app.inspector_mark_dirty(cx);
+            use crate::ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+            let trigger = combo_box_trigger(
+                "workspace-add-pane-picker",
+                "Add terminal pane…",
+                form.host_picker_open,
+            )
+            .on_click(cx.listener(|app, _, window, cx| {
+                if let Some(form) = app.workspace_form.as_mut() {
+                    form.host_picker_open = !form.host_picker_open;
+                    if form.host_picker_open {
+                        form.host_search
+                            .update(cx, |field, cx| field.set_value("", cx));
+                        form.host_search.focus_handle(cx).focus(window);
                     }
-                })),
-            );
-            if let HostState::Loaded(hosts) = &self.hosts {
-                for host in hosts {
-                    let kind = match host.protocol() {
-                        shellumi_core::ConnectionProtocol::Ssh => WorkspaceSessionKind::Ssh,
-                        shellumi_core::ConnectionProtocol::Mosh => WorkspaceSessionKind::Mosh,
-                        shellumi_core::ConnectionProtocol::Telnet => WorkspaceSessionKind::Telnet,
-                        shellumi_core::ConnectionProtocol::Serial => WorkspaceSessionKind::Serial,
-                        _ => continue,
-                    };
-                    let session = WorkspaceSession::new(&host.name, kind, 0)
-                        .with_host(host.id)
-                        .with_destination(host.destination.clone());
-                    sessions = sessions.child(
-                        AppButton::new(
-                            ("workspace-add-ssh", host.id as u64),
-                            format!("Add {}", host.name),
-                            ButtonVariant::Secondary,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            if let Some(form) = &mut app.workspace_form {
-                                form.sessions.push(session.clone());
-                                app.inspector_mark_dirty(cx);
-                            }
-                        })),
+                    cx.notify();
+                }
+            }));
+            let menu = form.host_picker_open.then(|| {
+                let query = form.host_search.read(cx).value().trim().to_lowercase();
+                let mut list = div()
+                    .id("workspace-add-pane-options")
+                    .child(form.host_search.clone());
+                if "local shell".contains(&query) {
+                    list = list.child(
+                        combo_box_option("workspace-add-local", "Local shell", false).on_click(
+                            cx.listener(|app, _, _, cx| {
+                                if let Some(form) = app.workspace_form.as_mut().filter(|form| {
+                                    !form.capture_from_terminal
+                                        && !WorkspaceSplitTree::is_custom(&form.layout)
+                                }) {
+                                    let index = form.sessions.len();
+                                    form.sessions.push(WorkspaceSession::new(
+                                        "Local shell",
+                                        WorkspaceSessionKind::Local,
+                                        index,
+                                    ));
+                                    form.host_picker_open = false;
+                                    app.inspector_mark_dirty(cx);
+                                    cx.notify();
+                                }
+                            }),
+                        ),
                     );
                 }
-            }
+                if let HostState::Loaded(hosts) = &self.hosts {
+                    for host in hosts.iter().filter(|host| {
+                        host.name.to_lowercase().contains(&query)
+                            || host.destination.host().to_lowercase().contains(&query)
+                    }) {
+                        let kind = match host.protocol() {
+                            shellumi_core::ConnectionProtocol::Ssh => WorkspaceSessionKind::Ssh,
+                            shellumi_core::ConnectionProtocol::Mosh => WorkspaceSessionKind::Mosh,
+                            shellumi_core::ConnectionProtocol::Telnet => {
+                                WorkspaceSessionKind::Telnet
+                            }
+                            shellumi_core::ConnectionProtocol::Serial => {
+                                WorkspaceSessionKind::Serial
+                            }
+                            _ => continue,
+                        };
+                        let session = WorkspaceSession::new(&host.name, kind, 0)
+                            .with_host(host.id)
+                            .with_destination(host.destination.clone());
+                        list = list.child(
+                            combo_box_option(
+                                ("workspace-add-ssh", host.id as u64),
+                                host.name.clone(),
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |app, _, _, cx| {
+                                    if let Some(form) = app.workspace_form.as_mut().filter(|form| {
+                                        !form.capture_from_terminal
+                                            && !WorkspaceSplitTree::is_custom(&form.layout)
+                                    }) {
+                                        form.sessions.push(session.clone());
+                                        form.host_picker_open = false;
+                                        app.inspector_mark_dirty(cx);
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        );
+                    }
+                }
+                list
+            });
+            sessions = sessions.child(combo_box(trigger, menu, 280.0));
         }
         if form.sessions.len() < 2 {
             sessions = sessions.child(div().text_sm().text_color(text_secondary()).child(
@@ -424,7 +454,7 @@ impl Shellumi {
 
         let is_saving = form.saving;
         let footer = div()
-            .p_4()
+            .p_3()
             .border_t_1()
             .border_color(rgb(MacTheme::BORDER))
             .bg(surface())
@@ -496,7 +526,20 @@ impl Shellumi {
                 cx.observe(&description, |app, _, cx| app.inspector_mark_dirty(cx))
                     .detach();
 
+                let host_search = cx.new(|cx| TextInput::new(cx, "", "Search terminal hosts"));
+                cx.observe(&host_search, |app, field, cx| {
+                    if app
+                        .workspace_form
+                        .as_ref()
+                        .is_some_and(|form| form.host_search == field)
+                    {
+                        cx.notify();
+                    }
+                })
+                .detach();
                 self.workspace_form = Some(WorkspaceFormState {
+                    host_picker_open: false,
+                    host_search,
                     id: workspace_id,
                     sessions: existing
                         .map(|workspace| workspace.sessions.clone())
@@ -538,6 +581,8 @@ impl Shellumi {
         cx.observe(&description, |app, _, cx| app.inspector_mark_dirty(cx))
             .detach();
         self.workspace_form = Some(WorkspaceFormState {
+            host_picker_open: false,
+            host_search: cx.new(|cx| TextInput::new(cx, "", "Search terminal hosts")),
             id: None,
             sessions,
             original: None,

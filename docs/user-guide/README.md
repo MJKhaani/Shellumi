@@ -23,3 +23,20 @@ How to use Shellumi's desktop and CLI features.
 | [**Session Recording**](session-recording.md) | Asciicast v2 recording, playback, and export |
 | [**Settings**](settings.md) | Preferences, storage paths, shell integration, and diagnostics |
 | [**Troubleshooting**](troubleshooting.md) | Common connection, keychain, remote desktop, and sync issues |
+
+
+## Compact Inspector
+
+The shared desktop Inspector uses smaller text, controls, and padding across
+Hosts, Groups, Identities, Snippets, Port Forwarding, Workspaces, Vaults,
+Providers, Team Members, and live sessions. Its header and actions stay fixed
+while the body scrolls. Short fixed choices such as forwarding mode, workspace
+preset, provider, and role use compact segments with arrow-key navigation.
+Longer lists keep combo boxes. View and edit modes keep existing permissions
+and unsaved-change handling.
+
+New standalone identities show only the selected Password, SSH key, or Agent
+fields. A blank replacement keeps a saved password or key passphrase. The
+ordinary identity editor does not change credential storage or convert an
+existing SSH key into another method; create a new identity instead. Existing
+device-only and vault-portable identity distinctions still apply.

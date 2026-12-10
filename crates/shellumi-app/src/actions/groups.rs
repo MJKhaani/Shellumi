@@ -60,6 +60,7 @@ impl Shellumi {
             identity_id,
             windows_identity_id,
             group_picker: None,
+            advanced_defaults_open: false,
             inline_identity: None,
             cloud_sync: true,
             error: None,

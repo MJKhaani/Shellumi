@@ -5,14 +5,14 @@ use crate::theme::{
     accent_blue, caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
 };
 use crate::ui::components::button::{AppButton, ButtonVariant};
-use crate::ui::components::form::{error_notice, simple_field, simple_section};
+use crate::ui::components::form::{error_notice, simple_section};
 use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{SavedTunnel, Shellumi, TextInput, TunnelFormState};
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
-    Window,
+    div, prelude::*, px, Context, Div, Focusable, FontWeight, IntoElement, ParentElement, Stateful,
+    Styled, Window,
 };
 use shellumi_core::{ForwardingType, PortForwardRule};
 use shellumi_storage::HostStore;
@@ -43,9 +43,9 @@ impl Shellumi {
 
         let Some(tunnel) = tunnel else {
             return InspectorShell::new(
-                div().p_4().child("Port Forward not found"),
+                div().p_3().child("Port Forward not found"),
                 div()
-                    .p_4()
+                    .p_3()
                     .child("The selected port forward rule does not exist or was deleted."),
                 None::<Div>,
                 self.active_inspector_width(),
@@ -216,8 +216,8 @@ impl Shellumi {
     ) -> Div {
         let Some(form) = &self.tunnel_form else {
             return InspectorShell::new(
-                div().p_4().child("Form not initialized"),
-                div().p_4().child("Tunnel draft state is missing."),
+                div().p_3().child("Form not initialized"),
+                div().p_3().child("Tunnel draft state is missing."),
                 None::<Div>,
                 self.active_inspector_width(),
             );
@@ -247,80 +247,23 @@ impl Shellumi {
         );
 
         let current_ftype = form.forwarding_type;
-        let mut type_selector = div().flex().gap_1p5().py_1();
-        for (ft, label) in [
-            (ForwardingType::Local, "Local (-L)"),
-            (ForwardingType::Remote, "Remote (-R)"),
-            (ForwardingType::Dynamic, "Dynamic (-D)"),
-        ] {
-            let is_sel = ft == current_ftype;
-            type_selector = type_selector.child(
-                div()
-                    .id(("tunnel-ft", ft as usize))
-                    .px_2p5()
-                    .py_1()
-                    .rounded_md()
-                    .text_xs()
-                    .font_weight(if is_sel {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .bg(if is_sel {
-                        rgb(MacTheme::SURFACE_ACTIVE)
-                    } else {
-                        surface()
-                    })
-                    .text_color(if is_sel {
-                        accent_blue()
-                    } else {
-                        text_secondary()
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(ref mut f) = app.tunnel_form {
-                            f.forwarding_type = ft;
-                            app.inspector_mark_dirty(cx);
-                        }
-                    }))
-                    .child(label),
-            );
-        }
-
-        let is_auto = form.auto_start;
-        let auto_toggle = div()
-            .id("tunnel-auto-start-toggle")
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .bg(if is_auto {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            } else {
-                surface()
-            })
-            .text_color(if is_auto {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                text_secondary()
-            })
-            .cursor_pointer()
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(|app, _, _, cx| {
-                if let Some(ref mut f) = app.tunnel_form {
-                    f.auto_start = !f.auto_start;
+        let type_selector = super::choices::compact_choices(
+            "tunnel-forwarding-types",
+            [
+                (ForwardingType::Local, "Local"),
+                (ForwardingType::Remote, "Remote"),
+                (ForwardingType::Dynamic, "SOCKS"),
+            ],
+            Some(current_ftype),
+            cx,
+            |app, value, cx| {
+                if let Some(form) = app.tunnel_form.as_mut() {
+                    form.forwarding_type = value;
                     app.inspector_mark_dirty(cx);
+                    cx.notify();
                 }
-            }))
-            .child(if is_auto {
-                "⚡ Auto-Start on Host Connect: Enabled"
-            } else {
-                "○ Auto-Start on Host Connect: Disabled"
-            });
+            },
+        );
 
         let mut form_body = div().flex().flex_col().gap_3();
 
@@ -330,32 +273,35 @@ impl Shellumi {
                 form.name.clone(),
             ))
             .child(crate::ui::components::form::required_field(
-                "Forwarding Type",
+                "Mode",
                 type_selector,
             ))
             .child(crate::ui::components::form::required_field(
-                "Bind Port (e.g. 8080)",
+                "Listen port",
                 form.bind_port.clone(),
             ));
 
         if current_ftype != ForwardingType::Dynamic {
             form_body = form_body
                 .child(crate::ui::components::form::required_field(
-                    "Target Host (e.g. 127.0.0.1 or db.internal)",
+                    "Destination host",
                     form.target_host.clone(),
                 ))
                 .child(crate::ui::components::form::required_field(
-                    "Target Port (e.g. 5432)",
+                    "Destination port",
                     form.target_port.clone(),
                 ));
         }
 
-        form_body = form_body
-            .child(self.render_tunnel_host_picker(form.host_id, cx))
-            .child(simple_field("Automation", auto_toggle));
+        form_body = form_body.child(self.render_tunnel_host_picker(form.host_id, cx));
+        if form.auto_start {
+            form_body = form_body.child(caption(
+                "This profile has a saved auto-start setting. Desktop forwarding still starts manually.",
+            ));
+        }
 
         let mut footer = div()
-            .p_4()
+            .p_3()
             .border_t_1()
             .border_color(rgb(MacTheme::BORDER))
             .bg(surface())
@@ -392,10 +338,14 @@ impl Shellumi {
                     ButtonVariant::Secondary,
                 )
             } else {
-                AppButton::new("tunnel-inspector-save-btn", "Save", ButtonVariant::Primary)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.save_tunnel_inspector(cx);
-                    }))
+                AppButton::new(
+                    "tunnel-inspector-save-btn",
+                    if is_create { "Create" } else { "Save" },
+                    ButtonVariant::Primary,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.save_tunnel_inspector(cx);
+                }))
             });
 
         footer = footer.child(buttons_row);
@@ -415,54 +365,68 @@ impl Shellumi {
             _ => &[],
         };
 
-        let mut list = div()
-            .id("tunnel-inspector-host-picker")
-            .flex()
-            .flex_col()
-            .gap_1()
-            .max_h(px(140.0))
-            .overflow_y_scroll()
-            .bg(rgb(MacTheme::INPUT_BG))
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .rounded_md()
-            .p_1();
-
-        for host in hosts.iter().filter(|h| h.is_ssh()) {
-            let hid = host.id;
-            let hname = host.name.clone();
-            let is_sel = selected_id == Some(hid);
-
-            list = list.child(
-                div()
-                    .id(("tunnel-host-pick", hid as usize))
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .text_xs()
-                    .bg(if is_sel {
-                        rgb(MacTheme::SURFACE_ACTIVE)
-                    } else {
-                        surface()
-                    })
-                    .text_color(if is_sel {
-                        accent_blue()
-                    } else {
-                        text_primary()
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+        use crate::ui::components::form::{
+            combo_box, combo_box_option, combo_box_trigger, required_field,
+        };
+        let Some(form) = self.tunnel_form.as_ref() else {
+            return div();
+        };
+        let selected_label = hosts
+            .iter()
+            .find(|host| Some(host.id) == selected_id)
+            .map_or("Select an SSH host", |host| host.name.as_str());
+        let expanded = form.host_picker_open;
+        let trigger = combo_box_trigger(
+            "tunnel-inspector-host-picker",
+            selected_label.to_owned(),
+            expanded,
+        )
+        .on_click(cx.listener(|app, _, window, cx| {
+            if let Some(form) = app.tunnel_form.as_mut() {
+                form.host_picker_open = !form.host_picker_open;
+                if form.host_picker_open {
+                    form.host_search
+                        .update(cx, |field, cx| field.set_value("", cx));
+                    form.host_search.focus_handle(cx).focus(window);
+                }
+                cx.notify();
+            }
+        }));
+        let menu = expanded.then(|| {
+            let query = form.host_search.read(cx).value().trim().to_lowercase();
+            let mut list = div()
+                .id("inspector-ssh-gateways")
+                .child(form.host_search.clone());
+            let mut matches = 0;
+            for host in hosts.iter().filter(|host| {
+                host.is_ssh()
+                    && (host.name.to_lowercase().contains(&query)
+                        || host.destination.host().to_lowercase().contains(&query))
+            }) {
+                let id = host.id;
+                matches += 1;
+                list = list.child(
+                    combo_box_option(
+                        ("tunnel-host-pick", id as u64),
+                        host.name.clone(),
+                        selected_id == Some(id),
+                    )
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(ref mut f) = app.tunnel_form {
-                            f.host_id = Some(hid);
+                        if let Some(form) = app.tunnel_form.as_mut() {
+                            form.host_id = Some(id);
+                            form.host_picker_open = false;
                             app.inspector_mark_dirty(cx);
+                            cx.notify();
                         }
-                    }))
-                    .child(hname),
-            );
-        }
-
-        crate::ui::components::form::required_field("SSH Gateway Host", list)
+                    })),
+                );
+            }
+            if matches == 0 {
+                list = list.child(caption("No matching SSH hosts in this vault."));
+            }
+            list
+        });
+        required_field("SSH gateway", combo_box(trigger, menu, 270.0))
     }
 
     /// Open tunnel inspector in a specific mode.
@@ -518,7 +482,20 @@ impl Shellumi {
             cx.observe(&target_port, |app, _, cx| app.inspector_mark_dirty(cx))
                 .detach();
 
+            let host_search = cx.new(|cx| TextInput::new(cx, "", "Search SSH hosts"));
+            cx.observe(&host_search, |app, field, cx| {
+                if app
+                    .tunnel_form
+                    .as_ref()
+                    .is_some_and(|form| form.host_search == field)
+                {
+                    cx.notify();
+                }
+            })
+            .detach();
             self.tunnel_form = Some(TunnelFormState {
+                host_picker_open: false,
+                host_search,
                 id: tunnel_id,
                 name,
                 forwarding_type: ftype_val,

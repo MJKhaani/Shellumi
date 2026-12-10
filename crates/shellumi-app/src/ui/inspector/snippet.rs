@@ -42,9 +42,9 @@ impl Shellumi {
 
         let Some(snippet) = snippet else {
             return InspectorShell::new(
-                div().p_4().child("Snippet not found"),
+                div().p_3().child("Snippet not found"),
                 div()
-                    .p_4()
+                    .p_3()
                     .child("The selected snippet does not exist or was deleted."),
                 None::<Div>,
                 self.active_inspector_width(),
@@ -139,8 +139,6 @@ impl Shellumi {
                         })
                     }),
             );
-        body = body.child(actions_row);
-
         // Command script card
         let cmd_card = div()
             .p_3()
@@ -161,7 +159,12 @@ impl Shellumi {
             .child(self.render_detail_row("Tags", tags_str));
         body = body.child(simple_section("Properties", meta_items));
 
-        InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
+        InspectorShell::new(
+            header,
+            body,
+            Some(InspectorShell::footer(actions_row, None::<Div>, None)),
+            self.active_inspector_width(),
+        )
     }
 
     /// Render snippet inspector in Edit or Create mode.
@@ -173,8 +176,8 @@ impl Shellumi {
     ) -> Div {
         let Some(form) = &self.snippet_form else {
             return InspectorShell::new(
-                div().p_4().child("Form not initialized"),
-                div().p_4().child("Snippet draft is missing."),
+                div().p_3().child("Form not initialized"),
+                div().p_3().child("Snippet draft is missing."),
                 None::<Div>,
                 self.active_inspector_width(),
             );
@@ -224,7 +227,7 @@ impl Shellumi {
             ));
 
         let mut footer = div()
-            .p_4()
+            .p_3()
             .border_t_1()
             .border_color(rgb(MacTheme::BORDER))
             .bg(surface())
@@ -261,10 +264,14 @@ impl Shellumi {
                     ButtonVariant::Secondary,
                 )
             } else {
-                AppButton::new("snippet-inspector-save-btn", "Save", ButtonVariant::Primary)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.save_snippet_inspector(cx);
-                    }))
+                AppButton::new(
+                    "snippet-inspector-save-btn",
+                    if is_create { "Create" } else { "Save" },
+                    ButtonVariant::Primary,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.save_snippet_inspector(cx);
+                }))
             });
 
         footer = footer.child(buttons_row);

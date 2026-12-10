@@ -45,9 +45,9 @@ impl Shellumi {
                 .map(|state| (tab.id, state))
         }) else {
             return InspectorShell::new(
-                div().p_4().child("Session Telemetry"),
+                div().p_3().child("Session Telemetry"),
                 div()
-                    .p_4()
+                    .p_3()
                     .child("No active remote desktop session selected."),
                 None::<Div>,
                 self.active_inspector_width(),
@@ -216,14 +216,7 @@ impl Shellumi {
         InspectorShell::new(
             header,
             body,
-            Some(
-                div()
-                    .p_4()
-                    .border_t_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .bg(surface())
-                    .child(footer_buttons),
-            ),
+            Some(InspectorShell::footer(footer_buttons, None::<Div>, None)),
             self.active_inspector_width(),
         )
     }

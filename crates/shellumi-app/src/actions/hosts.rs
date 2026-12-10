@@ -246,12 +246,26 @@ impl Shellumi {
                 .default_port
                 .is_some_and(|dp| dp.to_string() != port.trim());
 
+        let identity_search = cx.new(|cx| TextInput::new(cx, "", "Search vault identities"));
+        cx.observe(&identity_search, |app, field, cx| {
+            if app
+                .form
+                .as_ref()
+                .is_some_and(|form| form.identity_search == field)
+            {
+                cx.notify();
+            }
+        })
+        .detach();
         let form = HostForm {
             draft_generation,
             active_category: HostEditorCategory::General,
             inspector_expanded: [false, false, host.is_none(), false, false],
             protocol_picker_open: false,
             identity_picker_open: false,
+            identity_search,
+            auth_source_picker_open: false,
+            auth_storage_picker_open: false,
             group_picker_open: false,
             group_search_base: group.clone(),
             group_highlight: None,
@@ -473,6 +487,8 @@ impl Shellumi {
             HostEditEvent::SetAuthSource(source) => {
                 form.auth_source_explicit = true;
                 form.auth_source_kind = source;
+                form.auth_source_picker_open = false;
+                form.auth_storage_picker_open = false;
                 if form.protocol == ConnectionProtocol::WinRm
                     && source == HostAuthSourceKind::EnterCredentials
                 {
@@ -485,10 +501,19 @@ impl Shellumi {
                 }
             }
             HostEditEvent::SetCredentialKind(kind) => {
-                form.credential_kind = kind;
+                if form.credential_kind != kind {
+                    form.credential_kind = kind;
+                    form.auth_storage_picker_open = false;
+                    // Do not retain a transient password or passphrase after its field disappears.
+                    form.auth_password
+                        .update(cx, |input, cx| input.set_value("", cx));
+                    form.auth_passphrase
+                        .update(cx, |input, cx| input.set_value("", cx));
+                }
             }
             HostEditEvent::SetPersistence(choice) => {
                 form.persistence_choice = choice;
+                form.auth_storage_picker_open = false;
             }
             HostEditEvent::SetSecretUpdateAction(action) => {
                 form.secret_update_action = action;

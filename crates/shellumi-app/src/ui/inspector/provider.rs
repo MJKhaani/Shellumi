@@ -63,7 +63,7 @@ impl Shellumi {
             return InspectorShell::new(
                 header,
                 div()
-                    .p_4()
+                    .p_3()
                     .text_color(text_secondary())
                     .child("No cloud provider selected or configured yet."),
                 None::<Div>,
@@ -242,7 +242,7 @@ impl Shellumi {
         let Some(form) = &self.provider_form else {
             return InspectorShell::new(
                 header,
-                div().p_4().child("Form not initialized"),
+                div().p_3().child("Form not initialized"),
                 None::<Div>,
                 self.active_inspector_width(),
             );
@@ -258,108 +258,65 @@ impl Shellumi {
         let name_input = form.name.clone();
         body = body.child(crate::ui::components::form::required_field(
             "Provider Name",
-            div()
-                .border_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .rounded_md()
-                .bg(surface())
-                .p_2()
-                .child(name_input),
+            name_input,
         ));
 
         // Provider Type selector
         let current_type = form.provider_type.clone();
-        let mut type_selector = div().flex().gap_1p5().py_1();
-        for (idx, (pt, label)) in [
-            ("aws", "AWS EC2"),
-            ("azure", "Azure VM"),
-            ("digitalocean", "DigitalOcean Droplets"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let is_sel = current_type == *pt;
-            let pt_val = pt.to_string();
-            type_selector = type_selector.child(
-                div()
-                    .id(("provider-type", idx))
-                    .px_2p5()
-                    .py_1()
-                    .rounded_md()
-                    .text_xs()
-                    .font_weight(if is_sel {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .bg(if is_sel {
-                        rgb(MacTheme::SURFACE_ACTIVE)
-                    } else {
-                        surface()
-                    })
-                    .text_color(if is_sel {
-                        accent_blue()
-                    } else {
-                        text_secondary()
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(ref mut f) = app.provider_form {
-                            f.provider_type = pt_val.clone();
-                            app.inspector_mark_dirty(cx);
-                        }
-                    }))
-                    .child(*label),
-            );
-        }
+        let kinds = [
+            ("aws", "AWS"),
+            ("azure", "Azure"),
+            ("digitalocean", "DigitalOcean"),
+        ];
+        let selected = kinds
+            .iter()
+            .find(|(key, _)| *key == current_type)
+            .map(|(key, _)| *key);
+        let type_selector = super::choices::compact_choices(
+            "inspector-cloud-provider-types",
+            kinds,
+            selected,
+            cx,
+            |app, value, cx| {
+                if let Some(form) = app.provider_form.as_mut() {
+                    form.provider_type = value.into();
+                    app.inspector_mark_dirty(cx);
+                    cx.notify();
+                }
+            },
+        );
         body = body.child(crate::ui::components::form::required_field(
             "Cloud Provider",
             type_selector,
         ));
 
-        // API Key / Client ID
+        // Provider-specific wording, without changing secret persistence.
+        let (account_label, secret_label, scope_label) = match current_type.as_str() {
+            "aws" => ("AWS access key ID", "AWS secret access key", "AWS region"),
+            "azure" => ("Azure client ID", "Azure client secret", "Resource group"),
+            "digitalocean" => ("API key", "API secret (if configured)", "Region (optional)"),
+            _ => ("API key", "API secret", "Region (optional)"),
+        };
         let api_input = form.api_key.clone();
         body = body.child(crate::ui::components::form::required_field(
-            "API Key / Access Key ID",
-            div()
-                .border_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .rounded_md()
-                .bg(surface())
-                .p_2()
-                .child(api_input),
+            account_label,
+            api_input,
         ));
 
         // Secret Key / Token
         let secret_input = form.secret_key.clone();
         body = body.child(crate::ui::components::form::required_field(
-            "API Secret / Token",
-            div()
-                .border_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .rounded_md()
-                .bg(surface())
-                .p_2()
-                .child(secret_input),
+            secret_label,
+            secret_input,
         ));
 
         // Region
         let region_input = form.region.clone();
-        body = body.child(simple_field(
-            "Region (e.g. us-east-1)",
-            div()
-                .border_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .rounded_md()
-                .bg(surface())
-                .p_2()
-                .child(region_input),
-        ));
+        body = body.child(simple_field(scope_label, region_input));
 
         let is_saving = form.saving;
         let footer = div()
-            .p_4()
+            .p_3()
             .border_t_1()
             .border_color(rgb(MacTheme::BORDER))
             .bg(surface())
