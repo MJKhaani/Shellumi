@@ -14,6 +14,8 @@ Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and V
 
 ---
 
+To invite someone to a server-backed team vault, use **Team and profile options → Invite team members** in the Hosts toolbar.
+
 ## Supported Protocols & Default Ports
 
 | Protocol | Default Port | Key Configuration Fields |

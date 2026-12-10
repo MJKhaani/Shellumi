@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Remove the redundant invitation banner from Hosts. Use the team and profile button in the Hosts toolbar to invite members.
 - Show the full nested group path in a clickable chevron bar in Hosts.
 - Show subgroup labels in Hosts without repeating the parent name.
 - Offer only RDP for Windows guests in Discovery and label guests whose OS is unknown.

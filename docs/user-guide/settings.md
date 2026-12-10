@@ -56,7 +56,7 @@ Appearance → Color scheme offers Follow system (default for new setups), Graph
 
 Interface animations are on by default. Inventory sections briefly fade in when you navigate to them; changes to a search or filter do not restart the transition. Turning off **Interface animations** in Appearance removes the transition. Live terminal, replay, SFTP and remote-desktop canvases do not animate.
 
-Button styling uses explicit foreground/background pairs for primary, secondary, danger, ghost, selected and disabled controls. Hover and pressed states keep their matching foreground colors. The shared buttons, Overview, Hosts invitation banner and terminal toolbars use this palette. Native keyboard and visual acceptance remains pending.
+Button styling uses explicit foreground/background pairs for primary, secondary, danger, ghost, selected and disabled controls. Hover and pressed states keep their matching foreground colors. The shared buttons, Overview, Hosts toolbar and terminal toolbars use this palette. Native keyboard and visual acceptance remains pending.
 
 ### Terminal split selection and connection status
 
