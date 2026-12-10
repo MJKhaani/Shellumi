@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Remove the redundant invitation banner from Hosts. Use the team and profile button in the Hosts toolbar to invite members.
 - Fix Light and Midnight contrast for Diagnostics and Team Collaboration controls, notices, and status badges.
 - Open Infrastructure inventory reliably from Hosts and sessions, and expose it in the Integrations sidebar.
 - Use theme-aware buttons and notices in Infrastructure inventory, including its tabs and provider picker.

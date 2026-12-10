@@ -114,6 +114,22 @@ for dialog, names in {
         require(bool(re.search(r'AppButton::control\(\s*"' + name + r'"\s*,', source)),
                 f"{name}: must use the shared theme-aware button")
 
+hosts = (APP / "hosts_view.rs").read_text(encoding="utf-8")
+hosts_popovers = (APP / "ui/hosts_popovers.rs").read_text(encoding="utf-8")
+require(
+    'AppButton::responsive_toolbar(' in hosts and '"hosts-team-invite"' in hosts,
+    "Hosts must keep the shared team and profile toolbar control",
+)
+require(
+    '"profile-opt-invite-members"' in hosts_popovers and "app.open_invite_modal(cx)" in hosts_popovers,
+    "Hosts team and profile menu must keep its invite action",
+)
+require(
+    "invite_banner" not in hosts and '"team-invite-banner"' not in hosts
+    and "app.open_invite_modal(cx)" not in hosts,
+    "Hosts inventory must not duplicate the invite action outside the menu",
+)
+
 if ERRORS:
     for error in ERRORS:
         print(f"UI architecture: {error}", file=sys.stderr)

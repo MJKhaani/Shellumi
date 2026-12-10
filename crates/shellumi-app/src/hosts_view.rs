@@ -426,65 +426,6 @@ impl Shellumi {
             None
         };
 
-        // Top team invite banner
-        let invite_banner = div()
-            .id("team-invite-banner")
-            .p_3()
-            .rounded_lg()
-            .bg(rgb(MacTheme::SURFACE))
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .child(
-                        if let Some(p) = resolve_icon_path("invite_member", false, 48) {
-                            div()
-                                .w(px(22.0))
-                                .h(px(22.0))
-                                .child(gpui::img(p).size_full())
-                                .into_any_element()
-                        } else {
-                            crate::ui::icon::Icon::new(crate::ui::icon::IconName::InviteMember)
-                                .size(22.0)
-                                .into_any_element()
-                        },
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .text_xs()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                    .child("Invite members."),
-                            )
-                            .child(
-                                div()
-                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                    .child("Manage and use data together with your team."),
-                            ),
-                    ),
-            )
-            .child(
-                AppButton::control(
-                    "invite-members-btn",
-                    ButtonVariant::Secondary,
-                    ButtonSize::Md,
-                    false,
-                )
-                .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx)))
-                .child("Invite members"),
-            );
-
         let sidebar_width = if !self.sidebar_visible {
             0.0
         } else if self.sidebar_collapsed {
@@ -1014,7 +955,6 @@ impl Shellumi {
             .flex()
             .flex_col()
             .gap_4()
-            .child(invite_banner)
             .children(breadcrumbs)
             .children(groups_section)
             .child(
