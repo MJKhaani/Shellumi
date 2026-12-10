@@ -47,8 +47,48 @@ impl Provider {
 struct Row {
     item: VmCandidate,
     address: Entity<TextInput>,
+    search_text: String,
     ssh: bool,
     rdp: bool,
+}
+
+impl Row {
+    fn new(item: VmCandidate, address: Entity<TextInput>) -> Self {
+        use std::fmt::Write as _;
+        let mut search_text = item.name.to_lowercase();
+        if let Some((_, host)) = &item.host {
+            let _ = write!(search_text, "\n{}", host.to_lowercase());
+        }
+        if let Some(os) = item
+            .os_icon
+            .as_deref()
+            .and_then(shellumi_core::host_logo::label)
+        {
+            let _ = write!(search_text, "\n{}", os.to_lowercase());
+        }
+        for address in &item.addresses {
+            let _ = write!(search_text, "\n{address}");
+        }
+        Self {
+            item,
+            address,
+            search_text,
+            ssh: false,
+            rdp: false,
+        }
+    }
+
+    fn offers_rdp(&self, provider: Provider) -> bool {
+        provider != Provider::Cdp
+            && self.item.os_icon.as_deref().is_none_or(|icon| {
+                shellumi_core::host_logo::icon_name(icon).is_none()
+                    || matches!(icon, "server" | "os_windows" | "os_windows_server")
+            })
+    }
+
+    fn has_usable_address(&self, cx: &App) -> bool {
+        !self.item.addresses.is_empty() || reviewed_ip(self.address.read(cx).value()).is_some()
+    }
 }
 
 struct IdentityDraft {
@@ -77,7 +117,13 @@ pub(crate) struct DiscoveryPanel {
     reviewed_source: Option<String>,
     pending_switch_key: Option<PendingSwitchKey>,
     filter: Entity<TextInput>,
+    filter_value: String,
     address_picker: Option<(usize, Option<usize>)>,
+    results_scroll: gpui::UniformListScrollHandle,
+    only_addressed: bool,
+    only_multiple_ips: bool,
+    ip_jump: Option<usize>,
+    import_settings_expanded: bool,
     address_trigger_bounds: gpui::ScrollHandle,
     address_menu_scroll: gpui::ScrollHandle,
     /// Exact reviewed form value, never saved or applied to another provider.
@@ -95,6 +141,8 @@ pub(crate) struct DiscoveryPanel {
     imported_group: Option<String>,
     #[cfg(feature = "monitoring-acceptance")]
     import_footer_bounds: gpui::ScrollHandle,
+    #[cfg(feature = "monitoring-acceptance")]
+    rendered_result_rows: std::cell::Cell<usize>,
     recursive: bool,
     visited: BTreeSet<IpAddr>,
     rows: Vec<Row>,
@@ -113,8 +161,12 @@ impl DiscoveryPanel {
         let filter = input(cx, "Filter name, address, or OS");
         cx.observe(&filter, |app, field, cx| {
             if let Some(panel) = app.discovery_mut().filter(|panel| panel.filter == field) {
-                panel.address_picker = None;
-                cx.notify();
+                let current = field.read(cx).value().trim().to_lowercase();
+                if current != panel.filter_value {
+                    panel.filter_value = current;
+                    panel.reset_result_position();
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -145,7 +197,13 @@ impl DiscoveryPanel {
             reviewed_source: None,
             pending_switch_key: None,
             filter,
+            filter_value: String::new(),
             address_picker: None,
+            results_scroll: gpui::UniformListScrollHandle::new(),
+            only_addressed: false,
+            only_multiple_ips: false,
+            ip_jump: None,
+            import_settings_expanded: false,
             address_trigger_bounds: gpui::ScrollHandle::new(),
             address_menu_scroll: gpui::ScrollHandle::new(),
             unverified_vmware_endpoint: None,
@@ -163,6 +221,8 @@ impl DiscoveryPanel {
             imported_group: None,
             #[cfg(feature = "monitoring-acceptance")]
             import_footer_bounds: gpui::ScrollHandle::new(),
+            #[cfg(feature = "monitoring-acceptance")]
+            rendered_result_rows: std::cell::Cell::new(0),
             recursive: false,
             visited: BTreeSet::new(),
             rows: Vec::new(),
@@ -180,10 +240,59 @@ impl DiscoveryPanel {
         self.address_picker = None;
     }
 
+    fn reset_result_position(&mut self) {
+        self.address_picker = None;
+        self.ip_jump = None;
+        self.results_scroll = gpui::UniformListScrollHandle::new();
+    }
+
+    fn visible_rows(&self, cx: &App) -> Vec<usize> {
+        let query = self.filter.read(cx).value().trim().to_lowercase();
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                (!self.only_addressed || row.has_usable_address(cx))
+                    && (!self.only_multiple_ips || row.item.addresses.len() > 1)
+                    && matches_discovery_filter(row, &query, cx)
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    fn jump_to_multiple_ip_row(&mut self, forward: bool, cx: &App) {
+        let candidates: Vec<_> = self
+            .visible_rows(cx)
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, index)| self.rows[index].item.addresses.len() > 1)
+            .collect();
+        if candidates.is_empty() {
+            return;
+        }
+        let current = self
+            .ip_jump
+            .and_then(|current| candidates.iter().position(|&(_, row)| row == current));
+        let next = match (current, forward) {
+            (Some(index), true) => (index + 1) % candidates.len(),
+            (Some(index), false) => (index + candidates.len() - 1) % candidates.len(),
+            (None, true) => 0,
+            (None, false) => candidates.len() - 1,
+        };
+        let (position, row) = candidates[next];
+        self.address_picker = None;
+        self.ip_jump = Some(row);
+        self.results_scroll
+            .scroll_to_item(position, gpui::ScrollStrategy::Center);
+    }
+
     fn reset_preview(&mut self, cx: &mut Context<Shellumi>) {
         self.unverified_vmware_endpoint = None;
         self.rows.clear();
-        self.address_picker = None;
+        self.reset_result_position();
+        self.only_addressed = false;
+        self.only_multiple_ips = false;
+        self.import_settings_expanded = false;
         self.reviewed_source = None;
         self.pending_switch_key = None;
         self.filter.update(cx, |input, cx| input.set_value("", cx));
@@ -386,6 +495,7 @@ impl Shellumi {
             panel.secret.update(cx, |input, cx| input.set_value("", cx));
             if follow.is_none() {
                 panel.rows.clear();
+                panel.reset_result_position();
                 panel.visited.clear();
             }
         }
@@ -515,12 +625,7 @@ impl Shellumi {
                             let address = cx.new(|cx| {
                                 TextInput::new(cx, &initial, "Choose or enter an IP address")
                             });
-                            panel.rows.push(Row {
-                                item,
-                                address,
-                                ssh: false,
-                                rdp: false,
-                            });
+                            panel.rows.push(Row::new(item, address));
                         }
                         if follow.is_none() {
                             panel.reviewed_source = Some(requested_source);
@@ -641,7 +746,10 @@ impl Shellumi {
         let rows: Option<Vec<_>> = panel
             .rows
             .iter()
-            .filter(|row| row.ssh || row.rdp)
+            .filter(|row| {
+                (row.ssh || (row.rdp && row.offers_rdp(panel.provider)))
+                    && (!panel.only_addressed || row.has_usable_address(cx))
+            })
             .map(|row| {
                 Some(ImportRow {
                     stable_id: row.item.stable_id.clone(),
@@ -649,7 +757,7 @@ impl Shellumi {
                     host: row.item.host.clone(),
                     address: reviewed_ip(row.address.read(cx).value())?,
                     ssh: row.ssh,
-                    rdp: row.rdp,
+                    rdp: row.rdp && row.offers_rdp(panel.provider),
                     os_icon: row.item.os_icon.clone(),
                 })
             })
@@ -1011,14 +1119,15 @@ impl Shellumi {
             );
         }
         let cdp = panel.provider == Provider::Cdp;
+        let has_preview = !panel.rows.is_empty();
         let mut body = div()
             .id("managed-discovery-content")
             .flex()
-            .flex_1()
             .min_h_0()
             .flex_col()
             .gap_3()
-            .overflow_y_scroll()
+            .when(!has_preview, |body| body.flex_1().overflow_y_scroll())
+            .when(has_preview, |body| body.flex_shrink_0())
             .child(
                 div()
                     .flex()
@@ -1026,11 +1135,28 @@ impl Shellumi {
                     .justify_between()
                     .flex_wrap()
                     .gap_2()
-                    .child(discovery_section_title(
-                        "1. Connect to a source",
+                    .when(!has_preview, |header| {
+                        header.child(discovery_section_title(
+                        "Connect to a source",
                         "Read inventory from one switch or hypervisor without importing anything.",
                     ))
-                    .when(!panel.rows.is_empty() && !panel.busy, |header| {
+                    })
+                    .when(has_preview, |header| {
+                        header.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child(format!(
+                                    "{} · {}",
+                                    panel.provider.label(),
+                                    panel.reviewed_source.as_deref().unwrap_or_default()
+                                )),
+                        )
+                    })
+                    .when(has_preview && !panel.busy, |header| {
                         header.child(
                             AppButton::sized(
                                 "discovery-toggle-source",
@@ -1048,11 +1174,46 @@ impl Shellumi {
                                 if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy)
                                 {
                                     panel.source_expanded = !panel.source_expanded;
+                                    if panel.source_expanded {
+                                        panel.import_settings_expanded = false;
+                                    }
                                     cx.notify();
                                 }
                             })),
                         )
-                    }),
+                    })
+                    .when(
+                        has_preview && !cdp && panel.identity_draft.is_none() && !panel.busy,
+                        |header| {
+                            header.child(
+                                AppButton::control(
+                                    "discovery-toggle-import-settings",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    panel.import_settings_expanded,
+                                )
+                                .child(if panel.import_settings_expanded {
+                                    "Hide import settings"
+                                } else {
+                                    "Import settings"
+                                })
+                                .on_click(cx.listener(
+                                    |app, _, _, cx| {
+                                        if let Some(panel) =
+                                            app.discovery_mut().filter(|panel| !panel.busy)
+                                        {
+                                            panel.import_settings_expanded =
+                                                !panel.import_settings_expanded;
+                                            if panel.import_settings_expanded {
+                                                panel.source_expanded = false;
+                                            }
+                                            cx.notify();
+                                        }
+                                    },
+                                )),
+                            )
+                        },
+                    ),
             );
 
         let mut source = div()
@@ -1226,43 +1387,44 @@ impl Shellumi {
                 ),
             );
         }
+        let mut settings = div()
+            .id("discovery-open-settings")
+            .flex()
+            .flex_col()
+            .gap_2();
         if panel.source_expanded {
-            body = body.child(source);
-        } else {
-            body = body.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                    .child(format!(
-                        "{} · {}",
-                        panel.provider.label(),
-                        panel.reviewed_source.as_deref().unwrap_or_default()
-                    )),
-            );
-        }
-
-        if !panel.rows.is_empty() {
+            settings = settings.child(source);
+        } else if has_preview && panel.import_settings_expanded {
             let mut review = div()
                 .flex()
                 .flex_col()
-                .gap_3()
+                .gap_2()
                 .p_3()
                 .rounded_lg()
                 .bg(rgb(MacTheme::INPUT_BG))
                 .child(discovery_section_title(
-                    "2. Review and import",
-                    "Name the group, choose addresses and select the connection types to save.",
-                ))
-                .child(TextField::new("Import group name", panel.group.clone()).required(true));
+                    "Group identities",
+                    "Choose credentials for the imported hosts.",
+                ));
             if !cdp {
-                review = review
-                    .child(self.discovery_identity_choices(panel, false, cx))
-                    .child(self.discovery_identity_choices(panel, true, cx));
+                review = review.child(self.discovery_identity_choices(panel, false, cx));
+                if panel.rows.iter().any(|row| row.offers_rdp(panel.provider)) {
+                    review = review.child(self.discovery_identity_choices(panel, true, cx));
+                }
             }
-            body = body.child(review).child(panel.filter.clone());
+            settings = settings.child(review);
         }
         if let Some(editor) = identity_editor {
-            body = body.child(editor);
+            settings = settings.child(editor);
+        }
+        if has_preview
+            && (panel.source_expanded
+                || panel.import_settings_expanded
+                || panel.identity_draft.is_some())
+        {
+            body = body.child(settings.max_h(px(220.0)).overflow_y_scroll());
+        } else if !has_preview {
+            body = body.child(settings);
         }
         if let Some(error) = panel.issue.as_ref().filter(|_| panel.rows.is_empty()) {
             body = body.child(notice_card(NoticeKind::Error, None, error.clone()));
@@ -1270,167 +1432,65 @@ impl Shellumi {
         if let Some(result) = panel.result.as_ref().filter(|_| panel.rows.is_empty()) {
             body = body.child(notice_card(NoticeKind::Info, None, result.clone()));
         }
-        let query = panel.filter.read(cx).value().trim().to_lowercase();
-        let mut visible = 0;
-        let mut result_list = div()
-            .flex()
-            .flex_col()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(MacTheme::SEPARATOR))
-            .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .bg(rgb(MacTheme::SURFACE_HOVER))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Discovered hosts"),
-            );
-        for (index, row) in panel.rows.iter().enumerate() {
-            if !matches_discovery_filter(row, &query, cx) {
-                continue;
-            }
-            visible += 1;
-            let logo = row
-                .item
-                .os_icon
-                .as_deref()
-                .and_then(shellumi_core::host_logo::icon_name);
-            let description = [
-                logo.and_then(shellumi_core::host_logo::label),
-                row.item.host.as_ref().map(|(_, host)| host.as_str()),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-            let name_cell = div().flex_1().min_w(px(170.0)).child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .child(div().flex_shrink_0().child(crate::ui::icon::render_icon(
-                        logo.unwrap_or(if cdp { "os_cisco_switch" } else { "hosts" }),
-                        false,
-                        22.0,
-                    )))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(row.item.name.clone()),
-                            )
-                            .when(!description.is_empty(), |row| {
-                                row.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                        .child(description),
-                                )
-                            }),
-                    ),
-            );
-            let mut picks = div().flex().flex_wrap().gap_1p5();
-            if !panel.busy && panel.pending_switch_key.is_none() {
-                for windows in [false, true] {
-                    if windows && cdp {
-                        continue;
-                    }
-                    let value = if windows { row.rdp } else { row.ssh };
-                    picks = picks.child(
-                        AppButton::control(
-                            (
-                                if windows {
-                                    "discovery-select-rdp"
-                                } else {
-                                    "discovery-select-ssh"
-                                },
-                                index,
-                            ),
-                            ButtonVariant::Secondary,
-                            ButtonSize::Sm,
-                            value,
-                        )
-                        .child(if windows {
-                            if value {
-                                "✓ RDP"
-                            } else {
-                                "RDP"
-                            }
-                        } else if value {
-                            "✓ SSH"
-                        } else {
-                            "SSH"
-                        })
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            if let Some(row) = app
-                                .discovery_mut()
-                                .filter(|panel| !panel.busy)
-                                .and_then(|panel| panel.rows.get_mut(index))
-                            {
-                                if windows {
-                                    row.rdp = !row.rdp;
-                                } else {
-                                    row.ssh = !row.ssh;
-                                }
-                                cx.notify();
-                            }
-                        })),
-                    );
-                }
-                if cdp
-                    && panel.recursive
-                    && panel.visited.len() < MAX_MANAGED_HOPS
-                    && reviewed_ip(row.address.read(cx).value())
-                        .is_some_and(|address| !panel.visited.contains(&address))
-                {
-                    picks = picks.child(
-                        AppButton::sized(
-                            ("discovery-read-neighbor", index),
-                            "Read neighbor",
-                            ButtonVariant::Ghost,
-                            ButtonSize::Sm,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.collect_managed_inventory(Some(index), cx)
-                        })),
-                    );
-                }
-            }
-            let line = div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .border_t_1()
-                .border_color(rgb(MacTheme::SEPARATOR))
-                .when(row.ssh || row.rdp, |line| {
-                    line.bg(rgb(MacTheme::SURFACE_ACTIVE))
-                })
-                .child(name_cell)
-                .child(self.discovery_address_field(panel, row, index, cx))
-                .child(picks);
-            result_list = result_list.child(line);
-        }
-        if !panel.rows.is_empty() {
-            body = body.child(if visible > 0 {
-                result_list
-            } else {
-                div()
-                    .text_sm()
-                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                    .child("No results match this filter.")
-            });
-        }
+        let visible_rows = panel.visible_rows(cx);
+        let visible = visible_rows.len();
         let mut container = div().flex().flex_1().flex_col().min_h_0().child(body);
+        if has_preview {
+            container = container.child(self.discovery_results_toolbar(panel, &visible_rows, cx));
+            if visible == 0 {
+                container = container.child(
+                    div()
+                        .flex_1()
+                        .p_3()
+                        .text_sm()
+                        .child("No results match these filters."),
+                );
+            } else {
+                let weak = cx.entity().downgrade();
+                let panel_id = panel.id;
+                let results = gpui::uniform_list(
+                    ("discovery-results", panel.filter.entity_id()),
+                    visible,
+                    move |range, _, cx| {
+                        weak.update(cx, |app, cx| {
+                            app.infra_modal
+                                .as_ref()
+                                .and_then(|modal| modal.managed.as_ref())
+                                .filter(|panel| {
+                                    panel.id == panel_id && panel.scope == app.current_vault_scope()
+                                })
+                                .map_or_else(Vec::new, |panel| {
+                                    range
+                                        .filter_map(|position| {
+                                            let index = *visible_rows.get(position)?;
+                                            let row = panel.rows.get(index)?;
+                                            Some(
+                                                app.render_discovery_result_row(
+                                                    panel, row, index, cx,
+                                                ),
+                                            )
+                                        })
+                                        .collect()
+                                })
+                        })
+                        .unwrap_or_default()
+                    },
+                )
+                .track_scroll(panel.results_scroll.clone())
+                .size_full();
+                container = container.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .mt_2()
+                        .overflow_hidden()
+                        .border_1()
+                        .rounded_md()
+                        .border_color(rgb(MacTheme::SEPARATOR))
+                        .child(results),
+                );
+            }
+        }
         if let Some(review) = self.cdp_key_review(panel, cx) {
             container = container.child(review.flex_shrink_0());
         }
@@ -1441,7 +1501,10 @@ impl Shellumi {
         let selected: usize = panel
             .rows
             .iter()
-            .map(|row| usize::from(row.ssh) + usize::from(row.rdp))
+            .filter(|row| !panel.only_addressed || row.has_usable_address(cx))
+            .map(|row| {
+                usize::from(row.ssh) + usize::from(row.rdp && row.offers_rdp(panel.provider))
+            })
             .sum();
         let interactive =
             !panel.busy && panel.identity_draft.is_none() && panel.pending_switch_key.is_none();
@@ -1449,7 +1512,7 @@ impl Shellumi {
             result.clone()
         } else if selected == 0 {
             format!(
-                "{visible} of {} results · Select SSH or RDP to enable import.",
+                "{visible} of {} results · Select a connection type to enable import.",
                 panel.rows.len()
             )
         } else {
@@ -1478,7 +1541,12 @@ impl Shellumi {
         if let Some(error) = &panel.issue {
             footer = footer.child(notice_card(NoticeKind::Error, None, error.clone()));
         }
-        let mut actions = div().flex().flex_wrap().gap_2();
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(div().w(px(230.0)).max_w_full().child(panel.group.clone()));
         if cdp && interactive && visible > 0 {
             actions = actions.child(
                 AppButton::sized(
@@ -1524,6 +1592,250 @@ impl Shellumi {
 }
 
 impl Shellumi {
+    fn render_discovery_result_row(
+        &self,
+        panel: &DiscoveryPanel,
+        row: &Row,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        #[cfg(feature = "monitoring-acceptance")]
+        panel
+            .rendered_result_rows
+            .set(panel.rendered_result_rows.get() + 1);
+        let cdp = panel.provider == Provider::Cdp;
+        let logo = row
+            .item
+            .os_icon
+            .as_deref()
+            .and_then(shellumi_core::host_logo::icon_name);
+        let description = [
+            logo.and_then(shellumi_core::host_logo::label),
+            row.item.host.as_ref().map(|(_, host)| host.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let name_cell = div().flex_1().min_w_0().child(
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .child(div().flex_shrink_0().child(crate::ui::icon::render_icon(
+                    logo.unwrap_or(if cdp { "os_cisco_switch" } else { "hosts" }),
+                    false,
+                    22.0,
+                )))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(row.item.name.clone()),
+                        )
+                        .when(!description.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                    .child(description),
+                            )
+                        }),
+                ),
+        );
+        let mut picks = div().flex().flex_shrink_0().gap_1p5();
+        if !panel.busy && panel.pending_switch_key.is_none() {
+            for windows in [false, true] {
+                if windows && !row.offers_rdp(panel.provider) {
+                    continue;
+                }
+                let value = if windows { row.rdp } else { row.ssh };
+                picks = picks.child(
+                    AppButton::control(
+                        (
+                            if windows {
+                                "discovery-select-rdp"
+                            } else {
+                                "discovery-select-ssh"
+                            },
+                            index,
+                        ),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Sm,
+                        value,
+                    )
+                    .child(if windows {
+                        if value {
+                            "✓ RDP"
+                        } else {
+                            "RDP"
+                        }
+                    } else if value {
+                        "✓ SSH"
+                    } else {
+                        "SSH"
+                    })
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(row) = app
+                            .discovery_mut()
+                            .filter(|panel| !panel.busy)
+                            .and_then(|panel| panel.rows.get_mut(index))
+                        {
+                            if windows {
+                                row.rdp = !row.rdp;
+                            } else {
+                                row.ssh = !row.ssh;
+                            }
+                            cx.notify();
+                        }
+                    })),
+                );
+            }
+            if cdp
+                && panel.recursive
+                && panel.visited.len() < MAX_MANAGED_HOPS
+                && reviewed_ip(row.address.read(cx).value())
+                    .is_some_and(|address| !panel.visited.contains(&address))
+            {
+                picks = picks.child(
+                    AppButton::sized(
+                        ("discovery-read-neighbor", index),
+                        "Read neighbor",
+                        ButtonVariant::Ghost,
+                        ButtonSize::Sm,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.collect_managed_inventory(Some(index), cx)
+                    })),
+                );
+            }
+        }
+        div()
+            .id(("discovery-result-row", index))
+            .h(px(56.0))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(rgb(MacTheme::SEPARATOR))
+            .when(row.ssh || row.rdp || panel.ip_jump == Some(index), |line| {
+                line.bg(rgb(MacTheme::SURFACE_ACTIVE))
+            })
+            .child(name_cell)
+            .child(self.discovery_address_field(panel, row, index, cx))
+            .child(picks)
+    }
+
+    fn discovery_results_toolbar(
+        &self,
+        panel: &DiscoveryPanel,
+        visible: &[usize],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut toolbar = div()
+            .mt_2()
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w(px(150.)).child(panel.filter.clone()));
+        if panel.provider == Provider::Cdp {
+            return toolbar;
+        }
+        for (id, title, on) in [
+            (
+                "discovery-only-addressed",
+                "Hide VMs without IPs",
+                panel.only_addressed,
+            ),
+            (
+                "discovery-only-multiple-ip",
+                "Multiple IPs only",
+                panel.only_multiple_ips,
+            ),
+        ] {
+            toolbar = toolbar.child(
+                AppButton::control(id, ButtonVariant::Secondary, ButtonSize::Sm, on)
+                    .child(title)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(panel) = app.discovery_mut() {
+                            if id == "discovery-only-addressed" {
+                                panel.only_addressed = !panel.only_addressed;
+                            } else {
+                                panel.only_multiple_ips = !panel.only_multiple_ips;
+                            }
+                            panel.reset_result_position();
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        let mut count = 0;
+        let mut current = None;
+        for index in visible
+            .iter()
+            .copied()
+            .filter(|&index| panel.rows[index].item.addresses.len() > 1)
+        {
+            count += 1;
+            if panel.ip_jump == Some(index) {
+                current = Some(count);
+            }
+        }
+        if count != 0 {
+            toolbar = toolbar.child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child(current.map_or_else(
+                                || format!("{count} with multiple IPs"),
+                                |i| format!("{i}/{count} with multiple IPs"),
+                            )),
+                    )
+                    .children([false, true].into_iter().map(|forward| {
+                        let label = if forward {
+                            "Next VM with multiple IPs"
+                        } else {
+                            "Previous VM with multiple IPs"
+                        };
+                        AppButton::sized(
+                            ("discovery-jump-multiple-ip", usize::from(forward)),
+                            if forward { "↓" } else { "↑" },
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                        )
+                        .tooltip(move |_, cx| cx.new(|_| AppTooltip(label.into())).into())
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if let Some(panel) = app.discovery_mut() {
+                                panel.jump_to_multiple_ip_row(forward, cx);
+                                cx.notify();
+                            }
+                        }))
+                    })),
+            );
+        }
+        toolbar
+    }
+}
+
+impl Shellumi {
     fn discovery_address_field(
         &self,
         panel: &DiscoveryPanel,
@@ -1532,7 +1844,7 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) -> Div {
         const WIDTH: f32 = 224.0;
-        let field = div().w(px(WIDTH)).max_w_full().min_w_0();
+        let field = div().w(px(WIDTH)).max_w_full().min_w(px(110.0));
         if panel.busy || row.item.addresses.len() < 2 {
             return field.child(row.address.clone());
         }
@@ -1659,26 +1971,10 @@ impl Shellumi {
     }
 }
 
-fn matches_discovery_filter(row: &Row, query: &str, cx: &Context<Shellumi>) -> bool {
+fn matches_discovery_filter(row: &Row, query: &str, cx: &App) -> bool {
     query.is_empty()
-        || row.item.name.to_lowercase().contains(query)
+        || row.search_text.contains(query)
         || row.address.read(cx).value().contains(query)
-        || row
-            .item
-            .addresses
-            .iter()
-            .any(|address| address.to_string().contains(query))
-        || row
-            .item
-            .os_icon
-            .as_deref()
-            .and_then(shellumi_core::host_logo::label)
-            .is_some_and(|label| label.to_lowercase().contains(query))
-        || row
-            .item
-            .host
-            .as_ref()
-            .is_some_and(|(_, name)| name.to_lowercase().contains(query))
 }
 
 fn discovery_section_title(title: &'static str, description: &'static str) -> Div {
@@ -1861,8 +2157,8 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
             for index in 0..7 {
                 let ip = if index == 6 { "" } else { "192.0.2.10" };
                 let address = cx.new(|cx| TextInput::new(cx, ip, "IP"));
-                panel.rows.push(Row {
-                    item: VmCandidate {
+                panel.rows.push(Row::new(
+                    VmCandidate {
                         stable_id: format!("switch-fixture-{index}"),
                         name: format!("Test switch {index}"),
                         host: None,
@@ -1876,9 +2172,7 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
                         os_icon: Some("os_cisco_ios".into()),
                     },
                     address,
-                    ssh: false,
-                    rdp: false,
-                });
+                ));
             }
             panel
                 .group
@@ -1933,6 +2227,87 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
             assert_eq!(
                 app.discovery_mut().unwrap().issue.as_deref(),
                 Some("Unlock the active vault before importing profiles.")
+            );
+        })
+        .unwrap();
+    handle
+        .update(cx, |app, _, cx| {
+            let panel = app.discovery_mut().unwrap();
+            panel.provider = Provider::Vcenter;
+            panel.reset_preview(cx);
+            panel.source_expanded = false;
+            for index in 0..MAX_PREVIEW_ROWS {
+                let mut addresses = Vec::new();
+                if index != 1 {
+                    addresses.push(IpAddr::from([192, 0, 2, 10]));
+                }
+                if matches!(index, 10 | 900) {
+                    addresses.push(IpAddr::from([192, 0, 2, 20]));
+                }
+                let address = cx.new(|cx| TextInput::new(cx, "", "IP"));
+                panel.rows.push(Row::new(
+                    VmCandidate {
+                        stable_id: format!("vm-fixture-{index}"),
+                        name: format!("Virtual machine {index}"),
+                        host: None,
+                        addresses,
+                        os_icon: Some(
+                            if index == 900 {
+                                "os_windows"
+                            } else {
+                                "os_ubuntu"
+                            }
+                            .into(),
+                        ),
+                    },
+                    address,
+                ));
+            }
+            assert!(!panel.rows[10].offers_rdp(Provider::Vcenter));
+            assert!(panel.rows[900].offers_rdp(Provider::Vcenter));
+            assert_eq!(panel.visible_rows(cx).len(), MAX_PREVIEW_ROWS);
+            panel.only_addressed = true;
+            assert_eq!(panel.visible_rows(cx).len(), MAX_PREVIEW_ROWS - 1);
+            panel.only_multiple_ips = true;
+            assert_eq!(panel.visible_rows(cx), [10, 900]);
+            panel.only_multiple_ips = false;
+            panel.rendered_result_rows.set(0);
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, _window, cx| {
+            let panel = app.discovery_mut().unwrap();
+            let rendered = panel.rendered_result_rows.get();
+            assert!(
+                rendered > 0 && rendered < 64,
+                "large list rendered {rendered} rows"
+            );
+            assert!(panel.results_scroll.is_scrollable());
+            panel.jump_to_multiple_ip_row(true, cx);
+            assert_eq!(panel.ip_jump, Some(10));
+            panel.jump_to_multiple_ip_row(true, cx);
+            assert_eq!(panel.ip_jump, Some(900));
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, _| {
+            let panel = app.discovery_mut().unwrap();
+            let offset = panel.results_scroll.0.borrow().base_handle.offset().y;
+            assert!(
+                offset < px(-40_000.),
+                "jump did not scroll towards VM 900: {offset:?}"
+            );
+            let viewport = window.viewport_size().height;
+            let footer = panel.import_footer_bounds.bounds();
+            assert!(
+                footer.bottom() <= viewport && viewport - footer.bottom() < px(22.0),
+                "empty notice lane must not leave a bottom gap"
             );
             app.vault_load_generation = app.vault_load_generation.wrapping_add(1);
             assert!(

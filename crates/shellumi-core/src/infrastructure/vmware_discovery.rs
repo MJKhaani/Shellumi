@@ -366,6 +366,26 @@ fn simple<'a>(object: Node<'a, '_>, path: &str) -> Option<&'a str> {
     node.text().map(str::trim).filter(|s| !s.is_empty())
 }
 
+fn is_vcls_agent(object: Node<'_, '_>) -> bool {
+    // Broadcom KB 370219 defines separate managedBy identifiers for external
+    // and embedded vCLS. Request only this property, not all VM extraConfig.
+    if let Some(managed_by) = property(object, "config.managedBy") {
+        if let (Some(extension), Some(kind)) =
+            (field(managed_by, "extensionKey"), field(managed_by, "type"))
+        {
+            return matches!(
+                (extension, kind),
+                ("com.vmware.vim.eam", "cluster-agent") | ("VirtualCenter", "vcls-entity")
+            );
+        }
+    }
+    // If vCenter omitted management metadata, recognize only the generated
+    // vCLS-UUID form, not arbitrary workload names with the same prefix.
+    simple(object, "name")
+        .and_then(|name| name.strip_prefix("vCLS-"))
+        .is_some_and(|suffix| suffix.len() == 36 && Uuid::parse_str(suffix).is_ok())
+}
+
 fn valid_name(name: &str) -> bool {
     name.len() <= 255 && !name.chars().any(|c| {
         c.is_control() || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
@@ -498,6 +518,10 @@ impl Inventory {
             if !matches!(simple(data, "config.template"), Some("false" | "0")) {
                 continue;
             }
+            if vcenter && is_vcls_agent(data) {
+                tracing::trace!("Excluded vCenter cluster-services VM from discovery");
+                continue;
+            }
             let name = simple(data, "name")
                 .filter(|s| valid_name(s))
                 .unwrap_or(&id)
@@ -596,6 +620,7 @@ fn inventory_filter(service: &Service, view: &str) -> String {
         "guest.guestId",
         "guest.guestFullName",
         "config.template",
+        "config.managedBy",
         "runtime.host",
         "runtime.powerState",
         "guest.toolsRunningStatus",
@@ -869,6 +894,63 @@ mod tests {
         }
         assert!(
             !unexpected_response_at("untrusted external text", MALFORMED).contains("untrusted")
+        );
+    }
+
+    #[test]
+    fn omits_external_and_embedded_vcls_but_keeps_workload_vms() {
+        let service = Service {
+            folder: "root".into(),
+            collector: "collector".into(),
+            session: "session".into(),
+            views: "views".into(),
+            scope: "vc".into(),
+        };
+        let vm = |id, name, metadata| {
+            format!(
+                r#"<objects><obj type="VirtualMachine">{id}</obj>
+<propSet><name>config.template</name><val>false</val></propSet>
+<propSet><name>name</name><val>{name}</val></propSet>{metadata}</objects>"#
+            )
+        };
+        let managed_by = |extension, kind| {
+            format!(
+                r#"<propSet><name>config.managedBy</name><val xsi:type="vim:ManagedByInfo"><extensionKey>{extension}</extensionKey><type>{kind}</type></val></propSet>"#
+            )
+        };
+        let external = managed_by("com.vmware.vim.eam", "cluster-agent");
+        let embedded = managed_by("VirtualCenter", "vcls-entity");
+        let other = managed_by("com.vmware.vim.eam", "other-agent");
+        let body = envelope(
+            "RetrievePropertiesExResponse",
+            &format!(
+                "<returnval>{}{}{}{}{}</returnval>",
+                vm("vm-1", "renamed-external", external.as_str()),
+                vm("vm-2", "renamed-embedded", embedded.as_str()),
+                vm("vm-3", "vCLS-11111111-1111-4111-8111-111111111111", ""),
+                vm("vm-4", "vCLS-workload", ""),
+                vm(
+                    "vm-5",
+                    "vCLS-22222222-2222-4222-8222-222222222222",
+                    other.as_str()
+                ),
+            ),
+        );
+        let mut inventory = Inventory::default();
+        inventory
+            .parse_page(&body, "RetrievePropertiesEx", &service, true)
+            .unwrap();
+        let names: Vec<_> = inventory
+            .candidates(&service, true)
+            .into_iter()
+            .map(|vm| vm.name)
+            .collect();
+        assert_eq!(
+            names,
+            ["vCLS-workload", "vCLS-22222222-2222-4222-8222-222222222222"]
+        );
+        assert!(
+            inventory_filter(&service, "view-1").contains("<pathSet>config.managedBy</pathSet>")
         );
     }
 

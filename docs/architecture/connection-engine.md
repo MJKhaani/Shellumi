@@ -66,8 +66,9 @@ subsequent discoveries. The development branch exposes the providers through a G
   each response (2 MiB, 100,000 XML nodes) and each inventory (200 pages, 5,000
   objects, 40 seconds). Cap each guest's address hints at 128, retaining the
   reported primary address when valid; excess guest addresses do not abort
-  inventory. For
-  vCenter join each VM's runtime host reference to a subgroup. VMs with no
+  inventory. For vCenter, omit external and embedded vCLS agents using
+  `config.managedBy` with a narrow generated-name fallback when management
+  metadata is missing. Join each VM's runtime host reference to a subgroup. VMs with no
   visible host go under an Unassigned subgroup. Identify each VM independently
   of its current host and address. Re-importing a VM after a host and address
   change must preview the proposed move and endpoint update without duplicating
@@ -115,3 +116,8 @@ vault without active cloud synchronization. Unchanged re-imports do not
 duplicate profiles; changed imports stop with a conflict instead of
 overwriting manual settings. Synthetic fixtures cover the parser, provider
 responses, and vault transaction. Live provider installations are not tested.
+
+The desktop Discovery preview uses a virtualized GPUI list with stable source
+row indices, so scrolling an inventory doesn't lay out offscreen VM controls.
+Search, address filters, and multi-address navigation operate over the current
+vault-scoped preview without contacting the guests.

@@ -85,8 +85,16 @@ available. Use the scrollable IP picker for multiple hints, or enter another ver
 address by hand. If the page or
 object limit is reached, or the preview reaches its 1,024-row cap, use a
 management account with narrower inventory permissions.
-Reading inventory only makes a preview. Review the filterable list, choose
-addresses and SSH or RDP profiles, then name the destination group. The Cisco
+Reading inventory only makes a preview. In a large VM inventory, use
+**Multiple IPs only** or the previous/next arrows to visit multi-address VMs
+one at a time. **Hide VMs without IPs** removes addressless VMs from the list
+and the current import without deleting anything. A powered-on VM can also
+lack a reported address. Turn the filter off to enter a known address manually.
+RDP is offered for Windows and guests with an unknown OS, not for detected
+Ubuntu or other known non-Windows guests. vCenter cluster services (vCLS)
+system VMs are excluded from discovery.
+Choose the connection types and name the destination group in the pinned footer.
+Use **Import settings** to assign group identities. The Cisco
 bulk selection includes only shown switches with a usable address. Import
 with the pinned footer; filtered-out selections still count toward the import. After saving, choose
 **Open group in Hosts**. Imported profiles with inherited credentials show

@@ -1976,7 +1976,13 @@ impl Shellumi {
                     .overflow_hidden()
                     .child(primary),
             )
-            .child(self.transient_notice_slot(cx))
+            .when(
+                self.page != Some("Integrations")
+                    || self.desktop.message.is_some()
+                    || (self.desktop.preferences.animations_enabled
+                        && self.desktop.notice_exiting.is_some()),
+                |workspace| workspace.child(self.transient_notice_slot(cx)),
+            )
     }
 
     /// Shared workspace + Unified Inspector composition helper.

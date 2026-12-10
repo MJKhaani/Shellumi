@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Fill the Discovery workspace with a virtualized VM list, address filters and multi-IP navigation; omit vCenter vCLS agents and suppress RDP for known non-Windows guests.
 - Use a scrollable, editable IP picker in discovery results instead of inline address buttons.
 - Request smaller vSphere inventory pages, cap address hints without failing discovery, and report the exact inventory limit if reached.
 - Accept session-qualified vSphere inventory views and distinguish discovery errors by API operation.

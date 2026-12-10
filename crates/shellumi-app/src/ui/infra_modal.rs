@@ -18,9 +18,12 @@ impl Shellumi {
             .bg(rgb(MacTheme::SURFACE))
             .border_1()
             .border_color(rgb(MacTheme::SEPARATOR))
-            .rounded_xl()
-            .p_5()
-            .gap_4();
+            .when(modal.active_tab != InfraModalTab::Managed, |panel| {
+                panel.rounded_xl().p_5().gap_4()
+            })
+            .when(modal.active_tab == InfraModalTab::Managed, |panel| {
+                panel.p_3().gap_2()
+            });
 
         #[cfg(feature = "monitoring-acceptance")]
         {
@@ -523,7 +526,7 @@ impl Shellumi {
             .min_h_0()
             .flex()
             .flex_col()
-            .p_6()
+            .when(current_tab != InfraModalTab::Managed, |page| page.p_6())
             .child(modal_box)
     }
 }
