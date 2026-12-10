@@ -18,21 +18,28 @@ const MAX_PAGES: usize = 30;
 const MAX_OBJECTS: usize = 5_000;
 
 /// Select both the expected vSphere API kind and the HTTPS trust policy.
-/// A certificate exception is available only for a user-directed vCenter attempt.
+/// Certificate exceptions are available only for user-directed VMware attempts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DiscoveryTarget {
     Esxi,
+    EsxiWithoutCertificateVerification,
     Vcenter,
     VcenterWithoutCertificateVerification,
 }
 
 impl DiscoveryTarget {
     fn is_vcenter(self) -> bool {
-        self != Self::Esxi
+        matches!(
+            self,
+            Self::Vcenter | Self::VcenterWithoutCertificateVerification
+        )
     }
 
-    fn skips_certificate_verification(self) -> bool {
-        self == Self::VcenterWithoutCertificateVerification
+    pub fn skips_certificate_verification(self) -> bool {
+        matches!(
+            self,
+            Self::EsxiWithoutCertificateVerification | Self::VcenterWithoutCertificateVerification
+        )
     }
 }
 
@@ -526,7 +533,10 @@ async fn discover_inner(
     }
     let skip_verification = target.skips_certificate_verification();
     if skip_verification {
-        tracing::warn!("User enabled a one-attempt vCenter HTTPS certificate exception");
+        tracing::warn!(
+            vcenter,
+            "User enabled a one-attempt vSphere HTTPS certificate exception"
+        );
     }
     let client = reqwest::Client::builder()
         .https_only(true)
@@ -620,9 +630,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn certificate_verification_exception_is_vcenter_only() {
+    fn certificate_verification_requires_an_explicit_mode_for_each_vmware_target() {
         assert!(!DiscoveryTarget::Esxi.is_vcenter());
         assert!(!DiscoveryTarget::Esxi.skips_certificate_verification());
+        assert!(!DiscoveryTarget::EsxiWithoutCertificateVerification.is_vcenter());
+        assert!(
+            DiscoveryTarget::EsxiWithoutCertificateVerification.skips_certificate_verification()
+        );
         assert!(DiscoveryTarget::Vcenter.is_vcenter());
         assert!(!DiscoveryTarget::Vcenter.skips_certificate_verification());
         assert!(DiscoveryTarget::VcenterWithoutCertificateVerification.is_vcenter());

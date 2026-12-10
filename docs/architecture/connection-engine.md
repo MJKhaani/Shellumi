@@ -79,7 +79,7 @@ subsequent discoveries. The development branch exposes the providers through a G
 
 Hypervisor HTTPS verifies the management certificate and hostname by default,
 supports OS-trusted private CAs, and does not follow redirects. Only the
-vCenter Discovery form can request a one-attempt certificate exception for
+VMware Discovery forms (vCenter and standalone ESXi) can request a one-attempt certificate exception for
 the exact reviewed origin; the client still uses direct HTTPS, but the
 server identity is not verified. Keep management passwords or tokens separate from guest
 identities. The source credentials are operation-scoped and never written to

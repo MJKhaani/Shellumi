@@ -68,7 +68,7 @@ neighbor; nothing automatically connects.
 For ESXi or vCenter use the HTTPS management origin and a scoped read-only
 account. Proxmox requires a privilege-separated API token. Use the server's
 certificate hostname and trust its certificate chain in the OS, including
-your private CA if needed. For vCenter only, enter its HTTPS origin and select
+your private CA if needed. For vCenter and standalone ESXi, enter the HTTPS origin and select
 **Skip TLS verification once**, then **Read VM inventory without verification**.
 This exception clears after each attempt or endpoint/provider change.
 An intermediary could intercept the management password while verification is

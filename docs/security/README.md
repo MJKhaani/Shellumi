@@ -39,9 +39,9 @@ saved host before using it. Monitoring uses a fixed read-only command on
 the authenticated session only after opt-in. Commands entered in the window run in the authenticated remote session, not
 in the local helper; output is bounded and not added to recordings.
 
-## vCenter Discovery HTTPS exception (Experimental)
+## VMware Discovery HTTPS exception (Experimental)
 
-The [vCenter Discovery form](../user-guide/infrastructure.md#managed-discovery-experimental-development-branch)
+The [vCenter and standalone ESXi Discovery forms](../user-guide/infrastructure.md#managed-discovery-experimental-development-branch)
 can opt out of server certificate and hostname verification for a single
 explicit request to its reviewed origin. This does not change the OS trust
 store or other providers. An intermediary could intercept the management

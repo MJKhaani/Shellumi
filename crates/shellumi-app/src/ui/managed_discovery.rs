@@ -59,7 +59,7 @@ pub(crate) struct DiscoveryPanel {
     provider: Provider,
     endpoint: Entity<TextInput>,
     /// Exact reviewed form value, never saved or applied to another provider.
-    unverified_vcenter_endpoint: Option<String>,
+    unverified_vmware_endpoint: Option<(Provider, String)>,
     username: Entity<TextInput>,
     secret: Entity<TextInput>,
     group: Entity<TextInput>,
@@ -90,14 +90,14 @@ impl DiscoveryPanel {
                 .filter(|panel| panel.endpoint == changed)
             {
                 if panel
-                    .unverified_vcenter_endpoint
-                    .as_deref()
-                    .is_some_and(|reviewed| reviewed != changed.read(cx).value())
+                    .unverified_vmware_endpoint
+                    .as_ref()
+                    .is_some_and(|(_, reviewed)| reviewed != changed.read(cx).value())
                 {
-                    panel.unverified_vcenter_endpoint = None;
+                    panel.unverified_vmware_endpoint = None;
                 }
-                // Recalculate vCenter certificate control validity as the endpoint is edited.
-                if panel.provider == Provider::Vcenter {
+                // Recalculate VMware certificate control validity as the endpoint is edited.
+                if matches!(panel.provider, Provider::Esxi | Provider::Vcenter) {
                     cx.notify();
                 }
             }
@@ -108,7 +108,7 @@ impl DiscoveryPanel {
             id: uuid::Uuid::new_v4(),
             provider: Provider::Cdp,
             endpoint,
-            unverified_vcenter_endpoint: None,
+            unverified_vmware_endpoint: None,
             username: input(cx, "Management user or API token ID"),
             secret: cx
                 .new(|cx| TextInput::new(cx, "", "Management password or token secret").masked()),
@@ -126,7 +126,7 @@ impl DiscoveryPanel {
     }
 
     fn reset_preview(&mut self, cx: &mut Context<Shellumi>) {
-        self.unverified_vcenter_endpoint = None;
+        self.unverified_vmware_endpoint = None;
         self.rows.clear();
         self.visited.clear();
         self.issue = None;
@@ -138,16 +138,17 @@ impl DiscoveryPanel {
 fn vmware_target(
     provider: Provider,
     endpoint: &str,
-    reviewed_endpoint: Option<&str>,
+    reviewed_endpoint: Option<&(Provider, String)>,
 ) -> DiscoveryTarget {
-    match provider {
-        Provider::Vcenter
-            if reviewed_endpoint == Some(endpoint)
-                && https_origin_key(endpoint.trim(), 443).is_some() =>
-        {
-            DiscoveryTarget::VcenterWithoutCertificateVerification
-        }
-        Provider::Vcenter => DiscoveryTarget::Vcenter,
+    let approved = reviewed_endpoint.is_some_and(|(reviewed_provider, reviewed)| {
+        *reviewed_provider == provider
+            && reviewed == endpoint
+            && https_origin_key(endpoint.trim(), 443).is_some()
+    });
+    match (provider, approved) {
+        (Provider::Esxi, true) => DiscoveryTarget::EsxiWithoutCertificateVerification,
+        (Provider::Vcenter, true) => DiscoveryTarget::VcenterWithoutCertificateVerification,
+        (Provider::Vcenter, false) => DiscoveryTarget::Vcenter,
         _ => DiscoveryTarget::Esxi,
     }
 }
@@ -219,7 +220,7 @@ impl Shellumi {
         let vmware_target = vmware_target(
             provider,
             typed_endpoint,
-            panel.unverified_vcenter_endpoint.as_deref(),
+            panel.unverified_vmware_endpoint.as_ref(),
         );
         let endpoint = typed_endpoint.trim().to_owned();
         let username = panel.username.read(cx).value().trim().to_owned();
@@ -308,7 +309,7 @@ impl Shellumi {
         let legacy = self.desktop.preferences.allow_legacy_ssh_algorithms;
         if let Some(panel) = self.discovery_mut() {
             panel.busy = true;
-            panel.unverified_vcenter_endpoint = None;
+            panel.unverified_vmware_endpoint = None;
             panel.issue = None;
             panel.result = None;
             panel.secret.update(cx, |input, cx| input.set_value("", cx));
@@ -819,17 +820,18 @@ impl Shellumi {
                 .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
                     .child("Use an OS-trusted HTTPS certificate. Management credentials are not stored or assigned to VMs."));
         }
-        if panel.provider == Provider::Vcenter && !panel.busy {
+        if matches!(panel.provider, Provider::Esxi | Provider::Vcenter) && !panel.busy {
             let endpoint = panel.endpoint.read(cx).value();
             let certificate_skip = vmware_target(
                 panel.provider,
                 endpoint,
-                panel.unverified_vcenter_endpoint.as_deref(),
-            ) == DiscoveryTarget::VcenterWithoutCertificateVerification;
+                panel.unverified_vmware_endpoint.as_ref(),
+            )
+            .skips_certificate_verification();
             if https_origin_key(endpoint.trim(), 443).is_some() {
                 body = body.child(
                     AppButton::control(
-                        "vcenter-skip-certificate-verification",
+                        "vmware-skip-certificate-verification",
                         ButtonVariant::Secondary,
                         ButtonSize::Sm,
                         certificate_skip,
@@ -840,16 +842,20 @@ impl Shellumi {
                         "Skip TLS verification once: Off"
                     })
                     .on_click(cx.listener(|app, _, _, cx| {
-                        if let Some(panel) = app
-                            .discovery_mut()
-                            .filter(|panel| !panel.busy && panel.provider == Provider::Vcenter)
-                        {
+                        if let Some(panel) = app.discovery_mut().filter(|panel| {
+                            !panel.busy
+                                && matches!(panel.provider, Provider::Esxi | Provider::Vcenter)
+                        }) {
                             let endpoint = panel.endpoint.read(cx).value();
                             if https_origin_key(endpoint.trim(), 443).is_some() {
-                                panel.unverified_vcenter_endpoint =
-                                    (panel.unverified_vcenter_endpoint.as_deref()
-                                        != Some(endpoint))
-                                    .then(|| endpoint.to_owned());
+                                let target = vmware_target(
+                                    panel.provider,
+                                    endpoint,
+                                    panel.unverified_vmware_endpoint.as_ref(),
+                                );
+                                panel.unverified_vmware_endpoint = (!target
+                                    .skips_certificate_verification())
+                                .then(|| (panel.provider, endpoint.to_owned()));
                                 cx.notify();
                             }
                         }
@@ -860,14 +866,14 @@ impl Shellumi {
                     div()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                        .child("Enter a vCenter HTTPS origin to review the one-time TLS option."),
+                        .child("Enter the VMware HTTPS origin to review the one-time TLS option."),
                 );
             }
             if certificate_skip {
                 body = body.child(notice_card(
                     NoticeKind::Warning,
                     None,
-                    "The next attempt will not verify the vCenter server identity. Someone intercepting the connection could read your management credentials. Prefer trusting your vCenter CA.",
+                    "The next attempt will not verify the VMware server identity. Someone intercepting the connection could read your management credentials. Prefer trusting your management CA.",
                 ));
             }
         }
@@ -938,8 +944,9 @@ impl Shellumi {
                     } else if vmware_target(
                         panel.provider,
                         panel.endpoint.read(cx).value(),
-                        panel.unverified_vcenter_endpoint.as_deref(),
-                    ) == DiscoveryTarget::VcenterWithoutCertificateVerification
+                        panel.unverified_vmware_endpoint.as_ref(),
+                    )
+                    .skips_certificate_verification()
                     {
                         "Read VM inventory without verification"
                     } else {
@@ -1278,32 +1285,49 @@ mod tests {
     use super::{reviewed_ip, vmware_target, DiscoveryTarget, Provider};
 
     #[test]
-    fn vcenter_tls_exception_applies_only_to_reviewed_endpoint_and_provider() {
-        let endpoint = "https://vcenter.example";
-        assert_eq!(
-            vmware_target(Provider::Vcenter, endpoint, None),
-            DiscoveryTarget::Vcenter
-        );
-        assert_eq!(
-            vmware_target(Provider::Vcenter, endpoint, Some(endpoint)),
-            DiscoveryTarget::VcenterWithoutCertificateVerification
-        );
-        assert_eq!(
-            vmware_target(Provider::Vcenter, "https://other.example", Some(endpoint)),
-            DiscoveryTarget::Vcenter
-        );
-        assert_eq!(
-            vmware_target(Provider::Esxi, endpoint, Some(endpoint)),
-            DiscoveryTarget::Esxi
-        );
-        assert_eq!(
-            vmware_target(
+    fn vmware_tls_exception_applies_only_to_reviewed_endpoint_and_provider() {
+        let endpoint = "https://vmware.example";
+        for (provider, verified, unverified, other) in [
+            (
                 Provider::Vcenter,
-                "http://vcenter.example",
-                Some("http://vcenter.example")
+                DiscoveryTarget::Vcenter,
+                DiscoveryTarget::VcenterWithoutCertificateVerification,
+                Provider::Esxi,
             ),
-            DiscoveryTarget::Vcenter
-        );
+            (
+                Provider::Esxi,
+                DiscoveryTarget::Esxi,
+                DiscoveryTarget::EsxiWithoutCertificateVerification,
+                Provider::Vcenter,
+            ),
+        ] {
+            let reviewed = (provider, endpoint.to_owned());
+            assert_eq!(vmware_target(provider, endpoint, None), verified);
+            assert_eq!(
+                vmware_target(provider, endpoint, Some(&reviewed)),
+                unverified
+            );
+            assert_eq!(
+                vmware_target(provider, "https://other.example", Some(&reviewed)),
+                verified
+            );
+            assert!(
+                !vmware_target(other, endpoint, Some(&reviewed)).skips_certificate_verification()
+            );
+            for unrelated in [Provider::Cdp, Provider::Proxmox] {
+                assert!(!vmware_target(
+                    unrelated,
+                    endpoint,
+                    Some(&(unrelated, endpoint.to_owned()))
+                )
+                .skips_certificate_verification());
+            }
+            let insecure = "http://vmware.example";
+            assert_eq!(
+                vmware_target(provider, insecure, Some(&(provider, insecure.to_owned()))),
+                verified
+            );
+        }
     }
 
     #[test]
