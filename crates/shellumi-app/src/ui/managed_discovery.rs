@@ -65,6 +65,8 @@ impl Row {
             .and_then(shellumi_core::host_logo::label)
         {
             let _ = write!(search_text, "\n{}", os.to_lowercase());
+        } else {
+            search_text.push_str("\nos unknown");
         }
         for address in &item.addresses {
             let _ = write!(search_text, "\n{address}");
@@ -78,25 +80,42 @@ impl Row {
         }
     }
 
-    fn offers_rdp(&self, provider: Provider) -> bool {
-        provider != Provider::Cdp
-            && self.item.os_icon.as_deref().is_none_or(|icon| {
-                shellumi_core::host_logo::icon_name(icon).is_none()
-                    || matches!(icon, "server" | "os_windows" | "os_windows_server")
-            })
+    fn reported_os(&self) -> Option<&'static str> {
+        self.item
+            .os_icon
+            .as_deref()
+            .and_then(shellumi_core::host_logo::icon_name)
+            .filter(|&icon| icon != "server")
     }
 
-    fn selects_rdp_by_default(&self, provider: Provider) -> bool {
+    fn offers_ssh(&self, provider: Provider) -> bool {
+        provider == Provider::Cdp || !is_windows_guest(self.reported_os())
+    }
+
+    fn offers_rdp(&self, provider: Provider) -> bool {
         provider != Provider::Cdp
-            && matches!(
-                self.item.os_icon.as_deref(),
-                Some("os_windows" | "os_windows_server")
-            )
+            && (self.reported_os().is_none() || is_windows_guest(self.reported_os()))
+    }
+
+    fn selected_protocols(&self, provider: Provider) -> (bool, bool) {
+        (
+            self.ssh && self.offers_ssh(provider),
+            self.rdp && self.offers_rdp(provider),
+        )
+    }
+
+    fn has_selection(&self, provider: Provider) -> bool {
+        let (ssh, rdp) = self.selected_protocols(provider);
+        ssh || rdp
     }
 
     fn has_usable_address(&self, cx: &App) -> bool {
         !self.item.addresses.is_empty() || reviewed_ip(self.address.read(cx).value()).is_some()
     }
+}
+
+fn is_windows_guest(os: Option<&str>) -> bool {
+    matches!(os, Some("os_windows" | "os_windows_server"))
 }
 
 struct IdentityDraft {
@@ -756,17 +775,18 @@ impl Shellumi {
             .rows
             .iter()
             .filter(|row| {
-                (row.ssh || (row.rdp && row.offers_rdp(panel.provider)))
+                row.has_selection(panel.provider)
                     && (!panel.only_addressed || row.has_usable_address(cx))
             })
             .map(|row| {
+                let (ssh, rdp) = row.selected_protocols(panel.provider);
                 Some(ImportRow {
                     stable_id: row.item.stable_id.clone(),
                     name: row.item.name.clone(),
                     host: row.item.host.clone(),
                     address: reviewed_ip(row.address.read(cx).value())?,
-                    ssh: row.ssh,
-                    rdp: row.rdp && row.offers_rdp(panel.provider),
+                    ssh,
+                    rdp,
                     os_icon: row.item.os_icon.clone(),
                 })
             })
@@ -871,15 +891,15 @@ impl Shellumi {
             let mut added = 0;
             for index in panel.visible_rows(cx) {
                 let row = &mut panel.rows[index];
-                if row.ssh || row.rdp {
+                if row.has_selection(panel.provider) {
                     continue; // Preserve explicitly chosen connection types.
                 }
                 if reviewed_ip(row.address.read(cx).value()).is_none() {
                     skipped += 1;
                     continue; // Do not guess between NICs or select a missing IP.
                 }
-                row.rdp = row.selects_rdp_by_default(panel.provider);
-                row.ssh = !row.rdp;
+                row.ssh = row.offers_ssh(panel.provider);
+                row.rdp = !row.ssh;
                 added += 1;
             }
             if skipped != 0 {
@@ -888,7 +908,7 @@ impl Shellumi {
                     .iter()
                     .filter(|row| {
                         (!panel.only_addressed || row.has_usable_address(cx))
-                            && (row.ssh || (row.rdp && row.offers_rdp(panel.provider)))
+                            && row.has_selection(panel.provider)
                     })
                     .count();
                 panel.result = Some(format!(
@@ -1454,7 +1474,9 @@ impl Shellumi {
                     "Choose credentials for the imported hosts.",
                 ));
             if !cdp {
-                review = review.child(self.discovery_identity_choices(panel, false, cx));
+                if panel.rows.iter().any(|row| row.offers_ssh(panel.provider)) {
+                    review = review.child(self.discovery_identity_choices(panel, false, cx));
+                }
                 if panel.rows.iter().any(|row| row.offers_rdp(panel.provider)) {
                     review = review.child(self.discovery_identity_choices(panel, true, cx));
                 }
@@ -1551,7 +1573,8 @@ impl Shellumi {
             .iter()
             .filter(|row| !panel.only_addressed || row.has_usable_address(cx))
             .map(|row| {
-                usize::from(row.ssh) + usize::from(row.rdp && row.offers_rdp(panel.provider))
+                let (ssh, rdp) = row.selected_protocols(panel.provider);
+                usize::from(ssh) + usize::from(rdp)
             })
             .sum();
         let interactive =
@@ -1681,7 +1704,9 @@ impl Shellumi {
             .as_deref()
             .and_then(shellumi_core::host_logo::icon_name);
         let description = [
-            logo.and_then(shellumi_core::host_logo::label),
+            row.reported_os()
+                .and_then(shellumi_core::host_logo::label)
+                .or((!cdp).then_some("OS unknown")),
             row.item.host.as_ref().map(|(_, host)| host.as_str()),
         ]
         .into_iter()
@@ -1724,7 +1749,9 @@ impl Shellumi {
         let mut picks = div().flex().flex_shrink_0().gap_1p5();
         if !panel.busy && panel.pending_switch_key.is_none() {
             for windows in [false, true] {
-                if windows && !row.offers_rdp(panel.provider) {
+                if (windows && !row.offers_rdp(panel.provider))
+                    || (!windows && !row.offers_ssh(panel.provider))
+                {
                     continue;
                 }
                 let value = if windows { row.rdp } else { row.ssh };
@@ -1755,15 +1782,17 @@ impl Shellumi {
                     })
                     .on_click(cx.listener(move |app, _, _, cx| {
                         if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy) {
-                            panel.result = None;
                             let Some(row) = panel.rows.get_mut(index) else {
                                 return;
                             };
-                            if windows {
+                            if windows && row.offers_rdp(panel.provider) {
                                 row.rdp = !row.rdp;
-                            } else {
+                            } else if !windows && row.offers_ssh(panel.provider) {
                                 row.ssh = !row.ssh;
+                            } else {
+                                return;
                             }
+                            panel.result = None;
                             cx.notify();
                         }
                     })),
@@ -1799,9 +1828,10 @@ impl Shellumi {
             .py_2()
             .border_t_1()
             .border_color(rgb(MacTheme::SEPARATOR))
-            .when(row.ssh || row.rdp || panel.ip_jump == Some(index), |line| {
-                line.bg(rgb(MacTheme::SURFACE_ACTIVE))
-            })
+            .when(
+                row.has_selection(panel.provider) || panel.ip_jump == Some(index),
+                |line| line.bg(rgb(MacTheme::SURFACE_ACTIVE)),
+            )
             .child(name_cell)
             .child(self.discovery_address_field(panel, row, index, cx))
             .child(picks)
@@ -2340,7 +2370,26 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
                 ));
             }
             assert!(!panel.rows[10].offers_rdp(Provider::Vcenter));
+            assert!(panel.rows[10].offers_ssh(Provider::Vcenter));
             assert!(panel.rows[900].offers_rdp(Provider::Vcenter));
+            assert!(!panel.rows[900].offers_ssh(Provider::Vcenter));
+            panel.rows[900].ssh = true;
+            assert_eq!(
+                panel.rows[900].selected_protocols(Provider::Vcenter),
+                (false, false)
+            );
+            panel.rows[900].ssh = false;
+            let unknown = Row::new(
+                VmCandidate {
+                    stable_id: "undetected".into(),
+                    name: "Undetected".into(),
+                    host: None,
+                    addresses: Vec::new(),
+                    os_icon: None,
+                },
+                panel.rows[0].address.clone(),
+            );
+            assert!(unknown.offers_ssh(Provider::Vcenter) && unknown.offers_rdp(Provider::Vcenter));
             assert_eq!(panel.visible_rows(cx).len(), MAX_PREVIEW_ROWS);
             panel.only_addressed = true;
             assert_eq!(panel.visible_rows(cx).len(), MAX_PREVIEW_ROWS - 1);

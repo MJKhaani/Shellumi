@@ -92,8 +92,10 @@ server identity is not verified. Keep management passwords or tokens separate fr
 identities. The source credentials are operation-scoped and never written to
 the generated group. The group uses only the chosen SSH and/or Windows (RDP)
 identity, selected from the same vault or created in place; vCenter subgroups
-inherit those choices. SSH and RDP profiles are optional per guest. Do not
-infer enabled services from a guest OS or probe the guest.
+inherit those choices. The desktop import offers RDP for known Windows guests,
+SSH for recognized non-Windows guests, and both for guests without known OS
+metadata. This is a choice of profile type, not proof that a service is
+enabled; Discovery never probes the guest.
 
 Discovery maps Cisco platform and version fields, VMware guest metadata and
 configured guest types, and available Proxmox guest-agent OS metadata to

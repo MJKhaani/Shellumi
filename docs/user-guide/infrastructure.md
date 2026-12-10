@@ -90,9 +90,11 @@ Reading inventory only makes a preview. In a large VM inventory, use
 one at a time. **Hide VMs without IPs** removes addressless VMs from the list
 and the current import without deleting anything. A powered-on VM can also
 lack a reported address. Turn the filter off to enter a known address manually.
-RDP is offered for Windows and guests with an unknown OS, not for detected
-Ubuntu or other known non-Windows guests. vCenter cluster services (vCLS)
-system VMs are excluded from discovery.
+Discovery uses OS information reported by the provider, not a network service
+probe. Reported Windows guests offer RDP only, recognized non-Windows guests
+offer SSH only, and guests labeled **OS unknown** offer both. To add an
+unusual connection, such as SSH on Windows, create a host manually.
+vCenter cluster services (vCLS) system VMs are excluded from discovery.
 Use **Select all shown** to select filtered rows that already have a chosen
 IP: RDP for Windows, SSH otherwise. Existing per-row choices stay unchanged.
 VMs with multiple address hints still need an explicit IP choice before bulk
