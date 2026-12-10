@@ -47,6 +47,28 @@ impl<'a> GroupTree<'a> {
     }
 }
 
+fn inventory_login_label(username: &str) -> &str {
+    match username {
+        shellumi_core::group::INHERITED_USERNAME => "Inherits group login",
+        "" | "-" => "Default login",
+        name => name,
+    }
+}
+
+fn inventory_endpoint(host: &SavedHost) -> String {
+    let destination = &host.destination;
+    let endpoint = format_endpoint(
+        destination.username(),
+        destination.host(),
+        destination.port().get(),
+    );
+    if destination.username() == shellumi_core::group::INHERITED_USERNAME {
+        format!("{endpoint} · Group login")
+    } else {
+        endpoint
+    }
+}
+
 pub(crate) fn visible_inventory_hosts<'a>(
     hosts: &'a [SavedHost],
     group_scope: Option<&HashSet<&str>>,
@@ -64,7 +86,9 @@ pub(crate) fn visible_inventory_hosts<'a>(
                 && (query.is_empty()
                     || host.name.to_lowercase().contains(query)
                     || host.destination.host().to_lowercase().contains(query)
-                    || host.destination.username().to_lowercase().contains(query)
+                    || inventory_login_label(host.destination.username())
+                        .to_lowercase()
+                        .contains(query)
                     || host
                         .group_name
                         .as_ref()
@@ -796,11 +820,7 @@ impl Shellumi {
                     format!(
                         "{}, {}",
                         host.protocol().display_name().to_lowercase(),
-                        if host.destination.username().is_empty() {
-                            "default"
-                        } else {
-                            host.destination.username()
-                        }
+                        inventory_login_label(host.destination.username())
                     ),
                 ))
                 .child(self.inventory_connect_button(id, cx));
@@ -952,15 +972,7 @@ impl Shellumi {
                                 .text_xs()
                                 .text_color(rgb(MacTheme::TEXT_SECONDARY))
                                 .truncate()
-                                .child(format!(
-                                    "{}@{}",
-                                    if host.destination.username().is_empty() {
-                                        "default"
-                                    } else {
-                                        host.destination.username()
-                                    },
-                                    host.destination.host()
-                                )),
+                                .child(inventory_endpoint(host)),
                         );
                     }
                     if show_tags {
@@ -1150,9 +1162,6 @@ impl Shellumi {
         if self.desktop.editor.is_some() || self.desktop.confirm.is_some() {
             result = self.desktop_overlays(result, cx);
         } else {
-            if let Some(modal) = &self.infra_modal {
-                result = result.child(self.render_infra_modal(modal, cx));
-            }
             if let Some(modal) = &self.invite_modal {
                 result = result.child(self.render_invite_team_modal(modal, cx));
             }
@@ -1186,6 +1195,16 @@ mod inventory_tests {
             auth_dependency_unresolved: false,
             unresolved_identity_name: None,
         }
+    }
+
+    #[test]
+    fn inventory_hides_the_internal_inherited_login_marker() {
+        let marker = shellumi_core::group::INHERITED_USERNAME;
+        let mut host = saved_host(1, "switch", Some("Lab"), "ops");
+        host.destination = SshDestination::new("192.0.2.1", marker, 22).unwrap();
+        assert_eq!(inventory_login_label(marker), "Inherits group login");
+        assert_eq!(inventory_endpoint(&host), "192.0.2.1:22 · Group login");
+        assert!(visible_inventory_hosts(&[host], None, None, marker).is_empty());
     }
 
     #[test]

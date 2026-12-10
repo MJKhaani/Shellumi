@@ -14,7 +14,7 @@ Shellumi provides file- and CLI-based infrastructure inventory parsers (`AwsEc2P
 
 ## Supported Providers & Workflows
 
-- **GUI:** Open **Integrations** in the sidebar, or choose **Open Infrastructure & Cloud Manager** in the command palette to manage providers and discovered hosts.
+- **GUI:** Open **Infrastructure** in the sidebar, or choose **Open Infrastructure & Cloud Manager** in the command palette to manage providers and discovered hosts.
 - **CLI:** Use `shellumi-cli <database-path> infra ...` to add/sync provider records, discover from exported files, and import/export Ansible inventories.
 
 ### Practical Examples (Sanitized)
@@ -54,16 +54,19 @@ web-02 ansible_host=203.0.113.11 ansible_user=deploy ansible_port=22
 
 ## Managed Discovery (experimental development branch)
 
-Choose **Discovery** in the sidebar above **Session Logs**, or **Open Discovery**
-in the command palette. The **Integrations** inventory window also has a Discovery tab. This tab is available in builds from the `discovery` branch. Choose Cisco CDP, Standalone
-ESXi, vCenter, or Proxmox. For CDP, choose a vault SSH identity and enter one
-switch IP with an already trusted SSH host key. If the switch refuses an SSH
+Open **Infrastructure** above **Session Logs** and choose the **Discovery**
+tab. **Open Discovery** in the command palette opens the same page and selects
+that tab. Choose Cisco CDP, standalone ESXi, vCenter, or Proxmox. For CDP,
+choose a vault SSH identity and enter one switch IP. If the switch refuses an SSH
 exec request, Shellumi retries once using a normal Cisco CLI session on the
 same switch. It disables paging for that session only and runs the same CDP
 read. Discovery reports host-key, authentication, algorithm, and channel
 failures separately; it does not answer keyboard-interactive or MFA prompts.
-Enable **Multi-hop** to explicitly request another read from a reviewed
-neighbor; nothing automatically connects.
+Enable **Multi-hop** in **Seed switch & SSH settings** to use **Read neighbor**
+on a selected IP. Each switch has its own SSH host key. For a first-use key,
+compare the shown fingerprint with a trusted source, choose **Save verified
+key**, and then choose **Read neighbor** again. Changed keys stay blocked.
+No neighbors are contacted or trusted automatically.
 
 For ESXi or vCenter use the HTTPS management origin and a scoped read-only
 account. Proxmox requires a privilege-separated API token. Use the server's
@@ -75,11 +78,12 @@ An intermediary could intercept the management password while verification is
 off. Prefer installing the trusted CA. Separately select or create the
 identities for VM SSH or RDP.
 A missing or ambiguous guest IP needs manual selection in the preview.
-Reading inventory only makes a preview. Review the filterable results, choose
+Reading inventory only makes a preview. Review the filterable list, choose
 addresses and SSH or RDP profiles, then name the destination group. The Cisco
 bulk selection includes only shown switches with a usable address. Import
 with the pinned footer; filtered-out selections still count toward the import. After saving, choose
-**Open group in Hosts**. vCenter previews each VM's ESXi group
+**Open group in Hosts**. Imported profiles with inherited credentials show
+**Group login** rather than a literal username. vCenter previews each VM's ESXi group
 and imports subgroups accordingly. Discovery does not probe VM services.
 Supported operating systems get a matching icon when CDP or the management
 API provides enough information. VMware uses guest metadata or the configured

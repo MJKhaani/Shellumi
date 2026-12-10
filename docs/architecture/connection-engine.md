@@ -99,9 +99,11 @@ The CDP decoder also supports offline fixtures and rejects paged or
 unrecognized text. The desktop path issues one bounded read-only SSH exec to
 a switch whose host key is already trusted. If OpenSSH explicitly reports
 that exec is unavailable, it tries one fixed session-only Cisco CLI script
-on that same switch. Host-key, credential, algorithm and other failures do
-not trigger a retry, and raw diagnostics are never logged. Each next-hop request is
-separately approved through **Read this switch**. Discovery runs no guest
+on that same switch. An unknown key can trigger one credential-free review for
+that same IP, not a CDP retry. Saving an independently verified fingerprint
+requires explicit approval, and a separate read still verifies the saved key.
+Changed keys remain blocked, and raw diagnostics are never logged. Each
+next-hop request is separately initiated through **Read neighbor**. Discovery runs no guest
 SSH/RDP service checks. Live import is currently limited to an unlocked
 vault without active cloud synchronization. Unchanged re-imports do not
 duplicate profiles; changed imports stop with a conflict instead of

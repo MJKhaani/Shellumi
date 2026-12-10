@@ -1,33 +1,18 @@
-//! Infra modal rendering.
+//! Shared Infrastructure page rendering.
 use super::*;
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 use shellumi_ui::components::notice::{notice_card, NoticeKind};
 
 impl Shellumi {
-    pub(crate) fn render_infra_modal(
+    pub(crate) fn render_infrastructure_page(
         &self,
         modal: &InfraModalState,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let dedicated_discovery = self.page == Some("Discovery");
-        let embedded = matches!(self.page, Some("Integrations" | "Discovery"));
-        let overlay = div()
-            .id("infra-modal-overlay")
-            .occlude()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .bg(rgba(0x000000bb))
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_6();
-
         let mut modal_box = div()
-            .id("infra-modal-container")
-            .w(px(780.0))
-            .max_h_full()
+            .id("infrastructure-page-container")
+            .size_full()
+            .min_h_0()
             .flex()
             .flex_col()
             .bg(rgb(MacTheme::SURFACE))
@@ -42,69 +27,35 @@ impl Shellumi {
             modal_box = modal_box.track_scroll(&modal.layout);
         }
 
-        // Header
         let header = div()
             .flex()
             .items_center()
-            .justify_between()
+            .gap_2()
+            .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(MacTheme::SEPARATOR))
             .pb_3()
+            .child(crate::ui::icon::render_icon("discovery", false, 22.0))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        if let Some(p) = resolve_icon_path(
-                            if dedicated_discovery {
-                                "discovery"
-                            } else {
-                                "infrastructure"
-                            },
-                            false,
-                            48,
-                        ) {
-                            div()
-                                .w(px(22.0))
-                                .h(px(22.0))
-                                .child(gpui::img(p).size_full())
-                                .into_any_element()
-                        } else {
-                            div().child("☁️").into_any_element()
-                        },
-                    )
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .child(if dedicated_discovery {
-                                "Discovery"
-                            } else {
-                                "Infrastructure inventory"
-                            }),
-                    ),
-            )
-            .child(
-                AppButton::control(
-                    "dismiss-infra-modal-btn",
-                    ButtonVariant::Secondary,
-                    ButtonSize::Sm,
-                    false,
-                )
-                .when(embedded, |element| element.hidden())
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.dismiss_infra_modal(cx);
-                }))
-                .child("✕ Close"),
+                    .text_lg()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Infrastructure inventory"),
             );
         modal_box = modal_box.child(header);
 
-        if let Some(error) = &modal.error {
+        if let Some(error) = modal
+            .error
+            .as_ref()
+            .filter(|_| modal.active_tab != InfraModalTab::Managed)
+        {
             modal_box = modal_box.child(notice_card(NoticeKind::Error, None, error.clone()));
         }
-        if let Some(status) = &modal.status_message {
+        if let Some(status) = modal
+            .status_message
+            .as_ref()
+            .filter(|_| modal.active_tab != InfraModalTab::Managed)
+        {
             modal_box = modal_box.child(notice_card(NoticeKind::Info, None, status.clone()));
         }
 
@@ -118,6 +69,16 @@ impl Shellumi {
             .border_b_1()
             .border_color(rgb(MacTheme::SEPARATOR))
             .pb_2()
+            .child(
+                AppButton::control(
+                    "infra-tab-managed-discovery",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Md,
+                    current_tab == InfraModalTab::Managed,
+                )
+                .child("Discovery")
+                .on_click(cx.listener(|app, _, _, cx| app.open_discovery_panel(cx))),
+            )
             .child(
                 AppButton::control(
                     "infra-tab-providers",
@@ -146,7 +107,7 @@ impl Shellumi {
                         cx.notify();
                     }
                 }))
-                .child(format!("🖥 Discovered Hosts ({})", modal.discovered.len())),
+                .child(format!("🖥 Provider results ({})", modal.discovered.len())),
             )
             .child(
                 AppButton::control(
@@ -163,19 +124,7 @@ impl Shellumi {
                 }))
                 .child("🅰️ Ansible Inventory"),
             );
-        let tabs = tabs.child(
-            crate::ui::components::AppButton::control(
-                "infra-tab-managed-discovery",
-                crate::ui::components::ButtonVariant::Secondary,
-                crate::ui::components::ButtonSize::Md,
-                current_tab == InfraModalTab::Managed,
-            )
-            .child("Discovery")
-            .on_click(cx.listener(|app, _, _, cx| app.open_discovery_panel(cx))),
-        );
-        if !dedicated_discovery {
-            modal_box = modal_box.child(tabs);
-        }
+        modal_box = modal_box.child(tabs);
 
         match current_tab {
             InfraModalTab::Managed => {
@@ -569,17 +518,12 @@ impl Shellumi {
             }
         }
 
-        if embedded {
-            div()
-                .size_full()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .p_6()
-                .child(modal_box.w_full())
-                .into_any_element()
-        } else {
-            overlay.child(modal_box).into_any_element()
-        }
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .p_6()
+            .child(modal_box)
     }
 }

@@ -3074,7 +3074,7 @@ fn test_remote_desktop_canvas_geometry_translation_and_margins() {
 }
 
 #[test]
-fn test_icon_pack_all_168_resolutions_and_hover() {
+fn test_icon_pack_catalog_round_trips_and_embeds_both_states() {
     use crate::embedded_icons::get_embedded_icon;
     use crate::ui::icon::{pick_asset_resolution, resolve_icon_path, IconName};
 
@@ -3089,181 +3089,30 @@ fn test_icon_pack_all_168_resolutions_and_hover() {
     assert_eq!(pick_asset_resolution(128.0), 256);
     assert_eq!(pick_asset_resolution(256.0), 256);
 
-    // 2. All 168 icons have valid embedded assets across resolutions and states
-    let all_icons = [
-        IconName::Hosts,
-        IconName::Connect,
-        IconName::Sftp,
-        IconName::Snippets,
-        IconName::History,
-        IconName::Keychain,
-        IconName::Vaults,
-        IconName::Workspaces,
-        IconName::CloudSync,
-        IconName::Settings,
-        IconName::AddHost,
-        IconName::Search,
-        IconName::Terminal,
-        IconName::Serial,
-        IconName::SplitView,
-        IconName::GridView,
-        IconName::ListView,
-        IconName::Groups,
-        IconName::Tags,
-        IconName::Favorite,
-        IconName::More,
-        IconName::Edit,
-        IconName::Delete,
-        IconName::Refresh,
-        IconName::Profile,
-        IconName::KnownHosts,
-        IconName::PortForwarding,
-        IconName::ShellumiLogo,
-        IconName::GroupSettings,
-        IconName::Import,
-        IconName::Export,
-        IconName::Tag,
-        IconName::CalendarSort,
-        IconName::Certificate,
-        IconName::PrivateKey,
-        IconName::PublicKey,
-        IconName::IdentityCard,
-        IconName::OsArch,
-        IconName::OsUbuntu,
-        IconName::OsMacos,
-        IconName::OsFreebsd,
-        IconName::OsNetbsd,
-        IconName::OsOpenbsd,
-        IconName::OsLinux,
-        IconName::OsWindows,
-        IconName::Server,
-        IconName::Fido2,
-        IconName::Fingerprint,
-        IconName::Log,
-        IconName::Bell,
-        IconName::InviteMember,
-        IconName::Infrastructure,
-        IconName::Diagnostics,
-        IconName::Mobile,
-        IconName::Overview,
-        IconName::Inspector,
-        IconName::NewGroup,
-        IconName::DuplicateHost,
-        IconName::MoveToGroup,
-        IconName::CopyToGroup,
-        IconName::NewWorkspace,
-        IconName::NewVault,
-        IconName::SwitchVault,
-        IconName::QuickConnect,
-        IconName::JumpHost,
-        IconName::Ssh,
-        IconName::Mosh,
-        IconName::Rdp,
-        IconName::Vnc,
-        IconName::Disconnect,
-        IconName::Reconnect,
-        IconName::LocalTerminal,
-        IconName::SessionRecord,
-        IconName::SessionReplay,
-        IconName::SessionInfo,
-        IconName::FitToView,
-        IconName::ActualSize,
-        IconName::FillView,
-        IconName::DisplayResolution,
-        IconName::DynamicResize,
-        IconName::RemoteKeyboard,
-        IconName::RemoteClipboard,
-        IconName::ViewOnly,
-        IconName::Fullscreen,
-        IconName::SendCtrlAltDel,
-        IconName::SendWindowsKey,
-        IconName::SharedDrive,
-        IconName::RemoteAudio,
-        IconName::RemoteAudioMuted,
-        IconName::RemoteMicrophone,
-        IconName::RemoteMicrophoneMuted,
-        IconName::InputEnabled,
-        IconName::SessionTelemetry,
-        IconName::Upload,
-        IconName::Download,
-        IconName::TransferQueue,
-        IconName::NewFolder,
-        IconName::TransferProgress,
-        IconName::TransferComplete,
-        IconName::TransferFailed,
-        IconName::TransferRetry,
-        IconName::LocalFiles,
-        IconName::RemoteFiles,
-        IconName::FilePermissions,
-        IconName::HiddenFiles,
-        IconName::VaultLock,
-        IconName::VaultUnlock,
-        IconName::GoogleDrive,
-        IconName::SyncConflict,
-        IconName::EncryptedBackup,
-        IconName::RestoreBackup,
-        IconName::RecoveryCode,
-        IconName::VaultEncryption,
-        IconName::ServerSync,
-        IconName::SyncUpload,
-        IconName::SyncDownload,
-        IconName::SyncOffline,
-        IconName::SyncSuccess,
-        IconName::SetupResume,
-        IconName::DeviceEnrollment,
-        IconName::HostKeyVerified,
-        IconName::HostKeyChanged,
-        IconName::SshAgent,
-        IconName::GenerateKey,
-        IconName::RotateKey,
-        IconName::RevokeKey,
-        IconName::Password,
-        IconName::SecurityAudit,
-        IconName::TrustedDevice,
-        IconName::UntrustedDevice,
-        IconName::TeamMembers,
-        IconName::SharedVault,
-        IconName::MemberRevoke,
-        IconName::PendingInvite,
-        IconName::RoleAdmin,
-        IconName::RoleEditor,
-        IconName::RoleViewer,
-        IconName::TeamKeyRotation,
-        IconName::TunnelLocal,
-        IconName::TunnelRemote,
-        IconName::TunnelSocks,
-        IconName::TunnelActive,
-        IconName::TunnelStopped,
-        IconName::ProviderAws,
-        IconName::ProviderAzure,
-        IconName::ProviderDigitalocean,
-        IconName::ProviderAnsible,
-        IconName::ProviderConnect,
-        IconName::DiscoverHosts,
-        IconName::Inventory,
-        IconName::InventorySync,
-        IconName::HealthCheck,
-        IconName::Benchmark,
-        IconName::Latency,
-        IconName::NetworkTest,
-        IconName::StorageTest,
-        IconName::OsDebian,
-        IconName::OsFedora,
-        IconName::OsRhel,
-        IconName::OsCentos,
-        IconName::OsRocky,
-        IconName::OsAlmalinux,
-        IconName::OsAlpine,
-        IconName::OsOpensuse,
-        IconName::OsKali,
-        IconName::OsWindowsServer,
-        IconName::OsAndroid,
-        IconName::OsIos,
-    ];
+    let manifest = icon_pack_manifest();
+    let catalog = manifest["icons"].as_array().expect("icon pack catalog");
+    let catalog_names: std::collections::BTreeSet<_> = catalog
+        .iter()
+        .map(|entry| entry["name"].as_str().expect("catalog name"))
+        .collect();
+    let embedded_names: std::collections::BTreeSet<_> =
+        IconName::ALL.iter().map(|icon| icon.as_str()).collect();
+    assert_eq!(
+        catalog_names.len(),
+        catalog.len(),
+        "duplicate catalog icon name"
+    );
+    assert_eq!(
+        embedded_names.len(),
+        IconName::ALL.len(),
+        "duplicate app icon name"
+    );
+    assert_eq!(
+        catalog_names, embedded_names,
+        "pack catalog and app icons differ"
+    );
 
-    assert_eq!(all_icons.len(), 168);
-
-    for icon in all_icons {
+    for &icon in IconName::ALL {
         let name_str = icon.as_str();
         assert_eq!(IconName::from_name(name_str), Some(icon));
         assert!(!icon.label().is_empty());
@@ -3292,7 +3141,7 @@ fn test_icon_pack_all_168_resolutions_and_hover() {
 }
 
 #[test]
-fn test_all_1680_icon_assets_png_decode_dimensions_and_artwork() {
+fn test_all_icon_assets_png_decode_dimensions_and_artwork() {
     use crate::embedded_icons::get_embedded_icon;
     use crate::ui::icon::IconName;
     use image::GenericImageView;
@@ -3363,10 +3212,18 @@ fn test_all_1680_icon_assets_png_decode_dimensions_and_artwork() {
         }
     }
 
+    let manifest = icon_pack_manifest();
+    let catalog_count = manifest["icon_count"].as_u64().expect("catalog count") as usize;
+    assert_eq!(catalog_count, manifest["icons"].as_array().unwrap().len());
     assert_eq!(
-        decoded_count, 1680,
-        "Must verify exactly 1,680 embedded icon assets (168 icons x 5 resolutions x 2 states)"
+        decoded_count,
+        catalog_count * resolutions.len() * states.len()
     );
+}
+
+fn icon_pack_manifest() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../resources/icon_pack/manifest.json"))
+        .expect("valid icon pack manifest")
 }
 
 #[test]

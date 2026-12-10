@@ -5,6 +5,7 @@ use shellumi_core::connection::{
 use shellumi_core::infrastructure::cdp::{parse_detailed_switches, CdpSwitch};
 use shellumi_core::{AuthMethod, Identity, SshDestination};
 use std::io::{Read, Write};
+use std::net::IpAddr;
 use std::process::Stdio;
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant};
@@ -310,12 +311,110 @@ fn read_cdp_report(
     result
 }
 
+/// An in-memory first-use challenge for one explicitly selected CDP IP.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CdpHostKeyReview {
+    address: IpAddr,
+    endpoint: String,
+    fingerprint: String,
+}
+
+impl CdpHostKeyReview {
+    pub(super) fn address(&self) -> IpAddr {
+        self.address
+    }
+
+    pub(super) fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+}
+
+fn challenge_matches_address(endpoint: &str, address: IpAddr) -> bool {
+    let matches = |value: &str| value.parse::<IpAddr>().ok() == Some(address);
+    matches(endpoint)
+        || endpoint.split_once(" (").is_some_and(|(host, peer)| {
+            matches(host) && peer.strip_suffix(')').is_some_and(matches)
+        })
+}
+
+fn trust_plan(address: IpAddr, legacy: bool) -> Result<ConnectionPlan, String> {
+    // SSH transport verifies the host before user authentication. This
+    // fixed username and empty identity do not reveal any vault identity.
+    let destination = SshDestination::new(&address.to_string(), "shellumi", 22)
+        .map_err(|_| "Could not prepare the switch SSH host-key check.")?;
+    let mut plan = ConnectionPlan::new(destination, None, None)
+        .map_err(|_| "Could not prepare the switch SSH host-key check.")?;
+    let legacy_options = if legacy {
+        supported_legacy_ssh_options()
+    } else {
+        Vec::new()
+    };
+    // Derive the direct route and negotiation options from the same CDP
+    // argv. The trust backend substitutes its credential-free flags and
+    // retains the -F none and algorithm options. There is no remote command.
+    let mut args = capture_arguments(&plan, &legacy_options, CaptureMode::Exec);
+    args.pop();
+    plan.ssh_arguments = args;
+    Ok(plan)
+}
+
+fn unsuitable_host_key(trust: crate::ssh_trust::HostTrust) -> String {
+    use crate::ssh_trust::HostTrust;
+    match trust {
+        HostTrust::Changed { .. } => SshFailure::ChangedHostKey.guidance().into(),
+        HostTrust::LegacyRequired(_) => SshFailure::Algorithms.guidance().into(),
+        _ => "The switch SSH host key could not be verified for this exact IP. Verify and enroll it using OpenSSH, then retry.".into(),
+    }
+}
+
+/// Call off the UI thread after the user explicitly selects an IP to review.
+pub(super) fn review_host_key(
+    address: IpAddr,
+    legacy: bool,
+) -> Result<Option<CdpHostKeyReview>, String> {
+    use crate::ssh_trust::HostTrust;
+    tracing::debug!("Reviewing the SSH key for one selected CDP target without credentials");
+    let plan = trust_plan(address, legacy)?;
+    match crate::ssh_trust::check(&plan, None)? {
+        HostTrust::Ready => Ok(None),
+        HostTrust::Unknown {
+            endpoint,
+            fingerprint,
+        } if challenge_matches_address(&endpoint, address) => Ok(Some(CdpHostKeyReview {
+            address,
+            endpoint,
+            fingerprint,
+        })),
+        other => Err(unsuitable_host_key(other)),
+    }
+}
+
+/// Call off the UI thread only after the user explicitly verifies and approves
+/// this exact fingerprint. A separate read still uses strict SSH checking.
+pub(super) fn trust_host_key(review: CdpHostKeyReview, legacy: bool) -> Result<(), String> {
+    use crate::ssh_trust::HostTrust;
+    let plan = trust_plan(review.address, legacy)?;
+    let trust = crate::ssh_trust::check(&plan, Some((&review.endpoint, &review.fingerprint)))?;
+    match trust {
+        HostTrust::Ready => {
+            tracing::info!("Stored an explicitly approved CDP SSH host key");
+            Ok(())
+        }
+        other => Err(unsuitable_host_key(other)),
+    }
+}
+
+pub(super) enum CdpRead {
+    Inventory(Vec<CdpSwitch>),
+    Review(CdpHostKeyReview),
+}
+
 /// Call only on a background worker after the user selects this specific target.
 pub(super) async fn collect(
     destination: SshDestination,
     identity: Identity,
     legacy: bool,
-) -> Result<Vec<CdpSwitch>, String> {
+) -> Result<CdpRead, String> {
     if !is_direct_host(destination.host()) {
         tracing::debug!("Rejected an invalid direct CDP destination");
         return Err("Enter a direct switch IP address or hostname for CDP.".into());
@@ -357,6 +456,19 @@ pub(super) async fn collect(
     } else {
         first
     };
+    if matches!(
+        &capture,
+        Err(CaptureError::Ssh {
+            kind: SshFailure::UnknownHostKey,
+            ..
+        })
+    ) {
+        if let Ok(address) = plan.destination.host().parse() {
+            if let Some(review) = review_host_key(address, legacy)? {
+                return Ok(CdpRead::Review(review));
+            }
+        }
+    }
     let output = capture.map_err(|error| match error {
         CaptureError::Ssh { kind, exit_code } => {
             tracing::warn!(?kind, ?exit_code, "CDP capture stopped");
@@ -367,15 +479,48 @@ pub(super) async fn collect(
             reason.to_owned()
         }
     })?;
-    parse_detailed_switches(&output).map_err(|error| error.to_string())
+    parse_detailed_switches(&output)
+        .map(CdpRead::Inventory)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        capture_arguments, is_direct_host, CaptureMode, SshFailure, CDP_CLI_INPUT, CDP_COMMAND,
+        capture_arguments, challenge_matches_address, is_direct_host, trust_plan, CaptureMode,
+        SshFailure, CDP_CLI_INPUT, CDP_COMMAND,
     };
     use shellumi_core::{connection::ConnectionPlan, SshDestination};
+
+    #[test]
+    fn cdp_first_use_binds_the_exact_ip_and_default_port() {
+        let ipv4 = "192.0.2.10".parse().unwrap();
+        assert!(challenge_matches_address("192.0.2.10 (192.0.2.10)", ipv4));
+        assert!(challenge_matches_address("192.0.2.10", ipv4));
+        for mismatched in [
+            "192.0.2.10 (192.0.2.11)",
+            "192.0.2.11 (192.0.2.10)",
+            "[192.0.2.10]:2222 (192.0.2.10)",
+            "arbitrary-host (192.0.2.10)",
+        ] {
+            assert!(!challenge_matches_address(mismatched, ipv4));
+        }
+        assert!(challenge_matches_address(
+            "2001:db8::1 (2001:db8::1)",
+            "2001:db8::1".parse().unwrap()
+        ));
+    }
+
+    #[test]
+    fn cdp_first_use_plan_is_credential_free_and_matches_the_capture_route() {
+        let plan = trust_plan("192.0.2.10".parse().unwrap(), false).unwrap();
+        assert!(!plan.uses_askpass());
+        assert!(plan.identity_file.is_none() && plan.certificate_file.is_none());
+        assert_eq!(&plan.ssh_arguments[..2], ["-F", "none"]);
+        assert_eq!(plan.ssh_arguments.last().unwrap(), "192.0.2.10");
+        assert!(plan.ssh_arguments.iter().any(|arg| arg == "ProxyJump=none"));
+        assert!(!plan.ssh_arguments.iter().any(|arg| arg == CDP_COMMAND));
+    }
 
     #[test]
     fn cdp_target_excludes_user_info_urls_and_ssh_options() {

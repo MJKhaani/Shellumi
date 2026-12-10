@@ -625,11 +625,9 @@ impl Shellumi {
         if self.page == Some("Session Logs") {
             self.open_session_replay_modal(cx);
         }
-        if matches!(self.page, Some("Integrations" | "Discovery")) {
-            self.open_infra_modal(cx);
-            if self.page == Some("Discovery") {
-                self.open_discovery_panel(cx);
-            }
+        if self.page == Some("Integrations") {
+            self.initialize_infrastructure_page(cx);
+            self.open_discovery_panel(cx);
         }
         if page == "Keychain" || page == "Known Hosts" {
             self.refresh_public_inventory(cx);
@@ -1136,9 +1134,7 @@ impl Shellumi {
             "Port Forwarding" => (self.tools_page(page, cx), true),
             "Session Logs" => (self.session_logs_page(cx), true),
             "Overview" => (self.overview_page(cx), false),
-            "Integrations" | "Discovery" if self.infra_modal.is_some() => {
-                (self.tools_page(page, cx), true)
-            }
+            "Integrations" if self.infra_modal.is_some() => (self.tools_page(page, cx), true),
             "Terminal" => (self.sessions_page(false, cx), false),
             _ => (self.tools_page(page, cx), false),
         };
@@ -1259,12 +1255,12 @@ impl Shellumi {
                 return div().child(self.render_team_modal(modal, cx));
             }
         }
-        if matches!(page, "Integrations" | "Discovery") {
+        if page == "Integrations" {
             if let Some(modal) = &self.infra_modal {
                 return div()
                     .size_full()
                     .min_h_0()
-                    .child(self.render_infra_modal(modal, cx));
+                    .child(self.render_infrastructure_page(modal, cx));
             }
         }
         match page {
@@ -1846,11 +1842,6 @@ impl Shellumi {
         if let Some(modal) = &self.team_modal {
             if self.page != Some("Vaults") {
                 root = root.child(self.render_team_modal(modal, cx));
-            }
-        }
-        if let Some(modal) = &self.infra_modal {
-            if !matches!(self.page, Some("Integrations" | "Discovery")) {
-                root = root.child(self.render_infra_modal(modal, cx));
             }
         }
         if let Some(modal) = &self.diagnostics_modal {

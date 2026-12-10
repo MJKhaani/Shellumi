@@ -2,7 +2,7 @@
 use super::*;
 
 impl Shellumi {
-    pub(crate) fn open_infra_modal(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn initialize_infrastructure_page(&mut self, cx: &mut Context<Self>) {
         let new_provider_name =
             cx.new(|cx| TextInput::new(cx, "", "Provider name (e.g. AWS Production)"));
         let new_provider_region =
@@ -12,8 +12,7 @@ impl Shellumi {
         let ansible_file_path =
             cx.new(|cx| TextInput::new(cx, "", "Path to Ansible inventory (INI/YAML)"));
 
-        let dedicated_discovery = self.page == Some("Discovery");
-        tracing::debug!(dedicated_discovery, "Opening Infrastructure inventory");
+        tracing::debug!("Opening Infrastructure page");
         self.infra_modal = Some(InfraModalState {
             #[cfg(feature = "monitoring-acceptance")]
             layout: gpui::ScrollHandle::new(),
@@ -30,17 +29,34 @@ impl Shellumi {
             ansible_is_yaml: false,
             error: None,
             status_message: None,
-            is_loading: !dedicated_discovery,
+            is_loading: true,
         });
         cx.notify();
-        if !dedicated_discovery {
-            self.load_infra_providers(cx);
-        }
+        self.load_infra_providers(cx);
     }
 
-    pub(crate) fn dismiss_infra_modal(&mut self, cx: &mut Context<Self>) {
-        self.infra_modal = None;
-        cx.notify();
+    pub(crate) fn open_infrastructure_tab(
+        &mut self,
+        tab: InfraModalTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.page != Some("Integrations") {
+            self.navigate_page("Integrations", Some(window), cx);
+        }
+        if self.page != Some("Integrations") {
+            // Navigation may have been stopped by an unsaved editor.
+            return;
+        }
+        if self.infra_modal.is_none() {
+            self.initialize_infrastructure_page(cx);
+        }
+        if tab == InfraModalTab::Managed {
+            self.open_discovery_panel(cx);
+        } else if let Some(state) = &mut self.infra_modal {
+            state.active_tab = tab;
+            cx.notify();
+        }
     }
 
     fn load_infra_providers(&mut self, cx: &mut Context<Self>) {

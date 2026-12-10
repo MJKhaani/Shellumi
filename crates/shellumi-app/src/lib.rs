@@ -2929,9 +2929,8 @@ impl Shellumi {
             ("Snippets", "snippets", "{ }"),
             ("Workspaces", "workspaces", "▦"),
             ("Known Hosts", "known_hosts", "◉"),
-            ("Discovery", "discovery", "◎"),
+            ("Integrations", "discovery", "◎"),
             ("Session Logs", "log", "⏱"),
-            ("Integrations", "infrastructure", "☁"),
         ];
 
         if self.sidebar_collapsed {
@@ -2947,6 +2946,11 @@ impl Shellumi {
                 .items_center();
 
             for (page, icon_name, glyph) in nav_items {
+                let label = if page == "Integrations" {
+                    "Infrastructure"
+                } else {
+                    page
+                };
                 let is_sel = if page == "Hosts" {
                     self.page.is_none() && self.active_tab_idx.is_none()
                 } else {
@@ -2986,7 +2990,7 @@ impl Shellumi {
                             .text_color(rgb(MacTheme::TEXT_PRIMARY))
                     })
                     .tooltip(move |_, cx| {
-                        cx.new(|_| shellumi_ui::components::button::AppTooltip(page.into()))
+                        cx.new(|_| shellumi_ui::components::button::AppTooltip(label.into()))
                             .into()
                     })
                     .on_click(cx.listener(move |app, _, window, cx| {
@@ -3075,6 +3079,11 @@ impl Shellumi {
             .gap_0p5();
 
         for (page, icon_name, glyph) in nav_items {
+            let label = if page == "Integrations" {
+                "Infrastructure"
+            } else {
+                page
+            };
             let is_sel = if page == "Hosts" {
                 self.page.is_none() && self.active_tab_idx.is_none()
             } else {
@@ -3136,7 +3145,7 @@ impl Shellumi {
                     app.navigate_page(page, Some(window), cx);
                 }))
                 .child(icon_element)
-                .child(page);
+                .child(label);
             nav_links = nav_links.child(if is_sel {
                 shellumi_ui::motion::selection(
                     item,
