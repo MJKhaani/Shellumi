@@ -29,6 +29,14 @@ Shellumi separates **reusable identities** from **host-specific credentials** an
 - **SSH Agent Integration:** Uses Unix `ssh-agent` (`SSH_AUTH_SOCK`) or compatible Windows SSH agents. Agent forwarding is **never** enabled silently and displays a security warning.
 - **Key Generation:** Generate Ed25519 keypairs via the Keychain view or `shellumi-cli keygen [--comment <comment>]`.
 
+### Choose a private key file
+
+In **Keychain → New identity**, select **SSH key**, then choose **Browse…**
+beside the private-key path or enter the path manually. **Browse…** is also
+available when entering an SSH key for a Host or creating an SSH identity
+in the Group Inspector. Choosing a file sets the draft path only; it does
+not copy the key, change its permissions, or save the draft.
+
 ### Review detected SSH keys
 
 When Keychain finds supported files under `~/.ssh`, expand **Review new SSH keys** and compare the filenames and public fingerprints. **Use on this device** links the file without changing it or copying its private contents. **Ignore** suppresses the fingerprint on this installation. Already linked identities are not changed. Agent-only keys can still be used with an SSH Agent identity; the app does not import them or hardware-backed private material. Local links are not portable private keys. **Import into vault** is available for eligible protected keys, subject to the restrictions below.
@@ -66,8 +74,10 @@ When editing a host or identity that already has a stored secret:
 
 ## Import a discovered SSH key into the personal vault
 
-In **Keychain → Review new SSH keys** or **Keychain → New identity → Choose a detected SSH key**, **Use on this device** links the source
-file without copying it. The New identity picker creates an identity with the key filename and your device login; fill in the form manually if you want your own name or username. Use **Ignore** to stop Shellumi suggesting that fingerprint on this device. **Import into vault** is a separate choice for
+In **Keychain → Review new SSH keys** or **Keychain → New identity → SSH key → Choose a detected SSH key**, **Use on this device** links the source
+file without copying it. The detected-key action stays visible in the SSH key
+form but is unavailable after you enter form values, or when there are no
+unreviewed keys. The detected-key picker creates an identity with the key filename and your device login; fill in the form manually if you want your own name or username. Use **Ignore** to stop Shellumi suggesting that fingerprint on this device. **Import into vault** is a separate choice for
 supported passphrase-protected OpenSSH Ed25519 or RSA software keys. It leaves
 the original file untouched. Imported identities are available for direct saved
 SSH hosts in the encrypted default personal vault, with standard Drive sync off.

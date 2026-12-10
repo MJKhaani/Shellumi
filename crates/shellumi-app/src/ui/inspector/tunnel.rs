@@ -16,6 +16,7 @@ use gpui::{
 };
 use shellumi_core::{ForwardingType, PortForwardRule};
 use shellumi_storage::HostStore;
+use shellumi_ui::components::action_icon::ActionIcon;
 
 impl Shellumi {
     /// Render the unified Tunnel Inspector for viewing, running, or editing a port forward rule.
@@ -103,23 +104,15 @@ impl Shellumi {
             .text_color(rgb(MacTheme::ACCENT_BLUE))
             .child("Tunnel");
 
-        let edit_btn = div()
-            .id("inspector-edit-tunnel-btn")
-            .px_2p5()
-            .py_1()
-            .rounded_md()
-            .bg(surface())
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text_primary())
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.open_tunnel_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
-            }))
-            .child("Edit");
+        let edit_btn = AppButton::with_icon(
+            "inspector-edit-tunnel-btn",
+            "Edit",
+            ButtonVariant::Secondary,
+            ActionIcon::Edit,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.open_tunnel_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
+        }));
 
         let close_btn = InspectorShell::close_button(
             "close-tunnel-inspector-btn",
@@ -134,11 +127,11 @@ impl Shellumi {
             t_name.clone(),
             Some(type_display),
             Some(badge.into_any_element()),
-            Some(edit_btn.into_any_element()),
+            None,
             Some(close_btn),
         );
 
-        let mut body = div().flex().flex_col().gap_4();
+        let mut body = div().flex().flex_col().gap_3();
 
         let is_running = self
             .tabs
@@ -146,43 +139,38 @@ impl Shellumi {
             .any(|t| t.name == format!("Tunnel: {}", t_name));
 
         // Action buttons
-        let actions_row = div()
-            .flex()
-            .gap_2()
-            .child(
-                AppButton::new(
-                    "tunnel-view-toggle-btn",
-                    if is_running {
-                        "Stop Tunnel"
-                    } else {
-                        "Start Tunnel"
-                    },
-                    if is_running {
-                        ButtonVariant::Secondary
-                    } else {
-                        ButtonVariant::Primary
-                    },
-                )
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    app.toggle_saved_tunnel(id_val, window, cx);
-                })),
+        let actions_row = div().flex().flex_wrap().gap_2().child(
+            AppButton::with_icon(
+                "tunnel-view-toggle-btn",
+                if is_running {
+                    "Stop Tunnel"
+                } else {
+                    "Start Tunnel"
+                },
+                if is_running {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Primary
+                },
+                if is_running {
+                    ActionIcon::Stop
+                } else {
+                    ActionIcon::Play
+                },
             )
-            .child(
-                AppButton::new(
-                    "tunnel-view-delete-btn",
-                    "Delete Port Forward",
-                    ButtonVariant::Danger,
-                )
-                .on_click({
-                    let name_for_del = t_name.clone();
-                    cx.listener(move |app, _, _, cx| {
-                        app.delete_confirm =
-                            Some(crate::DeleteTarget::Tunnel(id_val, name_for_del.clone()));
-                        cx.notify();
-                    })
-                }),
-            );
-        body = body.child(actions_row);
+            .on_click(cx.listener(move |app, _, window, cx| {
+                app.toggle_saved_tunnel(id_val, window, cx);
+            })),
+        );
+        let delete = InspectorShell::trash("tunnel-view-delete-btn", "Delete Port Forward")
+            .on_click({
+                let name_for_del = t_name.clone();
+                cx.listener(move |app, _, _, cx| {
+                    app.delete_confirm =
+                        Some(crate::DeleteTarget::Tunnel(id_val, name_for_del.clone()));
+                    cx.notify();
+                })
+            });
 
         // Configuration details
         let mut config_items = div().flex().flex_col().gap_1();
@@ -204,7 +192,16 @@ impl Shellumi {
             );
         body = body.child(simple_section("Port Forward Configuration", config_items));
 
-        InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
+        InspectorShell::new(
+            header,
+            body,
+            Some(InspectorShell::footer(
+                actions_row.child(edit_btn),
+                None::<Div>,
+                Some(delete.into_any_element()),
+            )),
+            self.active_inspector_width(),
+        )
     }
 
     /// Render tunnel inspector in Edit or Create mode.
@@ -300,14 +297,7 @@ impl Shellumi {
             ));
         }
 
-        let mut footer = div()
-            .p_3()
-            .border_t_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .bg(surface())
-            .flex()
-            .flex_col()
-            .gap_2();
+        let mut footer = InspectorShell::footer_surface().flex().flex_col().gap_2();
 
         if let Some(ref err) = form.error {
             footer = footer.child(error_notice(err.clone()));
@@ -320,10 +310,11 @@ impl Shellumi {
             .justify_end()
             .gap_2()
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "tunnel-inspector-cancel-btn",
                     "Cancel",
                     ButtonVariant::Ghost,
+                    ActionIcon::Close,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     if !app.tunnel_form.as_ref().is_some_and(|f| f.saving) {
@@ -332,16 +323,18 @@ impl Shellumi {
                 })),
             )
             .child(if is_saving {
-                AppButton::new(
+                AppButton::with_icon(
                     "tunnel-inspector-save-btn",
                     "Saving…",
                     ButtonVariant::Secondary,
+                    ActionIcon::Save,
                 )
             } else {
-                AppButton::new(
+                AppButton::with_icon(
                     "tunnel-inspector-save-btn",
                     if is_create { "Create" } else { "Save" },
                     ButtonVariant::Primary,
+                    ActionIcon::Save,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.save_tunnel_inspector(cx);

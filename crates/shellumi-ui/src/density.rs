@@ -90,7 +90,7 @@ impl Element for CompactElement {
 /// Shared field and combo height across Input, ComboBox and its menu anchor.
 pub fn field_height(default: f32) -> f32 {
     if is_compact() {
-        28.0
+        25.0
     } else {
         default
     }
@@ -107,7 +107,7 @@ mod tests {
     fn compact_density_is_scoped_and_restores_the_normal_metrics() {
         assert!(!is_compact());
         compact_scope(|| {
-            assert_eq!(field_height(34.0), 28.0);
+            assert_eq!(field_height(34.0), 25.0);
             compact_scope(|| assert!(is_compact()));
             assert!(is_compact());
         });

@@ -17,6 +17,7 @@ use gpui::{
 use shellumi_core::workspace::WorkspaceSplitTree;
 use shellumi_core::{WorkspaceLayout, WorkspaceSession, WorkspaceSessionKind};
 use shellumi_storage::HostStore;
+use shellumi_ui::components::action_icon::ActionIcon;
 
 impl Shellumi {
     /// Render the unified Workspace Inspector for viewing or editing multi-session workspaces.
@@ -71,24 +72,6 @@ impl Shellumi {
             .text_color(text_primary())
             .child("Workspace");
 
-        let edit_btn = div()
-            .id("inspector-edit-workspace-btn")
-            .px_2p5()
-            .py_1()
-            .rounded_md()
-            .bg(surface())
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text_primary())
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.open_workspace_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
-            }))
-            .child("Edit");
-
         let close_btn = InspectorShell::close_button(
             "close-workspace-inspector-btn",
             false,
@@ -104,11 +87,11 @@ impl Shellumi {
                 session_count, layout_str
             )),
             Some(badge.into_any_element()),
-            Some(edit_btn.into_any_element()),
+            None,
             Some(close_btn),
         );
 
-        let mut body = div().flex().flex_col().gap_4();
+        let mut body = div().flex().flex_col().gap_3();
 
         // Action buttons
         let delete_name = ws_name.clone();
@@ -117,34 +100,34 @@ impl Shellumi {
             .flex_wrap()
             .gap_2()
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "workspace-view-launch-btn",
                     "Launch Workspace",
                     ButtonVariant::Primary,
+                    ActionIcon::Play,
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     app.load_workspace(id_val, window, cx);
                 })),
             )
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "workspace-view-edit-btn",
                     "Edit Layout",
                     ButtonVariant::Secondary,
+                    ActionIcon::Edit,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.open_workspace_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
                 })),
-            )
-            .child(
-                AppButton::new("workspace-view-delete-btn", "Delete", ButtonVariant::Danger)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.delete_confirm =
-                            Some(crate::DeleteTarget::Workspace(id_val, delete_name.clone()));
-                        cx.notify();
-                    })),
             );
-        body = body.child(actions_row);
+        let delete = InspectorShell::trash("workspace-view-delete-btn", "Delete").on_click(
+            cx.listener(move |app, _, _, cx| {
+                app.delete_confirm =
+                    Some(crate::DeleteTarget::Workspace(id_val, delete_name.clone()));
+                cx.notify();
+            }),
+        );
 
         // Details
         let mut details_items = div().flex().flex_col().gap_1();
@@ -162,7 +145,16 @@ impl Shellumi {
         }
         body = body.child(simple_section("Terminal sessions", members));
 
-        InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
+        InspectorShell::new(
+            header,
+            body,
+            Some(InspectorShell::footer(
+                actions_row,
+                None::<Div>,
+                Some(delete.into_any_element()),
+            )),
+            self.active_inspector_width(),
+        )
     }
 
     /// Render workspace inspector in Edit or Create mode.
@@ -203,7 +195,7 @@ impl Shellumi {
             );
         };
 
-        let mut body = div().flex().flex_col().gap_4().p_1();
+        let mut body = div().flex().flex_col().gap_3().p_1();
 
         if let Some(err) = &form.error {
             body = body.child(error_notice(err));
@@ -213,13 +205,7 @@ impl Shellumi {
         let name_input = form.name.clone();
         body = body.child(crate::ui::components::form::required_field(
             "Workspace Name",
-            div()
-                .border_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .rounded_md()
-                .bg(surface())
-                .p_2()
-                .child(name_input),
+            name_input,
         ));
 
         // A live capture is a snapshot, not a new layout template.
@@ -282,16 +268,7 @@ impl Shellumi {
 
         // Description input
         let desc_input = form.description.clone();
-        body = body.child(simple_field(
-            "Description (Optional)",
-            div()
-                .border_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .rounded_md()
-                .bg(surface())
-                .p_2()
-                .child(desc_input),
-        ));
+        body = body.child(simple_field("Description (Optional)", desc_input));
 
         // Edit the actual ordered pane membership, not just workspace metadata.
         let mut sessions = div().flex().flex_col().gap_2();
@@ -315,7 +292,7 @@ impl Shellumi {
                         session.name
                     )))
                     .child(
-                        AppButton::new(
+                        AppButton::with_icon(
                             ("workspace-broadcast-exclusion", index),
                             if session.excluded_from_broadcast {
                                 "Excluded"
@@ -323,6 +300,7 @@ impl Shellumi {
                                 "Broadcast"
                             },
                             ButtonVariant::Secondary,
+                            ActionIcon::Confirm,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             if let Some(session) = app
@@ -336,10 +314,11 @@ impl Shellumi {
                         })),
                     )
                     .child(
-                        AppButton::new(
+                        AppButton::with_icon(
                             ("workspace-remove-pane", index),
                             "Remove",
                             ButtonVariant::Secondary,
+                            ActionIcon::Trash,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             if let Some(form) = &mut app.workspace_form {
@@ -453,30 +432,28 @@ impl Shellumi {
         body = body.child(simple_section("Terminal sessions", sessions));
 
         let is_saving = form.saving;
-        let footer = div()
-            .p_3()
-            .border_t_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .bg(surface())
+        let footer = InspectorShell::footer_surface()
             .flex()
             .items_center()
             .justify_end()
             .gap_2()
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "workspace-inspector-cancel-btn",
                     "Cancel",
                     ButtonVariant::Ghost,
+                    ActionIcon::Close,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.inspector_back(cx);
                 })),
             )
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "workspace-inspector-save-btn",
                     if is_saving { "Saving…" } else { "Save" },
                     ButtonVariant::Primary,
+                    ActionIcon::Save,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     if let Some(f) = &app.workspace_form {

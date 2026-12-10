@@ -17,6 +17,7 @@ use gpui::{
 };
 use shellumi_core::{VaultContext, VaultId, VaultLocation, VaultManifest};
 use shellumi_storage::HostStore;
+use shellumi_ui::components::action_icon::ActionIcon;
 
 impl Shellumi {
     /// Render the unified Vault Inspector for viewing or editing vaults.
@@ -82,26 +83,18 @@ impl Shellumi {
             .text_color(rgb(MacTheme::WARNING))
             .child(mode_str);
 
-        let edit_btn = div()
-            .id("inspector-edit-vault-btn")
-            .px_2p5()
-            .py_1()
-            .rounded_md()
-            .bg(surface())
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text_primary())
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener({
-                let id_clone = v_id.clone();
-                move |app, _, _, cx| {
-                    app.open_vault_inspector_mode(Some(id_clone.clone()), InspectorMode::Edit, cx);
-                }
-            }))
-            .child("Edit");
+        let edit_btn = AppButton::with_icon(
+            "inspector-edit-vault-btn",
+            "Edit",
+            ButtonVariant::Secondary,
+            ActionIcon::Edit,
+        )
+        .on_click(cx.listener({
+            let id_clone = v_id.clone();
+            move |app, _, _, cx| {
+                app.open_vault_inspector_mode(Some(id_clone.clone()), InspectorMode::Edit, cx);
+            }
+        }));
 
         let close_btn = InspectorShell::close_button(
             "close-vault-inspector-btn",
@@ -115,28 +108,34 @@ impl Shellumi {
             v_name.clone(),
             Some(format!("Vault ID: {}", v_id)),
             Some(badge.into_any_element()),
-            Some(edit_btn.into_any_element()),
+            None,
             Some(close_btn),
         );
 
-        let mut body = div().flex().flex_col().gap_4();
+        let mut body = div().flex().flex_col().gap_3();
 
         // Action buttons
         let mut actions_row = div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .child(
-                AppButton::new("vault-view-sync-btn", "Sync Now", ButtonVariant::Primary).on_click(
-                    cx.listener(|app, _, _, cx| {
-                        app.sync_active_vault(cx);
-                    }),
-                ),
+                AppButton::with_icon(
+                    "vault-view-sync-btn",
+                    "Sync Now",
+                    ButtonVariant::Primary,
+                    ActionIcon::Refresh,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.sync_active_vault(cx);
+                })),
             )
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "vault-view-lock-btn",
                     "Lock Vault",
                     ButtonVariant::Secondary,
+                    ActionIcon::Lock,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.lock_active_vault(cx);
@@ -147,36 +146,31 @@ impl Shellumi {
             v_id == shellumi_storage::LEGACY_LOCAL_VAULT_ID || data_path::is_default_vault(&v_id);
         if !is_active && !is_default {
             let unregister_id = v_id.clone();
-            actions_row = actions_row
-                .child(
-                    AppButton::new(
-                        "vault-view-unregister-btn",
-                        "Unregister",
-                        ButtonVariant::Secondary,
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.unregister_vault_inspector(&unregister_id, cx);
-                    })),
+            actions_row = actions_row.child(
+                AppButton::with_icon(
+                    "vault-view-unregister-btn",
+                    "Unregister",
+                    ButtonVariant::Secondary,
+                    ActionIcon::Link,
                 )
-                .child({
-                    let delete_id = v_id.clone();
-                    let delete_name = v_name.clone();
-                    AppButton::new(
-                        "vault-view-delete-btn",
-                        "Delete (Archive)",
-                        ButtonVariant::Danger,
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.delete_confirm = Some(crate::DeleteTarget::Vault(
-                            delete_id.clone(),
-                            delete_name.clone(),
-                        ));
-                        cx.notify();
-                    }))
-                });
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.unregister_vault_inspector(&unregister_id, cx);
+                })),
+            );
         }
-
-        body = body.child(actions_row);
+        let delete = (!is_active && !is_default).then(|| {
+            let delete_id = v_id.clone();
+            let delete_name = v_name.clone();
+            InspectorShell::trash("vault-view-delete-btn", "Delete (Archive)")
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.delete_confirm = Some(crate::DeleteTarget::Vault(
+                        delete_id.clone(),
+                        delete_name.clone(),
+                    ));
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
 
         // Details
         let mut details_items = div().flex().flex_col().gap_1();
@@ -189,7 +183,16 @@ impl Shellumi {
         }
         body = body.child(simple_section("Vault Security & Sync", details_items));
 
-        InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
+        InspectorShell::new(
+            header,
+            body,
+            Some(InspectorShell::footer(
+                actions_row.child(edit_btn),
+                None::<Div>,
+                delete,
+            )),
+            self.active_inspector_width(),
+        )
     }
 
     /// Render vault inspector in Edit or Create mode.
@@ -226,7 +229,7 @@ impl Shellumi {
             );
         };
 
-        let mut body = div().flex().flex_col().gap_4().p_1();
+        let mut body = div().flex().flex_col().gap_3().p_1();
 
         if let Some(err) = &form.error {
             body = body.child(error_notice(err));
@@ -432,26 +435,28 @@ impl Shellumi {
             "Save"
         };
 
-        let footer = div()
-            .p_3()
-            .border_t_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .bg(surface())
+        let footer = InspectorShell::footer_surface()
             .flex()
             .items_center()
             .justify_end()
             .gap_2()
             .child(
-                AppButton::new("vault-inspector-cancel-btn", "Cancel", ButtonVariant::Ghost)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.inspector_back(cx);
-                    })),
+                AppButton::with_icon(
+                    "vault-inspector-cancel-btn",
+                    "Cancel",
+                    ButtonVariant::Ghost,
+                    ActionIcon::Close,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.inspector_back(cx);
+                })),
             )
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "vault-inspector-save-btn",
                     save_label,
                     ButtonVariant::Primary,
+                    ActionIcon::Save,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     if let Some(f) = &app.vault_form {

@@ -1,6 +1,6 @@
 //! A compact single-choice control for a small number of related options.
 
-use crate::theme::{accent_blue, rgb, ShellumiTheme};
+use crate::theme::{accent_blue, rgb, AppScheme, ShellumiTheme};
 use gpui::{div, prelude::*, px, Div, ElementId, FocusHandle, FontWeight, SharedString, Stateful};
 
 /// Compact is intended for dense surfaces such as inspectors.
@@ -31,6 +31,7 @@ pub fn segmented_group(id: impl Into<ElementId>, size: SegmentSize) -> Stateful<
         .flex()
         .flex_shrink_0()
         .overflow_hidden()
+        .when(size == SegmentSize::Compact, |s| s.p(px(2.0)).gap(px(2.0)))
         .rounded(px(radius))
         .border_1()
         .border_color(rgb(ShellumiTheme::BORDER))
@@ -48,19 +49,36 @@ pub fn segment(
     focus: &FocusHandle,
 ) -> Stateful<Div> {
     let (height, text, padding) = size.metrics();
+    let compact = size == SegmentSize::Compact;
+    let (selected_bg, selected_fg) = match AppScheme::current().effective() {
+        AppScheme::Light => (0xdceafd, 0x123f76),
+        AppScheme::Midnight => (0x335a83, 0xffffff),
+        _ => (0x304c6d, 0xeaf3ff),
+    };
     div()
         .id(id)
         .flex_1()
         .flex()
         .min_w_0()
-        .h(px(height))
+        .h(px(if compact { height - 4.0 } else { height }))
         .px(px(padding))
         .items_center()
         .justify_center()
-        .when(!first, |s| {
+        .when(compact, |s| {
+            s.rounded(px(4.0))
+                .border_1()
+                .border_color(gpui::transparent_black())
+        })
+        .when(!first && !compact, |s| {
             s.border_l_1().border_color(rgb(ShellumiTheme::BORDER))
         })
-        .when(selected, |s| s.bg(rgb(ShellumiTheme::SURFACE_ACTIVE)))
+        .when(selected, |s| {
+            if compact {
+                s.bg(gpui::rgb(selected_bg))
+            } else {
+                s.bg(rgb(ShellumiTheme::SURFACE_ACTIVE))
+            }
+        })
         .text_size(px(text))
         .font_weight(if selected {
             FontWeight::SEMIBOLD
@@ -72,10 +90,19 @@ pub fn segment(
         } else {
             ShellumiTheme::TEXT_TERTIARY
         }))
+        .when(selected && compact, |s| {
+            s.text_color(gpui::rgb(selected_fg))
+        })
         .when(enabled, |s| {
             s.track_focus(focus)
                 .cursor_pointer()
-                .focus(|s| s.border_b_2().border_color(accent_blue()))
+                .focus(move |s| {
+                    if compact {
+                        s.border_color(accent_blue())
+                    } else {
+                        s.border_b_2().border_color(accent_blue())
+                    }
+                })
                 .hover(move |s| {
                     if selected {
                         s

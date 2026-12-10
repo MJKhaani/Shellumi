@@ -10,7 +10,7 @@ Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and V
 
 - An unlocked local or remote vault.
 - Open **Hosts** from the left navigation rail (or press the Hosts shortcut in [Keyboard Shortcuts](../reference/keyboard-shortcuts.md)).
-- Click **New Host** or **New Group** to open the right-hand Inspector, or select any host or group to view and edit it in the Inspector.
+- Click **New Host** or **New Group** to open the right-hand Inspector, or select any host or group to view and edit it. The bottom bar holds the record’s actions. The trash icon at the bottom left asks for confirmation before deleting; Save and Cancel stay on the right.
 
 ---
 
@@ -61,7 +61,7 @@ To invite someone to a server-backed team vault, use **Team and profile options 
 - **Creating & Selecting Groups:** Click **New group** in the Hosts toolbar. Select a saved identity or use **Create SSH identity** or **Create Windows identity** to enter a new one without leaving the Inspector. **Create and select** stores the reusable identity immediately. Click **Save** on the group to apply it. An identity created this way remains available in Keychain even if you discard the group draft. Empty groups do not require a placeholder host. Click a group card to open its Inspector. Use **Open group** in the Inspector to show its own hosts and hosts in every nested subgroup. Use the Inspector for editing, removal, connection and collaboration actions. Existing tags are preserved on editing; the group editor supports choosing a parent and separate protocol identities.
 - **Configuration Inheritance:** The nearest compatible group identity supplies inherited credentials, unless the host has an explicit identity, its own credentials, or an explicit Ask on Connect choice. See [vault compatibility below](#nested-groups-and-group-identities-schema-34).
 - **Tags, Search & Sorting:** Filter hosts by group, tag, or search query in the Hosts toolbar.
-- **Duplicating & Moving Hosts:** Duplicate an existing host to clone its protocol settings, or reassign its **Group** in the Inspector. Moving or copying hosts across *different* vaults requires an explicit cross-vault action so credentials never leak silently.
+- **Moving Hosts:** Reassign a host’s **Group** in the Inspector. Moving or copying hosts across *different* vaults requires an explicit cross-vault action so credentials never leak silently.
 
 ---
 

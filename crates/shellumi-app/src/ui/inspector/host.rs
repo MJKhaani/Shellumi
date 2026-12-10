@@ -17,6 +17,7 @@ use gpui::{
     div, prelude::*, px, Context, Div, Focusable, FontWeight, IntoElement, ParentElement, Stateful,
     Styled, Window,
 };
+use shellumi_ui::components::action_icon::ActionIcon;
 
 /// Rank by the number of hosts in each group's subtree. Results are bounded,
 /// with stable name ordering when host counts tie.
@@ -120,7 +121,6 @@ impl Shellumi {
 
         let host_clone = host.clone();
         let sftp_host = host.clone();
-        let dup_host = host.clone();
         let host_name = host.name.clone();
         let id_val = host.id;
         let supports_sftp = host.protocol().supports_sftp();
@@ -136,23 +136,15 @@ impl Shellumi {
             .text_color(rgb(MacTheme::ACCENT_BLUE))
             .child(protocol_display.clone());
 
-        let edit_btn = div()
-            .id("inspector-edit-host-btn")
-            .px_2p5()
-            .py_1()
-            .rounded_md()
-            .bg(surface())
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text_primary())
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.open_host_inspector(Some(id_val), InspectorMode::Edit, cx);
-            }))
-            .child("Edit");
+        let edit_btn = AppButton::with_icon(
+            "inspector-edit-host-btn",
+            "Edit",
+            ButtonVariant::Secondary,
+            ActionIcon::Edit,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.open_host_inspector(Some(id_val), InspectorMode::Edit, cx);
+        }));
 
         let close_btn = InspectorShell::close_button(
             "close-host-inspector-btn",
@@ -171,12 +163,12 @@ impl Shellumi {
                 host.destination.port().get(),
             )),
             Some(badge.into_any_element()),
-            Some(edit_btn.into_any_element()),
+            None,
             Some(close_btn),
         );
 
         // Body content
-        let mut body = div().flex().flex_col().gap_4();
+        let mut body = div().flex().flex_col().gap_3();
         if let Some(logo) = self.saved_host_logo(host) {
             body = body.child(
                 div()
@@ -200,10 +192,11 @@ impl Shellumi {
             "Connect"
         };
         actions_row = actions_row.child(
-            AppButton::new(
+            AppButton::with_icon(
                 "inspector-connect-btn",
                 connect_label,
                 ButtonVariant::Primary,
+                ActionIcon::Play,
             )
             .on_click(cx.listener(move |app, _, window, cx| {
                 app.connect(&host_clone, window, cx);
@@ -213,10 +206,11 @@ impl Shellumi {
         if host.protocol() == ConnectionProtocol::Ssh && self.desktop.preferences.allow_ssh_v1 {
             let legacy_host = host.clone();
             actions_row = actions_row.child(
-                AppButton::new(
+                AppButton::with_icon(
                     "inspector-ssh-v1-btn",
                     "Connect SSHv1",
                     ButtonVariant::Secondary,
+                    ActionIcon::Confirm,
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     app.launch_ssh_v1(&legacy_host, window, cx);
@@ -227,25 +221,17 @@ impl Shellumi {
         // SFTP button (if supported)
         if supports_sftp {
             actions_row = actions_row.child(
-                AppButton::new("inspector-sftp-btn", "SFTP", ButtonVariant::Secondary).on_click(
-                    cx.listener(move |app, _, window, cx| {
-                        app.connect_sftp(&sftp_host, window, cx);
-                    }),
-                ),
+                AppButton::with_icon(
+                    "inspector-sftp-btn",
+                    "SFTP",
+                    ButtonVariant::Secondary,
+                    ActionIcon::Folder,
+                )
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.connect_sftp(&sftp_host, window, cx);
+                })),
             );
         }
-
-        // Duplicate button
-        actions_row = actions_row.child(
-            AppButton::new(
-                "inspector-duplicate-btn",
-                "Duplicate",
-                ButtonVariant::Secondary,
-            )
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.duplicate_host(&dup_host, cx);
-            })),
-        );
 
         // Connection section
         let mut conn_items = div().flex().flex_col().gap_1();
@@ -453,26 +439,20 @@ impl Shellumi {
             }
         }
 
-        // Destructive Action: Delete host
-        let delete_row = div()
-            .pt_4()
-            .border_t_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .child(
-                AppButton::new(
-                    "inspector-delete-host-btn",
-                    "Delete Host",
-                    ButtonVariant::Danger,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.delete_confirm = Some(crate::DeleteTarget::Host(id_val, host_name.clone()));
-                    cx.notify();
-                })),
-            );
+        let delete = InspectorShell::trash("inspector-delete-host-btn", "Delete Host").on_click(
+            cx.listener(move |app, _, _, cx| {
+                app.delete_confirm = Some(crate::DeleteTarget::Host(id_val, host_name.clone()));
+                cx.notify();
+            }),
+        );
         InspectorShell::new(
             header,
-            body.child(delete_row),
-            Some(InspectorShell::footer(actions_row, None::<Div>, None)),
+            body,
+            Some(InspectorShell::footer(
+                actions_row.child(edit_btn),
+                None::<Div>,
+                Some(delete.into_any_element()),
+            )),
             self.active_inspector_width(),
         )
     }
@@ -545,10 +525,11 @@ impl Shellumi {
                 .child(self.render_serial_device_picker(form, cx))
                 .child(required_field("Baud Rate", form.serial_baud.clone()))
                 .child(
-                    AppButton::new(
+                    AppButton::with_icon(
                         "serial-console-preset",
                         "Console: 9600 8N1",
                         ButtonVariant::Secondary,
+                        ActionIcon::Confirm,
                     )
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.apply_host_edit(
@@ -701,14 +682,7 @@ impl Shellumi {
         }
 
         // Footer with Cancel, Save, and optional error notice
-        let mut footer = div()
-            .p_3()
-            .border_t_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .bg(surface())
-            .flex()
-            .flex_col()
-            .gap_2();
+        let mut footer = InspectorShell::footer_surface().flex().flex_col().gap_2();
 
         if let Some(ref err) = self.form_error {
             footer = footer.child(crate::ui::components::error_notice(err.clone()));
@@ -721,21 +695,31 @@ impl Shellumi {
             .justify_end()
             .gap_2()
             .child(
-                AppButton::new("inspector-cancel-btn", "Cancel", ButtonVariant::Ghost).on_click(
-                    cx.listener(|app, _, _, cx| {
-                        if !app.saving {
-                            app.inspector_back(cx);
-                        }
-                    }),
-                ),
+                AppButton::with_icon(
+                    "inspector-cancel-btn",
+                    "Cancel",
+                    ButtonVariant::Ghost,
+                    ActionIcon::Close,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if !app.saving {
+                        app.inspector_back(cx);
+                    }
+                })),
             )
             .child(if is_saving {
-                AppButton::new("inspector-save-btn", "Saving…", ButtonVariant::Secondary)
+                AppButton::with_icon(
+                    "inspector-save-btn",
+                    "Saving…",
+                    ButtonVariant::Secondary,
+                    ActionIcon::Save,
+                )
             } else {
-                AppButton::new(
+                AppButton::with_icon(
                     "inspector-save-btn",
                     if is_create { "Create" } else { "Save" },
                     ButtonVariant::Primary,
+                    ActionIcon::Save,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.save_host(cx);
@@ -1302,16 +1286,15 @@ impl Shellumi {
                 match form.credential_kind {
                     shellumi_core::CredentialKind::SshKey => {
                         section = section
-                            .child(
-                                crate::ui::components::TextField::new(
-                                    "Private Key Path",
-                                    form.auth_key_path.clone(),
-                                )
-                                .required(
-                                    form.persistence_choice
-                                        == crate::HostPersistenceChoice::SaveAsIdentity,
-                                ),
-                            )
+                            .child(self.render_inspector_key_path(
+                                "browse-host-private-key",
+                                "SSH private key path",
+                                form.persistence_choice
+                                    == crate::HostPersistenceChoice::SaveAsIdentity,
+                                super::identity::InspectorKeyPathOwner::Host,
+                                &form.auth_key_path,
+                                cx,
+                            ))
                             .when(
                                 !has_passphrase
                                     || form.passphrase_update_action == SecretChange::Replace,
@@ -1781,7 +1764,7 @@ impl Shellumi {
             }
             if !form.serial_scan_pending {
                 list = list.child(
-                    AppButton::new("serial-device-refresh", "Refresh devices", ButtonVariant::Ghost)
+                    AppButton::with_icon("serial-device-refresh", "Refresh devices", ButtonVariant::Ghost, ActionIcon::Refresh)
                         .on_click(cx.listener(move |app, _, _, cx| app.refresh_serial_devices(generation, cx))),
                 );
             }
@@ -2004,28 +1987,6 @@ impl Shellumi {
                     .text_color(text_primary())
                     .child(value),
             )
-    }
-
-    /// Duplicate a host with "(Copy)" suffix.
-    pub(crate) fn duplicate_host(&mut self, source: &SavedHost, cx: &mut Context<Self>) {
-        let mut copy = source.clone();
-        copy.id = 0;
-        copy.name = format!("{} (Copy)", source.name);
-        self.edit_host(Some(&copy), cx);
-        if let Some(form) = &mut self.form {
-            form.id = None;
-            form.name.update(cx, |input, cx| {
-                input.set_value(&format!("{} (Copy)", source.name), cx);
-            });
-        }
-        let vault_id = self.active_vault_id.clone();
-        self.inspector_coordinator.open(
-            vault_id,
-            InspectorTarget::Host(None),
-            InspectorMode::Create,
-            None,
-        );
-        cx.notify();
     }
 }
 

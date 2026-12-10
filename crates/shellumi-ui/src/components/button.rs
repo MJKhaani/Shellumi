@@ -1,6 +1,7 @@
 #![allow(dead_code, clippy::new_ret_no_self)]
 //! Standard button primitives using shared cross-platform design tokens.
 
+use super::action_icon::ActionIcon;
 use crate::theme::{rgb, AppScheme, ShellumiTheme};
 use gpui::{
     div, prelude::*, px, AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Render,
@@ -136,9 +137,9 @@ impl ButtonSize {
     fn metrics(self) -> (f32, f32, f32) {
         if crate::density::is_compact() {
             return match self {
-                Self::Sm => (23.0, 7.0, 0.75),
-                Self::Md => (28.0, 9.0, 0.875),
-                Self::Lg => (31.0, 11.0, 0.95),
+                Self::Sm => (22.0, 6.0, 0.72),
+                Self::Md => (25.0, 8.0, 0.77),
+                Self::Lg => (28.0, 10.0, 0.82),
             };
         }
         match self {
@@ -168,6 +169,28 @@ impl AppButton {
         size: ButtonSize,
     ) -> Stateful<Div> {
         Self::control(id, variant, size, false).child(label.into())
+    }
+
+    /// Labeled action with a monochrome icon inheriting its semantic foreground.
+    pub fn with_icon(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        variant: ButtonVariant,
+        icon: ActionIcon,
+    ) -> Stateful<Div> {
+        Self::with_icon_sized(id, label, variant, ButtonSize::Md, icon)
+    }
+
+    pub fn with_icon_sized(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        variant: ButtonVariant,
+        size: ButtonSize,
+        icon: ActionIcon,
+    ) -> Stateful<Div> {
+        Self::control(id, variant, size, false)
+            .child(icon.render())
+            .child(label.into())
     }
 
     /// Shared surface for text, icon+text, icon-only, and selected toolbar controls.
@@ -248,6 +271,14 @@ impl AppButton {
 
     /// Disabled actions have no click listener, hover, or pressed styling.
     pub fn disabled(label: impl Into<SharedString>, size: ButtonSize) -> Div {
+        Self::disabled_action(label, size, None)
+    }
+
+    pub fn disabled_action(
+        label: impl Into<SharedString>,
+        size: ButtonSize,
+        icon: Option<ActionIcon>,
+    ) -> Div {
         let (height, padding, font_size) = size.metrics();
         let colors = ButtonPalette::for_scheme(AppScheme::current()).disabled;
         div()
@@ -263,6 +294,8 @@ impl AppButton {
             .items_center()
             .justify_center()
             .cursor_not_allowed()
+            .gap_1p5()
+            .children(icon.map(ActionIcon::render))
             .child(label.into())
     }
 }

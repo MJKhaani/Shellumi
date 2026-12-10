@@ -51,3 +51,11 @@ The unified Inspector scopes compact density to its own rendering subtree.
 Shared button, field, and combo metrics retain their standard size outside
 that scope. Disclosures and compact segmented controls do not change draft
 authorization, storage, or inspector navigation semantics.
+
+The dock applies the measured Inspector width to the outer workspace flex
+item, so Host and other inventory content retains the remaining width. The
+shared Inspector shell keeps the header and footer outside its scrollable
+form. Saved-record actions live in the footer, with destructive actions
+isolated at the left. Standard action buttons inherit themed foreground
+colors and use the embedded OFL-licensed Shellumi Action Icons typeface;
+entity and operating-system icons still use the Shellumi icon pack.

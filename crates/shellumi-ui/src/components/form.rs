@@ -93,7 +93,10 @@ pub fn combo_box_trigger(
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .text_sm()
+                .when(crate::density::is_compact(), |s| {
+                    s.text_size(crate::density::input_text_size())
+                })
+                .when(!crate::density::is_compact(), |s| s.text_sm())
                 .text_color(text_primary())
                 .child(value.into()),
         )
@@ -115,7 +118,7 @@ pub fn combo_box_option(
         .id(id)
         .w_full()
         .min_w_0()
-        .min_h(px(30.0))
+        .min_h(px(crate::density::field_height(30.0)))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -131,7 +134,14 @@ pub fn combo_box_option(
         .hover(|style| style.bg(rgb(ShellumiTheme::SURFACE_HOVER)))
         .justify_between()
         .text_color(text_primary())
-        .child(div().text_sm().child(label.into()))
+        .child(
+            div()
+                .when(crate::density::is_compact(), |s| {
+                    s.text_size(crate::density::input_text_size())
+                })
+                .when(!crate::density::is_compact(), |s| s.text_sm())
+                .child(label.into()),
+        )
         .child(div().flex_shrink_0().child(if selected { "✓" } else { "" }))
 }
 

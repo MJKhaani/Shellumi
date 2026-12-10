@@ -16,6 +16,7 @@ use gpui::{
 };
 use shellumi_core::{TeamMember, TeamRole};
 use shellumi_storage::HostStore;
+use shellumi_ui::components::action_icon::ActionIcon;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -76,7 +77,7 @@ impl Shellumi {
         }
         let mut body = div().flex().flex_col().gap_2().child(
             "Compare the device fingerprint with the recipient before granting this device access to saved vault credentials.",
-        ).child(AppButton::new("shared-key-device-refresh", "Find eligible member devices", ButtonVariant::Secondary)
+        ).child(AppButton::with_icon("shared-key-device-refresh", "Find eligible member devices", ButtonVariant::Secondary, ActionIcon::Refresh)
             .on_click(cx.listener(|app, _, _, cx| app.refresh_member_key_devices(cx))));
         if let Some((_, _, devices)) =
             self.member_key_choices
@@ -99,13 +100,14 @@ impl Shellumi {
                         .child(format!("Device: {}", dev.device_id))
                         .child(format!("Fingerprint: {}", dev.fingerprint))
                         .child(
-                            AppButton::new(
+                            AppButton::with_icon(
                                 gpui::SharedString::from(format!(
                                     "shared-key-grant-{}",
                                     dev.device_id
                                 )),
                                 "Grant vault key to this device",
                                 ButtonVariant::Secondary,
+                                ActionIcon::Key,
                             )
                             .on_click(cx.listener(
                                 move |app, _, _, cx| {
@@ -348,25 +350,6 @@ impl Shellumi {
                 .child(m_role.clone())
         };
 
-        let edit_mem_id = mem_id.clone();
-        let edit_btn = div()
-            .id("inspector-edit-team-btn")
-            .px_2p5()
-            .py_1()
-            .rounded_md()
-            .bg(surface())
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text_primary())
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.open_team_inspector_mode(Some(edit_mem_id.clone()), InspectorMode::Edit, cx);
-            }))
-            .child("Edit");
-
         let close_btn = InspectorShell::close_button(
             "close-team-inspector-btn",
             false,
@@ -379,11 +362,11 @@ impl Shellumi {
             m_name.clone(),
             Some("Vault Collaborator"),
             Some(badge.into_any_element()),
-            Some(edit_btn.into_any_element()),
+            None,
             Some(close_btn),
         );
 
-        let mut body = div().flex().flex_col().gap_4();
+        let mut body = div().flex().flex_col().gap_3();
 
         if let Some(ref err_msg) = self.team_enrollment_error {
             body = body.child(error_notice(err_msg.clone()));
@@ -397,11 +380,12 @@ impl Shellumi {
         let delete_id_action = mem_id.clone();
         let delete_name = m_name.clone();
 
-        let mut actions_row = div().flex().gap_2().child(
-            AppButton::new(
+        let mut actions_row = div().flex().flex_wrap().gap_2().child(
+            AppButton::with_icon(
                 "team-view-edit-btn",
                 "Change Role",
                 ButtonVariant::Secondary,
+                ActionIcon::Edit,
             )
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.open_team_inspector_mode(Some(edit_id_action.clone()), InspectorMode::Edit, cx);
@@ -412,7 +396,7 @@ impl Shellumi {
             let enroll_mem_id = mem_id.clone();
             let busy = self.team_enrollment_busy;
             actions_row = actions_row.child(
-                AppButton::new(
+                AppButton::with_icon(
                     "team-view-enroll-device-btn",
                     if busy {
                         "Enrolling..."
@@ -420,6 +404,7 @@ impl Shellumi {
                         "Enroll Current Device"
                     },
                     ButtonVariant::Primary,
+                    ActionIcon::Add,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.enroll_member_device(enroll_mem_id.clone(), "This Device".to_string(), cx);
@@ -427,23 +412,17 @@ impl Shellumi {
             );
         }
 
-        if !is_revoked {
-            actions_row = actions_row.child(
-                AppButton::new(
-                    "team-view-revoke-btn",
-                    "Revoke Access",
-                    ButtonVariant::Danger,
-                )
+        let delete = (!is_revoked).then(|| {
+            InspectorShell::trash("team-view-revoke-btn", "Revoke access")
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.delete_confirm = Some(crate::DeleteTarget::TeamMember(
                         delete_id_action.clone(),
                         delete_name.clone(),
                     ));
                     cx.notify();
-                })),
-            );
-        }
-        body = body.child(actions_row);
+                }))
+                .into_any_element()
+        });
 
         // Details
         let mut details_items = div().flex().flex_col().gap_1();
@@ -492,7 +471,7 @@ impl Shellumi {
                         token_input.clone(),
                     ))
                     .child(
-                        AppButton::new(
+                        AppButton::with_icon(
                             "team-accept-invite-btn",
                             if busy {
                                 "Accepting..."
@@ -500,6 +479,7 @@ impl Shellumi {
                                 "Accept Invitation & Enroll Device"
                             },
                             ButtonVariant::Primary,
+                            ActionIcon::People,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             let tok = token_input.read(cx).value().to_string();
@@ -592,13 +572,14 @@ impl Shellumi {
                             .flex()
                             .gap_1()
                             .child(
-                                AppButton::new(
+                                AppButton::with_icon(
                                     gpui::SharedString::from(format!(
                                         "replace-dev-{}",
                                         dev.device_id
                                     )),
                                     "Replace Keys",
                                     ButtonVariant::Secondary,
+                                    ActionIcon::Confirm,
                                 )
                                 .on_click(cx.listener(
                                     move |app, _, _, cx| {
@@ -612,13 +593,14 @@ impl Shellumi {
                                 )),
                             )
                             .child(
-                                AppButton::new(
+                                AppButton::with_icon(
                                     gpui::SharedString::from(format!(
                                         "revoke-dev-{}",
                                         dev.device_id
                                     )),
                                     "Revoke",
                                     ButtonVariant::Danger,
+                                    ActionIcon::Trash,
                                 )
                                 .on_click(cx.listener(
                                     move |app, _, _, cx| {
@@ -660,11 +642,9 @@ impl Shellumi {
                             .flex()
                             .gap_2()
                             .child(
-                                AppButton::new(
-                                    "confirm-device-revoke-btn",
+                                AppButton::with_icon("confirm-device-revoke-btn",
                                     "Confirm Revoke",
-                                    ButtonVariant::Danger,
-                                )
+                                    ButtonVariant::Danger, ActionIcon::Trash)
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.revoke_member_device(
                                         confirm_mem_id.clone(),
@@ -674,11 +654,9 @@ impl Shellumi {
                                 })),
                             )
                             .child(
-                                AppButton::new(
-                                    "cancel-device-revoke-btn",
+                                AppButton::with_icon("cancel-device-revoke-btn",
                                     "Cancel",
-                                    ButtonVariant::Secondary,
-                                )
+                                    ButtonVariant::Secondary, ActionIcon::Trash)
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.pending_device_revoke = None;
                                     cx.notify();
@@ -710,11 +688,9 @@ impl Shellumi {
                             .flex()
                             .gap_2()
                             .child(
-                                AppButton::new(
-                                    "confirm-device-replace-btn",
+                                AppButton::with_icon("confirm-device-replace-btn",
                                     "Confirm Replace Keys",
-                                    ButtonVariant::Primary,
-                                )
+                                    ButtonVariant::Primary, ActionIcon::Confirm)
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.replace_member_device_keys(
                                         confirm_mem_id.clone(),
@@ -725,11 +701,9 @@ impl Shellumi {
                                 })),
                             )
                             .child(
-                                AppButton::new(
-                                    "cancel-device-replace-btn",
+                                AppButton::with_icon("cancel-device-replace-btn",
                                     "Cancel",
-                                    ButtonVariant::Secondary,
-                                )
+                                    ButtonVariant::Secondary, ActionIcon::Close)
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.pending_device_replace = None;
                                     cx.notify();
@@ -756,10 +730,11 @@ impl Shellumi {
             if invite.token.is_some() {
                 let invitation_id = invite.invitation_id.clone();
                 btn_row = btn_row.child(
-                    AppButton::new(
+                    AppButton::with_icon(
                         "copy-invite-token-btn",
                         "Copy Invite Token",
                         ButtonVariant::Primary,
+                        ActionIcon::Paste,
                     )
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.copy_current_invitation(&invitation_id, cx);
@@ -767,10 +742,11 @@ impl Shellumi {
                 );
             }
             btn_row = btn_row.child(
-                AppButton::new(
+                AppButton::with_icon(
                     "dismiss-invite-meta-btn",
                     "Dismiss",
                     ButtonVariant::Secondary,
+                    ActionIcon::Close,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.last_created_invite = None;
@@ -781,7 +757,12 @@ impl Shellumi {
             body = body.child(simple_section("Server Invitation Created", inv_box));
         }
 
-        InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
+        InspectorShell::new(
+            header,
+            body,
+            Some(InspectorShell::footer(actions_row, None::<Div>, delete)),
+            self.active_inspector_width(),
+        )
     }
 
     fn render_enrollment_recovery(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -812,7 +793,7 @@ impl Shellumi {
                     )
                 })
                 .child(
-                    AppButton::new(
+                    AppButton::with_icon(
                         "team-resume-enrollment-btn",
                         if busy {
                             "Resuming..."
@@ -820,6 +801,7 @@ impl Shellumi {
                             "Resume Enrollment"
                         },
                         ButtonVariant::Primary,
+                        ActionIcon::Add,
                     )
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.resume_incomplete_enrollments(cx);
@@ -866,7 +848,7 @@ impl Shellumi {
             );
         };
 
-        let mut body = div().flex().flex_col().gap_4().p_1();
+        let mut body = div().flex().flex_col().gap_3().p_1();
 
         if let Some(err) = &form.error {
             body = body.child(error_notice(err));
@@ -928,23 +910,24 @@ impl Shellumi {
         ));
 
         let is_sending = form.sending;
-        let footer = div()
-            .p_3()
-            .border_t_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .bg(surface())
+        let footer = InspectorShell::footer_surface()
             .flex()
             .items_center()
             .justify_end()
             .gap_2()
             .child(
-                AppButton::new("team-inspector-cancel-btn", "Cancel", ButtonVariant::Ghost)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.inspector_back(cx);
-                    })),
+                AppButton::with_icon(
+                    "team-inspector-cancel-btn",
+                    "Cancel",
+                    ButtonVariant::Ghost,
+                    ActionIcon::Close,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.inspector_back(cx);
+                })),
             )
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "team-inspector-save-btn",
                     if is_sending {
                         "Saving…"
@@ -954,6 +937,7 @@ impl Shellumi {
                         "Update Role"
                     },
                     ButtonVariant::Primary,
+                    ActionIcon::Save,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     if let Some(f) = &app.team_form {

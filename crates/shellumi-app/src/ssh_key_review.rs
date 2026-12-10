@@ -281,11 +281,25 @@ impl crate::Shellumi {
         self.desktop.key_review.identity_expanded = false;
     }
 
-    fn identity_key_review_generation(&self) -> Option<u64> {
+    fn identity_key_review_generation(&self, cx: &gpui::App) -> Option<u64> {
         use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
         let inspector = self.inspector_coordinator.active()?;
+        let draft = self.identity_modal.as_ref()?;
+        // Selecting SSH key is itself an edit. Review may still create a new
+        // identity separately while the actual form has no entered values.
+        let no_form_values = [
+            &draft.name,
+            &draft.username,
+            &draft.key_path,
+            &draft.password,
+            &draft.passphrase,
+            &draft.tags,
+        ]
+        .into_iter()
+        .all(|field| field.read(cx).value().is_empty());
         (self.page == Some("Keychain")
-            && !inspector.dirty
+            && draft.method == Some(crate::InspectorIdentityMethod::Key)
+            && no_form_values
             && !self.inspector_coordinator.is_saving()
             && !self.inspector_coordinator.is_guard_active()
             && inspector.vault_id == self.active_vault_id
@@ -337,7 +351,7 @@ impl crate::Shellumi {
         surface: ReviewSurface,
         cx: &mut Context<Self>,
     ) {
-        let identity_generation = self.identity_key_review_generation();
+        let identity_generation = self.identity_key_review_generation(cx);
         if self.page != Some("Keychain")
             || (surface == ReviewSurface::NewIdentity && identity_generation.is_none())
             || !matches!(self.hosts, crate::HostState::Loaded(_))
@@ -388,8 +402,9 @@ impl crate::Shellumi {
                         if decision != ReviewDecision::Ignore {
                             if surface == ReviewSurface::NewIdentity
                                 && identity_generation.is_some()
-                                && app.identity_key_review_generation() == identity_generation
+                                && app.identity_key_review_generation(cx) == identity_generation
                             {
+                                app.inspector_coordinator.set_dirty(false);
                                 app.inspector_close(cx);
                                 app.identity_modal = None;
                             }
@@ -412,8 +427,11 @@ impl crate::Shellumi {
     }
 
     pub(crate) fn render_identity_key_review(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.identity_key_review_generation().is_none()
-            || !matches!(self.hosts, crate::HostState::Loaded(_))
+        use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
+        let inspector = self.inspector_coordinator.active()?;
+        if inspector.mode != InspectorMode::Create
+            || inspector.target != InspectorTarget::Identity(None)
+            || self.identity_modal.as_ref()?.method != Some(crate::InspectorIdentityMethod::Key)
         {
             return None;
         }
@@ -421,12 +439,15 @@ impl crate::Shellumi {
     }
 
     fn render_key_review(&self, surface: ReviewSurface, cx: &mut Context<Self>) -> Option<Div> {
+        use shellumi_ui::components::action_icon::ActionIcon;
         use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
         use shellumi_ui::components::notice::{notice_card, NoticeKind};
         let review = &self.desktop.key_review;
         let in_identity = surface == ReviewSurface::NewIdentity;
+        let can_review_in_identity = self.identity_key_review_generation(cx).is_some()
+            && matches!(self.hosts, crate::HostState::Loaded(_));
         let expanded = if in_identity {
-            review.identity_expanded
+            can_review_in_identity && review.identity_expanded
         } else {
             review.expanded
         };
@@ -445,32 +466,57 @@ impl crate::Shellumi {
         if let Some(error) = review.error {
             panel = panel.child(notice_card(NoticeKind::Error, None, error));
         }
-        panel = panel.child(
-            AppButton::new(
-                "review-local-ssh-keys",
-                SharedString::from(if expanded {
-                    "Hide detected SSH keys".into()
-                } else if in_identity {
-                    "Choose a detected SSH key".into()
-                } else {
-                    format!("Review new SSH keys ({})", review.entries.len())
-                }),
-                ButtonVariant::Secondary,
-            )
-            .on_click(cx.listener(move |app, _, _, cx| {
-                let review = &mut app.desktop.key_review;
-                let expanded = if in_identity {
-                    &mut review.identity_expanded
-                } else {
-                    &mut review.expanded
-                };
-                *expanded = !*expanded;
-                if in_identity && *expanded {
-                    app.scan_local_keys(cx);
-                }
-                cx.notify();
-            })),
-        );
+        if in_identity && (!can_review_in_identity || (!expanded && review.entries.is_empty())) {
+            panel = panel.child(AppButton::disabled_action(
+                "Choose a detected SSH key",
+                ButtonSize::Sm,
+                Some(ActionIcon::Key),
+            ));
+            let hint = if review.scanning {
+                "Looking for SSH keys…"
+            } else if !can_review_in_identity {
+                "Detected keys are only available before you fill in the identity form."
+            } else {
+                "No unreviewed SSH keys found. Browse to choose a file."
+            };
+            panel = panel.child(crate::theme::caption(hint));
+        } else {
+            panel = panel.child(
+                AppButton::with_icon_sized(
+                    "review-local-ssh-keys",
+                    SharedString::from(if expanded {
+                        "Hide detected SSH keys".into()
+                    } else if in_identity {
+                        "Choose a detected SSH key".into()
+                    } else {
+                        format!("Review new SSH keys ({})", review.entries.len())
+                    }),
+                    ButtonVariant::Secondary,
+                    if in_identity {
+                        ButtonSize::Sm
+                    } else {
+                        ButtonSize::Md
+                    },
+                    ActionIcon::Key,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if in_identity && app.identity_key_review_generation(cx).is_none() {
+                        return;
+                    }
+                    let review = &mut app.desktop.key_review;
+                    let expanded = if in_identity {
+                        &mut review.identity_expanded
+                    } else {
+                        &mut review.expanded
+                    };
+                    *expanded = !*expanded;
+                    if in_identity && *expanded {
+                        app.scan_local_keys(cx);
+                    }
+                    cx.notify();
+                })),
+            );
+        }
         if expanded {
             if review.scanning {
                 panel = panel.child(notice_card(NoticeKind::Info, None, "Looking for SSH keys…"));
@@ -502,15 +548,24 @@ impl crate::Shellumi {
                 let mut buttons = div().flex().flex_wrap().gap_2();
                 if review.writing || review.scanning {
                     buttons = buttons
-                        .child(AppButton::disabled("Use on this device", ButtonSize::Md))
-                        .child(AppButton::disabled("Ignore", ButtonSize::Md));
+                        .child(AppButton::disabled_action(
+                            "Use on this device",
+                            ButtonSize::Md,
+                            Some(ActionIcon::Link),
+                        ))
+                        .child(AppButton::disabled_action(
+                            "Ignore",
+                            ButtonSize::Md,
+                            Some(ActionIcon::Close),
+                        ));
                 } else {
                     buttons = buttons
                         .child(
-                            AppButton::new(
+                            AppButton::with_icon(
                                 ("use-local-ssh-key", idx),
                                 "Use on this device",
                                 ButtonVariant::Primary,
+                                ActionIcon::Link,
                             )
                             .on_click(cx.listener(
                                 move |app, _, _, cx| {
@@ -524,10 +579,11 @@ impl crate::Shellumi {
                             )),
                         )
                         .child(
-                            AppButton::new(
+                            AppButton::with_icon(
                                 ("ignore-local-ssh-key", idx),
                                 "Ignore",
                                 ButtonVariant::Secondary,
+                                ActionIcon::Close,
                             )
                             .on_click(cx.listener(
                                 move |app, _, _, cx| {
@@ -544,13 +600,18 @@ impl crate::Shellumi {
                 if import_scope && entry.import_eligible {
                     let import_entry = entry.clone();
                     buttons = if review.writing || review.scanning {
-                        buttons.child(AppButton::disabled("Import into vault", ButtonSize::Md))
+                        buttons.child(AppButton::disabled_action(
+                            "Import into vault",
+                            ButtonSize::Md,
+                            Some(ActionIcon::Upload),
+                        ))
                     } else {
                         buttons.child(
-                            AppButton::new(
+                            AppButton::with_icon(
                                 ("import-local-ssh-key", idx),
                                 "Import into vault",
                                 ButtonVariant::Secondary,
+                                ActionIcon::Upload,
                             )
                             .on_click(cx.listener(
                                 move |app, _, _, cx| {

@@ -1,3 +1,4 @@
+pub mod action_icon;
 pub mod button;
 pub mod form;
 pub mod inspector_shell;

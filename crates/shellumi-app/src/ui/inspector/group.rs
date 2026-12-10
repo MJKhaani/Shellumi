@@ -15,6 +15,7 @@ use gpui::{
     div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
     Window,
 };
+use shellumi_ui::components::action_icon::ActionIcon;
 
 impl Shellumi {
     /// Render the unified Group Inspector for viewing or editing a group.
@@ -112,10 +113,15 @@ impl Shellumi {
             .text_color(text_primary())
             .child("Group");
 
-        let edit_btn = AppButton::new("inspector-edit-group-btn", "Edit", ButtonVariant::Secondary)
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.open_group_inspector_mode(&name_for_edit, InspectorMode::Edit, cx);
-            }));
+        let edit_btn = AppButton::with_icon(
+            "inspector-edit-group-btn",
+            "Edit",
+            ButtonVariant::Secondary,
+            ActionIcon::Edit,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.open_group_inspector_mode(&name_for_edit, InspectorMode::Edit, cx);
+        }));
 
         let close_btn = InspectorShell::close_button(
             "close-group-inspector-btn",
@@ -134,18 +140,20 @@ impl Shellumi {
                 if member_count == 1 { "" } else { "s" }
             )),
             Some(badge.into_any_element()),
-            Some(edit_btn.into_any_element()),
+            None,
             Some(close_btn),
         );
 
-        let mut body = div().flex().flex_col().gap_4();
+        let mut body = div().flex().flex_col().gap_3();
 
+        let mut actions = div().flex().flex_wrap().gap_1p5().child(edit_btn);
         if !hosts_to_connect.is_empty() {
-            body = body.child(
-                AppButton::new(
+            actions = actions.child(
+                AppButton::with_icon(
                     "group-connect-all-btn",
                     "Connect Direct Hosts",
                     ButtonVariant::Secondary,
+                    ActionIcon::Play,
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     for host in &hosts_to_connect {
@@ -154,22 +162,26 @@ impl Shellumi {
                 })),
             );
         }
-        body = body.child(
-            AppButton::new(
+        actions = actions.child(
+            AppButton::with_icon(
                 "group-collaborate-btn",
                 "Collaborate",
                 ButtonVariant::Secondary,
+                ActionIcon::People,
             )
             .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx))),
         );
 
-        let open_group =
-            AppButton::new("group-show-hosts-btn", "Open group", ButtonVariant::Primary).on_click(
-                cx.listener({
-                    let group = name_str.clone();
-                    move |app, _, _, cx| app.browse_host_group(&group, cx)
-                }),
-            );
+        let open_group = AppButton::with_icon(
+            "group-show-hosts-btn",
+            "Open group",
+            ButtonVariant::Primary,
+            ActionIcon::Folder,
+        )
+        .on_click(cx.listener({
+            let group = name_str.clone();
+            move |app, _, _, cx| app.browse_host_group(&group, cx)
+        }));
 
         // Group inheritance and defaults section
         let mut defaults_items = div().flex().flex_col().gap_1();
@@ -191,10 +203,11 @@ impl Shellumi {
         let mut children = div().flex().flex_col().gap_2();
         for (index, child) in child_groups.into_iter().enumerate() {
             children = children.child(
-                AppButton::new(
+                AppButton::with_icon(
                     ("group-child", index),
                     child.clone(),
                     ButtonVariant::Secondary,
+                    ActionIcon::Folder,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.inspector_select_group(&child, cx);
@@ -203,10 +216,11 @@ impl Shellumi {
         }
         let parent = name_str.clone();
         children = children.child(
-            AppButton::new(
+            AppButton::with_icon(
                 "group-new-child",
                 "New child group",
                 ButtonVariant::Secondary,
+                ActionIcon::Add,
             )
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.inspector_new_child_group(&parent, cx);
@@ -309,28 +323,20 @@ impl Shellumi {
             member_items,
         ));
 
-        body = body.child(
-            div()
-                .pt_2()
-                .border_t_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .child(
-                    AppButton::new(
-                        "group-view-delete-btn",
-                        "Remove group",
-                        ButtonVariant::Danger,
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.delete_confirm =
-                            Some(crate::DeleteTarget::Group(name_for_delete.clone()));
-                        cx.notify();
-                    })),
-                ),
+        let delete = InspectorShell::trash("group-view-delete-btn", "Remove group").on_click(
+            cx.listener(move |app, _, _, cx| {
+                app.delete_confirm = Some(crate::DeleteTarget::Group(name_for_delete.clone()));
+                cx.notify();
+            }),
         );
         InspectorShell::new(
             header,
             body,
-            Some(InspectorShell::footer(open_group, None::<Div>, None)),
+            Some(InspectorShell::footer(
+                actions.child(open_group),
+                None::<Div>,
+                Some(delete.into_any_element()),
+            )),
             self.active_inspector_width(),
         )
     }
@@ -413,14 +419,7 @@ impl Shellumi {
                 ));
         }
 
-        let mut footer = div()
-            .p_3()
-            .border_t_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .bg(surface())
-            .flex()
-            .flex_col()
-            .gap_2();
+        let mut footer = InspectorShell::footer_surface().flex().flex_col().gap_2();
 
         if let Some(ref err) = ins.error {
             footer = footer.child(crate::ui::components::error_notice(err.clone()));
@@ -431,19 +430,25 @@ impl Shellumi {
         let mut buttons_row = div().flex().items_center().justify_end().gap_2();
         if !saving {
             buttons_row = buttons_row.child(
-                AppButton::new("group-inspector-cancel-btn", "Cancel", ButtonVariant::Ghost)
-                    .on_click(cx.listener(|app, _, _, cx| app.inspector_back(cx))),
+                AppButton::with_icon(
+                    "group-inspector-cancel-btn",
+                    "Cancel",
+                    ButtonVariant::Ghost,
+                    ActionIcon::Close,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.inspector_back(cx))),
             );
         }
         buttons_row = buttons_row.child(if can_save {
-            AppButton::new(
+            AppButton::with_icon(
                 "group-inspector-save-btn",
                 if is_create { "Create" } else { "Save" },
                 ButtonVariant::Primary,
+                ActionIcon::Save,
             )
             .on_click(cx.listener(|app, _, _, cx| app.save_group_inspector(cx)))
         } else {
-            AppButton::new(
+            AppButton::with_icon(
                 "group-inspector-save-btn",
                 if saving {
                     "Saving…"
@@ -451,6 +456,7 @@ impl Shellumi {
                     "Finish identity first"
                 },
                 ButtonVariant::Secondary,
+                ActionIcon::Save,
             )
         });
 
@@ -661,9 +667,13 @@ impl Shellumi {
                     );
                 if !windows {
                     editor = editor
-                        .child(crate::ui::components::TextField::new(
+                        .child(self.render_inspector_key_path(
+                            "browse-group-identity-private-key",
                             "Private key path (alternative to password)",
-                            draft.key_path.clone(),
+                            false,
+                            super::identity::InspectorKeyPathOwner::GroupSshIdentity,
+                            &draft.key_path,
+                            cx,
                         ))
                         .child(crate::ui::components::PasswordField::new(
                             "Key passphrase (optional)",
@@ -679,20 +689,22 @@ impl Shellumi {
                 } else {
                     buttons
                         .child(
-                            AppButton::new(
+                            AppButton::with_icon(
                                 "cancel-inline-group-identity",
                                 "Cancel identity",
                                 ButtonVariant::Ghost,
+                                ActionIcon::Close,
                             )
                             .on_click(
                                 cx.listener(|app, _, _, cx| app.cancel_group_identity_draft(cx)),
                             ),
                         )
                         .child(
-                            AppButton::new(
+                            AppButton::with_icon(
                                 "save-inline-group-identity",
                                 "Create and select",
                                 ButtonVariant::Primary,
+                                ActionIcon::Save,
                             )
                             .on_click(cx.listener(
                                 move |app, _, _, cx| app.save_group_identity_draft(windows, cx),
@@ -706,7 +718,7 @@ impl Shellumi {
             None => {
                 row =
                     row.child(
-                        AppButton::new(
+                        AppButton::with_icon(
                             gpui::SharedString::from(format!("create-group-{key}-identity")),
                             if windows {
                                 "Create Windows identity"
@@ -714,6 +726,7 @@ impl Shellumi {
                                 "Create SSH identity"
                             },
                             ButtonVariant::Ghost,
+                            ActionIcon::Key,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             app.open_group_identity_draft(windows, cx)

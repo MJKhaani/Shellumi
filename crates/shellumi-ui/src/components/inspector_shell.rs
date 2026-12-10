@@ -1,15 +1,32 @@
 #![allow(dead_code, clippy::new_ret_no_self)]
 //! Reusable InspectorShell container providing stable header, scrollable body, and sticky footer.
 
-use crate::theme::{rgb, sidebar_bg, text_primary, text_secondary, ShellumiTheme};
+use super::action_icon::ActionIcon;
+use super::button::{AppButton, AppTooltip, ButtonSize, ButtonVariant};
+use crate::theme::{danger, rgb, sidebar_bg, text_primary, text_secondary, ShellumiTheme};
 use gpui::{
     div, prelude::*, px, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
+    Stateful,
 };
 
 /// The primary shell container for the Unified Inspector.
 pub struct InspectorShell;
 
 impl InspectorShell {
+    /// Apply the geometry to the outer flex item, not just the inner panel.
+    pub fn dock(width: Option<f32>, content: impl IntoElement) -> Div {
+        let panel = div().h_full().min_h_0().child(content);
+        if let Some(width) = width {
+            panel
+                .w(px(width))
+                .min_w(px(width))
+                .max_w(px(width))
+                .flex_shrink_0()
+        } else {
+            panel.w_full().min_w_0()
+        }
+    }
+
     /// Create an inspector container.
     ///
     /// # Arguments
@@ -27,7 +44,7 @@ impl InspectorShell {
             .flex()
             .flex_col()
             .h_full()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .min_h_0()
             .min_w_0()
             .bg(sidebar_bg())
@@ -50,7 +67,7 @@ impl InspectorShell {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p_3()
+            .p_2p5()
             .child(div().w_full().min_w_0().child(body));
 
         shell = shell.child(scrollable_body);
@@ -69,25 +86,30 @@ impl InspectorShell {
         listener: impl Fn(&mut V, &gpui::ClickEvent, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
         cx: &gpui::Context<V>,
     ) -> AnyElement {
-        let close_icon_glyph = if is_back { "←" } else { "✕" };
-        div()
-            .id(id)
-            .w(px(24.0))
-            .h(px(24.0))
-            .rounded(px(ShellumiTheme::CONTROL_RADIUS))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_sm()
-            .text_color(text_secondary())
-            .cursor_pointer()
-            .hover(|s| {
-                s.bg(rgb(ShellumiTheme::SURFACE_HOVER))
-                    .text_color(text_primary())
-            })
+        let (icon, label) = if is_back {
+            (ActionIcon::Back, "Back")
+        } else {
+            (ActionIcon::Close, "Close")
+        };
+        AppButton::control(id, ButtonVariant::Ghost, ButtonSize::Sm, false)
+            .w(px(22.0))
+            .px_0()
+            .tooltip(move |_, cx| cx.new(|_| AppTooltip(label.into())).into())
             .on_click(cx.listener(listener))
-            .child(close_icon_glyph)
+            .child(icon.render())
             .into_any_element()
+    }
+
+    /// Destructive saved-record action; the caller still owns confirmation.
+    pub fn trash(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+        let label = label.into();
+        AppButton::control(id, ButtonVariant::Ghost, ButtonSize::Md, false)
+            .w(px(25.0))
+            .px_0()
+            .text_color(danger())
+            .hover(|s| s.text_color(danger()))
+            .tooltip(move |_, cx| cx.new(|_| AppTooltip(label.clone())).into())
+            .child(ActionIcon::Trash.render())
     }
 
     /// Build a standard inspector header with title, subtitle/badge, actions, and close button.
@@ -137,7 +159,7 @@ impl InspectorShell {
         }
 
         div()
-            .h(px(44.0))
+            .h(px(38.0))
             .px_3()
             .border_b_1()
             .border_color(rgb(ShellumiTheme::SEPARATOR))
@@ -148,6 +170,16 @@ impl InspectorShell {
             .bg(rgb(ShellumiTheme::SURFACE))
             .child(left_content)
             .child(right_content)
+    }
+
+    pub fn footer_surface() -> Div {
+        div()
+            .w_full()
+            .p_2()
+            .min_h(px(40.0))
+            .border_t_1()
+            .border_color(rgb(ShellumiTheme::SEPARATOR))
+            .bg(rgb(ShellumiTheme::SURFACE))
     }
 
     /// Build a standard inspector footer with primary and secondary action buttons.
@@ -161,24 +193,24 @@ impl InspectorShell {
             left = left.child(el);
         }
 
-        let mut right = div().flex().items_center().gap_2();
+        let mut right = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .items_center()
+            .gap_1p5();
         if let Some(sec) = secondary_action {
             right = right.child(sec);
         }
         right = right.child(primary_action);
 
-        div()
-            .min_h(px(46.0))
-            .py_2()
-            .px_3()
-            .border_t_1()
-            .border_color(rgb(ShellumiTheme::SEPARATOR))
+        Self::footer_surface()
             .flex()
-            .items_center()
+            .items_end()
             .justify_between()
-            .flex_wrap()
             .gap_2()
-            .bg(rgb(ShellumiTheme::SURFACE))
             .child(left)
             .child(right)
     }

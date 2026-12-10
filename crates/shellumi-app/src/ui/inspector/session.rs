@@ -13,6 +13,7 @@ use crate::{RemoteDesktopProtocol, RemoteDesktopStatus, Shellumi};
 use gpui::{
     div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Styled, Window,
 };
+use shellumi_ui::components::action_icon::ActionIcon;
 
 fn format_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
@@ -86,7 +87,7 @@ impl Shellumi {
             Some(close_btn),
         );
 
-        let mut body = div().flex().flex_col().gap_4();
+        let mut body = div().flex().flex_col().gap_3();
 
         // 1. Live Performance Metrics
         let fps_val = state
@@ -184,14 +185,16 @@ impl Shellumi {
         // Footer Actions
         let footer_buttons = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_end()
             .gap_2()
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "session-inspector-reconnect-btn",
                     "Reconnect",
                     ButtonVariant::Secondary,
+                    ActionIcon::Refresh,
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
@@ -200,10 +203,11 @@ impl Shellumi {
                 })),
             )
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "session-inspector-disconnect-btn",
                     "Disconnect",
                     ButtonVariant::Danger,
+                    ActionIcon::Close,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {

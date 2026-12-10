@@ -20,6 +20,7 @@ pub use coordinator::{
     NavigationRequest,
 };
 pub use drafts::*;
+use shellumi_ui::components::action_icon::ActionIcon;
 
 use crate::ui::components::button::{AppButton, ButtonVariant};
 use crate::Shellumi;
@@ -314,11 +315,10 @@ impl Shellumi {
                 self.render_session_inspector(session_id, window, cx)
             }
         });
-        div()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .child(shellumi_ui::density::inspector_density(content))
+        shellumi_ui::components::inspector_shell::InspectorShell::dock(
+            self.current_inspector_width,
+            shellumi_ui::density::inspector_density(content),
+        )
     }
 
     /// Render delete confirmation dialog if requested.
@@ -336,10 +336,11 @@ impl Shellumi {
             crate::DeleteTarget::TeamMember(_, name) => ("team member", name.clone()),
         };
 
-        let confirm_btn = AppButton::new(
+        let confirm_btn = AppButton::with_icon(
             "confirm-delete-alert-btn",
             format!("Delete {}", obj_type),
             ButtonVariant::Danger,
+            ActionIcon::Trash,
         )
         .on_click(cx.listener(move |app, _, _, cx| {
             match &target {
@@ -375,11 +376,16 @@ impl Shellumi {
             cx.notify();
         }));
 
-        let cancel_btn = AppButton::new("cancel-delete-alert-btn", "Cancel", ButtonVariant::Ghost)
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.delete_confirm = None;
-                cx.notify();
-            }));
+        let cancel_btn = AppButton::with_icon(
+            "cancel-delete-alert-btn",
+            "Cancel",
+            ButtonVariant::Ghost,
+            ActionIcon::Trash,
+        )
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.delete_confirm = None;
+            cx.notify();
+        }));
 
         Some(crate::ui::components::delete_confirmation_dialog(
             obj_type,
@@ -417,26 +423,36 @@ impl Shellumi {
             })
             .unwrap_or_else(|| "Item".into());
 
-        let keep_btn = AppButton::new(
+        let keep_btn = AppButton::with_icon(
             "guard-keep-editing-btn",
             "Keep Editing",
             ButtonVariant::Ghost,
+            ActionIcon::Edit,
         )
         .on_click(cx.listener(|app, _, _, cx| {
             app.inspector_coordinator.cancel_guard();
             cx.notify();
         }));
 
-        let discard_btn = AppButton::new("guard-discard-btn", "Discard", ButtonVariant::Secondary)
-            .on_click(cx.listener(|app, _, window, cx| {
-                app.inspector_confirm_discard(Some(window), cx);
-            }));
+        let discard_btn = AppButton::with_icon(
+            "guard-discard-btn",
+            "Discard",
+            ButtonVariant::Secondary,
+            ActionIcon::Trash,
+        )
+        .on_click(cx.listener(|app, _, window, cx| {
+            app.inspector_confirm_discard(Some(window), cx);
+        }));
 
-        let save_btn = AppButton::new("guard-save-btn", "Save", ButtonVariant::Primary).on_click(
-            cx.listener(|app, _, _, cx| {
-                app.inspector_save(cx);
-            }),
-        );
+        let save_btn = AppButton::with_icon(
+            "guard-save-btn",
+            "Save",
+            ButtonVariant::Primary,
+            ActionIcon::Save,
+        )
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.inspector_save(cx);
+        }));
 
         Some(crate::ui::components::unsaved_changes_guard_dialog(
             obj_name,

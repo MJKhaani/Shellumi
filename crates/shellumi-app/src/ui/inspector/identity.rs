@@ -4,18 +4,194 @@
 use crate::theme::{
     accent_blue, caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
 };
-use crate::ui::components::button::{AppButton, ButtonVariant};
+use crate::ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 use crate::ui::components::form::{error_notice, simple_field, simple_section};
 use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
-use crate::{InspectorIdentityMethod, SavedIdentity, Shellumi};
+use crate::{InspectorIdentityMethod, SavedIdentity, Shellumi, TextInput};
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
-    Window,
+    div, prelude::*, px, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Stateful,
+    Styled, Window,
 };
+use shellumi_ui::components::action_icon::ActionIcon;
+
+fn selected_ssh_key_path(paths: &[std::path::PathBuf]) -> Result<Option<String>, &'static str> {
+    match paths {
+        [] => Ok(None),
+        [path] => path
+            .to_str()
+            .filter(|text| !text.is_empty() && text.trim() == *text && !text.contains(['\r', '\n']))
+            .map(|text| Some(text.to_owned()))
+            .ok_or("This key path cannot be represented as a single line of text."),
+        _ => Err("Choose one SSH private key file."),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum InspectorKeyPathOwner {
+    Identity,
+    Host,
+    GroupSshIdentity,
+}
 
 impl Shellumi {
+    /// Only the visible, key-capable editor owns this path field.
+    fn inspector_key_path(&self, owner: InspectorKeyPathOwner) -> Option<&Entity<TextInput>> {
+        let inspector = self.inspector_coordinator.active()?;
+        if inspector.vault_id != self.active_vault_id
+            || !matches!(inspector.mode, InspectorMode::Create | InspectorMode::Edit)
+            || self.inspector_coordinator.is_guard_active()
+            || self.inspector_coordinator.is_saving()
+        {
+            return None;
+        }
+        match (owner, &inspector.target) {
+            (InspectorKeyPathOwner::Identity, InspectorTarget::Identity(id)) => {
+                let draft = self
+                    .identity_modal
+                    .as_ref()
+                    .filter(|draft| draft.editing_id == *id)?;
+                let is_key = draft.method == Some(InspectorIdentityMethod::Key)
+                    || (draft.method.is_none()
+                        && id.is_some_and(|id| {
+                            self.identities.iter().any(|item| {
+                                item.id == id
+                                    && !item.is_imported_ssh_key()
+                                    && matches!(
+                                        item.auth_method,
+                                        shellumi_core::AuthMethod::PublicKey { .. }
+                                            | shellumi_core::AuthMethod::Certificate { .. }
+                                    )
+                            })
+                        }));
+                is_key.then_some(&draft.key_path)
+            }
+            (InspectorKeyPathOwner::Host, InspectorTarget::Host(id)) => self
+                .form
+                .as_ref()
+                .filter(|form| {
+                    form.id == *id
+                        && form.auth_source_kind == crate::HostAuthSourceKind::EnterCredentials
+                        && form.credential_kind == shellumi_core::CredentialKind::SshKey
+                })
+                .map(|form| &form.auth_key_path),
+            (InspectorKeyPathOwner::GroupSshIdentity, InspectorTarget::Group(_)) => {
+                let (windows, draft) = self.group_inspector.as_ref()?.inline_identity.as_ref()?;
+                (!windows).then_some(&draft.key_path)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn render_inspector_key_path(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        required: bool,
+        owner: InspectorKeyPathOwner,
+        field: &Entity<TextInput>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let row = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().child(field.clone()));
+        let row = if self
+            .inspector_key_path(owner)
+            .is_some_and(|active| active == field)
+        {
+            let field = field.clone();
+            row.child(
+                AppButton::with_icon_sized(
+                    id,
+                    "Browse…",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    ActionIcon::Folder,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.browse_inspector_key_path(owner, &field, cx);
+                })),
+            )
+        } else {
+            row.child(AppButton::disabled_action(
+                "Browse…",
+                ButtonSize::Sm,
+                Some(ActionIcon::Folder),
+            ))
+        };
+        if required {
+            crate::ui::components::form::required_field(label, row)
+        } else {
+            simple_field(label, row)
+        }
+    }
+
+    fn browse_inspector_key_path(
+        &mut self,
+        owner: InspectorKeyPathOwner,
+        field: &Entity<TextInput>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(inspector) = self.inspector_coordinator.active() else {
+            return;
+        };
+        if self.inspector_key_path(owner) != Some(field) {
+            return;
+        }
+        let scope = self.current_vault_scope();
+        let generation = inspector.generation;
+        let field = field.clone();
+        let previous = field.read(cx).value().to_owned();
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose SSH private key".into()),
+        });
+        tracing::debug!("Opened inspector SSH private key path picker");
+        cx.spawn(async move |app, cx| {
+            let result = match receiver.await {
+                Ok(Ok(Some(paths))) => match selected_ssh_key_path(&paths) {
+                    Ok(Some(path)) => Ok(path),
+                    Ok(None) => return,
+                    Err(message) => Err(message),
+                },
+                Ok(Ok(None)) => return,
+                Ok(Err(_)) | Err(_) => {
+                    Err("Could not open the key picker. Enter the path manually.")
+                }
+            };
+            let _ = app.update(cx, |app, cx| {
+                let still_current = app.current_vault_scope() == scope
+                    && app
+                        .inspector_coordinator
+                        .active()
+                        .is_some_and(|state| state.generation == generation)
+                    && app.inspector_key_path(owner) == Some(&field)
+                    && field.read(cx).value() == previous;
+                if !still_current {
+                    tracing::debug!("Discarded an SSH key picker result for a superseded draft");
+                    return;
+                }
+                match result {
+                    Ok(path) => {
+                        field.update(cx, |input, cx| input.set_value(&path, cx));
+                        tracing::debug!("Updated inspector SSH private key path");
+                    }
+                    Err(message) => {
+                        tracing::warn!("Inspector SSH key path picker failed");
+                        app.desktop.message = Some(message.to_string());
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Render the unified Identity Inspector for viewing or editing an SSH identity.
     pub(crate) fn render_identity_inspector(
         &mut self,
@@ -94,24 +270,6 @@ impl Shellumi {
                 identity.auth_method.as_str()
             });
 
-        let edit_btn = div()
-            .id("inspector-edit-identity-btn")
-            .px_2p5()
-            .py_1()
-            .rounded_md()
-            .bg(surface())
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text_primary())
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.open_identity_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
-            }))
-            .child("Edit");
-
         let close_btn = InspectorShell::close_button(
             "close-identity-inspector-btn",
             false,
@@ -125,38 +283,36 @@ impl Shellumi {
             id_name.clone(),
             Some(format!("User: {}", username_str)),
             Some(badge.into_any_element()),
-            (!imported).then(|| edit_btn.into_any_element()),
+            None,
             Some(close_btn),
         );
 
-        let mut body = div().flex().flex_col().gap_4();
+        let mut body = div().flex().flex_col().gap_3();
 
         // Action buttons
-        let mut actions_row = div().flex().gap_2();
+        let mut actions_row = div().flex().flex_wrap().gap_2();
         if !imported {
             actions_row = actions_row.child(
-                AppButton::new("identity-view-edit-btn", "Edit", ButtonVariant::Secondary)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.open_identity_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
-                    })),
+                AppButton::with_icon(
+                    "identity-view-edit-btn",
+                    "Edit",
+                    ButtonVariant::Secondary,
+                    ActionIcon::Edit,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.open_identity_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
+                })),
             );
         }
-        let actions_row = actions_row.child(
-            AppButton::new(
-                "identity-view-delete-btn",
-                "Delete Identity",
-                ButtonVariant::Danger,
-            )
-            .on_click({
+        let delete =
+            InspectorShell::trash("identity-view-delete-btn", "Delete identity").on_click({
                 let id_name_del = id_name.clone();
                 cx.listener(move |app, _, _, cx| {
                     app.delete_confirm =
                         Some(crate::DeleteTarget::Identity(id_val, id_name_del.clone()));
                     cx.notify();
                 })
-            }),
-        );
-        body = body.child(actions_row);
+            });
 
         // Details section
         let mut details_items = div().flex().flex_col().gap_1();
@@ -171,7 +327,16 @@ impl Shellumi {
             .child(self.render_detail_row("Tags", tags_str));
         body = body.child(simple_section("Sign-in details", details_items));
 
-        InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
+        InspectorShell::new(
+            header,
+            body,
+            Some(InspectorShell::footer(
+                actions_row,
+                None::<Div>,
+                Some(delete.into_any_element()),
+            )),
+            self.active_inspector_width(),
+        )
     }
 
     /// Render identity inspector in Edit or Create mode.
@@ -215,10 +380,6 @@ impl Shellumi {
 
         let mut form_body = div().flex().flex_col().gap_3();
 
-        if is_create {
-            form_body = form_body.children(self.render_identity_key_review(cx));
-        }
-
         form_body = form_body
             .child(crate::ui::components::form::required_field(
                 "Identity Name",
@@ -258,6 +419,10 @@ impl Shellumi {
                                     .passphrase
                                     .update(cx, |input, cx| input.set_value("", cx));
                                 draft.error = None;
+                                app.reset_identity_key_review();
+                                if method == InspectorIdentityMethod::Key {
+                                    app.scan_local_keys(cx);
+                                }
                                 app.inspector_mark_dirty(cx);
                                 cx.notify();
                             }
@@ -305,7 +470,11 @@ impl Shellumi {
             }
             Some(InspectorIdentityMethod::Key) => {
                 form_body = form_body
-                    .child(crate::ui::components::form::required_field("SSH private key path", modal.key_path.clone()))
+                    .child(self.render_inspector_key_path(
+                        "browse-identity-private-key", "SSH private key path", true,
+                        InspectorKeyPathOwner::Identity, &modal.key_path, cx,
+                    ))
+                    .children(self.render_identity_key_review(cx))
                     .child(simple_field("Key passphrase (optional)", modal.passphrase.clone()))
                     .child(caption("Shellumi links to the key file on this device. A blank passphrase keeps any saved one."));
             }
@@ -318,14 +487,7 @@ impl Shellumi {
         }
         form_body = form_body.child(simple_field("Tags (optional)", modal.tags.clone()));
 
-        let mut footer = div()
-            .p_3()
-            .border_t_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .bg(surface())
-            .flex()
-            .flex_col()
-            .gap_2();
+        let mut footer = InspectorShell::footer_surface().flex().flex_col().gap_2();
 
         if let Some(ref err) = modal.error {
             footer = footer.child(error_notice(err.clone()));
@@ -337,20 +499,22 @@ impl Shellumi {
             .justify_end()
             .gap_2()
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "identity-inspector-cancel-btn",
                     "Cancel",
                     ButtonVariant::Ghost,
+                    ActionIcon::Close,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.inspector_back(cx);
                 })),
             )
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "identity-inspector-save-btn",
                     if is_create { "Create" } else { "Save" },
                     ButtonVariant::Primary,
+                    ActionIcon::Save,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.save_identity_modal(cx);
@@ -413,6 +577,21 @@ impl Shellumi {
 mod tests {
     use super::*;
     use crate::ui::inspector::coordinator::{InspectorCoordinator, NavigationRequest};
+
+    #[test]
+    fn native_picker_retains_only_a_single_representable_path() {
+        use std::path::PathBuf;
+
+        // This file need not exist. Browse records a path only.
+        let valid = PathBuf::from("shellumi fixture key");
+        assert_eq!(selected_ssh_key_path(&[]), Ok(None));
+        assert_eq!(
+            selected_ssh_key_path(std::slice::from_ref(&valid)),
+            Ok(Some("shellumi fixture key".to_string()))
+        );
+        assert!(selected_ssh_key_path(&[valid.clone(), valid]).is_err());
+        assert!(selected_ssh_key_path(&[PathBuf::from("not\na single line")]).is_err());
+    }
 
     #[test]
     fn test_identity_team_provider_create_view_edit_save_cancel_lifecycle() {

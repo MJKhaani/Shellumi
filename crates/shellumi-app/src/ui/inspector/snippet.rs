@@ -15,6 +15,7 @@ use gpui::{
     Window,
 };
 use shellumi_storage::HostStore;
+use shellumi_ui::components::action_icon::ActionIcon;
 
 impl Shellumi {
     /// Render the unified Snippet Inspector for viewing, running, or editing a snippet.
@@ -71,23 +72,15 @@ impl Shellumi {
             .text_color(rgb(MacTheme::SUCCESS))
             .child("Snippet");
 
-        let edit_btn = div()
-            .id("inspector-edit-snippet-btn")
-            .px_2p5()
-            .py_1()
-            .rounded_md()
-            .bg(surface())
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text_primary())
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.open_snippet_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
-            }))
-            .child("Edit");
+        let edit_btn = AppButton::with_icon(
+            "inspector-edit-snippet-btn",
+            "Edit",
+            ButtonVariant::Secondary,
+            ActionIcon::Edit,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.open_snippet_inspector_mode(Some(id_val), InspectorMode::Edit, cx);
+        }));
 
         let close_btn = InspectorShell::close_button(
             "close-snippet-inspector-btn",
@@ -102,43 +95,47 @@ impl Shellumi {
             s_name.clone(),
             Some(format!("{} variables", snippet.variables.len())),
             Some(badge.into_any_element()),
-            Some(edit_btn.into_any_element()),
+            None,
             Some(close_btn),
         );
 
-        let mut body = div().flex().flex_col().gap_4();
+        let mut body = div().flex().flex_col().gap_3();
 
         // Action buttons
         let actions_row = div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "snippet-view-run-btn",
                     "Run Snippet",
                     ButtonVariant::Primary,
+                    ActionIcon::Play,
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.insert_snippet(id_val, true, cx);
                 })),
             )
             .child(
-                AppButton::new("snippet-view-paste-btn", "Paste", ButtonVariant::Secondary)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.insert_snippet(id_val, false, cx);
-                    })),
-            )
-            .child(
-                AppButton::new("snippet-view-delete-btn", "Delete", ButtonVariant::Danger)
-                    .on_click({
-                        let name_for_del = s_name.clone();
-                        cx.listener(move |app, _, _, cx| {
-                            app.delete_confirm =
-                                Some(crate::DeleteTarget::Snippet(id_val, name_for_del.clone()));
-                            cx.notify();
-                        })
-                    }),
+                AppButton::with_icon(
+                    "snippet-view-paste-btn",
+                    "Paste",
+                    ButtonVariant::Secondary,
+                    ActionIcon::Paste,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.insert_snippet(id_val, false, cx);
+                })),
             );
+        let delete = InspectorShell::trash("snippet-view-delete-btn", "Delete").on_click({
+            let name_for_del = s_name.clone();
+            cx.listener(move |app, _, _, cx| {
+                app.delete_confirm =
+                    Some(crate::DeleteTarget::Snippet(id_val, name_for_del.clone()));
+                cx.notify();
+            })
+        });
         // Command script card
         let cmd_card = div()
             .p_3()
@@ -162,7 +159,11 @@ impl Shellumi {
         InspectorShell::new(
             header,
             body,
-            Some(InspectorShell::footer(actions_row, None::<Div>, None)),
+            Some(InspectorShell::footer(
+                actions_row.child(edit_btn),
+                None::<Div>,
+                Some(delete.into_any_element()),
+            )),
             self.active_inspector_width(),
         )
     }
@@ -226,14 +227,7 @@ impl Shellumi {
                 form.tags.clone(),
             ));
 
-        let mut footer = div()
-            .p_3()
-            .border_t_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .bg(surface())
-            .flex()
-            .flex_col()
-            .gap_2();
+        let mut footer = InspectorShell::footer_surface().flex().flex_col().gap_2();
 
         if let Some(ref err) = form.error {
             footer = footer.child(error_notice(err.clone()));
@@ -246,10 +240,11 @@ impl Shellumi {
             .justify_end()
             .gap_2()
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "snippet-inspector-cancel-btn",
                     "Cancel",
                     ButtonVariant::Ghost,
+                    ActionIcon::Close,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     if !app.snippet_form.as_ref().is_some_and(|f| f.saving) {
@@ -258,16 +253,18 @@ impl Shellumi {
                 })),
             )
             .child(if is_saving {
-                AppButton::new(
+                AppButton::with_icon(
                     "snippet-inspector-save-btn",
                     "Saving…",
                     ButtonVariant::Secondary,
+                    ActionIcon::Save,
                 )
             } else {
-                AppButton::new(
+                AppButton::with_icon(
                     "snippet-inspector-save-btn",
                     if is_create { "Create" } else { "Save" },
                     ButtonVariant::Primary,
+                    ActionIcon::Save,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.save_snippet_inspector(cx);

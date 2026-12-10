@@ -412,9 +412,80 @@ pub fn verify_session_logs_inventory(cx: &mut App) {
         .unwrap();
 }
 
+type InspectorDockBounds = [Option<Bounds<gpui::Pixels>>; 3];
+
+#[derive(Default)]
+struct InspectorDockFixture {
+    bounds: std::rc::Rc<std::cell::RefCell<InspectorDockBounds>>,
+}
+
+impl Render for InspectorDockFixture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use shellumi_ui::components::inspector_shell::InspectorShell;
+        let marker = |index| {
+            let slots = self.bounds.clone();
+            gpui::canvas(
+                move |bounds, _, _| slots.borrow_mut()[index] = Some(bounds),
+                |_, (), _, _| {},
+            )
+            .size_full()
+        };
+        div()
+            .w(px(700.0))
+            .h(px(290.0))
+            .flex()
+            .child(div().flex_1().min_w_0().child(marker(0)))
+            .child(InspectorShell::dock(
+                Some(320.0),
+                InspectorShell::new(
+                    div().h(px(38.0)),
+                    div().h(px(800.0)),
+                    Some(InspectorShell::footer(
+                        div().w(px(40.0)).h(px(25.0)).child(marker(2)),
+                        None::<gpui::Div>,
+                        None,
+                    )),
+                    Some(320.0),
+                )
+                .child(div().absolute().inset_0().child(marker(1)))
+                .relative(),
+            ))
+    }
+}
+
+fn verify_inspector_dock_layout(cx: &mut App) {
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(760.0), px(360.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| InspectorDockFixture::default()),
+        )
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |fixture, window, _| {
+            let [inventory, panel, footer] = fixture.bounds.borrow().map(Option::unwrap);
+            assert_eq!(inventory.size.width, px(380.0));
+            assert!((panel.origin.x - inventory.right()).abs() <= px(1.0));
+            assert!(panel.size.width <= px(320.0));
+            assert!(footer.bottom() <= panel.bottom());
+            assert!(footer.origin.y > panel.bottom() - px(45.0));
+            window.remove_window();
+        })
+        .unwrap();
+}
+
 /// Verify the key-review entry point is inside the new identity inspector
 /// and cannot silently replace an edited identity draft.
 pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
+    verify_inspector_dock_layout(cx);
     use crate::ui::inspector::coordinator::InspectorMode;
     let handle = cx
         .open_window(
@@ -434,12 +505,14 @@ pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
             app.page = Some("Keychain");
             app.hosts = crate::HostState::Loaded(Vec::new());
             app.open_identity_inspector_mode(None, InspectorMode::Create, cx);
-            assert!(app.render_identity_key_review(cx).is_some());
+            assert!(app.render_identity_key_review(cx).is_none());
             assert_eq!(
                 app.identity_modal.as_ref().unwrap().method,
                 Some(crate::InspectorIdentityMethod::Password),
                 "a new identity starts with one explicit credential type",
             );
+            app.identity_modal.as_mut().unwrap().method = Some(crate::InspectorIdentityMethod::Key);
+            assert!(app.render_identity_key_review(cx).is_some());
         })
         .unwrap();
     cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
@@ -450,8 +523,13 @@ pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
                 !shellumi_ui::density::is_compact(),
                 "desktop density must not leak from Inspector painting"
             );
+            let name = app.identity_modal.as_ref().unwrap().name.clone();
+            name.update(cx, |input, cx| input.set_value("Unsubmitted identity", cx));
             app.inspector_mark_dirty(cx);
-            assert!(app.render_identity_key_review(cx).is_none());
+            assert!(
+                app.render_identity_key_review(cx).is_some(),
+                "a dirty key draft keeps the detected-key action visible but disabled"
+            );
             assert!(app.inspector_coordinator.is_dirty());
             window.remove_window();
         })

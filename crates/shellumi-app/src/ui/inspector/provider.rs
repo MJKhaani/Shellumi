@@ -15,6 +15,7 @@ use gpui::{
     Window,
 };
 use shellumi_storage::{CloudProviderRecord, HostStore};
+use shellumi_ui::components::action_icon::ActionIcon;
 
 impl Shellumi {
     /// Render the unified Cloud Provider Inspector for viewing or editing infrastructure sync.
@@ -113,25 +114,6 @@ impl Shellumi {
             .text_color(rgb(MacTheme::ACCENT_BLUE))
             .child(p_kind.clone());
 
-        let edit_id = id_val.clone();
-        let edit_btn = div()
-            .id("inspector-edit-provider-btn")
-            .px_2p5()
-            .py_1()
-            .rounded_md()
-            .bg(surface())
-            .border_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text_primary())
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.open_provider_inspector_mode(Some(edit_id.clone()), InspectorMode::Edit, cx);
-            }))
-            .child("Edit");
-
         let close_btn = InspectorShell::close_button(
             "close-provider-inspector-btn",
             false,
@@ -144,11 +126,11 @@ impl Shellumi {
             p_name.clone(),
             Some("Infrastructure Provider"),
             Some(badge.into_any_element()),
-            Some(edit_btn.into_any_element()),
+            None,
             Some(close_btn),
         );
 
-        let mut body = div().flex().flex_col().gap_4();
+        let mut body = div().flex().flex_col().gap_3();
 
         // Action buttons
         let sync_name = p_name.clone();
@@ -158,14 +140,12 @@ impl Shellumi {
         let delete_name = p_name.clone();
 
         let actions_row = div()
-            .flex()
+            .flex().flex_wrap()
             .gap_2()
             .child(
-                AppButton::new(
-                    "provider-view-sync-btn",
+                AppButton::with_icon("provider-view-sync-btn",
                     "Sync Inventory",
-                    ButtonVariant::Primary,
-                )
+                    ButtonVariant::Primary, ActionIcon::Refresh)
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.desktop.message = Some(format!(
                         "Inventory sync initiated for '{}' ({}). Discovered hosts will appear in Discovered tab.",
@@ -175,26 +155,22 @@ impl Shellumi {
                 })),
             )
             .child(
-                AppButton::new(
-                    "provider-view-edit-btn",
+                AppButton::with_icon("provider-view-edit-btn",
                     "Edit Credentials",
-                    ButtonVariant::Secondary,
-                )
+                    ButtonVariant::Secondary, ActionIcon::Edit)
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.open_provider_inspector_mode(Some(edit_id_action.clone()), InspectorMode::Edit, cx);
                 })),
-            )
-            .child(
-                AppButton::new("provider-view-delete-btn", "Delete", ButtonVariant::Danger)
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.delete_confirm = Some(crate::DeleteTarget::Provider(
-                            delete_id_action.clone(),
-                            delete_name.clone(),
-                        ));
-                        cx.notify();
-                    })),
             );
-        body = body.child(actions_row);
+        let delete = InspectorShell::trash("provider-view-delete-btn", "Delete").on_click(
+            cx.listener(move |app, _, _, cx| {
+                app.delete_confirm = Some(crate::DeleteTarget::Provider(
+                    delete_id_action.clone(),
+                    delete_name.clone(),
+                ));
+                cx.notify();
+            }),
+        );
 
         // Details
         let mut details_items = div().flex().flex_col().gap_1();
@@ -207,7 +183,16 @@ impl Shellumi {
             .child(self.render_detail_row("Automatic Sync", auto_sync_str));
         body = body.child(simple_section("Provider Settings", details_items));
 
-        InspectorShell::new(header, body, None::<Div>, self.active_inspector_width())
+        InspectorShell::new(
+            header,
+            body,
+            Some(InspectorShell::footer(
+                actions_row,
+                None::<Div>,
+                Some(delete.into_any_element()),
+            )),
+            self.active_inspector_width(),
+        )
     }
 
     /// Render provider inspector in Edit or Create mode.
@@ -248,7 +233,7 @@ impl Shellumi {
             );
         };
 
-        let mut body = div().flex().flex_col().gap_4().p_1();
+        let mut body = div().flex().flex_col().gap_3().p_1();
 
         if let Some(err) = &form.error {
             body = body.child(error_notice(err));
@@ -315,30 +300,28 @@ impl Shellumi {
         body = body.child(simple_field(scope_label, region_input));
 
         let is_saving = form.saving;
-        let footer = div()
-            .p_3()
-            .border_t_1()
-            .border_color(rgb(MacTheme::BORDER))
-            .bg(surface())
+        let footer = InspectorShell::footer_surface()
             .flex()
             .items_center()
             .justify_end()
             .gap_2()
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "provider-inspector-cancel-btn",
                     "Cancel",
                     ButtonVariant::Ghost,
+                    ActionIcon::Close,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.inspector_back(cx);
                 })),
             )
             .child(
-                AppButton::new(
+                AppButton::with_icon(
                     "provider-inspector-save-btn",
                     if is_saving { "Saving…" } else { "Save" },
                     ButtonVariant::Primary,
+                    ActionIcon::Save,
                 )
                 .on_click(cx.listener(|app, _, _, cx| {
                     if let Some(f) = &app.provider_form {

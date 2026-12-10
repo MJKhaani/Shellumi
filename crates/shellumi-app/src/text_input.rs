@@ -782,7 +782,7 @@ impl Render for TextInput {
 
         if self.variant == TextInputVariant::Embedded {
             base.text_color(crate::theme::text_primary())
-                .line_height(px(if dense { 18.0 } else { 22.0 }))
+                .line_height(px(if dense { 17.0 } else { 22.0 }))
                 .text_size(shellumi_ui::density::input_text_size())
                 .w_full()
                 .child(div().w_full().child(TextElement { input: cx.entity() }))
@@ -816,7 +816,7 @@ impl Render for TextInput {
                 .rounded_md()
                 .border_1()
                 .border_color(border_color)
-                .line_height(px(if dense { 18.0 } else { 22.0 }))
+                .line_height(px(if dense { 17.0 } else { 22.0 }))
                 .text_size(shellumi_ui::density::input_text_size())
                 .child(
                     div()
@@ -836,8 +836,8 @@ impl Render for TextInput {
                     div()
                         .id("secret-visibility-toggle")
                         .flex_shrink_0()
-                        .w(px(if dense { 20.0 } else { 24.0 }))
-                        .h(px(if dense { 20.0 } else { 24.0 }))
+                        .w(px(if dense { 17.0 } else { 24.0 }))
+                        .h(px(if dense { 17.0 } else { 24.0 }))
                         .rounded_sm()
                         .flex()
                         .items_center()
@@ -853,11 +853,22 @@ impl Render for TextInput {
                             }
                             input.toggle_masked(cx);
                         }))
-                        .child(
-                            crate::ui::icon::Icon::new(toggle_icon)
-                                .size(16.0)
-                                .active(!is_masked),
-                        ),
+                        .when(dense, |toggle| {
+                            use shellumi_ui::components::action_icon::ActionIcon;
+                            let icon = if is_masked {
+                                ActionIcon::Show
+                            } else {
+                                ActionIcon::Hide
+                            };
+                            toggle.child(icon.render())
+                        })
+                        .when(!dense, |toggle| {
+                            toggle.child(
+                                crate::ui::icon::Icon::new(toggle_icon)
+                                    .size(16.0)
+                                    .active(!is_masked),
+                            )
+                        }),
                 );
             }
 

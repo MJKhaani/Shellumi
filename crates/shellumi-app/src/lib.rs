@@ -4797,6 +4797,9 @@ pub fn run_app() {
             system_tray::initialize(database.as_deref(), cx);
             cx.set_global(log_level);
             terminal_fonts::register(cx);
+            if let Err(error) = shellumi_ui::components::action_icon::register(cx) {
+                tracing::warn!(%error, "Could not register the bundled button icon font");
+            }
             cx.on_action(|_: &Quit, cx: &mut App| {
                 cx.defer(system_tray::request_quit);
             });
