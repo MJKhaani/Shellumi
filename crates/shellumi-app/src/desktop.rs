@@ -1133,6 +1133,7 @@ impl Shellumi {
             "Port Forwarding" => (self.tools_page(page, cx), true),
             "Session Logs" => (self.session_logs_page(cx), true),
             "Overview" => (self.overview_page(cx), false),
+            "Integrations" if self.infra_modal.is_some() => (self.tools_page(page, cx), true),
             "Terminal" => (self.sessions_page(false, cx), false),
             _ => (self.tools_page(page, cx), false),
         };
@@ -1255,7 +1256,10 @@ impl Shellumi {
         }
         if page == "Integrations" {
             if let Some(modal) = &self.infra_modal {
-                return div().child(self.render_infra_modal(modal, cx));
+                return div()
+                    .size_full()
+                    .min_h_0()
+                    .child(self.render_infra_modal(modal, cx));
             }
         }
         match page {

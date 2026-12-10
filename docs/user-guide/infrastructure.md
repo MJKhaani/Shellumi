@@ -75,8 +75,10 @@ An intermediary could intercept the management password while verification is
 off. Prefer installing the trusted CA. Separately select or create the
 identities for VM SSH or RDP.
 A missing or ambiguous guest IP needs manual selection in the preview.
-Select the protocols you intend to use, name the destination group, and
-choose **Import selected profiles**. vCenter previews each VM's ESXi group
+Reading inventory only makes a preview. Select SSH or RDP on the rows you want
+(or select SSH for Cisco switches with a usable address), name the destination
+group, and use **Import selected profiles** in the footer. After saving, choose
+**Open group in Hosts**. vCenter previews each VM's ESXi group
 and imports subgroups accordingly. Discovery does not probe VM services.
 
 Import requires an unlocked vault without active cloud synchronization.

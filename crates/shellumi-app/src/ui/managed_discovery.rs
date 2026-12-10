@@ -69,6 +69,9 @@ pub(crate) struct DiscoveryPanel {
     busy: bool,
     issue: Option<String>,
     result: Option<String>,
+    imported_group: Option<String>,
+    #[cfg(feature = "monitoring-acceptance")]
+    import_footer_bounds: gpui::ScrollHandle,
     recursive: bool,
     visited: BTreeSet<IpAddr>,
     rows: Vec<Row>,
@@ -119,6 +122,9 @@ impl DiscoveryPanel {
             busy: false,
             issue: None,
             result: None,
+            imported_group: None,
+            #[cfg(feature = "monitoring-acceptance")]
+            import_footer_bounds: gpui::ScrollHandle::new(),
             recursive: false,
             visited: BTreeSet::new(),
             rows: Vec::new(),
@@ -131,6 +137,7 @@ impl DiscoveryPanel {
         self.visited.clear();
         self.issue = None;
         self.result = None;
+        self.imported_group = None;
         self.secret.update(cx, |input, cx| input.set_value("", cx));
     }
 }
@@ -312,6 +319,7 @@ impl Shellumi {
             panel.unverified_vmware_endpoint = None;
             panel.issue = None;
             panel.result = None;
+            panel.imported_group = None;
             panel.secret.update(cx, |input, cx| input.set_value("", cx));
             if follow.is_none() {
                 panel.rows.clear();
@@ -436,7 +444,7 @@ impl Shellumi {
                             });
                         }
                         panel.result = Some(format!(
-                            "{} candidates. Choose addresses and profiles to import.",
+                            "{} candidates found. Nothing is saved until you import.",
                             panel.rows.len()
                         ));
                         tracing::debug!(
@@ -511,8 +519,10 @@ impl Shellumi {
             panel.busy = true;
             panel.issue = None;
             panel.result = None;
+            panel.imported_group = None;
         }
         cx.notify();
+        let imported_group = group.clone();
         let task = cx.background_executor().spawn(async move {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -540,8 +550,22 @@ impl Shellumi {
                 panel.busy = false;
                 match result {
                     Ok(count) => {
-                        panel.result = Some(format!("Imported {count} host profiles."));
+                        panel.result = Some(if count == 0 {
+                            format!("No new profiles. The reviewed profiles are already in “{imported_group}”.")
+                        } else {
+                            format!("Imported {count} host profiles into “{imported_group}”.")
+                        });
+                        panel.imported_group = Some(imported_group);
                         app.load_hosts(cx);
+                        let refreshed_scope = app.current_vault_scope();
+                        // Our own host refresh advances the generation. Only transfer
+                        // this already-committed preview to the new generation.
+                        if let Some(panel) = app.infra_modal.as_mut()
+                            .and_then(|modal| modal.managed.as_mut())
+                            .filter(|panel| panel.id == id)
+                        {
+                            panel.scope = refreshed_scope;
+                        }
                         app.desktop_command(shellumi_storage::desktop::Command::Refresh, cx);
                         tracing::info!(count, "Imported managed host profiles");
                     }
@@ -554,6 +578,37 @@ impl Shellumi {
             });
         })
         .detach();
+    }
+
+    fn select_addressed_cdp_profiles(&mut self, cx: &mut Context<Self>) {
+        if let Some(panel) = self.discovery_mut().filter(|panel| {
+            panel.provider == Provider::Cdp && !panel.busy && panel.identity_draft.is_none()
+        }) {
+            for row in &mut panel.rows {
+                if reviewed_ip(row.address.read(cx).value()).is_some() {
+                    row.ssh = true;
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    fn open_imported_discovery_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(group) = self
+            .discovery_mut()
+            .and_then(|panel| panel.imported_group.clone())
+        else {
+            return;
+        };
+        self.navigate_page("Hosts", Some(window), cx);
+        if self.infra_modal.is_none() {
+            self.search_input
+                .update(cx, |input, cx| input.set_value("", cx));
+            self.quick_connect_input
+                .update(cx, |input, cx| input.set_value("", cx));
+            self.active_tag_filter = None;
+            self.browse_host_group(&group, cx);
+        }
     }
 
     fn save_discovery_identity(&mut self, cx: &mut Context<Self>) {
@@ -957,7 +1012,7 @@ impl Shellumi {
                 .on_click(cx.listener(|app, _, _, cx| app.collect_managed_inventory(None, cx))),
             );
         }
-        if let Some(error) = &panel.issue {
+        if let Some(error) = panel.issue.as_ref().filter(|_| panel.rows.is_empty()) {
             body = body.child(notice_card(NoticeKind::Error, None, error.clone()));
         }
         if let Some(result) = &panel.result {
@@ -1073,8 +1128,78 @@ impl Shellumi {
             item = item.child(picks);
             body = body.child(item);
         }
-        if !panel.busy && panel.rows.iter().any(|row| row.ssh || row.rdp) {
-            body = body.child(
+        let mut container = div().flex().flex_col().min_h_0().child(body);
+        if panel.rows.is_empty() {
+            return container;
+        }
+
+        let selected: usize = panel
+            .rows
+            .iter()
+            .map(|row| usize::from(row.ssh) + usize::from(row.rdp))
+            .sum();
+        let interactive = !panel.busy && panel.identity_draft.is_none();
+        let status = if let Some(result) = panel
+            .result
+            .as_ref()
+            .filter(|_| panel.imported_group.is_some())
+        {
+            result.clone()
+        } else if selected == 0 {
+            "Select a connection type on a result to create the group.".to_owned()
+        } else {
+            format!("{selected} host profiles selected")
+        };
+        let mut footer = div()
+            .id("discovery-import-footer")
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_2()
+            .pt_3()
+            .mt_2()
+            .border_t_1()
+            .border_color(rgb(MacTheme::SEPARATOR))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                    .child(status),
+            );
+        #[cfg(feature = "monitoring-acceptance")]
+        {
+            footer = footer.track_scroll(&panel.import_footer_bounds);
+        }
+        if let Some(error) = &panel.issue {
+            footer = footer.child(notice_card(NoticeKind::Error, None, error.clone()));
+        }
+        let mut actions = div().flex().flex_wrap().gap_2();
+        if cdp && interactive {
+            actions = actions.child(
+                AppButton::sized(
+                    "discovery-select-addressed",
+                    "Select SSH for switches with an IP",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.select_addressed_cdp_profiles(cx))),
+            );
+        }
+        if panel.imported_group.is_some() && interactive {
+            actions = actions.child(
+                AppButton::sized(
+                    "discovery-open-imported-group",
+                    "Open group in Hosts",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                )
+                .on_click(
+                    cx.listener(|app, _, window, cx| app.open_imported_discovery_group(window, cx)),
+                ),
+            );
+        }
+        if interactive && selected > 0 {
+            actions = actions.child(
                 AppButton::new(
                     "discovery-import",
                     "Import selected profiles",
@@ -1082,8 +1207,14 @@ impl Shellumi {
                 )
                 .on_click(cx.listener(|app, _, _, cx| app.import_managed_preview(cx))),
             );
+        } else {
+            actions = actions.child(AppButton::disabled(
+                "Import selected profiles",
+                ButtonSize::Md,
+            ));
         }
-        div().flex().flex_col().min_h_0().child(body)
+        container = container.child(footer.child(actions));
+        container
     }
 }
 
@@ -1242,19 +1373,22 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
             let panel = app
                 .discovery_mut()
                 .expect("Discovery tab has vault-scoped state");
-            panel.provider = Provider::Vcenter;
-            let address = cx.new(|cx| TextInput::new(cx, "192.0.2.10", "IP"));
-            panel.rows.push(Row {
-                item: VmCandidate {
-                    stable_id: "vm-fixture".into(),
-                    name: "Test VM".into(),
-                    host: Some(("host-fixture".into(), "ESXi lab".into())),
-                    addresses: vec!["192.0.2.10".parse().unwrap()],
-                },
-                address,
-                ssh: true,
-                rdp: true,
-            });
+            panel.provider = Provider::Cdp;
+            for index in 0..7 {
+                let ip = if index == 6 { "" } else { "192.0.2.10" };
+                let address = cx.new(|cx| TextInput::new(cx, ip, "IP"));
+                panel.rows.push(Row {
+                    item: VmCandidate {
+                        stable_id: format!("switch-fixture-{index}"),
+                        name: format!("Test switch {index}"),
+                        host: None,
+                        addresses: ip.parse().into_iter().collect(),
+                    },
+                    address,
+                    ssh: false,
+                    rdp: false,
+                });
+            }
             panel
                 .group
                 .update(cx, |field, cx| field.set_value("Lab inventory", cx));
@@ -1265,6 +1399,17 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
         .unwrap();
     handle
         .update(cx, |app, window, cx| {
+            let viewport = window.viewport_size().height;
+            let footer = app.discovery_mut().unwrap().import_footer_bounds.bounds();
+            assert!(footer.size.height > px(16.0));
+            assert!(
+                footer.bottom() <= viewport,
+                "import footer must remain on screen"
+            );
+            app.select_addressed_cdp_profiles(cx);
+            let panel = app.discovery_mut().unwrap();
+            assert_eq!(panel.rows.iter().filter(|row| row.ssh).count(), 6);
+            assert!(!panel.rows[6].ssh);
             app.import_managed_preview(cx);
             assert_eq!(
                 app.discovery_mut().unwrap().issue.as_deref(),

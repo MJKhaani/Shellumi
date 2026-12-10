@@ -25,7 +25,7 @@ impl Shellumi {
         let mut modal_box = div()
             .id("infra-modal-container")
             .w(px(780.0))
-            .max_h(px(680.0))
+            .max_h_full()
             .flex()
             .flex_col()
             .bg(rgb(MacTheme::SURFACE))
@@ -557,8 +557,12 @@ impl Shellumi {
 
         if self.page == Some("Integrations") {
             div()
-                .w_full()
-                .child(modal_box.w_full().max_h(px(1800.0)))
+                .size_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .p_6()
+                .child(modal_box.w_full())
                 .into_any_element()
         } else {
             overlay.child(modal_box).into_any_element()
