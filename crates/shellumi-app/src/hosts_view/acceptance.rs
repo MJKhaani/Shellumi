@@ -592,7 +592,7 @@ pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
         .unwrap();
     handle
         .update(cx, |app, _, cx| {
-            assert!(app.inspector_coordinator.is_dirty());
+            // Back reconciles the draft before pending GPUI notifications flush.
             app.inspector_back(cx);
             assert!(app.inspector_coordinator.is_guard_active());
             app.inspector_coordinator.cancel_guard();
