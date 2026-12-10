@@ -93,13 +93,22 @@ lack a reported address. Turn the filter off to enter a known address manually.
 RDP is offered for Windows and guests with an unknown OS, not for detected
 Ubuntu or other known non-Windows guests. vCenter cluster services (vCLS)
 system VMs are excluded from discovery.
-Choose the connection types and name the destination group in the pinned footer.
-Use **Import settings** to assign group identities. The Cisco
-bulk selection includes only shown switches with a usable address. Import
-with the pinned footer; filtered-out selections still count toward the import. After saving, choose
-**Open group in Hosts**. Imported profiles with inherited credentials show
-**Group login** rather than a literal username. vCenter previews each VM's ESXi group
-and imports subgroups accordingly. Discovery does not probe VM services.
+Use **Select all shown** to select filtered rows that already have a chosen
+IP: RDP for Windows, SSH otherwise. Existing per-row choices stay unchanged.
+VMs with multiple address hints still need an explicit IP choice before bulk
+selection includes them. **Select none** clears picks even outside the filter.
+Name the destination group in the pinned footer. For VM discovery, use
+**Import settings** to assign a group identity for each selected connection
+type. Cisco imports use the shared SSH identity from the source settings.
+Filtered-out selections still count toward import unless you clear them or
+hide VMs with no IP. After saving, choose **Open group in Hosts**. Profiles with
+inherited credentials show **Group login** rather than a literal username.
+
+vCenter creates one subgroup under the named destination group for each ESXi
+host represented by imported VMs. Each selected profile goes under its ESXi
+host. A missing host reference goes under **Unassigned**. Empty ESXi hosts do
+not create subgroups. All subgroups inherit the parent identities. Discovery
+does not probe VM services.
 Supported operating systems get a matching icon when CDP or the management
 API provides enough information. VMware uses guest metadata or the configured
 guest type; Proxmox can use available QEMU guest-agent OS metadata. If the OS

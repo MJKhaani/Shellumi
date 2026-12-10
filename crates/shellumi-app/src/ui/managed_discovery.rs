@@ -86,6 +86,14 @@ impl Row {
             })
     }
 
+    fn selects_rdp_by_default(&self, provider: Provider) -> bool {
+        provider != Provider::Cdp
+            && matches!(
+                self.item.os_icon.as_deref(),
+                Some("os_windows" | "os_windows_server")
+            )
+    }
+
     fn has_usable_address(&self, cx: &App) -> bool {
         !self.item.addresses.is_empty() || reviewed_ip(self.address.read(cx).value()).is_some()
     }
@@ -230,6 +238,7 @@ impl DiscoveryPanel {
     }
 
     fn choose_address_hint(&mut self, row: usize, item: usize, cx: &mut Context<Shellumi>) {
+        self.result = None;
         if let Some((field, ip)) = self
             .rows
             .get(row)
@@ -849,20 +858,52 @@ impl Shellumi {
         .detach();
     }
 
-    fn select_addressed_cdp_profiles(&mut self, cx: &mut Context<Self>) {
-        if let Some(panel) = self.discovery_mut().filter(|panel| {
-            panel.provider == Provider::Cdp && !panel.busy && panel.identity_draft.is_none()
-        }) {
-            let query = panel.filter.read(cx).value().trim().to_lowercase();
-            for row in &mut panel.rows {
-                if matches_discovery_filter(row, &query, cx)
-                    && reviewed_ip(row.address.read(cx).value()).is_some()
-                {
-                    row.ssh = true;
+    fn set_bulk_discovery_selection(&mut self, select: bool, cx: &mut Context<Self>) {
+        let Some(panel) = self.discovery_mut().filter(|panel| {
+            !panel.busy && panel.identity_draft.is_none() && panel.pending_switch_key.is_none()
+        }) else {
+            return;
+        };
+        panel.result = None;
+        panel.issue = None;
+        if select {
+            let mut skipped = 0;
+            let mut added = 0;
+            for index in panel.visible_rows(cx) {
+                let row = &mut panel.rows[index];
+                if row.ssh || row.rdp {
+                    continue; // Preserve explicitly chosen connection types.
                 }
+                if reviewed_ip(row.address.read(cx).value()).is_none() {
+                    skipped += 1;
+                    continue; // Do not guess between NICs or select a missing IP.
+                }
+                row.rdp = row.selects_rdp_by_default(panel.provider);
+                row.ssh = !row.rdp;
+                added += 1;
             }
-            cx.notify();
+            if skipped != 0 {
+                let selected: usize = panel
+                    .rows
+                    .iter()
+                    .filter(|row| {
+                        (!panel.only_addressed || row.has_usable_address(cx))
+                            && (row.ssh || (row.rdp && row.offers_rdp(panel.provider)))
+                    })
+                    .count();
+                panel.result = Some(format!(
+                    "{selected} hosts selected · {skipped} shown rows still need an IP address."
+                ));
+            }
+            tracing::debug!(added, skipped, "Selected addressed discovery results");
+        } else {
+            for row in &mut panel.rows {
+                row.ssh = false;
+                row.rdp = false;
+            }
+            tracing::debug!("Cleared discovery profile selection");
         }
+        cx.notify();
     }
 
     fn open_imported_discovery_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1222,7 +1263,9 @@ impl Shellumi {
             .gap_3()
             .p_3()
             .rounded_lg()
-            .bg(rgb(MacTheme::INPUT_BG))
+            .border_1()
+            .border_color(rgb(MacTheme::SEPARATOR))
+            .bg(rgb(MacTheme::SURFACE))
             .child(modes)
             .child(
                 TextField::new(
@@ -1322,7 +1365,9 @@ impl Shellumi {
                 .gap_2()
                 .rounded_md()
                 .p_3()
-                .bg(rgb(MacTheme::INPUT_BG))
+                .border_1()
+                .border_color(rgb(MacTheme::SEPARATOR))
+                .bg(rgb(MacTheme::SURFACE))
                 .child(TextField::new("New identity name", draft.name.clone()).required(true))
                 .child(TextField::new("Login username", draft.username.clone()).required(true))
                 .child(PasswordField::new("Login password", draft.password.clone()).required(true))
@@ -1401,7 +1446,9 @@ impl Shellumi {
                 .gap_2()
                 .p_3()
                 .rounded_lg()
-                .bg(rgb(MacTheme::INPUT_BG))
+                .border_1()
+                .border_color(rgb(MacTheme::SEPARATOR))
+                .bg(rgb(MacTheme::SURFACE))
                 .child(discovery_section_title(
                     "Group identities",
                     "Choose credentials for the imported hosts.",
@@ -1487,6 +1534,7 @@ impl Shellumi {
                         .border_1()
                         .rounded_md()
                         .border_color(rgb(MacTheme::SEPARATOR))
+                        .bg(rgb(MacTheme::SURFACE))
                         .child(results),
                 );
             }
@@ -1547,15 +1595,38 @@ impl Shellumi {
             .items_center()
             .gap_2()
             .child(div().w(px(230.0)).max_w_full().child(panel.group.clone()));
-        if cdp && interactive && visible > 0 {
+        if interactive && visible > 0 {
             actions = actions.child(
                 AppButton::sized(
-                    "discovery-select-addressed",
-                    "Select SSH for shown switches with an IP",
+                    "discovery-select-all-shown",
+                    "Select all shown",
                     ButtonVariant::Secondary,
                     ButtonSize::Sm,
                 )
-                .on_click(cx.listener(|app, _, _, cx| app.select_addressed_cdp_profiles(cx))),
+                .tooltip(|_, cx| {
+                    cx.new(|_| {
+                        AppTooltip(
+                    "Select shown rows with a chosen IP. Use RDP for Windows, SSH otherwise.".into()
+                )
+                    })
+                    .into()
+                })
+                .on_click(cx.listener(|app, _, _, cx| app.set_bulk_discovery_selection(true, cx))),
+            );
+        }
+        if interactive && panel.rows.iter().any(|row| row.ssh || row.rdp) {
+            actions = actions.child(
+                AppButton::sized(
+                    "discovery-select-none",
+                    "Select none",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                )
+                .tooltip(|_, cx| {
+                    cx.new(|_| AppTooltip("Clear selection, including filtered-out rows.".into()))
+                        .into()
+                })
+                .on_click(cx.listener(|app, _, _, cx| app.set_bulk_discovery_selection(false, cx))),
             );
         }
         if panel.imported_group.is_some() && interactive {
@@ -1683,11 +1754,11 @@ impl Shellumi {
                         "SSH"
                     })
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(row) = app
-                            .discovery_mut()
-                            .filter(|panel| !panel.busy)
-                            .and_then(|panel| panel.rows.get_mut(index))
-                        {
+                        if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy) {
+                            panel.result = None;
+                            let Some(row) = panel.rows.get_mut(index) else {
+                                return;
+                            };
                             if windows {
                                 row.rdp = !row.rdp;
                             } else {
@@ -2212,14 +2283,14 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
                 .unwrap()
                 .filter
                 .update(cx, |input, cx| input.set_value("switch 1", cx));
-            app.select_addressed_cdp_profiles(cx);
+            app.set_bulk_discovery_selection(true, cx);
             let panel = app.discovery_mut().unwrap();
             assert_eq!(panel.rows.iter().filter(|row| row.ssh).count(), 1);
             assert!(panel.rows[1].ssh);
             panel
                 .filter
                 .update(cx, |input, cx| input.set_value("cisco ios", cx));
-            app.select_addressed_cdp_profiles(cx);
+            app.set_bulk_discovery_selection(true, cx);
             let panel = app.discovery_mut().unwrap();
             assert_eq!(panel.rows.iter().filter(|row| row.ssh).count(), 6);
             assert!(!panel.rows[6].ssh);
@@ -2244,7 +2315,12 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
                 if matches!(index, 10 | 900) {
                     addresses.push(IpAddr::from([192, 0, 2, 20]));
                 }
-                let address = cx.new(|cx| TextInput::new(cx, "", "IP"));
+                let initial = if addresses.len() == 1 || index == 900 {
+                    "192.0.2.10"
+                } else {
+                    ""
+                };
+                let address = cx.new(|cx| TextInput::new(cx, initial, "IP"));
                 panel.rows.push(Row::new(
                     VmCandidate {
                         stable_id: format!("vm-fixture-{index}"),
@@ -2270,6 +2346,26 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
             assert_eq!(panel.visible_rows(cx).len(), MAX_PREVIEW_ROWS - 1);
             panel.only_multiple_ips = true;
             assert_eq!(panel.visible_rows(cx), [10, 900]);
+            panel.only_multiple_ips = false;
+            app.set_bulk_discovery_selection(true, cx);
+            let panel = app.discovery_mut().unwrap();
+            assert_eq!(
+                panel.rows.iter().filter(|row| row.ssh).count(),
+                MAX_PREVIEW_ROWS - 3
+            );
+            assert!(!panel.rows[1].ssh && !panel.rows[10].ssh);
+            assert!(panel.rows[900].rdp && !panel.rows[900].ssh);
+            panel.only_multiple_ips = true;
+            app.set_bulk_discovery_selection(false, cx);
+            let panel = app.discovery_mut().unwrap();
+            assert!(panel.rows.iter().all(|row| !row.ssh && !row.rdp));
+            app.set_bulk_discovery_selection(true, cx);
+            let panel = app.discovery_mut().unwrap();
+            assert_eq!(
+                panel.rows.iter().filter(|row| row.ssh || row.rdp).count(),
+                1
+            );
+            assert!(panel.rows[900].rdp);
             panel.only_multiple_ips = false;
             panel.rendered_result_rows.set(0);
             cx.notify();

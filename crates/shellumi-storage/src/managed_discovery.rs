@@ -477,6 +477,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discovery_import_groups_a_300_vm_vcenter_batch_by_esxi_host() {
+        let mut store = HostStore::open(":memory:").await.unwrap();
+        let ssh = identity(&mut store, "VCenter SSH").await;
+        let rdp = identity(&mut store, "VCenter RDP").await;
+        let rows: Vec<_> = (0..300)
+            .map(|index| {
+                let target = if index < 149 {
+                    "ESXi A"
+                } else if index < 299 {
+                    "ESXi B"
+                } else {
+                    "Unassigned"
+                };
+                let network = if index < 250 {
+                    "198.51.100"
+                } else {
+                    "203.0.113"
+                };
+                let mut vm = row(
+                    &format!("vcenter/test/vm-{index}"),
+                    &format!("{network}.{}", 1 + index % 250),
+                );
+                vm.host = Some((format!("vcenter/test/{target}"), target.into()));
+                vm.ssh = index % 2 == 0;
+                vm.rdp = !vm.ssh;
+                vm
+            })
+            .collect();
+        assert_eq!(
+            store
+                .import_managed_discovery("VMware", Some(ssh), Some(rdp), &rows)
+                .await
+                .unwrap(),
+            300,
+        );
+        let master = store.get_group("VMware").await.unwrap().unwrap();
+        assert!(master.parent_group.is_none());
+        let hosts = store.list().await.unwrap();
+        for (name, count) in [("ESXi A", 149), ("ESXi B", 150), ("Unassigned", 1)] {
+            let name = format!("VMware / {name}");
+            let group = store.get_group(&name).await.unwrap().unwrap();
+            assert_eq!(group.parent_group.as_deref(), Some("VMware"));
+            let members: Vec<_> = hosts
+                .iter()
+                .filter(|host| host.group_name.as_deref() == Some(name.as_str()))
+                .collect();
+            assert_eq!(members.len(), count);
+            let effective = store.effective_group(&name).await.unwrap().unwrap();
+            for host in members {
+                assert!(host.identity_id.is_none());
+                assert_eq!(
+                    effective.identity_for_protocol(host.protocol()),
+                    Some(if host.protocol() == ConnectionProtocol::Ssh {
+                        ssh
+                    } else {
+                        rdp
+                    }),
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn discovery_import_rolls_back_after_invalid_selection_and_preserves_manual_hosts() {
         let mut store = HostStore::open(":memory:").await.unwrap();
         let shared = identity(&mut store, "Shared").await;

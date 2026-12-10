@@ -15,14 +15,17 @@ impl Shellumi {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(rgb(MacTheme::SURFACE))
-            .border_1()
-            .border_color(rgb(MacTheme::SEPARATOR))
             .when(modal.active_tab != InfraModalTab::Managed, |panel| {
-                panel.rounded_xl().p_5().gap_4()
+                panel
+                    .bg(rgb(MacTheme::SURFACE))
+                    .border_1()
+                    .border_color(rgb(MacTheme::SEPARATOR))
+                    .rounded_xl()
+                    .p_5()
+                    .gap_4()
             })
             .when(modal.active_tab == InfraModalTab::Managed, |panel| {
-                panel.p_3().gap_2()
+                panel.bg(rgb(MacTheme::CONTENT_BG)).p_3().gap_2()
             });
 
         #[cfg(feature = "monitoring-acceptance")]
