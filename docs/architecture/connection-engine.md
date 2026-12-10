@@ -60,7 +60,9 @@ subsequent discoveries. The development branch exposes the providers through a G
   identity. [Cisco command reference](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/cdp/command/cdp-cr-book/cdp-cr-a1.html).
 - **Standalone ESXi / vCenter:** Use the read-only vSphere Web Services inventory
   API at the user-entered HTTPS endpoint. Verify HostAgent versus VirtualCenter.
-  Fetch VM and ESXi host metadata with the paginated PropertyCollector; for
+  Support ordinary and session-qualified container-view references as returned
+  by vSphere. Report failed response stages without logging payloads or session
+  identifiers. Fetch VM and ESXi host metadata with the paginated PropertyCollector; for
   vCenter join each VM's runtime host reference to a subgroup. VMs with no
   visible host go under an Unassigned subgroup. Identify each VM independently
   of its current host and address. Re-importing a VM after a host and address

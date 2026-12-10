@@ -75,8 +75,10 @@ your private CA if needed. For vCenter and standalone ESXi, enter the HTTPS orig
 **Skip TLS verification once**, then **Read VM inventory without verification**.
 This exception clears after each attempt or endpoint/provider change.
 An intermediary could intercept the management password while verification is
-off. Prefer installing the trusted CA. Separately select or create the
-identities for VM SSH or RDP.
+off. Prefer installing the trusted CA. If VMware discovery fails, the error
+identifies the API operation where the server rejected the request or returned
+an unexpected response. You can report the operation without sharing credentials
+or the raw response. Separately select or create the identities for VM SSH or RDP.
 A missing or ambiguous guest IP needs manual selection in the preview.
 Reading inventory only makes a preview. Review the filterable list, choose
 addresses and SSH or RDP profiles, then name the destination group. The Cisco

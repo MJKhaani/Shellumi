@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Accept session-qualified vSphere inventory views and distinguish discovery errors by API operation.
 - Share one Infrastructure page for Discovery and provider inventory, with a full-height review list.
 - Review first-use SSH fingerprints for individual CDP neighbors and show inherited group logins without the internal username marker.
 - Put Discovery above Session Logs with separate source and review sections, filterable results, and operating-system icons.

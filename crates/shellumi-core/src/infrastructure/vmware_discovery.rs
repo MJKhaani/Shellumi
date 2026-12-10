@@ -109,6 +109,41 @@ fn session_cookie(headers: &HeaderMap) -> Result<HeaderValue, &'static str> {
     cookie.ok_or("vSphere did not return an authenticated session.")
 }
 
+// Only fixed stage names and messages are exposed; response XML, URLs, and
+// cookies can contain confidential data and must not be copied to logs.
+fn unexpected_response_at(operation: &str, error: &'static str) -> &'static str {
+    if error != MALFORMED {
+        return error;
+    }
+    match operation {
+        "RetrieveServiceContent" => {
+            "vSphere returned an unexpected service discovery response (RetrieveServiceContent)."
+        }
+        "Login" => "vSphere returned an unexpected login response (Login).",
+        "CreateContainerView" => {
+            "vSphere returned an unexpected inventory view reference (CreateContainerView)."
+        }
+        "RetrievePropertiesEx" => {
+            "vSphere returned an unexpected first inventory page (RetrievePropertiesEx)."
+        }
+        "ContinueRetrievePropertiesEx" => {
+            "vSphere returned an unexpected next inventory page (ContinueRetrievePropertiesEx)."
+        }
+        _ => MALFORMED,
+    }
+}
+
+fn rejected_request_at(operation: &str) -> &'static str {
+    match operation {
+        "RetrieveServiceContent" => "vSphere rejected service discovery (RetrieveServiceContent). Check that the address is the management HTTPS endpoint.",
+        "Login" => "vSphere rejected the management login (Login).",
+        "CreateContainerView" => "vSphere rejected the inventory view (CreateContainerView). Check the account's inventory permissions.",
+        "RetrievePropertiesEx" => "vSphere rejected the first inventory request (RetrievePropertiesEx). Check the account's inventory permissions.",
+        "ContinueRetrievePropertiesEx" => "vSphere rejected the next inventory request (ContinueRetrievePropertiesEx).",
+        _ => "vSphere rejected the inventory request.",
+    }
+}
+
 async fn call(
     client: &reqwest::Client,
     url: &Url,
@@ -129,11 +164,12 @@ async fn call(
         .await
         .map_err(|_| "vSphere HTTPS request failed. Check connectivity and certificate trust.")?;
     if !response.status().is_success() {
-        return Err(if operation == "Login" {
-            "vSphere rejected the management login."
-        } else {
-            "vSphere rejected the inventory request. Check the endpoint and read-only permissions."
-        });
+        tracing::debug!(
+            operation,
+            status = response.status().as_u16(),
+            "vSphere rejected a request"
+        );
+        return Err(rejected_request_at(operation));
     }
     if response
         .content_length()
@@ -142,7 +178,11 @@ async fn call(
         return Err(LIMIT);
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| MALFORMED)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| unexpected_response_at(operation, MALFORMED))?
+    {
         if chunk.len() > BODY_LIMIT - bytes.len() {
             return Err(LIMIT);
         }
@@ -150,7 +190,7 @@ async fn call(
     }
     Ok((
         response.headers().clone(),
-        String::from_utf8(bytes).map_err(|_| MALFORMED)?,
+        String::from_utf8(bytes).map_err(|_| unexpected_response_at(operation, MALFORMED))?,
     ))
 }
 
@@ -196,20 +236,47 @@ fn field<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
     child.text().map(str::trim).filter(|v| !v.is_empty())
 }
 
-fn ref_id(node: Node<'_, '_>, expected: &str) -> Option<String> {
-    let id = node.text()?.trim();
-    if node.attribute("type") == Some(expected)
-        && !node.children().any(|entry| entry.is_element())
-        && !id.is_empty()
-        && id.len() <= 256
+fn ordinary_reference(id: &str) -> bool {
+    !id.is_empty()
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
-    {
-        Some(id.into())
-    } else {
-        None
+}
+
+fn reference_value(id: &str, expected: &str) -> bool {
+    if id.len() > 256 {
+        return false;
     }
+    if ordinary_reference(id) {
+        return true;
+    }
+    // ContainerView is temporary and vSphere can qualify its ID with the
+    // creating session, e.g. session[session-id]view-id. Admit this form only
+    // for ContainerView and only with XML-safe characters in both components.
+    expected == "ContainerView"
+        && id
+            .strip_prefix("session[")
+            .and_then(|id| id.split_once(']'))
+            .is_some_and(|(session, view)| ordinary_reference(session) && ordinary_reference(view))
+}
+
+fn ref_id(node: Node<'_, '_>, expected: &str) -> Option<String> {
+    let id = node.text()?.trim();
+    (node.attribute("type") == Some(expected)
+        && !node.children().any(|entry| entry.is_element())
+        && reference_value(id, expected))
+    .then(|| id.into())
+}
+
+fn container_view_ref(input: &str) -> Result<String, &'static str> {
+    let decode = || {
+        let doc = xml(input)?;
+        let response = response(&doc, "CreateContainerView")?;
+        kid(response, "returnval")
+            .and_then(|value| ref_id(value, "ContainerView"))
+            .ok_or(MALFORMED)
+    };
+    decode().map_err(|error| unexpected_response_at("CreateContainerView", error))
 }
 
 struct Service {
@@ -513,19 +580,22 @@ async fn collect(
     let mut seen = BTreeSet::new();
     for _ in 0..MAX_PAGES {
         let (_, body) = call(client, url, Some(cookie), operation, &arguments).await?;
-        let Some(token) = inventory.parse_page(&body, operation, service, vcenter)? else {
+        let Some(token) = inventory
+            .parse_page(&body, operation, service, vcenter)
+            .map_err(|error| unexpected_response_at(operation, error))?
+        else {
             let mut ids = BTreeSet::new();
             if inventory
                 .vms
                 .iter()
                 .any(|vm| !ids.insert(vm.stable_id.as_str()))
             {
-                return Err(MALFORMED);
+                return Err(unexpected_response_at(operation, MALFORMED));
             }
             return Ok(inventory.candidates(service, vcenter));
         };
         if !seen.insert(token.clone()) {
-            return Err(MALFORMED);
+            return Err(unexpected_response_at(operation, MALFORMED));
         }
         operation = "ContinueRetrievePropertiesEx";
         arguments = format!(
@@ -577,7 +647,8 @@ async fn discover_inner(
         r#"<_this type="ServiceInstance">ServiceInstance</_this>"#,
     )
     .await?;
-    let service = service(&body, &url, vcenter)?;
+    let service = service(&body, &url, vcenter)
+        .map_err(|error| unexpected_response_at("RetrieveServiceContent", error))?;
     let (headers, body) = {
         let user = escape_xml(username);
         let password = escape_xml(secret);
@@ -589,16 +660,13 @@ async fn discover_inner(
         ));
         call(&client, &url, None, "Login", arguments.as_str()).await?
     };
-    let cookie = session_cookie(&headers)?;
+    let cookie =
+        session_cookie(&headers).map_err(|error| unexpected_response_at("Login", error))?;
     let result = async {
-        response(&xml(&body)?, "Login")?;
+        let login = xml(&body).map_err(|error| unexpected_response_at("Login", error))?;
+        response(&login, "Login").map_err(|error| unexpected_response_at("Login", error))?;
         let (_, view_body) = call(&client, &url, Some(&cookie), "CreateContainerView", &format!(r#"<_this type="ViewManager">{}</_this><container type="Folder">{}</container><type>VirtualMachine</type><type>HostSystem</type><recursive>true</recursive>"#, service.views, service.folder)).await?;
-        let view = {
-            let doc = xml(&view_body)?;
-            kid(response(&doc, "CreateContainerView")?, "returnval")
-                .and_then(|value| ref_id(value, "ContainerView"))
-                .ok_or(MALFORMED)?
-        };
+        let view = container_view_ref(&view_body)?;
         let rows = tokio::time::timeout(
             Duration::from_secs(40),
             collect(&client, &url, &cookie, &service, &view, vcenter),
@@ -683,6 +751,75 @@ mod tests {
         ] {
             assert!(sdk_url(bad).is_err());
         }
+    }
+
+    #[test]
+    fn accepts_session_qualified_container_views_and_keeps_refs_xml_safe() {
+        const VIEW: &str =
+            "session[11111111-1111-4111-8111-111111111111]22222222-2222-4222-8222-222222222222";
+        let endpoint = sdk_url("https://manager.example").unwrap();
+        // Use an incoming SOAP fixture independent of the request builder.
+        let view_body = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>
+<CreateContainerViewResponse xmlns="urn:vim25"><returnval type="ContainerView">{VIEW}</returnval></CreateContainerViewResponse>
+</soapenv:Body></soapenv:Envelope>"#
+        );
+        for (api_type, is_vcenter) in [("HostAgent", false), ("VirtualCenter", true)] {
+            let metadata = envelope(
+                "RetrieveServiceContentResponse",
+                &format!(
+                    r#"<returnval><rootFolder type="Folder">group-d1</rootFolder><propertyCollector type="PropertyCollector">propertyCollector</propertyCollector><viewManager type="ViewManager">ViewManager</viewManager><sessionManager type="SessionManager">SessionManager</sessionManager><about><apiType>{api_type}</apiType></about></returnval>"#
+                ),
+            );
+            let service = service(&metadata, &endpoint, is_vcenter).unwrap();
+            let view = container_view_ref(&view_body).unwrap();
+            assert_eq!(view, VIEW);
+            let request = envelope("RetrievePropertiesEx", &inventory_filter(&service, &view));
+            let doc = xml(&request).unwrap();
+            let object = doc
+                .descendants()
+                .find(|node| node.has_tag_name((VIM, "obj")))
+                .unwrap();
+            assert_eq!(object.text(), Some(VIEW));
+            assert_eq!(object.attribute("type"), Some("ContainerView"));
+        }
+        for invalid in [
+            "session[]view-id",
+            "session[session-id]",
+            "session[session-id][nested]",
+            "session[session-id]view&lt;img",
+            "session[session-id]view&amp;data",
+        ] {
+            let rejected = view_body.replace(VIEW, invalid);
+            assert_eq!(
+                container_view_ref(&rejected).unwrap_err(),
+                unexpected_response_at("CreateContainerView", MALFORMED),
+            );
+        }
+        assert!(!reference_value(VIEW, "HostSystem"));
+        assert_eq!(
+            container_view_ref(&view_body.replace(VIEW, "view-1")).as_deref(),
+            Ok("view-1")
+        );
+    }
+
+    #[test]
+    fn vsphere_errors_distinguish_safe_operation_names() {
+        for operation in [
+            "RetrieveServiceContent",
+            "Login",
+            "CreateContainerView",
+            "RetrievePropertiesEx",
+            "ContinueRetrievePropertiesEx",
+        ] {
+            assert!(unexpected_response_at(operation, MALFORMED).contains(operation));
+            assert!(rejected_request_at(operation).contains(operation));
+            assert_eq!(unexpected_response_at(operation, LIMIT), LIMIT);
+        }
+        assert!(
+            !unexpected_response_at("untrusted external text", MALFORMED).contains("untrusted")
+        );
     }
 
     #[test]
