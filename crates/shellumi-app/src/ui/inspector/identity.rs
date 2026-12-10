@@ -427,7 +427,7 @@ impl Shellumi {
                                 if method == InspectorIdentityMethod::Key {
                                     app.scan_local_keys(cx);
                                 }
-                                app.inspector_mark_dirty(cx);
+                                app.reconcile_identity_draft_dirty(None, cx);
                                 cx.notify();
                             }
                         }
@@ -565,11 +565,6 @@ impl Shellumi {
                     self.reset_identity_key_review();
                 }
                 self.open_identity_modal(identity_id, cx);
-                if mode == InspectorMode::Create {
-                    if let Some(draft) = self.identity_modal.as_mut() {
-                        draft.method = Some(InspectorIdentityMethod::Password);
-                    }
-                }
             }
             self.invalidate_layout();
         }

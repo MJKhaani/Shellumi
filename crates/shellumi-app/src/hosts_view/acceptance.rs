@@ -548,6 +548,62 @@ pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
             |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
         )
         .unwrap();
+    let closed_input = handle
+        .update(cx, |app, _, cx| {
+            app.page = Some("Keychain");
+            app.hosts = crate::HostState::Loaded(Vec::new());
+            app.open_identity_inspector_mode(None, InspectorMode::Create, cx);
+            let draft = app.identity_modal.as_ref().unwrap();
+            let field = draft.password.clone();
+            field.update(cx, |input, cx| input.toggle_masked(cx));
+            field
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, _, cx| {
+            assert!(
+                !app.inspector_coordinator.is_dirty(),
+                "focus and password visibility leave a blank draft clean"
+            );
+            // The header Back and footer Cancel both use this command.
+            app.inspector_back(cx);
+            assert!(!app.inspector_coordinator.is_open());
+            assert!(!app.inspector_coordinator.is_guard_active());
+            assert!(app.identity_modal.is_none());
+
+            app.open_identity_inspector_mode(None, InspectorMode::Create, cx);
+            closed_input.update(cx, |input, cx| input.set_value("stale fixture", cx));
+        })
+        .unwrap();
+    handle
+        .update(cx, |app, _, cx| {
+            assert!(!app.inspector_coordinator.is_dirty());
+            app.inspector_back(cx);
+            assert!(!app.inspector_coordinator.is_open());
+            assert!(!app.inspector_coordinator.is_guard_active());
+            assert!(app.identity_modal.is_none());
+
+            app.open_identity_inspector_mode(None, InspectorMode::Create, cx);
+            let name = app.identity_modal.as_ref().unwrap().name.clone();
+            name.update(cx, |input, cx| input.set_value("Unsubmitted identity", cx));
+        })
+        .unwrap();
+    handle
+        .update(cx, |app, _, cx| {
+            assert!(app.inspector_coordinator.is_dirty());
+            app.inspector_back(cx);
+            assert!(app.inspector_coordinator.is_guard_active());
+            app.inspector_coordinator.cancel_guard();
+            let name = &app.identity_modal.as_ref().unwrap().name;
+            assert_eq!(name.read(cx).value(), "Unsubmitted identity");
+            app.inspector_back(cx);
+            app.inspector_confirm_discard(None, cx);
+            assert!(!app.inspector_coordinator.is_open());
+            assert!(app.identity_modal.is_none());
+        })
+        .unwrap();
     handle
         .update(cx, |app, _, cx| {
             app.page = Some("Keychain");

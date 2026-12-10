@@ -180,6 +180,8 @@ impl Shellumi {
             self.invalidate_invitation_scope();
             self.selected_host_id = None;
             self.form = None;
+            self.identity_modal = None;
+            self.reset_identity_key_review();
             self.group_inspector = None;
             self.snippet_form = None;
             self.tunnel_form = None;
@@ -193,6 +195,7 @@ impl Shellumi {
 
     /// Return from Edit mode to View mode, or close inspector (guarded if dirty).
     pub(crate) fn inspector_back(&mut self, cx: &mut Context<Self>) {
+        self.reconcile_identity_draft_dirty(None, cx);
         if let Some(active) = self.inspector_coordinator.active().cloned() {
             match active.mode {
                 InspectorMode::Edit => {
@@ -204,6 +207,8 @@ impl Shellumi {
                         None,
                     ) {
                         self.form = None;
+                        self.identity_modal = None;
+                        self.reset_identity_key_review();
                         self.group_inspector = None;
                         self.snippet_form = None;
                         self.tunnel_form = None;
@@ -502,6 +507,9 @@ impl Shellumi {
                         self.selected_host_id = None;
                         self.edit_host(None, cx);
                     }
+                    InspectorTarget::Identity(id) => {
+                        self.open_identity_inspector_mode(id, mode, cx);
+                    }
                     InspectorTarget::Group(Some(name)) => {
                         self.selected_host_id = None;
                         self.open_group_inspector(&name, cx);
@@ -600,6 +608,8 @@ impl Shellumi {
     ) {
         if let Some(req) = self.inspector_coordinator.pending_guard().cloned() {
             self.inspector_coordinator.confirm_discard();
+            self.identity_modal = None;
+            self.reset_identity_key_review();
             self.apply_navigation_request(req, window, cx);
         }
         cx.notify();

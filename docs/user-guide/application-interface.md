@@ -6,7 +6,7 @@
 
 Shellumi is a native GPUI (`0.2.2`) desktop application organized into four coordinated surfaces:
 
-1. **Top Bar & Window Chrome:** Displays the active **Vault Badge** (and remote server chip for Shellumi Server vaults), sync status indicator, quick-open new vault window (`🗗` / `Cmd+Shift+N`), Quick Connect, and platform window controls (transparent titlebar + traffic lights on macOS; server-side window decorations on Windows/Linux).
+1. **Top Bar & Window Chrome:** Displays the active **Vault Badge** (and remote server chip for Shellumi Server vaults), sync status indicator, quick-open new vault window (`🗗` / `Cmd+Shift+N`), Quick Connect, and platform window controls (transparent titlebar with traffic lights on macOS; integrated workspace controls on Windows/Linux with native decorations available as a fallback).
 2. **Left Navigation Rail (`nav_items`):**
    - Primary rail items (`main.rs:2244-2251`): **Hosts**, **Keychain**, **Port Forwarding**, **Snippets**, **Known Hosts**, **Session Logs**, plus **Settings** at the rail footer.
    - Additional registered workspace/tool routes (`app_render.rs`): **Overview**, **Workspaces**, **SFTP Files**, **Vaults**, **Integrations**.
@@ -16,6 +16,13 @@ Shellumi is a native GPUI (`0.2.2`) desktop application organized into four coor
    - **Focused Content Mode:** Expands into the center content area on narrower windows (`< 560` logical px) with an accessible Back/Close control.
 
 ---
+
+## Window controls
+
+On Windows, the same custom titlebar button maximizes the workspace and
+restores its previous size and position. The Shellumi logo uses normal
+toolbar padding on Windows and Linux; only macOS reserves space for its
+traffic lights while they are visible.
 
 ## Inventory toolbars
 

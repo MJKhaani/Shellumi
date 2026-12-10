@@ -29,6 +29,13 @@ Shellumi separates **reusable identities** from **host-specific credentials** an
 - **SSH Agent Integration:** Uses Unix `ssh-agent` (`SSH_AUTH_SOCK`) or compatible Windows SSH agents. Agent forwarding is **never** enabled silently and displays a security warning.
 - **Key Generation:** Generate Ed25519 keypairs via the Keychain view or `shellumi-cli keygen [--comment <comment>]`.
 
+### Leave the identity editor
+
+Use **Back** or **Cancel** to leave New Identity. Closing an untouched form
+does not ask for confirmation. If you changed a field or picked a different
+credential type, Shellumi asks whether to discard the draft. Moving focus or
+showing a hidden password does not count as an edit.
+
 ### Choose a private key file
 
 In **Keychain → New identity**, select **SSH key**, then choose the **folder icon**

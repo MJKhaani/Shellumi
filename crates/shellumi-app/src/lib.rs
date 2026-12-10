@@ -829,9 +829,18 @@ enum InspectorIdentityMethod {
     Agent,
 }
 
+struct IdentityDraftBaseline {
+    method: Option<InspectorIdentityMethod>,
+    name: String,
+    username: String,
+    key_path: String,
+    tags: String,
+}
+
 struct IdentityModalState {
     method: Option<InspectorIdentityMethod>,
     editing_id: Option<i64>,
+    baseline: IdentityDraftBaseline,
     name: Entity<TextInput>,
     username: Entity<TextInput>,
     key_path: Entity<TextInput>,
@@ -3365,10 +3374,12 @@ impl Shellumi {
                     .child("Shellumi"),
             );
 
-        let traffic_spacer = div()
-            .w(px(chrome.left_reserved_width))
-            .h_full()
-            .flex_shrink_0();
+        let traffic_spacer = (chrome.left_reserved_width > 0.0).then(|| {
+            div()
+                .w(px(chrome.left_reserved_width))
+                .h_full()
+                .flex_shrink_0()
+        });
 
         let vault_bounds_sensor = {
             let view = cx.entity().downgrade();
@@ -3973,7 +3984,7 @@ impl Shellumi {
                     .flex_1()
                     .min_w_0()
                     .overflow_x_hidden()
-                    .child(traffic_spacer)
+                    .children(traffic_spacer)
                     .child(ui::window_chrome::configure_topbar_drag(
                         branding,
                         chrome.mode,

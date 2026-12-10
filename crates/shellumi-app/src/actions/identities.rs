@@ -27,13 +27,87 @@ fn inspector_identity_auth_method(
     }
 }
 
+impl IdentityModalState {
+    fn contains_input(&self, field: &Entity<TextInput>) -> bool {
+        [
+            &self.name,
+            &self.username,
+            &self.key_path,
+            &self.password,
+            &self.passphrase,
+            &self.tags,
+        ]
+        .contains(&field)
+    }
+
+    fn has_edits(&self, cx: &gpui::App) -> bool {
+        self.method != self.baseline.method
+            || self.name.read(cx).value() != self.baseline.name
+            || self.username.read(cx).value() != self.baseline.username
+            || self.key_path.read(cx).value() != self.baseline.key_path
+            || self.tags.read(cx).value() != self.baseline.tags
+            || !self.password.read(cx).value().is_empty()
+            || !self.passphrase.read(cx).value().is_empty()
+    }
+}
+
 impl Shellumi {
+    /// TextInput also notifies for caret, selection and visibility changes.
+    /// Only compare actual values belonging to the currently open editor.
+    pub(crate) fn reconcile_identity_draft_dirty(
+        &mut self,
+        changed_input: Option<&Entity<TextInput>>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::ui::inspector::{InspectorMode, InspectorTarget};
+        let Some(active) = self.inspector_coordinator.active() else {
+            return;
+        };
+        if active.vault_id != self.active_vault_id
+            || !matches!(active.mode, InspectorMode::Create | InspectorMode::Edit)
+            || self.inspector_coordinator.is_saving()
+        {
+            return;
+        }
+        let dirty = match &active.target {
+            InspectorTarget::Identity(id) => self
+                .identity_modal
+                .as_ref()
+                .filter(|draft| {
+                    draft.editing_id == *id
+                        && changed_input.is_none_or(|field| draft.contains_input(field))
+                })
+                .map(|draft| draft.has_edits(cx)),
+            InspectorTarget::Group(_) => self
+                .group_inspector
+                .as_ref()
+                .and_then(|group| group.inline_identity.as_ref())
+                .filter(|(_, draft)| {
+                    changed_input.is_some_and(|field| draft.contains_input(field))
+                        && draft.has_edits(cx)
+                })
+                // Group changes outside this inline editor have their own observers.
+                .map(|_| true),
+            _ => None,
+        };
+        if let Some(dirty) = dirty.filter(|dirty| *dirty != active.dirty) {
+            self.inspector_coordinator.set_dirty(dirty);
+            cx.notify();
+        }
+    }
+
     pub(crate) fn open_identity_modal(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
-        self.identity_modal = Some(self.build_identity_draft(id, cx));
+        let method = id.is_none().then_some(InspectorIdentityMethod::Password);
+        self.identity_modal = Some(self.build_identity_draft(id, method, cx));
         cx.notify();
     }
 
-    fn build_identity_draft(&self, id: Option<i64>, cx: &mut Context<Self>) -> IdentityModalState {
+    fn build_identity_draft(
+        &self,
+        id: Option<i64>,
+        method: Option<InspectorIdentityMethod>,
+        cx: &mut Context<Self>,
+    ) -> IdentityModalState {
         let existing = id.and_then(|id_val| self.identities.iter().find(|i| i.id == id_val));
         let name = existing.map(|i| i.name.as_str()).unwrap_or("");
         let user = existing.map(|i| i.username.as_str()).unwrap_or("");
@@ -52,22 +126,30 @@ impl Shellumi {
             .new(|cx| TextInput::new(cx, "", "Passphrase (leave blank to keep existing)").masked());
         let tags_input = cx.new(|cx| TextInput::new(cx, &tags, "Tags (comma-separated)"));
 
-        cx.observe(&name_input, |app, _, cx| app.inspector_mark_dirty(cx))
+        for field in [
+            &name_input,
+            &user_input,
+            &key_input,
+            &password_input,
+            &pass_input,
+            &tags_input,
+        ] {
+            cx.observe(field, |app, input, cx| {
+                app.reconcile_identity_draft_dirty(Some(&input), cx)
+            })
             .detach();
-        cx.observe(&user_input, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&key_input, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&password_input, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&pass_input, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&tags_input, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
+        }
 
         IdentityModalState {
-            method: None,
+            method,
             editing_id: id,
+            baseline: IdentityDraftBaseline {
+                method,
+                name: name.to_owned(),
+                username: user.to_owned(),
+                key_path: key.to_owned(),
+                tags,
+            },
             name: name_input,
             username: user_input,
             key_path: key_input,
@@ -87,7 +169,7 @@ impl Shellumi {
         {
             return;
         }
-        let draft = self.build_identity_draft(None, cx);
+        let draft = self.build_identity_draft(None, None, cx);
         if let Some(group) = self.group_inspector.as_mut() {
             group.group_picker = None;
             group.inline_identity = Some((windows, draft));
