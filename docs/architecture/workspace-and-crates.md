@@ -39,3 +39,10 @@ flowchart TD
 
 > [!NOTE]
 > `Cargo.toml` also patches `xattr` via `vendor/xattr` (excluded from workspace members) for offline/reproducible builds.
+
+Use the shared segmented control for a small, mutually exclusive set of
+choices. Use `Standard` for page forms and `Compact` for dense inspector
+layouts (24 px high, with smaller text and padding). The app owns selection,
+focus wiring, and side effects; `shellumi-ui` provides styling and a shared
+keyboard navigation helper. Use a combo box instead for long or searchable
+lists.

@@ -1109,6 +1109,8 @@ impl Shellumi {
         };
 
         let host_logo = form.host_logo;
+        let discovered_host_logo =
+            crate::host_logo::discovered_logo(form.protocol_config.as_deref());
         let id = form.id;
         self.saving = true;
         self.form_error = None;
@@ -1363,6 +1365,7 @@ impl Shellumi {
                         "host_passphrase_ref",
                         "auth_mode",
                         "host_logo",
+                        shellumi_core::host_logo::DISCOVERED_HOST_LOGO_KEY,
                         shellumi_storage::VAULT_HOST_PASSWORD_MARKER,
                     ] {
                         map.remove(stale_key);
@@ -1389,6 +1392,12 @@ impl Shellumi {
                         map.insert(
                             "host_passphrase_ref".to_string(),
                             serde_json::Value::String(pr.clone()),
+                        );
+                    }
+                    if let Some(logo) = discovered_host_logo {
+                        map.insert(
+                            shellumi_core::host_logo::DISCOVERED_HOST_LOGO_KEY.into(),
+                            serde_json::Value::String(logo.into()),
                         );
                     }
                     if let Some(logo) = host_logo {

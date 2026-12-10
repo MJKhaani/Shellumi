@@ -228,13 +228,15 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
     .unwrap();
     handle
         .update(cx, |app, window, cx| {
+            assert_eq!(app.page, Some("Integrations"));
             let modal = app
                 .infra_modal
                 .as_ref()
                 .expect("palette command opens inventory");
+            assert!(matches!(modal.active_tab, crate::InfraModalTab::Providers));
             assert!(
                 modal.layout.bounds().size.width > px(300.0),
-                "Hosts must render the infrastructure modal"
+                "the palette must open the shared Infrastructure page"
             );
             app.navigate_page("Integrations", Some(window), cx);
         })
@@ -245,6 +247,7 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
         .update(cx, |app, _, _| {
             assert_eq!(app.page, Some("Integrations"));
             let modal = app.infra_modal.as_ref().expect("sidebar opens inventory");
+            assert!(matches!(modal.active_tab, crate::InfraModalTab::Managed));
             assert!(
                 modal.layout.bounds().size.width > px(300.0),
                 "Integrations page must render inventory"

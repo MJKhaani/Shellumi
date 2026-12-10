@@ -45,6 +45,7 @@ impl PaletteContext {
             | PaletteAction::SwitchToTab(_)
             | PaletteAction::OpenTeamCollaboration
             | PaletteAction::OpenInfrastructureManager
+            | PaletteAction::OpenManagedDiscovery
             | PaletteAction::ImportAnsibleInventory
             | PaletteAction::ExportAnsibleInventory
             | PaletteAction::RunDiagnostics
@@ -438,12 +439,14 @@ impl Shellumi {
             PaletteAction::OpenConflictResolver
             | PaletteAction::SyncCloudInfrastructure
             | PaletteAction::ToggleMultiplayerCollaboration => {}
-            PaletteAction::OpenInfrastructureManager => self.open_infra_modal(cx),
+            PaletteAction::OpenInfrastructureManager => {
+                self.open_infrastructure_tab(InfraModalTab::Providers, window, cx);
+            }
+            PaletteAction::OpenManagedDiscovery => {
+                self.open_infrastructure_tab(InfraModalTab::Managed, window, cx);
+            }
             PaletteAction::ImportAnsibleInventory => {
-                self.open_infra_modal(cx);
-                if let Some(ref mut m) = self.infra_modal {
-                    m.active_tab = InfraModalTab::Ansible;
-                }
+                self.open_infrastructure_tab(InfraModalTab::Ansible, window, cx);
             }
             PaletteAction::ExportAnsibleInventory => {
                 self.export_ansible_inventory_file(false, cx);

@@ -82,3 +82,13 @@ The first increment introduces terminal family/line-height preferences, category
 
 1. **Mobile Clients (iOS / Android):** Build native SwiftUI and Jetpack Compose frontends over portable `shellumi-core` bindings as evaluated in [Mobile Feasibility](mobile-feasibility.md).
 2. **Independent Security Audit:** Commission external cryptographic and memory-safety review of vault envelopes, KDF parameters, and sync protocols.
+
+## On-premises host discovery
+
+The [Discovery development branch design](../architecture/connection-engine.md#on-premises-host-discovery-development-branch)
+covers Cisco CDP, standalone ESXi, vCenter, and Proxmox. The development
+branch adds live readers, GPUI preview and atomic import into an unlocked
+vault without active cloud synchronization. Next: verify on real supported
+provider versions and OSes, exercise vCenter re-import after migration,
+and add a compatible cloud-vault import path. Imported groups never reuse
+the virtualization management account for guest access.

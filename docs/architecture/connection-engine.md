@@ -37,3 +37,89 @@ Direct saved SSH terminal connections run a bounded authentication-free OpenSSH 
 
 
 The helper classifies supported prompt layouts and reports only structured public fingerprints or an unsupported-prompt marker, never the full prompt. The controller checks that the reported fingerprint also matches OpenSSH’s handshake output. If verification or negotiation fails before login, a shared in-window alert does not depend on Windows TaskDialog availability. A diagnosed legacy-only transport offer can request one retry with locally supported compatibility options; approval does not persist the preference and does not bypass host-key checks. Configured jump/proxy routes are not replaced with direct probes.
+
+## On-premises host discovery (development branch)
+
+Discovery has two distinct stages: collect a read-only inventory into a
+preview, then explicitly import the selected host profiles. The preview holds
+no secrets and does not connect to candidate addresses. Import uses the active
+vault, validates protocol-compatible identity references, and creates the
+group hierarchy and selected hosts in one transaction. It must not overwrite
+an existing manually edited host or silently move a host between groups on
+subsequent discoveries. The development branch exposes the providers through a GPUI Discovery tab; native live-provider acceptance is pending.
+
+- **Cisco CDP:** Start from one explicitly chosen, trusted SSH switch and run
+  only the fixed read-only CDP detail command. CDP capabilities and management
+  and interface/entry addresses are hints, not proof of device ownership. Keep both
+  address sets visible; leave the address blank when none is usable and require
+  a selection when ambiguous. For multi-hop discovery, present each next set
+  of neighbors for explicit selection before any login; reuse only the
+  selected same-vault SSH identity and never send it to an unknown or changed
+  SSH host key. Track visited endpoints, cap depth and devices, allow cancel,
+  and do not scan arbitrary IP ranges. Group members inherit the selected SSH
+  identity. [Cisco command reference](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/cdp/command/cdp-cr-book/cdp-cr-a1.html).
+- **Standalone ESXi / vCenter:** Use the read-only vSphere Web Services inventory
+  API at the user-entered HTTPS endpoint. Verify HostAgent versus VirtualCenter.
+  Support ordinary and session-qualified container-view references as returned
+  by vSphere. Report failed response stages without logging payloads or session
+  identifiers. Request up to 50 objects per PropertyCollector page while bounding
+  each response (2 MiB, 100,000 XML nodes) and each inventory (200 pages, 5,000
+  objects, 40 seconds). Cap each guest's address hints at 128, retaining the
+  reported primary address when valid; excess guest addresses do not abort
+  inventory. For vCenter, omit external and embedded vCLS agents using
+  `config.managedBy` with a narrow generated-name fallback when management
+  metadata is missing. Join each VM's runtime host reference to a subgroup. VMs with no
+  visible host go under an Unassigned subgroup. Identify each VM independently
+  of its current host and address. Re-importing a VM after a host and address
+  change must preview the proposed move and endpoint update without duplicating
+  the profile or changing it without consent. Exclude templates and treat IP
+  data without running VMware Tools as unavailable. [VMware inventory API](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.ServiceInstance.html)
+  and [guest metadata](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.vm.GuestInfo.html).
+- **Proxmox VE:** Read scoped QEMU VM inventory from the explicit HTTPS API
+  endpoint. Prefer a privilege-separated API token, VM.Audit, and the
+  read-only guest-agent inventory permission on supported versions. Do not
+  run commands via the agent. Guest addresses may be missing, inaccessible or
+  ambiguous, in which case the user may enter or choose an address in the
+  preview. VM migration between nodes must not create a duplicate profile.
+  [Proxmox API](https://pve.proxmox.com/wiki/Proxmox_VE_API) and
+  [guest-agent permissions](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu/Agent.pm#L76-L79).
+
+Hypervisor HTTPS verifies the management certificate and hostname by default,
+supports OS-trusted private CAs, and does not follow redirects. Only the
+VMware Discovery forms (vCenter and standalone ESXi) can request a one-attempt certificate exception for
+the exact reviewed origin; the client still uses direct HTTPS, but the
+server identity is not verified. Keep management passwords or tokens separate from guest
+identities. The source credentials are operation-scoped and never written to
+the generated group. The group uses only the chosen SSH and/or Windows (RDP)
+identity, selected from the same vault or created in place; vCenter subgroups
+inherit those choices. The desktop import offers RDP for known Windows guests,
+SSH for recognized non-Windows guests, and both for guests without known OS
+metadata. This is a choice of profile type, not proof that a service is
+enabled; Discovery never probes the guest.
+
+Discovery maps Cisco platform and version fields, VMware guest metadata and
+configured guest types, and available Proxmox guest-agent OS metadata to
+allowlisted bundled icons. Proxmox reads its OS metadata through the same
+bounded management API session. Host labels are not used to infer an OS.
+New imports carry a separate advisory hint in the existing protocol config;
+it does not override manual artwork or modify an existing import.
+
+The CDP decoder also supports offline fixtures and rejects paged or
+unrecognized text. The desktop path issues one bounded read-only SSH exec to
+a switch whose host key is already trusted. If OpenSSH explicitly reports
+that exec is unavailable, it tries one fixed session-only Cisco CLI script
+on that same switch. An unknown key can trigger one credential-free review for
+that same IP, not a CDP retry. Saving an independently verified fingerprint
+requires explicit approval, and a separate read still verifies the saved key.
+Changed keys remain blocked, and raw diagnostics are never logged. Each
+next-hop request is separately initiated through **Read neighbor**. Discovery runs no guest
+SSH/RDP service checks. Live import is currently limited to an unlocked
+vault without active cloud synchronization. Unchanged re-imports do not
+duplicate profiles; changed imports stop with a conflict instead of
+overwriting manual settings. Synthetic fixtures cover the parser, provider
+responses, and vault transaction. Live provider installations are not tested.
+
+The desktop Discovery preview uses a virtualized GPUI list with stable source
+row indices, so scrolling an inventory doesn't lay out offscreen VM controls.
+Search, address filters, and multi-address navigation operate over the current
+vault-scoped preview without contacting the guests.

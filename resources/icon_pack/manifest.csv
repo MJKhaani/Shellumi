@@ -167,3 +167,9 @@ index,name,label,priority,description,group,source_sheet,cell,column,row,grid,re
 166,os_windows_server,Os Windows Server,P2,Windows four-pane motif with a tiny server-rack accent.,os2,session_views.png,6,1,3,3x6,icons/256/regular/os_windows_server.png,icons/256/hover/os_windows_server.png
 167,os_android,Os Android,P2,Recognizable Android robot-head silhouette.,os2,session_views.png,7,2,3,3x6,icons/256/regular/os_android.png,icons/256/hover/os_android.png
 168,os_ios,Os Ios,P2,An iOS mobile device silhouette with a restrained platform-identifying accent.,os2,session_views.png,8,3,3,3x6,icons/256/regular/os_ios.png,icons/256/hover/os_ios.png
+169,discovery,Discovery,P2,A sapphire radar and magnifier for managed infrastructure discovery.,discovery,,,,,,icons/256/regular/discovery.png,icons/256/hover/discovery.png
+170,os_cisco_switch,Cisco switch,P2,A silver switch and sapphire switching arrows for an unspecified Cisco platform.,discovery,,,,,,icons/256/regular/os_cisco_switch.png,icons/256/hover/os_cisco_switch.png
+171,os_cisco_ios,Cisco IOS,P2,A switch with a cyan Cisco bridge-inspired badge.,discovery,,,,,,icons/256/regular/os_cisco_ios.png,icons/256/hover/os_cisco_ios.png
+172,os_cisco_nxos,Cisco NX-OS,P2,A switch with a faceted sapphire X badge.,discovery,,,,,,icons/256/regular/os_cisco_nxos.png,icons/256/hover/os_cisco_nxos.png
+173,os_vmware_esxi,VMware ESXi,P2,A sapphire-front server cabinet with silver hardware and blue status lights.,discovery,,,,,,icons/256/regular/os_vmware_esxi.png,icons/256/hover/os_vmware_esxi.png
+174,os_proxmox,Proxmox VE,P2,A silver-edged appliance with an orange cross and blue status lights.,discovery,,,,,,icons/256/regular/os_proxmox.png,icons/256/hover/os_proxmox.png

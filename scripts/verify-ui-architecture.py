@@ -93,8 +93,6 @@ for name in (
 
 infra = (APP / "ui/infra_modal.rs").read_text(encoding="utf-8")
 for name in (
-    "dismiss-infra-modal-btn", "infra-tab-providers", "infra-tab-discovered",
-    "infra-tab-ansible", "kind-aws", "kind-azure", "kind-do", "kind-ansible",
     "create-provider-btn", "sync-prov-btn", "del-prov-btn", "import-host-btn",
     "export-ansible-ini-btn", "export-ansible-yaml-btn",
 ):
@@ -103,6 +101,22 @@ for name in (
         f"{name}: infrastructure inventory must use the shared theme-aware button",
     )
 require(not re.search(r"\brgb\(0x", infra), "Infrastructure inventory uses literal RGB colors")
+managed = (APP / "ui/managed_discovery.rs").read_text(encoding="utf-8")
+require(
+    'segmented_group("cloud-provider-kinds"' in infra
+    and 'segmented_group("discovery-source-types"' in managed
+    and "combo_box_trigger(" in managed,
+    "Discovery source and identity choices must use shared segmented and combo controls",
+)
+require("infra-modal-overlay" not in infra, "Infrastructure must render as a shared page")
+require(
+    'page_tab_strip("infrastructure-tabs")' in infra and bool(re.search(r"page_tab\(\s*id,\s*label,", infra)),
+    "Infrastructure sections must use the shared page tabs",
+)
+require(
+    "infra-tab-discovered" not in infra and "InfraModalTab::Discovered" not in infra,
+    "Provider results belong in Providers, not a separate tab",
+)
 
 for dialog, names in {
     "diagnostics_modal": ("dismiss-diagnostics-modal-btn", "diag-tab-health", "diag-tab-benchmarks", "rerun-diagnostics-btn", "rerun-benchmarks-btn"),

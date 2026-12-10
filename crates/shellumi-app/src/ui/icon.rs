@@ -1,5 +1,5 @@
 //! Shellumi Unified Icon System
-//! Provides type-safe GPUI elements and asset resolution for all 168 icons across 5 resolutions and 2 visual states.
+//! Provides type-safe GPUI elements and asset resolution for all 174 icons across 5 resolutions and 2 visual states.
 
 use gpui::prelude::*;
 use gpui::{div, img, px, AnyElement, AssetSource, SharedString};
@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// All 168 official Shellumi icons.
+/// All 174 official Shellumi icons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IconName {
     /// Hosts / Servers (`hosts`)
@@ -346,6 +346,18 @@ pub enum IconName {
     OsAndroid,
     /// Os Ios (`os_ios`)
     OsIos,
+    /// Discovery (`discovery`)
+    Discovery,
+    /// Cisco Switch (`os_cisco_switch`)
+    OsCiscoSwitch,
+    /// Cisco IOS / IOS XE (`os_cisco_ios`)
+    OsCiscoIos,
+    /// Cisco NX-OS (`os_cisco_nxos`)
+    OsCiscoNxos,
+    /// VMware ESXi (`os_vmware_esxi`)
+    OsVmwareEsxi,
+    /// Proxmox VE (`os_proxmox`)
+    OsProxmox,
 }
 
 impl IconName {
@@ -518,6 +530,12 @@ impl IconName {
         IconName::OsWindowsServer,
         IconName::OsAndroid,
         IconName::OsIos,
+        IconName::Discovery,
+        IconName::OsCiscoSwitch,
+        IconName::OsCiscoIos,
+        IconName::OsCiscoNxos,
+        IconName::OsVmwareEsxi,
+        IconName::OsProxmox,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -690,6 +708,12 @@ impl IconName {
             IconName::OsWindowsServer => "os_windows_server",
             IconName::OsAndroid => "os_android",
             IconName::OsIos => "os_ios",
+            IconName::Discovery => "discovery",
+            IconName::OsCiscoSwitch => "os_cisco_switch",
+            IconName::OsCiscoIos => "os_cisco_ios",
+            IconName::OsCiscoNxos => "os_cisco_nxos",
+            IconName::OsVmwareEsxi => "os_vmware_esxi",
+            IconName::OsProxmox => "os_proxmox",
         }
     }
 
@@ -863,6 +887,12 @@ impl IconName {
             IconName::OsWindowsServer => "Os Windows Server",
             IconName::OsAndroid => "Os Android",
             IconName::OsIos => "Os Ios",
+            IconName::Discovery => "Discovery",
+            IconName::OsCiscoSwitch => "Cisco Switch",
+            IconName::OsCiscoIos => "Cisco IOS / IOS XE",
+            IconName::OsCiscoNxos => "Cisco NX-OS",
+            IconName::OsVmwareEsxi => "VMware ESXi",
+            IconName::OsProxmox => "Proxmox VE",
         }
     }
 
@@ -1036,6 +1066,12 @@ impl IconName {
             "os_windows_server" => Some(IconName::OsWindowsServer),
             "os_android" => Some(IconName::OsAndroid),
             "os_ios" => Some(IconName::OsIos),
+            "discovery" => Some(IconName::Discovery),
+            "os_cisco_switch" => Some(IconName::OsCiscoSwitch),
+            "os_cisco_ios" => Some(IconName::OsCiscoIos),
+            "os_cisco_nxos" => Some(IconName::OsCiscoNxos),
+            "os_vmware_esxi" => Some(IconName::OsVmwareEsxi),
+            "os_proxmox" => Some(IconName::OsProxmox),
             _ => None,
         }
     }

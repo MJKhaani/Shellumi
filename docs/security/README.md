@@ -38,3 +38,12 @@ that WinRM target and username; the app reopens the vault and rechecks the
 saved host before using it. Monitoring uses a fixed read-only command on
 the authenticated session only after opt-in. Commands entered in the window run in the authenticated remote session, not
 in the local helper; output is bounded and not added to recordings.
+
+## VMware Discovery HTTPS exception (Experimental)
+
+The [vCenter and standalone ESXi Discovery forms](../user-guide/infrastructure.md#managed-discovery-experimental-development-branch)
+can opt out of server certificate and hostname verification for a single
+explicit request to its reviewed origin. This does not change the OS trust
+store or other providers. An intermediary could intercept the management
+credentials. Prefer trusting the management CA and using the certificate
+hostname. HTTPS remains mandatory and redirects and proxies are disabled.

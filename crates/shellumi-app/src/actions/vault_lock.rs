@@ -288,6 +288,7 @@ impl Shellumi {
         self.revoke_terminal_monitor_vault(&vault_id);
         self.failed_recordings.retain(|f| f.vault_id != vault_id);
         if is_active {
+            self.infra_modal = None;
             self.session_replay_modal = None;
         }
 

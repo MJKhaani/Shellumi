@@ -1877,9 +1877,6 @@ impl Render for Shellumi {
                 if let Some(modal) = &self.team_modal {
                     result = result.child(self.render_team_modal(modal, cx));
                 }
-                if let Some(modal) = &self.infra_modal {
-                    result = result.child(self.render_infra_modal(modal, cx));
-                }
                 if !self.inspector_coordinator.is_open() {
                     if let Some(modal) = &self.tunnel_modal {
                         result = result.child(self.render_tunnel_modal(modal, cx));
@@ -1931,6 +1928,7 @@ fn inventory_route_has_motion(page: &str, playback: bool) -> bool {
                 | "Port Forwarding"
                 | "Snippets"
                 | "Session Logs"
+                | "Integrations"
                 | "Settings"
         )
 }
@@ -1979,7 +1977,13 @@ impl Shellumi {
                     .overflow_hidden()
                     .child(primary),
             )
-            .child(self.transient_notice_slot(cx))
+            .when(
+                self.page != Some("Integrations")
+                    || self.desktop.message.is_some()
+                    || (self.desktop.preferences.animations_enabled
+                        && self.desktop.notice_exiting.is_some()),
+                |workspace| workspace.child(self.transient_notice_slot(cx)),
+            )
     }
 
     /// Shared workspace + Unified Inspector composition helper.
@@ -2340,6 +2344,7 @@ mod motion_tests {
             "Overview",
             "Keychain",
             "Session Logs",
+            "Integrations",
             "Workspaces",
         ] {
             assert!(inventory_route_has_motion(page, false));

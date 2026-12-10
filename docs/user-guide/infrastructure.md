@@ -14,7 +14,8 @@ Shellumi provides file- and CLI-based infrastructure inventory parsers (`AwsEc2P
 
 ## Supported Providers & Workflows
 
-- **GUI:** Open **Integrations** in the sidebar, or choose **Open Infrastructure & Cloud Manager** in the command palette to manage saved `CloudProviderRecord` entries and discovered hosts. The **Infrastructure inventory** tabs, provider buttons, and feedback follow the active app theme.
+- **GUI:** Open **Discovery** from the sidebar. **Self-Hosted** reads switches and hypervisors, **Cloud Providers** manages saved inventory sources and shows their results on the same page, and **Ansible** exports the current vault inventory. The active tab is underlined; use Left/Right to switch tabs when the tab strip has keyboard focus.
+- In **Cloud Providers**, add an inventory source, then choose **Sync** to review results below the saved providers without switching tabs. Use **View results** to filter to one source, or **All providers** to clear the filter. Importing a result still takes an explicit click. **Open Infrastructure & Cloud Manager** opens this tab directly.
 - **CLI:** Use `shellumi-cli <database-path> infra ...` to add/sync provider records, discover from exported files, and import/export Ansible inventories.
 
 ### Practical Examples (Sanitized)
@@ -50,3 +51,77 @@ web-02 ansible_host=203.0.113.11 ansible_user=deploy ansible_port=22
 - **Credential Hygiene:** Provider API tokens configured via `infra provider add --token <t>` are stored encrypted and excluded from plaintext diagnostics (prefer avoiding `--token` on shared hosts per [`SEC-001`](../project/known-issues.md#platform-security--operational-gaps)).
 - **Common Errors:**
   - *Parse Error:* Ensure AWS/Azure/DO files match standard CLI JSON output (`aws ec2 describe-instances`, `az vm list`, `doctl compute droplet list --output json`).
+
+
+## Managed Discovery (experimental development branch)
+
+Open **Discovery** above **Session Logs** and select **Self-Hosted**.
+**Open Discovery** in the command palette opens the same tab. Choose Cisco CDP,
+Standalone ESXi, vCenter, or Proxmox with the **Source type** segmented control.
+Use Left/Right or Home/End when the control has focus. For CDP, enter one switch IP
+and use the searchable **SSH identity** combo box to select a compatible vault
+identity or choose **Create identity…**. VM import identities use the same picker. If the switch refuses an SSH
+exec request, Shellumi retries once using a normal Cisco CLI session on the
+same switch. It disables paging for that session only and runs the same CDP
+read. Discovery reports host-key, authentication, algorithm, and channel
+failures separately; it does not answer keyboard-interactive or MFA prompts.
+Enable **Multi-hop** in **Seed switch & SSH settings** to see a count of reported
+neighbors waiting for review. Choose **Read neighbor** on the row you want to
+read. A reported neighbor is not a trusted SSH endpoint. Each switch has its own SSH host key. For a first-use key,
+compare the shown fingerprint with a trusted source, choose **Save verified
+key**, and then choose **Read neighbor** again. Changed keys stay blocked.
+No neighbors are contacted or trusted automatically.
+
+For ESXi or vCenter use the HTTPS management origin and a scoped read-only
+account. Proxmox requires a privilege-separated API token. Use the server's
+certificate hostname and trust its certificate chain in the OS, including
+your private CA if needed. For vCenter and standalone ESXi, enter the HTTPS origin and select
+**Skip TLS verification once**, then **Read VM inventory without verification**.
+This exception clears after each attempt or endpoint/provider change.
+An intermediary could intercept the management password while verification is
+off. Prefer installing the trusted CA. If VMware discovery fails, the error
+identifies the API operation where the server rejected the request or returned
+an unexpected response. You can report the operation without sharing credentials
+or the raw response. Separately select or create the identities for VM SSH or RDP.
+A missing or ambiguous guest IP needs manual selection in the preview. VMware
+shows up to 128 reported address hints per VM, keeping the primary IP when
+available. Use the scrollable IP picker for multiple hints, or enter another verified
+address by hand. If the page or
+object limit is reached, or the preview reaches its 1,024-row cap, use a
+management account with narrower inventory permissions.
+Reading inventory only makes a preview. In a large VM inventory, use
+**Multiple IPs only** or the previous/next arrows to visit multi-address VMs
+one at a time. **Hide VMs without IPs** removes addressless VMs from the list
+and the current import without deleting anything. A powered-on VM can also
+lack a reported address. Turn the filter off to enter a known address manually.
+Discovery uses OS information reported by the provider, not a network service
+probe. Reported Windows guests offer RDP only, recognized non-Windows guests
+offer SSH only, and guests labeled **OS unknown** offer both. To add an
+unusual connection, such as SSH on Windows, create a host manually.
+vCenter cluster services (vCLS) system VMs are excluded from discovery.
+Use **Select all shown** to select filtered rows that already have a chosen
+IP: RDP for Windows, SSH otherwise. Existing per-row choices stay unchanged.
+VMs with multiple address hints still need an explicit IP choice before bulk
+selection includes them. **Select none** clears picks even outside the filter.
+Name the destination group in the pinned footer. For VM discovery, use
+**Import settings** to assign a group identity for each selected connection
+type. Cisco imports use the shared SSH identity from the source settings.
+Filtered-out selections still count toward import unless you clear them or
+hide VMs with no IP. After saving, choose **Open group in Hosts**. Profiles with
+inherited credentials show **Group login** rather than a literal username.
+
+vCenter creates one subgroup under the named destination group for each ESXi
+host represented by imported VMs. Each selected profile goes under its ESXi
+host. A missing host reference goes under **Unassigned**. Empty ESXi hosts do
+not create subgroups. All subgroups inherit the parent identities. Discovery
+does not probe VM services.
+Supported operating systems get a matching icon when CDP or the management
+API provides enough information. VMware uses guest metadata or the configured
+guest type; Proxmox can use available QEMU guest-agent OS metadata. If the OS
+is unknown, the app uses its generic icon. A manual host-logo choice always
+takes priority over the discovered hint.
+
+Import requires an unlocked vault without active cloud synchronization.
+Existing profiles are not overwritten or silently moved. This flow does not
+change the vault schema. Live-provider and native Windows acceptance are
+still pending.

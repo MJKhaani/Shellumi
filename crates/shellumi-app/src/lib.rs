@@ -20,6 +20,8 @@ pub use shellumi_storage::LegacyDiscardEngine;
 pub use terminal_resources::graph_acceptance::verify_terminal_resource_line_graphs;
 pub use ui::icon::ShellumiAssetSource;
 #[cfg(feature = "monitoring-acceptance")]
+pub use ui::managed_discovery::verify_managed_discovery_panel;
+#[cfg(feature = "monitoring-acceptance")]
 #[doc(hidden)]
 pub use ui::setup_wizard_window::appearance::acceptance::verify_monitoring_wizard;
 pub use ui::setup_wizard_window::SetupWizardView;
@@ -535,15 +537,44 @@ struct TeamModalState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InfraModalTab {
+    Managed,
     Providers,
-    Discovered,
     Ansible,
+}
+
+impl InfraModalTab {
+    const ALL: [Self; 3] = [Self::Managed, Self::Providers, Self::Ansible];
+
+    fn index(self) -> usize {
+        match self {
+            Self::Managed => 0,
+            Self::Providers => 1,
+            Self::Ansible => 2,
+        }
+    }
+
+    fn navigation_target(self, key: &str) -> Option<Self> {
+        let count = Self::ALL.len();
+        let index = match key {
+            "left" => (self.index() + count - 1) % count,
+            "right" => (self.index() + 1) % count,
+            "home" => 0,
+            "end" => count - 1,
+            _ => return None,
+        };
+        Some(Self::ALL[index])
+    }
 }
 
 struct InfraModalState {
     #[cfg(feature = "monitoring-acceptance")]
     layout: gpui::ScrollHandle,
+    managed: Option<ui::managed_discovery::DiscoveryPanel>,
     active_tab: InfraModalTab,
+    tab_focus: [FocusHandle; 3],
+    cloud_kind_focus: [FocusHandle; 4],
+    providers_requested: bool,
+    show_provider_form: bool,
     providers: Vec<CloudProviderRecord>,
     selected_provider_id: Option<String>,
     discovered: Vec<DiscoveredHostRecord>,
@@ -2925,8 +2956,8 @@ impl Shellumi {
             ("Snippets", "snippets", "{ }"),
             ("Workspaces", "workspaces", "▦"),
             ("Known Hosts", "known_hosts", "◉"),
+            ("Integrations", "discovery", "◎"),
             ("Session Logs", "log", "⏱"),
-            ("Integrations", "infrastructure", "☁"),
         ];
 
         if self.sidebar_collapsed {
@@ -2942,6 +2973,11 @@ impl Shellumi {
                 .items_center();
 
             for (page, icon_name, glyph) in nav_items {
+                let label = if page == "Integrations" {
+                    "Discovery"
+                } else {
+                    page
+                };
                 let is_sel = if page == "Hosts" {
                     self.page.is_none() && self.active_tab_idx.is_none()
                 } else {
@@ -2979,6 +3015,10 @@ impl Shellumi {
                     .hover(|s| {
                         s.bg(rgb(MacTheme::SURFACE_HOVER))
                             .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                    })
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| shellumi_ui::components::button::AppTooltip(label.into()))
+                            .into()
                     })
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.navigate_page(page, Some(window), cx);
@@ -3066,6 +3106,11 @@ impl Shellumi {
             .gap_0p5();
 
         for (page, icon_name, glyph) in nav_items {
+            let label = if page == "Integrations" {
+                "Discovery"
+            } else {
+                page
+            };
             let is_sel = if page == "Hosts" {
                 self.page.is_none() && self.active_tab_idx.is_none()
             } else {
@@ -3127,7 +3172,7 @@ impl Shellumi {
                     app.navigate_page(page, Some(window), cx);
                 }))
                 .child(icon_element)
-                .child(page);
+                .child(label);
             nav_links = nav_links.child(if is_sel {
                 shellumi_ui::motion::selection(
                     item,

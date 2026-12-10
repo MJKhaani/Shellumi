@@ -1,10 +1,26 @@
 # Changelog
 
 ## Unreleased — next-release
+- Flatten Discovery into Self-Hosted, Cloud Providers, and Ansible tabs, with shared segmented source choices, searchable identity pickers, and explicit CDP neighbor review status.
+- Give Infrastructure a consistent inventory layout with underlined tabs and keep provider setup and results on one page.
+- Use interlocking Hosts path segments with Shellumi theme colors and shape-aware clicks.
 - Remove the redundant invitation banner from Hosts. Use the team and profile button in the Hosts toolbar to invite members.
+- Show the full nested group path in a clickable chevron bar in Hosts.
+- Show subgroup labels in Hosts without repeating the parent name.
+- Offer only RDP for Windows guests in Discovery and label guests whose OS is unknown.
+- Match Discovery’s background to the Hosts view and add bulk selection for reviewed addresses.
+- Fill the Discovery workspace with a virtualized VM list, address filters and multi-IP navigation; omit vCenter vCLS agents and suppress RDP for known non-Windows guests.
+- Use a scrollable, editable IP picker in discovery results instead of inline address buttons.
+- Request smaller vSphere inventory pages, cap address hints without failing discovery, and report the exact inventory limit if reached.
+- Accept session-qualified vSphere inventory views and distinguish discovery errors by API operation.
+- Share one Infrastructure page for Discovery and provider inventory, with a full-height review list.
+- Review first-use SSH fingerprints for individual CDP neighbors and show inherited group logins without the internal username marker.
+- Put Discovery above Session Logs with separate source and review sections, filterable results, and operating-system icons.
+- Keep the Discovery import action visible, make Cisco SSH selection easier, and add a shortcut to the saved group.
+- Show actionable CDP SSH failures and support switches that require a Cisco CLI session instead of SSH exec.
+- Offer a VMware (vCenter and standalone ESXi) one-attempt TLS verification exception with an interception warning.
+- Expose Discovery directly in the command palette and via the Integrations sidebar, and fix hidden Infrastructure inventory dialogs on Hosts and sessions.
 - Fix Light and Midnight contrast for Diagnostics and Team Collaboration controls, notices, and status badges.
-- Open Infrastructure inventory reliably from Hosts and sessions, and expose it in the Integrations sidebar.
-- Use theme-aware buttons and notices in Infrastructure inventory, including its tabs and provider picker.
 
 ## 0.0.5-alpha
 

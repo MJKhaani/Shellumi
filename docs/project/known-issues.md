@@ -14,6 +14,14 @@ Some direct saved hosts reported an unsupported host-key prompt without a visibl
 
 ## Confirmed Defects
 
+### `DISCOVERY-VMWARE-001` — vSphere inventories aborted with a generic limit error
+
+On the discovery branch, Shellumi could abort an entire ESXi or vCenter inventory
+when a single guest reported more than 32 usable addresses. It now keeps a bounded
+list of hints per guest, requests smaller pages, and distinguishes response-size,
+XML, page, and inventory-object limits. Native acceptance against live ESXi and
+vCenter is pending; the desktop preview still caps results at 1,024 rows.
+
 ### `LOGS-UI-001` — Session Logs used replay-dialog layout (fixed; native acceptance pending)
 
 Session Logs now uses the standard inventory background, searchable List and Grid views, and a replay-only Back action in the top toolbar. The legacy bottom strip and empty Replay Viewer tab were removed. Verify focus, playback and inventory layout at the minimum window size on a native desktop.

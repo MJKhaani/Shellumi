@@ -20,6 +20,8 @@ mod hosts_popovers;
 mod identity_modal;
 mod infra_modal;
 mod invite_team_modal;
+pub(crate) mod managed_discovery;
+mod managed_discovery_cdp;
 mod mobile_modal;
 pub(crate) mod remote_desktop_canvas;
 mod remote_desktop_session;

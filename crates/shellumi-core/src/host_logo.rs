@@ -1,5 +1,8 @@
 //! Portable, allowlisted identifiers for bundled host profile artwork.
 
+/// Existing protocol metadata key for a non-secret, advisory discovery hint.
+pub const DISCOVERED_HOST_LOGO_KEY: &str = "discovered_host_logo";
+
 pub const HOST_LOGOS: &[(&str, &str)] = &[
     ("server", "Generic server"),
     ("os_linux", "Linux"),
@@ -22,6 +25,11 @@ pub const HOST_LOGOS: &[(&str, &str)] = &[
     ("os_windows_server", "Windows Server"),
     ("os_android", "Android"),
     ("os_ios", "iOS"),
+    ("os_cisco_switch", "Cisco switch"),
+    ("os_cisco_ios", "Cisco IOS"),
+    ("os_cisco_nxos", "Cisco NX-OS"),
+    ("os_vmware_esxi", "VMware ESXi"),
+    ("os_proxmox", "Proxmox VE"),
 ];
 
 pub fn icon_name(value: &str) -> Option<&'static str> {

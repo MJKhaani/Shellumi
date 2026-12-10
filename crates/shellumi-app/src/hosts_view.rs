@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 /// host assignments or flatten the subgroup navigation.
 pub(crate) struct GroupTree<'a> {
     children: HashMap<&'a str, Vec<&'a str>>,
+    parents: HashMap<&'a str, Option<&'a str>>,
 }
 
 impl<'a> GroupTree<'a> {
@@ -24,7 +25,34 @@ impl<'a> GroupTree<'a> {
                     .push(group.name.as_str());
             }
         }
-        Self { children }
+        let parents = groups
+            .iter()
+            .map(|group| (group.name.as_str(), group.parent_group.as_deref()))
+            .collect();
+        Self { children, parents }
+    }
+
+    fn parent_of(&self, name: &str) -> Option<&'a str> {
+        self.parents.get(name).copied().flatten()
+    }
+
+    fn path(&self, current: &'a str) -> Vec<(&'a str, &'a str)> {
+        let mut reverse_path = Vec::new();
+        let mut seen = HashSet::new();
+        let mut next = Some(current);
+        while let Some(name) = next {
+            if !seen.insert(name) {
+                // A legacy cycle does not have a truthful root-to-leaf path.
+                return vec![(current, current)];
+            }
+            let parent = self
+                .parent_of(name)
+                .filter(|parent| self.parents.contains_key(parent));
+            reverse_path.push((name, subgroup_display_name(name, parent)));
+            next = parent;
+        }
+        reverse_path.reverse();
+        reverse_path
     }
 
     fn has_subgroups(&self, name: &str) -> bool {
@@ -47,6 +75,28 @@ impl<'a> GroupTree<'a> {
     }
 }
 
+fn inventory_login_label(username: &str) -> &str {
+    match username {
+        shellumi_core::group::INHERITED_USERNAME => "Inherits group login",
+        "" | "-" => "Default login",
+        name => name,
+    }
+}
+
+fn inventory_endpoint(host: &SavedHost) -> String {
+    let destination = &host.destination;
+    let endpoint = format_endpoint(
+        destination.username(),
+        destination.host(),
+        destination.port().get(),
+    );
+    if destination.username() == shellumi_core::group::INHERITED_USERNAME {
+        format!("{endpoint} · Group login")
+    } else {
+        endpoint
+    }
+}
+
 pub(crate) fn visible_inventory_hosts<'a>(
     hosts: &'a [SavedHost],
     group_scope: Option<&HashSet<&str>>,
@@ -64,7 +114,9 @@ pub(crate) fn visible_inventory_hosts<'a>(
                 && (query.is_empty()
                     || host.name.to_lowercase().contains(query)
                     || host.destination.host().to_lowercase().contains(query)
-                    || host.destination.username().to_lowercase().contains(query)
+                    || inventory_login_label(host.destination.username())
+                        .to_lowercase()
+                        .contains(query)
                     || host
                         .group_name
                         .as_ref()
@@ -79,6 +131,17 @@ pub(crate) fn visible_inventory_hosts<'a>(
 
 #[cfg(feature = "monitoring-acceptance")]
 pub(crate) mod acceptance;
+
+/// Discovery groups may have a parent-qualified storage name to stay unique.
+/// Strip only the verified parent prefix for display; navigation uses the full key.
+fn subgroup_display_name<'a>(name: &'a str, parent: Option<&str>) -> &'a str {
+    parent
+        .filter(|parent| !parent.is_empty())
+        .and_then(|parent| name.strip_prefix(parent))
+        .and_then(|rest| rest.strip_prefix(" / "))
+        .filter(|label| !label.trim().is_empty())
+        .unwrap_or(name)
+}
 
 fn inventory_group_name(name: &str, has_subgroups: bool) -> gpui::Div {
     let name = gpui::SharedString::from(name.to_owned());
@@ -387,44 +450,43 @@ impl Shellumi {
                 ),
         );
 
-        // Breadcrumbs if a group is currently filtered
-        let breadcrumbs = if let Some(selected_grp) = &self.selected_group {
-            let grp_clone = selected_grp.clone();
-            let parent = self
-                .desktop
-                .groups
-                .iter()
-                .find(|group| &group.name == selected_grp)
-                .and_then(|group| group.parent_group.clone());
-            Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .child(
-                        div()
-                            .id("breadcrumb-all-hosts")
-                            .text_color(rgb(MacTheme::ACCENT_BLUE))
-                            .cursor_pointer()
-                            .hover(|s| s.underline())
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.selected_group = parent.clone();
-                                cx.notify();
-                            }))
-                            .child("← Parent / All hosts"),
-                    )
-                    .child(div().text_color(rgb(MacTheme::TEXT_TERTIARY)).child("/"))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .child(grp_clone),
-                    ),
-            )
-        } else {
-            None
-        };
+        let breadcrumbs = self.selected_group.as_deref().map(|selected| {
+            use shellumi_ui::components::path_bar::path_segment;
+
+            let path = group_tree.path(selected);
+            let go_root = cx.listener(|app, _, _, cx| app.browse_host_group_path(None, cx));
+            let mut bar = div()
+                .id("hosts-group-path-bar")
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_y_1()
+                .px_2()
+                .child(path_segment(
+                    "hosts-path-all",
+                    "All hosts".into(),
+                    true,
+                    false,
+                    window,
+                    cx,
+                    go_root,
+                ));
+            for (key, label) in path {
+                let target = key.to_owned();
+                let navigate =
+                    cx.listener(move |app, _, _, cx| app.browse_host_group_path(Some(&target), cx));
+                bar = bar.child(path_segment(
+                    gpui::SharedString::from(format!("hosts-path-group-{key}")),
+                    label.to_owned().into(),
+                    false,
+                    key == selected,
+                    window,
+                    cx,
+                    navigate,
+                ));
+            }
+            bar
+        });
 
         let sidebar_width = if !self.sidebar_visible {
             0.0
@@ -448,15 +510,7 @@ impl Shellumi {
         groups.extend(self.desktop.groups.iter().map(|group| group.name.as_str()));
         groups.sort_unstable();
         groups.dedup();
-        groups.retain(|name| {
-            let parent = self
-                .desktop
-                .groups
-                .iter()
-                .find(|group| group.name == *name)
-                .and_then(|group| group.parent_group.as_deref());
-            parent == self.selected_group.as_deref()
-        });
+        groups.retain(|name| group_tree.parent_of(name) == self.selected_group.as_deref());
 
         let groups_section = if !groups.is_empty() && query.is_empty() {
             let list_mode = self.view_mode == HostViewMode::List;
@@ -497,6 +551,8 @@ impl Shellumi {
             for (idx, group) in groups.iter().enumerate() {
                 let grp_name = group.to_string();
                 let browse_name = grp_name.clone();
+                // This list contains only verified direct children (or root groups).
+                let label = subgroup_display_name(group, self.selected_group.as_deref());
                 let count: usize = group_tree
                     .subtree(group)
                     .iter()
@@ -534,7 +590,7 @@ impl Shellumi {
                                             .flex_shrink_0()
                                             .child(Icon::new(IconName::Groups).size(22.0)),
                                     )
-                                    .child(inventory_group_name(group, has_subgroups)),
+                                    .child(inventory_group_name(label, has_subgroups)),
                             )
                             .child(
                                 div()
@@ -634,7 +690,7 @@ impl Shellumi {
                                     .flex()
                                     .flex_col()
                                     .gap_0p5()
-                                    .child(inventory_group_name(group, has_subgroups))
+                                    .child(inventory_group_name(label, has_subgroups))
                                     .child(
                                         div()
                                             .text_xs()
@@ -737,11 +793,7 @@ impl Shellumi {
                     format!(
                         "{}, {}",
                         host.protocol().display_name().to_lowercase(),
-                        if host.destination.username().is_empty() {
-                            "default"
-                        } else {
-                            host.destination.username()
-                        }
+                        inventory_login_label(host.destination.username())
                     ),
                 ))
                 .child(self.inventory_connect_button(id, cx));
@@ -893,15 +945,7 @@ impl Shellumi {
                                 .text_xs()
                                 .text_color(rgb(MacTheme::TEXT_SECONDARY))
                                 .truncate()
-                                .child(format!(
-                                    "{}@{}",
-                                    if host.destination.username().is_empty() {
-                                        "default"
-                                    } else {
-                                        host.destination.username()
-                                    },
-                                    host.destination.host()
-                                )),
+                                .child(inventory_endpoint(host)),
                         );
                     }
                     if show_tags {
@@ -1090,9 +1134,6 @@ impl Shellumi {
         if self.desktop.editor.is_some() || self.desktop.confirm.is_some() {
             result = self.desktop_overlays(result, cx);
         } else {
-            if let Some(modal) = &self.infra_modal {
-                result = result.child(self.render_infra_modal(modal, cx));
-            }
             if let Some(modal) = &self.invite_modal {
                 result = result.child(self.render_invite_team_modal(modal, cx));
             }
@@ -1126,6 +1167,84 @@ mod inventory_tests {
             auth_dependency_unresolved: false,
             unresolved_identity_name: None,
         }
+    }
+
+    #[test]
+    fn hosts_path_bar_lists_real_ancestors_and_preserves_navigation_keys() {
+        let groups = [
+            group("Lab", None),
+            group("Lab / ESXi", Some("Lab")),
+            group("Lab / ESXi / Nested", Some("Lab / ESXi")),
+            group("Unrelated / Root", None),
+            group("Dangling / Standalone", Some("Dangling")),
+            group("Cycle A", Some("Cycle B")),
+            group("Cycle B", Some("Cycle A")),
+        ];
+        let tree = GroupTree::new(&groups);
+        assert_eq!(
+            tree.path("Lab / ESXi / Nested"),
+            [
+                ("Lab", "Lab"),
+                ("Lab / ESXi", "ESXi"),
+                ("Lab / ESXi / Nested", "Nested")
+            ]
+        );
+        for name in [
+            "Unrelated / Root",
+            "Dangling / Standalone",
+            "Cycle A",
+            "Legacy group",
+        ] {
+            assert_eq!(tree.path(name), [(name, name)]);
+        }
+    }
+
+    #[test]
+    fn subgroup_labels_hide_only_the_verified_parent_prefix() {
+        let groups = [
+            group("Lab", None),
+            group("Lab / ESXi 1", Some("Lab")),
+            group("Lab / ESXi 1 / Nested", Some("Lab / ESXi 1")),
+            group("Lab / A / B", Some("Lab")),
+            group("Lab2 / Elsewhere", Some("Lab")),
+            group("Lab / Unrelated root", None),
+        ];
+        let display: Vec<_> = groups
+            .iter()
+            .map(|group| subgroup_display_name(&group.name, group.parent_group.as_deref()))
+            .collect();
+        assert_eq!(
+            display,
+            [
+                "Lab",
+                "ESXi 1",
+                "Nested",
+                "A / B",
+                "Lab2 / Elsewhere",
+                "Lab / Unrelated root"
+            ]
+        );
+        let tree = GroupTree::new(&groups);
+        let host = saved_host(1, "vm", Some("Lab / ESXi 1"), "ops");
+        let members = [host];
+        let scope = tree.subtree("Lab / ESXi 1");
+        assert_eq!(
+            visible_inventory_hosts(&members, Some(&scope), None, "").len(),
+            1
+        );
+        assert!(
+            visible_inventory_hosts(&members, Some(&tree.subtree("ESXi 1")), None, "").is_empty()
+        );
+    }
+
+    #[test]
+    fn inventory_hides_the_internal_inherited_login_marker() {
+        let marker = shellumi_core::group::INHERITED_USERNAME;
+        let mut host = saved_host(1, "switch", Some("Lab"), "ops");
+        host.destination = SshDestination::new("192.0.2.1", marker, 22).unwrap();
+        assert_eq!(inventory_login_label(marker), "Inherits group login");
+        assert_eq!(inventory_endpoint(&host), "192.0.2.1:22 · Group login");
+        assert!(visible_inventory_hosts(&[host], None, None, marker).is_empty());
     }
 
     #[test]

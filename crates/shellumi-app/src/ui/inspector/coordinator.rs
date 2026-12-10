@@ -48,7 +48,7 @@ pub enum NavigationRequest {
     CloseInspector,
     SwitchVault(String),
     SwitchPage(String),
-    BrowseGroup(String),
+    BrowseGroup(Option<String>),
     SwitchTab(Option<usize>),
     CloseTab(u64),
     CloseWindow,
@@ -1045,10 +1045,14 @@ mod group_navigation_tests {
             None
         ));
         coordinator.set_dirty(true);
-        let request = NavigationRequest::BrowseGroup("Child".into());
-        assert!(!coordinator.request_navigation(request.clone()));
-        assert_eq!(coordinator.pending_guard(), Some(&request));
-        assert!(coordinator.is_dirty());
+        for target in [Some("Child".into()), None] {
+            let request = NavigationRequest::BrowseGroup(target);
+            assert!(!coordinator.request_navigation(request.clone()));
+            assert_eq!(coordinator.pending_guard(), Some(&request));
+            assert!(coordinator.is_dirty());
+            coordinator.cancel_guard();
+        }
+        assert!(!coordinator.request_navigation(NavigationRequest::BrowseGroup(None)));
         coordinator.confirm_discard();
         assert!(!coordinator.is_open());
     }
