@@ -2,7 +2,7 @@
 use super::*;
 use crate::ui::icon::{Icon, IconName};
 use shellumi_core::HostGroup;
-use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use shellumi_ui::components::button::{AppButton, AppTooltip, ButtonSize, ButtonVariant};
 use shellumi_ui::components::inventory_toolbar::{action_group, inventory_toolbar};
 use shellumi_ui::components::status::nested_groups_indicator;
 use std::collections::{HashMap, HashSet};
@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 /// host assignments or flatten the subgroup navigation.
 pub(crate) struct GroupTree<'a> {
     children: HashMap<&'a str, Vec<&'a str>>,
+    parents: HashMap<&'a str, Option<&'a str>>,
 }
 
 impl<'a> GroupTree<'a> {
@@ -24,7 +25,34 @@ impl<'a> GroupTree<'a> {
                     .push(group.name.as_str());
             }
         }
-        Self { children }
+        let parents = groups
+            .iter()
+            .map(|group| (group.name.as_str(), group.parent_group.as_deref()))
+            .collect();
+        Self { children, parents }
+    }
+
+    fn parent_of(&self, name: &str) -> Option<&'a str> {
+        self.parents.get(name).copied().flatten()
+    }
+
+    fn path(&self, current: &'a str) -> Vec<(&'a str, &'a str)> {
+        let mut reverse_path = Vec::new();
+        let mut seen = HashSet::new();
+        let mut next = Some(current);
+        while let Some(name) = next {
+            if !seen.insert(name) {
+                // A legacy cycle does not have a truthful root-to-leaf path.
+                return vec![(current, current)];
+            }
+            let parent = self
+                .parent_of(name)
+                .filter(|parent| self.parents.contains_key(parent));
+            reverse_path.push((name, subgroup_display_name(name, parent)));
+            next = parent;
+        }
+        reverse_path.reverse();
+        reverse_path
     }
 
     fn has_subgroups(&self, name: &str) -> bool {
@@ -422,44 +450,80 @@ impl Shellumi {
                 ),
         );
 
-        // Breadcrumbs if a group is currently filtered
-        let breadcrumbs = if let Some(selected_grp) = &self.selected_group {
-            let parent = self
-                .desktop
-                .groups
-                .iter()
-                .find(|group| &group.name == selected_grp)
-                .and_then(|group| group.parent_group.clone());
-            let label = subgroup_display_name(selected_grp, parent.as_deref()).to_owned();
-            Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .child(
-                        div()
-                            .id("breadcrumb-all-hosts")
-                            .text_color(rgb(MacTheme::ACCENT_BLUE))
-                            .cursor_pointer()
-                            .hover(|s| s.underline())
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.selected_group = parent.clone();
-                                cx.notify();
-                            }))
-                            .child("← Parent / All hosts"),
+        let breadcrumbs = self.selected_group.as_deref().map(|selected| {
+            let path = group_tree.path(selected);
+            let mut bar = div()
+                .id("hosts-group-path-bar")
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_1()
+                .gap_y_1()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(MacTheme::BORDER))
+                .bg(rgb(MacTheme::SURFACE))
+                .child(
+                    AppButton::control(
+                        "hosts-path-all",
+                        ButtonVariant::Ghost,
+                        ButtonSize::Sm,
+                        false,
                     )
-                    .child(div().text_color(rgb(MacTheme::TEXT_TERTIARY)).child("/"))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .child(label),
-                    ),
-            )
-        } else {
-            None
-        };
+                    .child(Icon::new(IconName::Hosts).size(15.0))
+                    .child("All hosts")
+                    .on_click(cx.listener(|app, _, _, cx| app.browse_host_group_path(None, cx))),
+                );
+            for (index, (key, label)) in path.into_iter().enumerate() {
+                let current = key == selected;
+                let label: gpui::SharedString = label.to_owned().into();
+                let tooltip = label.clone();
+                let caption = div().max_w(px(152.0)).truncate().child(label);
+                let segment = if current {
+                    div()
+                        .id("hosts-path-current")
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .bg(rgb(MacTheme::SURFACE_ACTIVE))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                        .tooltip(move |_, cx| cx.new(|_| AppTooltip(tooltip.clone())).into())
+                        .child(caption)
+                } else {
+                    let target = key.to_owned();
+                    AppButton::control(
+                        ("hosts-path-ancestor", index),
+                        ButtonVariant::Ghost,
+                        ButtonSize::Sm,
+                        false,
+                    )
+                    .tooltip(move |_, cx| cx.new(|_| AppTooltip(tooltip.clone())).into())
+                    .child(caption)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.browse_host_group_path(Some(&target), cx)
+                    }))
+                };
+                bar = bar.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_sm()
+                                .text_color(rgb(MacTheme::TEXT_TERTIARY))
+                                .child("›"),
+                        )
+                        .child(segment),
+                );
+            }
+            bar
+        });
 
         // Top team invite banner
         let invite_banner = div()
@@ -542,15 +606,7 @@ impl Shellumi {
         groups.extend(self.desktop.groups.iter().map(|group| group.name.as_str()));
         groups.sort_unstable();
         groups.dedup();
-        groups.retain(|name| {
-            let parent = self
-                .desktop
-                .groups
-                .iter()
-                .find(|group| group.name == *name)
-                .and_then(|group| group.parent_group.as_deref());
-            parent == self.selected_group.as_deref()
-        });
+        groups.retain(|name| group_tree.parent_of(name) == self.selected_group.as_deref());
 
         let groups_section = if !groups.is_empty() && query.is_empty() {
             let list_mode = self.view_mode == HostViewMode::List;
@@ -1207,6 +1263,36 @@ mod inventory_tests {
             identity_id: None,
             auth_dependency_unresolved: false,
             unresolved_identity_name: None,
+        }
+    }
+
+    #[test]
+    fn hosts_path_bar_lists_real_ancestors_and_preserves_navigation_keys() {
+        let groups = [
+            group("Lab", None),
+            group("Lab / ESXi", Some("Lab")),
+            group("Lab / ESXi / Nested", Some("Lab / ESXi")),
+            group("Unrelated / Root", None),
+            group("Dangling / Standalone", Some("Dangling")),
+            group("Cycle A", Some("Cycle B")),
+            group("Cycle B", Some("Cycle A")),
+        ];
+        let tree = GroupTree::new(&groups);
+        assert_eq!(
+            tree.path("Lab / ESXi / Nested"),
+            [
+                ("Lab", "Lab"),
+                ("Lab / ESXi", "ESXi"),
+                ("Lab / ESXi / Nested", "Nested")
+            ]
+        );
+        for name in [
+            "Unrelated / Root",
+            "Dangling / Standalone",
+            "Cycle A",
+            "Legacy group",
+        ] {
+            assert_eq!(tree.path(name), [(name, name)]);
         }
     }
 

@@ -110,14 +110,18 @@ impl Shellumi {
 
     /// Enter a group without bypassing the unified inspector's unsaved-edit guard.
     pub(crate) fn browse_host_group(&mut self, group: &str, cx: &mut Context<Self>) {
+        self.browse_host_group_path(Some(group), cx);
+    }
+
+    pub(crate) fn browse_host_group_path(&mut self, group: Option<&str>, cx: &mut Context<Self>) {
         if !self.inspector_coordinator.request_navigation(
-            crate::ui::inspector::NavigationRequest::BrowseGroup(group.to_owned()),
+            crate::ui::inspector::NavigationRequest::BrowseGroup(group.map(str::to_owned)),
         ) {
             cx.notify();
             return;
         }
         self.inspector_close(cx);
-        self.selected_group = Some(group.to_owned());
+        self.selected_group = group.map(str::to_owned);
         self.invalidate_layout();
         cx.notify();
     }
@@ -530,7 +534,7 @@ impl Shellumi {
                 self.navigate_page(canonical, window, cx);
             }
             crate::ui::inspector::NavigationRequest::BrowseGroup(group) => {
-                self.browse_host_group(&group, cx);
+                self.browse_host_group_path(group.as_deref(), cx);
             }
             crate::ui::inspector::NavigationRequest::SwitchTab(idx) => {
                 if let Some(win) = window {

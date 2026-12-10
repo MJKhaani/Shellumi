@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Show the full nested group path in a clickable chevron bar in Hosts.
 - Show subgroup labels in Hosts without repeating the parent name.
 - Offer only RDP for Windows guests in Discovery and label guests whose OS is unknown.
 - Match Discovery’s background to the Hosts view and add bulk selection for reviewed addresses.
