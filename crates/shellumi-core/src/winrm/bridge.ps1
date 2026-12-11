@@ -1,6 +1,10 @@
 # Fixed Windows PowerShell worker. No inbound text is evaluated locally.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# A Rust process launched from PowerShell 7 can inherit module paths that
+# Windows PowerShell 5.1 cannot load. Resolve the fixed worker's local
+# commands only from its own system modules, not inherited or user paths.
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
 [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 function Send-Response($kind, $value) {

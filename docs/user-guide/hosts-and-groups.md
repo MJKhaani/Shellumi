@@ -173,7 +173,8 @@ request; a command already started remotely might continue on the Windows host.
 Locking or switching the originating vault closes its WinRM tabs.
 
 The authenticated session requires Windows PowerShell 5.1 on the Windows
-client. macOS and Linux can keep the host profile but cannot open the session
+client. The local helper uses only that installation’s system modules
+and does not load custom or PowerShell 7 modules from the parent shell. macOS and Linux can keep the host profile but cannot open the session
 in this version. Quick Connect, bulk group connect, session splitting, and
 shared-vault WinRM credentials are not included.
 

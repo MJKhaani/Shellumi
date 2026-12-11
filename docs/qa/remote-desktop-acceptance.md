@@ -94,6 +94,8 @@ The RDP download handler checks the aggregate actual SIZE responses before creat
 
 For native file acceptance, open two independent RDP tabs with clipboard sharing on. Copy one local file while Shellumi is out of focus, return to one tab, and paste via remote Explorer's menu without using the toolbar. The other tab must not receive the same offer. Repeat with clipboard disabled, view-only, and files already downloaded from another RDP session; none should publish. Verify fast Ctrl+V sends one key sequence only after the queued file offer is acknowledged. Native interactive acceptance is NOT TESTED.
 
+The VNC clipboard fixture waits for the peer to confirm the enabled clipboard send before testing policy disable. This keeps the enabled-path test independent of the intentional removal of queued clipboard sends when the policy changes.
+
 RDP applies clipboard policy before backend registration and carries runtime clipboard restrictions across reconnects. View-only revokes drive and microphone permissions before releasing held input and removes those permissions from subsequent attempts. The `revoked_redirection_is_absent_from_reconnect_config` test covers configuration propagation. VNC also keeps its runtime clipboard policy across reconnects. Channel negotiation and full lifecycle acceptance remain open.
 
 

@@ -213,7 +213,7 @@ fn connect_failure(packet: &Packet, transport: WinRmTransport) -> &'static str {
         "powershell_endpoint" => "The listener did not offer the requested PowerShell session. Ask the administrator to check the Microsoft.PowerShell remoting endpoint and your account’s access.",
         "listener" if transport == WinRmTransport::Http => "Could not reach the WinRM HTTP listener. Check the host, listener port (usually 5985), WinRM service, and Windows firewall.",
         "listener" => "Could not reach the WinRM HTTPS listener. Check the host, listener port (usually 5986), WinRM service, and Windows firewall.",
-        "connect" if transport == WinRmTransport::Http => "Windows PowerShell could not open an encrypted WinRM HTTP session. Check the HTTP listener and remoting permissions. For domain access, use the server’s verified DNS name. For workgroup or IP-only access, prefer WinRM HTTPS with a trusted certificate.",
+        "connect" if transport == WinRmTransport::Http => "Windows PowerShell could not open a WinRM session over HTTP. Check the HTTP listener and remoting permissions. For domain access, use the server’s verified DNS name. For workgroup or IP-only access, prefer WinRM HTTPS with a trusted certificate.",
         "connect" => "Windows PowerShell could not open a WinRM session. Check the HTTPS listener and the account’s PowerShell remoting permissions.",
         _ => "The Windows WinRM helper returned an unexpected connection response.",
     }
@@ -427,7 +427,7 @@ mod tests {
                 request,
             );
             assert_eq!(reply.kind, "connect_error");
-            assert_eq!(reply.value, expected);
+            assert_eq!(reply.value, expected, "PowerShell fixture for {test_id}");
         }
     }
 
@@ -449,6 +449,7 @@ mod tests {
             revocation = $configuration.SkipRevocationCheck
             no_redirection = ($configuration.MaximumConnectionRedirectionCount -eq 0)
             no_proxy = ("$($configuration.ProxyAccessType)" -ceq 'NoProxyServer')
+            system_modules_only = ($env:PSModulePath -ceq [IO.Path]::Combine($PSHOME, 'Modules'))
         }
         Send-Response 'tested' ($observed | ConvertTo-Json -Compress)
         exit 0"#,
@@ -497,6 +498,7 @@ mod tests {
                     "revocation": expected_skip,
                     "no_redirection": true,
                     "no_proxy": true,
+                    "system_modules_only": true,
                 })
             );
         }
@@ -532,6 +534,19 @@ mod metrics_tests {
             assert!(error.contains(hint), "{error}");
             assert!(!error.contains("never-echo-this-payload"), "{error}");
         }
+    }
+
+    #[test]
+    fn generic_http_failure_does_not_imply_an_encryption_failure() {
+        let message = connect_failure(
+            &Packet {
+                kind: "connect_error".into(),
+                value: "connect".into(),
+            },
+            WinRmTransport::Http,
+        );
+        assert!(message.contains("WinRM session over HTTP"));
+        assert!(!message.contains("encrypted"));
     }
 
     #[test]

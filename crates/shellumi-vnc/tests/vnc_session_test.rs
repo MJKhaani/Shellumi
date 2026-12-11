@@ -342,6 +342,7 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
     let (finish, wait_for_finish) = tokio::sync::oneshot::channel();
     let (empty_update_processed, empty_update) = tokio::sync::oneshot::channel();
     let (send_pixels, wait_to_send_pixels) = tokio::sync::oneshot::channel();
+    let (initial_clipboard_received, wait_for_initial_clipboard) = tokio::sync::oneshot::channel();
 
     let server_task = tokio::spawn(async move {
         // 1. Handshake: RFB 3.8
@@ -476,6 +477,7 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
         let mut c_text = vec![0u8; c_len];
         server_stream.read_exact(&mut c_text).await.unwrap();
         assert_eq!(c_text, b"Client clipboard test");
+        initial_clipboard_received.send(()).unwrap();
 
         // The clipboard disable and test offer precede this refresh in the FIFO.
         // A leaked post-disable ClientCutText would be the next message instead.
@@ -566,6 +568,15 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
     }
 
     assert!(frame_received && clipboard_received);
+    // Disabling clipboard intentionally removes not-yet-sent clipboard commands.
+    // Verify the enabled leg reached the peer before exercising revocation.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        wait_for_initial_clipboard,
+    )
+    .await
+    .expect("enabled clipboard offer timed out")
+    .expect("fixture peer did not receive the clipboard offer");
     ui_handle
         .try_send_command(SessionCommand::SetClipboardPolicy {
             identity,
