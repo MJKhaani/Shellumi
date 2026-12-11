@@ -7574,6 +7574,7 @@ version = "0.0.5-alpha"
 dependencies = [
  "async-channel 2.5.0",
  "cpal",
+ "ironrdp-cfg",
  "ironrdp-client",
  "ironrdp-cliprdr",
  "ironrdp-connector",
@@ -7582,6 +7583,7 @@ dependencies = [
  "ironrdp-dvc",
  "ironrdp-graphics",
  "ironrdp-pdu",
+ "ironrdp-propertyset",
  "ironrdp-rdpdr",
  "ironrdp-rdpdr-native",
  "ironrdp-rdpsnd",

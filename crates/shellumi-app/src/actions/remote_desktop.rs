@@ -1806,7 +1806,7 @@ impl Shellumi {
                                     if rd.clipboard_enabled && input.is_some_and(|input| input.identity() == identity) {
                                         match result {
                                             Ok(()) => {
-                                                rd.last_action_note = Some("Remote desktop accepted the clipboard file offer.".into());
+                                                rd.last_action_note = Some("Files are ready. Paste in the remote file manager.".into());
                                                 if paste_after_offer && clipboard_window_active && is_active_tab
                                                     && !rd.view_only && input.is_some_and(|input| input.focused)
                                                 {
@@ -2356,7 +2356,7 @@ impl Shellumi {
         let Some(tab_idx) = self.tabs.iter().position(|t| t.id == tab_id) else {
             return;
         };
-        if self.try_submit_rd_file_paste(tab_idx, cx) {
+        if self.try_submit_rd_clipboard_files(tab_idx, true, cx) {
             return;
         }
         self.remote_desktop_sync_clipboard(tab_idx, cx);
@@ -2367,7 +2367,23 @@ impl Shellumi {
         );
     }
 
-    fn try_submit_rd_file_paste(&mut self, tab_idx: usize, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn remote_desktop_offer_copied_files(
+        &mut self,
+        tab_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
+            return;
+        };
+        self.try_submit_rd_clipboard_files(index, false, cx);
+    }
+
+    fn try_submit_rd_clipboard_files(
+        &mut self,
+        tab_idx: usize,
+        paste_after_offer: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.active_tab_idx != Some(tab_idx)
             || cx
                 .active_window()
@@ -2391,17 +2407,43 @@ impl Shellumi {
             .rd_input_controllers
             .get(&tab.id)
             .map(|controller| controller.identity())
+            .filter(|identity| identity.is_transport_bound())
         else {
             return false;
         };
-        let paths = crate::native_clipboard::read_clipboard_files();
-        if paths.is_empty() {
-            return false;
-        }
+        use crate::native_clipboard::ClipboardFiles;
+        let paths = match crate::native_clipboard::local_clipboard_file_offer() {
+            Ok(ClipboardFiles::Local(paths)) => paths,
+            Ok(ClipboardFiles::AlreadyRemote) if paste_after_offer => {
+                self.remote_desktop_send_shortcut(
+                    tab_idx,
+                    shellumi_remote_desktop::RemoteShortcut::CtrlV,
+                    cx,
+                );
+                return true;
+            }
+            Ok(ClipboardFiles::AlreadyRemote) => {
+                rd.last_action_note = Some("The local clipboard contains files received from a remote session. Copy local files first or use Send files.".into());
+                cx.notify();
+                return true;
+            }
+            Ok(ClipboardFiles::Empty) if paste_after_offer => return false,
+            Ok(ClipboardFiles::Empty) => {
+                rd.last_action_note = Some("Copy regular files in your local file manager first, or use Send files to select them.".into());
+                cx.notify();
+                return true;
+            }
+            Err(reason) => {
+                tracing::debug!("RDP copied file offer unavailable");
+                rd.last_action_note = Some(reason.into());
+                cx.notify();
+                return true;
+            }
+        };
         let result = ui.try_send_command(shellumi_remote_desktop::SessionCommand::SendFiles {
             identity,
             paths,
-            paste_after_offer: true,
+            paste_after_offer,
         });
         rd.last_action_note = Some(match result {
             Ok(()) => "Waiting for the remote desktop to accept the clipboard files.".into(),
@@ -2705,7 +2747,7 @@ impl Shellumi {
             .unwrap_or_default();
         if let Some(tab) = self.tabs.get_mut(tab_idx) {
             if let Some(rd) = &mut tab.remote_desktop_state {
-                let vol = volume.min(200);
+                let vol = volume.min(100);
                 rd.mic_volume = vol;
                 if let Some(ui_handle) = &rd.ui_handle {
                     let _ = ui_handle.try_send_command(
@@ -2859,6 +2901,39 @@ impl Shellumi {
             })
     }
 
+    pub(crate) fn remote_desktop_can_reconnect_with_folder(&self, tab_id: u64) -> bool {
+        self.can_change_remote_desktop_share(tab_id)
+            && self
+                .tabs
+                .iter()
+                .find(|tab| tab.id == tab_id)
+                .is_some_and(|tab| {
+                    tab.remote_desktop_state.as_ref().is_some_and(|rd| {
+                        rd.status == RemoteDesktopStatus::Connected && rd.shared_folder.is_some()
+                    })
+                })
+    }
+
+    pub(crate) fn remote_desktop_reconnect_with_folder(
+        &mut self,
+        tab_id: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.remote_desktop_can_reconnect_with_folder(tab_id) {
+            return;
+        }
+        if let Some(tab_idx) = self.tabs.iter().position(|tab| tab.id == tab_id) {
+            tracing::debug!(
+                tab_id,
+                "Reopening RDP session with the explicitly selected folder"
+            );
+            self.close_rd_menu(cx);
+            self.remote_desktop_disconnect(tab_idx, cx);
+            self.remote_desktop_reconnect(tab_idx, window, cx);
+        }
+    }
+
     pub(crate) fn remote_desktop_shared_folder_status(&self, tab_id: u64) -> String {
         let Some(rd) = self
             .tabs
@@ -2885,7 +2960,7 @@ impl Shellumi {
                 r"{path} · Not mounted yet. If the server permits drive redirection, open \\tsclient\Shellumi if available."
             )
         } else {
-            format!("{path} · Read-only on the next manual connection. If connected, disconnect and reconnect to share.")
+            format!("{path} · Read-only on the next manual connection. If connected, choose Reconnect with folder to share.")
         }
     }
 

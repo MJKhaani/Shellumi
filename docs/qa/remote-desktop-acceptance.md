@@ -54,7 +54,7 @@ The source review identified independent credential cancellation, initial VNC fr
 | RD-A10 | Native file copy/paste & Send Files | Partial (RDP CLIPRDR streaming PASS; macOS `NSPasteboard` implemented; Windows/Linux L5 BLOCKED) | `crates/shellumi-rdp/src/clipboard.rs`, `crates/shellumi-app/src/native_clipboard.rs` |
 | RD-A11 | Real cross-platform `ShellumiFsRdpdrBackend` (replaces Windows `NoopRdpdrBackend`) | Implemented (L1 PASS; Windows L4 BLOCKED) | `crates/shellumi-rdp/src/drive.rs` |
 | RD-A12 | Capability-driven UI (hide/disable VNC unsupported controls) | Implemented (L1 PASS; L3/L5 NOT TESTED) | `crates/shellumi-app/src/ui/remote_desktop_session.rs` |
-| RD-A13 | RDP audio output & volume scaling | Native stream start and bounded PCM regression coverage; live Windows/external speakers not tested | `crates/shellumi-rdp/src/sound.rs` |
+| RD-A13 | RDP audio output & volume scaling | Native stream start, bounded PCM, and local mix-format conversion regression coverage; live Windows/external speakers not tested | `crates/shellumi-rdp/src/sound.rs` |
 | RD-A14 | Microphone default-off, `OpenReply` reflects actual capture, format-change restart | Implemented (L1 PASS; L4/L5 BLOCKED) | `crates/shellumi-rdp/src/microphone.rs`, `crates/shellumi-remote-desktop/src/session.rs` |
 | RD-A15 | Dynamic resize `settling_after_timeout` (`RD-001`) | Implemented (L1 PASS; L4 BLOCKED) | `crates/shellumi-app/src/main.rs` |
 | RD-A16 | Session lifecycle, generation isolation, tab-switch release | Implemented (L1/L2 PASS; L4 BLOCKED) | `crates/shellumi-app/src/actions/terminal.rs` |

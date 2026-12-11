@@ -49,9 +49,26 @@ pub fn verify_vnc_scene(port: u16) -> Result<(), String> {
                             Ok(()) => wait_for_fixture_scene(window, cx).await,
                             Err(error) => Err(error),
                         };
-                        let _ =
-                            window.update(cx, |app, _, cx| app.remote_desktop_disconnect(0, cx));
-                        result
+                        result.and_then(|()| {
+                            window
+                                .update(cx, |app, window, cx| {
+                                    let id = app.tabs.first().ok_or("Missing VNC fixture tab")?.id;
+                                    app.toggle_session_inspector(0, cx);
+                                    // The toolbar's Disconnect uses the production tab-close path.
+                                    app.close_tab(id, window, cx);
+                                    if app.tabs.iter().any(|tab| tab.id == id)
+                                        || app.active_tab_idx.is_some()
+                                        || app.inspector_coordinator.is_open()
+                                        || app.rd_input_controllers.contains_key(&id)
+                                        || app.rd_clipboard_brokers.contains_key(&id)
+                                    {
+                                        return Err("Disconnect did not close the fixture and release session state");
+                                    }
+                                    Ok(())
+                                })
+                                .map_err(|error| error.to_string())?
+                                .map_err(str::to_owned)
+                        })
                     }
                     Err(error) => Err(format!("GPUI window could not be opened: {error}")),
                 };

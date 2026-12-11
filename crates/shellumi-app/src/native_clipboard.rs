@@ -5,6 +5,74 @@
 //! a cross-platform bridge and a privacy-preserving `NativeClipboardBroker`.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+#[derive(Clone, Copy)]
+struct FileClipboardWrite {
+    sequence: isize,
+    fingerprint: u64,
+}
+
+impl FileClipboardWrite {
+    fn matches(self, sequence: isize, paths: &[PathBuf]) -> bool {
+        (self.sequence == 0 || sequence == 0 || self.sequence == sequence)
+            && self.fingerprint == file_path_fingerprint(paths)
+    }
+}
+
+// Native clipboard ownership is process-wide, not tied to one tab or vault window.
+static REMOTE_FILE_CLIPBOARD_WRITE: Mutex<Option<FileClipboardWrite>> = Mutex::new(None);
+
+fn file_path_fingerprint(paths: &[PathBuf]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut paths: Vec<_> = paths.iter().map(|path| path.as_os_str()).collect();
+    paths.sort_unstable();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    paths.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub enum ClipboardFiles {
+    Empty,
+    Local(Vec<PathBuf>),
+    AlreadyRemote,
+}
+
+pub fn local_clipboard_file_offer() -> Result<ClipboardFiles, &'static str> {
+    let files = try_read_clipboard_files()?;
+    if files.is_empty() {
+        return Ok(ClipboardFiles::Empty);
+    }
+    let sequence = pasteboard_change_count();
+    if REMOTE_FILE_CLIPBOARD_WRITE
+        .lock()
+        .is_ok_and(|write| write.is_some_and(|write| write.matches(sequence, &files)))
+    {
+        return Ok(ClipboardFiles::AlreadyRemote);
+    }
+    Ok(ClipboardFiles::Local(files))
+}
+
+pub fn write_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
+    let valid: Vec<_> = paths
+        .iter()
+        .filter(|path| path.is_absolute() && path.is_file())
+        .cloned()
+        .collect();
+    write_native_clipboard_files(&valid)?;
+    if let Ok(mut write) = REMOTE_FILE_CLIPBOARD_WRITE.lock() {
+        *write = Some(FileClipboardWrite {
+            sequence: pasteboard_change_count(),
+            fingerprint: file_path_fingerprint(&valid),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn try_read_clipboard_files() -> Result<Vec<PathBuf>, &'static str> {
+    Ok(read_clipboard_files())
+}
 
 /// Hash clipboard payload without retaining or logging plaintext contents.
 pub fn hash_clipboard_bytes(bytes: &[u8]) -> u64 {
@@ -234,39 +302,59 @@ pub fn read_clipboard_files() -> Vec<PathBuf> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn read_clipboard_files() -> Vec<PathBuf> {
+fn try_read_clipboard_files() -> Result<Vec<PathBuf>, &'static str> {
+    use std::os::windows::ffi::OsStringExt as _;
     use windows_sys::Win32::System::DataExchange::{
-        CloseClipboard, GetClipboardData, OpenClipboard,
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     };
     use windows_sys::Win32::UI::Shell::DragQueryFileW;
 
+    struct ClipboardRead;
+    impl Drop for ClipboardRead {
+        fn drop(&mut self) {
+            // SAFETY: the guard exists only after OpenClipboard succeeded on this thread.
+            unsafe { CloseClipboard() };
+        }
+    }
+
     const CF_HDROP: u32 = 15;
     unsafe {
+        if IsClipboardFormatAvailable(CF_HDROP) == 0 {
+            return Ok(Vec::new());
+        }
         if OpenClipboard(std::ptr::null_mut()) == 0 {
-            return Vec::new();
+            return Err("The local clipboard is busy. Try offering the copied files again.");
         }
-        let mut out = Vec::new();
+        let guard = ClipboardRead;
         let hdrop = GetClipboardData(CF_HDROP);
-        if !hdrop.is_null() {
-            let count = DragQueryFileW(hdrop as _, u32::MAX, std::ptr::null_mut(), 0);
-            for idx in 0..count.min(256) {
-                let len = DragQueryFileW(hdrop as _, idx, std::ptr::null_mut(), 0);
-                if len == 0 {
-                    continue;
-                }
-                let mut buf = vec![0u16; (len + 1) as usize];
-                let copied = DragQueryFileW(hdrop as _, idx, buf.as_mut_ptr(), len + 1);
-                if copied > 0 {
-                    let s = String::from_utf16_lossy(&buf[..copied as usize]);
-                    let pb = PathBuf::from(s);
-                    if pb.is_absolute() && pb.is_file() {
-                        out.push(pb);
-                    }
-                }
-            }
+        if hdrop.is_null() {
+            return Err("Windows could not read the copied file list. Copy the files again or use Send files.");
         }
-        CloseClipboard();
-        out
+        let count = DragQueryFileW(hdrop as _, u32::MAX, std::ptr::null_mut(), 0);
+        if count > 256 {
+            return Err("Select at most 256 files for one clipboard offer.");
+        }
+        let mut out = Vec::with_capacity(count as usize);
+        for idx in 0..count {
+            let len = DragQueryFileW(hdrop as _, idx, std::ptr::null_mut(), 0);
+            if !(1..=32_767).contains(&len) {
+                return Err("The copied file list contains an unreadable path. Use Send files to select local files.");
+            }
+            let mut buf = vec![0u16; (len + 1) as usize];
+            let copied = DragQueryFileW(hdrop as _, idx, buf.as_mut_ptr(), len + 1);
+            if copied != len {
+                return Err("The copied file list changed. Copy the files again.");
+            }
+            let path = PathBuf::from(std::ffi::OsString::from_wide(&buf[..len as usize]));
+            if !path.is_absolute() {
+                return Err("The copied file list contains a path that is not absolute.");
+            }
+            out.push(path);
+        }
+        // Do not hold the native clipboard open while the worker checks files
+        // and builds snapshots. No paths are opened here.
+        drop(guard);
+        Ok(out)
     }
 }
 
@@ -300,7 +388,7 @@ pub fn read_clipboard_files() -> Vec<PathBuf> {
 /// Publish validated local file paths onto the OS clipboard so the user can paste them
 /// into Finder / Explorer / desktop file managers.
 #[cfg(target_os = "macos")]
-pub fn write_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
+fn write_native_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
     use objc::runtime::{Class, Object};
     use objc::{msg_send, sel, sel_impl};
     use std::ffi::CString;
@@ -352,7 +440,7 @@ pub fn write_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn write_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
+fn write_native_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -428,7 +516,7 @@ pub fn write_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn write_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
+fn write_native_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
     use std::io::Write;
     let valid: Vec<PathBuf> = paths
         .iter()
@@ -467,13 +555,27 @@ pub fn write_clipboard_files(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-pub fn write_clipboard_files(_paths: &[PathBuf]) -> Result<(), String> {
+fn write_native_clipboard_files(_paths: &[PathBuf]) -> Result<(), String> {
     Err("Native OS file clipboard bridge is not supported on this platform".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloaded_clipboard_file_references_are_not_reoffered_implicitly() {
+        let paths = vec![PathBuf::from("staged-a"), PathBuf::from("staged-b")];
+        let reversed = vec![paths[1].clone(), paths[0].clone()];
+        let remote = FileClipboardWrite {
+            sequence: 41,
+            fingerprint: file_path_fingerprint(&paths),
+        };
+        assert!(remote.matches(41, &reversed));
+        assert!(remote.matches(0, &paths));
+        assert!(!remote.matches(42, &paths)); // explicitly copied again
+        assert!(!remote.matches(41, &[paths[0].clone()]));
+    }
 
     #[test]
     fn broker_suppresses_echo_but_allows_explicit_recopy_on_new_change_count() {

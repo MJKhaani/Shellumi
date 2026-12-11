@@ -188,31 +188,111 @@ static PCM_FORMATS: [AudioFormat; 6] = [
 const PCM_PACKET_CAP: usize = 64 * 1024;
 const PCM_QUEUE_CAP: usize = 4;
 
-/// PCM queue reader for the real-time callback. Never wait for a network packet;
-/// a short buffer underrun is silence, not a blocked audio thread.
+/// PCM consumer and streaming linear sample-rate conversion. Frame reads never
+/// wait for the network. On underrun, clear interpolation history and let the
+/// output callback supply silence until another packet arrives.
 struct PlaybackBuffer {
     receiver: mpsc::Receiver<Vec<u8>>,
     packet: Vec<u8>,
     offset: usize,
+    source_channels: u16,
+    source_rate: u32,
+    output_rate: u32,
+    phase: u64,
+    current: Option<[f32; 2]>,
+    next: Option<[f32; 2]>,
 }
 
 impl PlaybackBuffer {
-    fn fill(&mut self, output: &mut [i16], muted: bool, volume: u16) {
-        for sample in output.iter_mut() {
-            if self.offset == self.packet.len() {
-                let Ok(packet) = self.receiver.try_recv() else {
-                    break;
-                };
-                self.packet = packet;
-                self.offset = 0;
+    fn new(receiver: mpsc::Receiver<Vec<u8>>, source: &AudioFormat, output_rate: u32) -> Self {
+        Self {
+            receiver,
+            packet: Vec::new(),
+            offset: 0,
+            source_channels: source.n_channels,
+            source_rate: source.n_samples_per_sec,
+            output_rate,
+            phase: 0,
+            current: None,
+            next: None,
+        }
+    }
+
+    fn read_frame(&mut self) -> Option<[f32; 2]> {
+        if self.offset == self.packet.len() {
+            self.packet = self.receiver.try_recv().ok()?;
+            self.offset = 0;
+        }
+        let frame_bytes = usize::from(self.source_channels) * 2;
+        let bytes = self.packet.get(self.offset..self.offset + frame_bytes)?;
+        self.offset += frame_bytes;
+        let left = f32::from(i16::from_le_bytes([bytes[0], bytes[1]])) / 32_768.0;
+        let right = if self.source_channels == 2 {
+            f32::from(i16::from_le_bytes([bytes[2], bytes[3]])) / 32_768.0
+        } else {
+            left
+        };
+        Some([left, right])
+    }
+
+    fn next_output_frame(&mut self) -> Option<[f32; 2]> {
+        let output_rate = u64::from(self.output_rate);
+        if self.current.is_none() {
+            self.current = self.read_frame();
+            self.phase = 0;
+        }
+        while self.phase >= output_rate {
+            self.current = self.next.take().or_else(|| self.read_frame());
+            if self.current.is_none() {
+                self.phase = 0;
+                return None;
             }
-            let bytes = [self.packet[self.offset], self.packet[self.offset + 1]];
-            self.offset += 2;
-            if !muted {
-                let value = i16::from_le_bytes(bytes);
-                *sample = (i32::from(value) * i32::from(volume) / 100) as i16;
+            self.phase -= output_rate;
+        }
+        let [left, right] = self.current?;
+        let mut frame = [left, right];
+        if self.phase > 0 {
+            if self.next.is_none() {
+                self.next = self.read_frame();
+            }
+            if let Some(next) = self.next {
+                let mix = self.phase as f32 / self.output_rate as f32;
+                frame[0] += (next[0] - left) * mix;
+                frame[1] += (next[1] - right) * mix;
             }
         }
+        self.phase += u64::from(self.source_rate);
+        Some(frame)
+    }
+
+    fn fill<T: cpal::Sample + cpal::FromSample<f32>>(
+        &mut self,
+        output: &mut [T],
+        channels: usize,
+        muted: bool,
+        volume: u16,
+    ) -> bool {
+        output.fill(T::EQUILIBRIUM);
+        let mut consumed = false;
+        let gain = if muted {
+            0.0
+        } else {
+            f32::from(volume) / 100.0
+        };
+        for samples in output.chunks_exact_mut(channels) {
+            let Some([left, right]) = self.next_output_frame() else {
+                break;
+            };
+            consumed = true;
+            if samples.len() == 1 {
+                samples[0] = T::from_sample((left + right) * 0.5 * gain);
+            } else {
+                samples[0] = T::from_sample(left * gain);
+                samples[1] = T::from_sample(right * gain);
+                // Additional speaker channels remain silent.
+            }
+        }
+        consumed
     }
 }
 
@@ -265,19 +345,70 @@ fn open_and_start_output(
     control: &ShellumiRdpsndControl,
     events: &async_channel::Sender<SessionEvent>,
 ) -> Result<cpal::Stream, String> {
-    let mut buffer = PlaybackBuffer {
-        receiver,
-        packet: Vec::new(),
-        offset: 0,
-    };
     let device = cpal::default_host()
         .default_output_device()
         .ok_or("No default audio output device")?;
-    let config = cpal::StreamConfig {
-        channels: format.n_channels,
-        sample_rate: format.n_samples_per_sec,
-        buffer_size: cpal::BufferSize::Default,
-    };
+    let supported = device.default_output_config().map_err(|error| {
+        format!("Could not query the default audio output configuration: {error}")
+    })?;
+    let config = supported.config();
+    if config.channels == 0 || !(8_000..=768_000).contains(&config.sample_rate) {
+        return Err(
+            "Default audio device exposes an unsupported channel count or sample rate".into(),
+        );
+    }
+    let buffer = PlaybackBuffer::new(receiver, format, config.sample_rate);
+    let sample_format = supported.sample_format();
+    debug!(
+        ?sample_format,
+        channels = config.channels,
+        sample_rate = config.sample_rate,
+        remote_channels = format.n_channels,
+        remote_sample_rate = format.n_samples_per_sec,
+        "Opening RDP audio using the local default device mix format"
+    );
+    macro_rules! open {
+        ($sample:ty) => {
+            build_native_output::<$sample>(&device, &config, buffer, control, events)
+        };
+    }
+    use cpal::SampleFormat;
+    let stream = match sample_format {
+        SampleFormat::F32 => open!(f32),
+        SampleFormat::F64 => open!(f64),
+        SampleFormat::I8 => open!(i8),
+        SampleFormat::I16 => open!(i16),
+        SampleFormat::I24 => open!(cpal::I24),
+        SampleFormat::I32 => open!(i32),
+        SampleFormat::I64 => open!(i64),
+        SampleFormat::U8 => open!(u8),
+        SampleFormat::U16 => open!(u16),
+        SampleFormat::U24 => open!(cpal::U24),
+        SampleFormat::U32 => open!(u32),
+        SampleFormat::U64 => open!(u64),
+        _ => {
+            return Err(format!(
+                "Unsupported default audio sample format: {sample_format}"
+            ))
+        }
+    }
+    .map_err(|error| format!("Could not open the default audio output stream: {error}"))?;
+    // Building a CPAL stream is not sufficient: Windows starts it paused.
+    stream
+        .play()
+        .map_err(|error| format!("Could not start the audio output stream: {error}"))?;
+    debug!("Requested RDP audio playback on the local default output device");
+    Ok(stream)
+}
+
+fn build_native_output<T: cpal::SizedSample + cpal::FromSample<f32>>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    mut buffer: PlaybackBuffer,
+    control: &ShellumiRdpsndControl,
+    events: &async_channel::Sender<SessionEvent>,
+) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    let channels = usize::from(config.channels);
     let volume_control = control.clone();
     let playback_events = events.clone();
     let error_control = control.clone();
@@ -285,34 +416,32 @@ fn open_and_start_output(
     let failed = Arc::new(AtomicBool::new(false));
     let output_failed = Arc::clone(&failed);
     let mut reported_start = false;
-    let stream = device
-        .build_output_stream(
-            &config,
-            move |output: &mut [i16], _| {
-                output.fill(0);
-                buffer.fill(output, volume_control.is_muted(), volume_control.volume());
-                // WASAPI play() queues Start asynchronously. A real output
-                // callback is the local evidence that the stream is running.
-                if !reported_start && !output.is_empty() {
-                    reported_start = true;
-                    observe_output_callback(&volume_control, &output_failed);
-                    let _ = playback_events.try_send(volume_control.current_status_snapshot());
-                }
-            },
-            move |error| {
-                if !failed.swap(true, Ordering::SeqCst) {
-                    warn!(%error, "RDP native audio stream failed");
-                    error_control.set_active(false);
-                    let _ = error_events.try_send(error_control.current_status_snapshot());
-                }
-            },
-            None,
-        )
-        .map_err(|error| error.to_string())?;
-    // Building a CPAL stream is not sufficient: Windows starts it paused.
-    stream.play().map_err(|error| error.to_string())?;
-    debug!("Requested RDP audio playback on the local default output device");
-    Ok(stream)
+    device.build_output_stream(
+        config,
+        move |output: &mut [T], _| {
+            let consumed = buffer.fill(
+                output,
+                channels,
+                volume_control.is_muted(),
+                volume_control.volume(),
+            );
+            // WASAPI play() queues Start asynchronously. Require the output
+            // callback to consume a remote frame before reporting playback.
+            if !reported_start && consumed {
+                reported_start = true;
+                observe_output_callback(&volume_control, &output_failed);
+                let _ = playback_events.try_send(volume_control.current_status_snapshot());
+            }
+        },
+        move |error| {
+            if !failed.swap(true, Ordering::SeqCst) {
+                warn!(%error, "RDP native audio stream failed");
+                error_control.set_active(false);
+                let _ = error_events.try_send(error_control.current_status_snapshot());
+            }
+        },
+        None,
+    )
 }
 
 fn observe_output_callback(control: &ShellumiRdpsndControl, failed: &AtomicBool) {
@@ -469,26 +598,38 @@ mod tests {
     }
 
     #[test]
-    fn playback_reads_little_endian_samples_and_keeps_underruns_silent() {
+    fn playback_converts_remote_mono_to_local_stereo_float_at_a_different_rate() {
         let (tx, receiver) = mpsc::channel();
-        tx.send([1000_i16.to_le_bytes(), (-400_i16).to_le_bytes()].concat())
+        tx.send([0_i16.to_le_bytes(), 16_384_i16.to_le_bytes()].concat())
             .unwrap();
-        let mut reader = PlaybackBuffer {
-            receiver,
-            packet: Vec::new(),
-            offset: 0,
-        };
-        let mut first = [0; 1];
-        reader.fill(&mut first, false, 50);
-        assert_eq!(first, [500]);
-        let mut next = [0; 3];
-        reader.fill(&mut next, false, 50);
-        assert_eq!(next, [-200, 0, 0]);
-        tx.send([1000_i16.to_le_bytes(), (-400_i16).to_le_bytes()].concat())
+        tx.send([0_i16.to_le_bytes(), (-16_384_i16).to_le_bytes()].concat())
             .unwrap();
-        let mut muted = [0; 2];
-        reader.fill(&mut muted, true, 100);
-        assert_eq!(muted, [0, 0]);
+        let mut reader = PlaybackBuffer::new(receiver, &pcm_format(22_050, 1), 44_100);
+        let mut first = [f32::NAN; 4];
+        assert!(reader.fill(&mut first, 2, false, 100));
+        assert_eq!(first, [0.0, 0.0, 0.25, 0.25]);
+        let mut next = [f32::NAN; 10];
+        assert!(reader.fill(&mut next, 2, false, 50));
+        assert_eq!(
+            next,
+            [0.25, 0.25, 0.125, 0.125, 0.0, 0.0, -0.125, -0.125, -0.25, -0.25]
+        );
+    }
+
+    #[test]
+    fn playback_downmixes_stereo_and_uses_device_silence_for_mute_and_underruns() {
+        let (tx, receiver) = mpsc::channel();
+        tx.send([16_384_i16.to_le_bytes(), 0_i16.to_le_bytes()].concat())
+            .unwrap();
+        let mut reader = PlaybackBuffer::new(receiver, &pcm_format(48_000, 2), 48_000);
+        let mut output = [u16::MAX; 3];
+        assert!(reader.fill(&mut output, 1, false, 100));
+        assert_eq!(output, [40_960, 32_768, 32_768]);
+
+        tx.send([0_i16.to_le_bytes(), 16_384_i16.to_le_bytes()].concat())
+            .unwrap();
+        assert!(reader.fill(&mut output, 1, true, 100));
+        assert_eq!(output, [32_768; 3]);
     }
 
     #[test]

@@ -2,7 +2,9 @@
 use super::*;
 use crate::ui::components::{AppButton, ButtonVariant, IconButton};
 use crate::ui::icon::{Icon, IconName};
-use shellumi_ui::components::{action_icon::ActionIcon, button::ButtonSize};
+use shellumi_ui::components::{
+    action_icon::ActionIcon, button::ButtonSize, range_slider::RangeSlider,
+};
 
 fn format_network_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
@@ -258,152 +260,111 @@ impl Shellumi {
             app.remote_desktop_choose_and_send_files(tab_idx, cx);
         }));
 
-        let audio_label = if !state.enable_audio {
-            "Audio Off"
-        } else if state.audio_muted {
-            "Muted"
-        } else if state.audio_active {
-            "Audio (active)"
+        let offer_copied_files = AppButton::with_icon_sized(
+            ("rd-offer-copied-files", tab_id),
+            "Offer copied files",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+            ActionIcon::Paste,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.remote_desktop_offer_copied_files(tab_id, cx);
+        }));
+
+        let audio_icon = if state.audio_muted || !state.enable_audio {
+            IconName::RemoteAudioMuted
         } else {
-            "Audio"
+            IconName::RemoteAudio
         };
-
-        let mute_btn = AppButton::sized(
-            ("rd-audio-mute", tab_idx),
-            audio_label,
-            ButtonVariant::Secondary,
-            ButtonSize::Sm,
-        )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.remote_desktop_toggle_mute(tab_idx, cx);
-        }));
-
-        let vol_down_btn = AppButton::sized(
-            ("rd-vol-down", tab_idx),
-            "−",
-            ButtonVariant::Secondary,
-            ButtonSize::Sm,
-        )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            let current = app
-                .tabs
-                .get(tab_idx)
-                .and_then(|t| t.remote_desktop_state.as_ref())
-                .map(|s| s.audio_volume)
-                .unwrap_or(100);
-            app.remote_desktop_set_volume(tab_idx, current.saturating_sub(10), cx);
-        }));
-
-        let vol_label = div()
-            .px_1p5()
-            .py_1()
-            .bg(rgb(MacTheme::SURFACE))
-            .text_xs()
-            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .child(format!("{}%", state.audio_volume));
-
-        let vol_up_btn = AppButton::sized(
-            ("rd-vol-up", tab_idx),
-            "+",
-            ButtonVariant::Secondary,
-            ButtonSize::Sm,
-        )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            let current = app
-                .tabs
-                .get(tab_idx)
-                .and_then(|t| t.remote_desktop_state.as_ref())
-                .map(|s| s.audio_volume)
-                .unwrap_or(100);
-            app.remote_desktop_set_volume(tab_idx, (current + 10).min(100), cx);
-        }));
-
-        let volume_ctrl = div()
-            .flex()
-            .items_center()
-            .child(vol_down_btn)
-            .child(vol_label)
-            .child(vol_up_btn);
-
-        let mic_label = if !state.enable_microphone {
-            "Mic Off"
-        } else if state.mic_muted {
-            "Mic Muted"
-        } else if state.mic_active {
-            "Mic (active)"
+        let mic_icon = if state.mic_muted || !state.enable_microphone {
+            IconName::RemoteMicrophoneMuted
         } else {
-            "Mic"
+            IconName::RemoteMicrophone
         };
-
-        let mic_mute_btn = if state.protocol == RemoteDesktopProtocol::Rdp {
-            Some(
-                AppButton::sized(
-                    ("rd-mic-mute", tab_idx),
-                    mic_label,
-                    ButtonVariant::Secondary,
-                    ButtonSize::Sm,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.remote_desktop_toggle_mic_mute(tab_idx, cx);
-                })),
+        let output_controls = state.enable_audio.then(|| {
+            let button = IconButton::styled(
+                ("rd-volume-mute", tab_id),
+                Icon::new(audio_icon).size(16.0).into_any_element(),
+                if state.audio_muted {
+                    "Unmute sound"
+                } else {
+                    "Mute sound"
+                },
+                ButtonVariant::Ghost,
+                state.audio_muted,
             )
-        } else {
-            None
-        };
-
-        let mic_volume_ctrl =
-            if state.protocol == RemoteDesktopProtocol::Rdp && state.enable_microphone {
-                let mic_down_btn = AppButton::sized(
-                    ("rd-mic-down", tab_idx),
-                    "−",
-                    ButtonVariant::Secondary,
-                    ButtonSize::Sm,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    let current = app
-                        .tabs
-                        .get(tab_idx)
-                        .and_then(|t| t.remote_desktop_state.as_ref())
-                        .map(|s| s.mic_volume)
-                        .unwrap_or(100);
-                    app.remote_desktop_set_mic_volume(tab_idx, current.saturating_sub(10), cx);
-                }));
-
-                let mic_vol_label = div()
-                    .px_1p5()
-                    .py_1()
-                    .bg(rgb(MacTheme::SURFACE))
-                    .text_xs()
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .child(format!("{}%", state.mic_volume));
-
-                let mic_up_btn = AppButton::sized(
-                    ("rd-mic-up", tab_idx),
-                    "+",
-                    ButtonVariant::Secondary,
-                    ButtonSize::Sm,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    let current = app
-                        .tabs
-                        .get(tab_idx)
-                        .and_then(|t| t.remote_desktop_state.as_ref())
-                        .map(|s| s.mic_volume)
-                        .unwrap_or(100);
-                    app.remote_desktop_set_mic_volume(tab_idx, (current + 10).min(200), cx);
-                }));
-
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .child(mic_down_btn)
-                        .child(mic_vol_label)
-                        .child(mic_up_btn),
-                )
-            } else {
-                None
-            };
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if let Some(index) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                    app.remote_desktop_toggle_mute(index, cx);
+                }
+            }));
+            let app = cx.entity().downgrade();
+            let slider = RangeSlider::new(
+                ("rd-volume", tab_id),
+                state.audio_volume,
+                100,
+                state.audio_muted,
+                move |volume, _, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        if app.rd_menu_blocks_canvas(tab_id) {
+                            if let Some(index) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                                app.remote_desktop_set_volume(index, volume, cx);
+                            }
+                        }
+                    });
+                },
+            );
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(button)
+                .child(slider)
+        });
+        // Starting microphone capture is a saved host opt-in. This menu only
+        // mutes or adjusts gain in a session whose microphone is already enabled.
+        let microphone_controls = (state.enable_microphone && !state.view_only).then(|| {
+            let button = IconButton::styled(
+                ("rd-microphone-mute", tab_id),
+                Icon::new(mic_icon).size(16.0).into_any_element(),
+                if state.mic_muted {
+                    "Unmute microphone"
+                } else {
+                    "Mute microphone"
+                },
+                ButtonVariant::Ghost,
+                state.mic_muted,
+            )
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if let Some(index) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                    app.remote_desktop_toggle_mic_mute(index, cx);
+                }
+            }));
+            let app = cx.entity().downgrade();
+            let slider = RangeSlider::new(
+                ("rd-microphone-gain", tab_id),
+                state.mic_volume,
+                100,
+                state.mic_muted,
+                move |volume, _, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        if app.rd_menu_blocks_canvas(tab_id) {
+                            if let Some(index) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                                app.remote_desktop_set_mic_volume(index, volume, cx);
+                            }
+                        }
+                    });
+                },
+            );
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(button)
+                .child(slider)
+        });
 
         use super::inspector::choices::compact_choices;
         let scaling_modes = compact_choices(
@@ -540,6 +501,25 @@ impl Shellumi {
                     .gap_2()
                     .child(choose)
                     .child(clear)
+                    .children(
+                        self.remote_desktop_can_reconnect_with_folder(tab_id)
+                            .then(|| {
+                                AppButton::with_icon_sized(
+                                    ("rd-reconnect-with-folder", tab_idx),
+                                    "Reconnect with folder",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Sm,
+                                    ActionIcon::Refresh,
+                                )
+                                .on_click(cx.listener(
+                                    move |app, _, window, cx| {
+                                        app.remote_desktop_reconnect_with_folder(
+                                            tab_id, window, cx,
+                                        );
+                                    },
+                                ))
+                            }),
+                    )
                     .child(
                         div()
                             .text_xs()
@@ -621,11 +601,8 @@ impl Shellumi {
                     ButtonVariant::Danger,
                     false,
                 )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                        app.close_rd_menu(cx);
-                        app.remote_desktop_disconnect(idx, cx);
-                    }
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.close_tab(tab_id, window, cx);
                 }))
             } else {
                 IconButton::styled(
@@ -874,86 +851,96 @@ impl Shellumi {
                     )
                 });
 
+        let menu_heading = |title| {
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child(title)
+        };
+        let device_status = |title, status, unavailable_icon: Option<IconName>| {
+            div()
+                .flex()
+                .w_full()
+                .min_w_0()
+                .justify_between()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .children(unavailable_icon.map(|icon| Icon::new(icon).size(16.0)))
+                        .child(menu_heading(title)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .child(status),
+                )
+        };
+        let device_hint = |message| {
+            div()
+                .text_xs()
+                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child(message)
+        };
         let more_menu_popover = menu.filter(|menu| menu.kind == MenuKind::More).map(|menu| {
-            backdrop("rd-more-popover-backdrop").child(
-                panel("rd-more-popover", &menu.focus, 280.0)
-                            .children(if !is_vnc {
-                                Some(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_2p5()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                                .child("FILE & DRIVE REDIRECTION"),
-                                        )
-                                        .children((state.clipboard_enabled && !state.view_only).then_some(send_files_btn))
-                                        .children((!state.clipboard_enabled && !state.view_only).then(|| div().text_xs().child("Turn on Clipboard sharing to send files.")))
-                                        .children(drive_controls())
-                                        .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                                .child("AUDIO OUTPUT"),
-                                        )
-                                        .child(if state.enable_audio {
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(mute_btn)
-                                                .child(volume_ctrl)
-                                        } else {
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                                .child(if self.shared_rdp_selections.contains_key(&tab_id) {
-                                                    "Audio redirection is unavailable in shared RDP sessions."
-                                                } else {
-                                                    "For a saved host, open Edit → Advanced Settings → Audio Redirection, then save and reconnect. Windows creates the Remote Audio device when redirection is negotiated."
-                                                })
-                                        }),
-                                )
+            let body = panel("rd-more-popover", &menu.focus, 300.0);
+            let body = if is_vnc {
+                body.child(device_hint("File transfer, drive sharing, and audio redirection are not supported over baseline VNC/RFB."))
+            } else {
+                let shared = self.shared_rdp_selections.contains_key(&tab_id);
+                let audio_status = if !state.enable_audio {
+                    "Off"
+                } else if state.audio_muted {
+                    "Muted"
+                } else if state.audio_active {
+                    "Playing"
+                } else {
+                    "Waiting for audio"
+                };
+                let microphone_status = if !state.enable_microphone {
+                    "Off"
+                } else if state.mic_muted {
+                    "Muted"
+                } else if state.mic_active {
+                    "Sending audio"
+                } else {
+                    "Waiting for server"
+                };
+                body
+                    .child(menu_heading("Files and shared folder"))
+                    .children((state.clipboard_enabled && !state.view_only).then_some(send_files_btn))
+                    .children((state.clipboard_enabled && !state.view_only).then_some(offer_copied_files))
+                    .children((!state.clipboard_enabled && !state.view_only).then(|| device_hint("Turn on Clipboard sharing to send files.")))
+                    .children(drive_controls())
+                    .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
+                    .child(
+                        div().flex().flex_col().gap_1()
+                            .child(device_status("Audio output", audio_status, (!state.enable_audio).then_some(audio_icon)))
+                            .children(output_controls)
+                            .children((!state.enable_audio).then(|| device_hint(if shared {
+                                "Audio redirection is unavailable in shared RDP sessions."
                             } else {
-                                Some(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                        .child("File transfer, drive sharing, and audio redirection are not supported over baseline VNC/RFB."),
-                                )
-                            })
-                            .children(if !is_vnc && mic_mute_btn.is_some() {
-                                Some(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1p5()
-                                        .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                                .child("MICROPHONE INPUT"),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .children(mic_mute_btn)
-                                                .children(mic_volume_ctrl),
-                                        ),
-                                )
+                                "Enable Audio Redirection in the host’s Advanced Settings, then reconnect."
+                            })))
+                    )
+                    .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
+                    .child(
+                        div().flex().flex_col().gap_1()
+                            .child(device_status("Microphone input", microphone_status, (!state.enable_microphone).then_some(mic_icon)))
+                            .children(microphone_controls)
+                            .children((!state.enable_microphone).then(|| device_hint(if shared {
+                                "Microphone redirection is unavailable in shared RDP sessions."
                             } else {
-                                None
-                            }),
-            )
+                                "Off by default. To share your microphone, enable it in the host’s Advanced Settings and reconnect."
+                            })))
+                    )
+            };
+            backdrop("rd-more-popover-backdrop").child(body)
         });
 
         let toolbar = div()

@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use ironrdp_cfg::{AudioMode, PropertySetExt};
 use ironrdp_client::config::{Config, ConfigBuilder, Destination};
 use shellumi_remote_desktop::security::CertificateValidationPolicy;
 use shellumi_remote_desktop::{SessionConfig, MAX_FRAMEBUFFER_DIMENSION};
@@ -149,7 +150,16 @@ impl RdpClientConfig {
 
         let mut password = self.password.clone().unwrap_or_default();
 
-        let mut builder = ConfigBuilder::new()
+        // with_sound controls the channel; from_property_set also applies the
+        // connector's wire-level INFO_NOAUDIOPLAYBACK preference.
+        let mut properties = ironrdp_propertyset::PropertySet::default();
+        properties.set_audio_mode(if self.enable_audio {
+            AudioMode::RedirectToClient
+        } else {
+            AudioMode::Disabled
+        });
+        let mut builder = ConfigBuilder::from_property_set(&properties)
+            .map_err(|error| RdpConfigError::BuildFailed(error.to_string()))?
             .with_destination(dest)
             .with_username(self.username.clone())
             .with_password(password.clone())

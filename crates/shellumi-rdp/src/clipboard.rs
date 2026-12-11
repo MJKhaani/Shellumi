@@ -493,6 +493,16 @@ impl ShellumiCliprdrBackend {
                         "The remote desktop did not enable clipboard file transfers.".into(),
                     );
                 }
+                // This IronRDP version encodes these names as UTF-16. The
+                // 32-byte short-name fields cannot represent FileGroupDescriptorW
+                // or Preferred DropEffect; a successful ACK would not make
+                // those truncated names usable by Explorer.
+                if !inner
+                    .negotiated_capabilities
+                    .contains(ClipboardGeneralCapabilityFlags::USE_LONG_FORMAT_NAMES)
+                {
+                    return Err("The remote desktop did not negotiate long clipboard format names for files. Use an explicitly shared folder instead.".into());
+                }
                 if inner.format_acknowledgements.iter().any(Option::is_some)
                     || inner.format_acknowledgements.len() >= MAX_FORMAT_ACKNOWLEDGEMENTS
                 {
@@ -1357,6 +1367,53 @@ mod outbound_file_tests {
 
     fn process(client: &mut CliprdrClient, pdu: ClipboardPdu<'_>) -> Vec<SvcMessage> {
         client.process(&encode_vec(&pdu).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_short_name_peer_gets_no_unusable_explorer_file_offer() {
+        let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();
+        let (ui_tx, _ui_rx) = async_channel::bounded(4);
+        let staging = PrivateStaging::create().unwrap();
+        let root = staging.path().to_owned();
+        let backend = ShellumiCliprdrBackend::new_with_staging(
+            Arc::new(Mutex::new(Some(wire_tx))),
+            ui_tx,
+            Some(staging),
+        );
+        let mut client = CliprdrClient::new(Box::new(backend.clone()));
+        process(
+            &mut client,
+            ClipboardPdu::Capabilities(Capabilities::new(
+                ClipboardProtocolVersion::V2,
+                ClipboardGeneralCapabilityFlags::STREAM_FILECLIP_ENABLED,
+            )),
+        );
+        process(&mut client, ClipboardPdu::MonitorReady);
+        let RdpInputEvent::Clipboard(ClipboardMessage::SendInitiateCopy(formats)) =
+            wire_rx.try_recv().unwrap()
+        else {
+            panic!("expected empty format list")
+        };
+        client.initiate_copy(&formats).unwrap();
+        process(
+            &mut client,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        let error = backend
+            .offer_files(&[], SessionIdentity::new(1, 2, 3), false)
+            .unwrap_err();
+        assert!(error.contains("long clipboard format names"));
+        assert!(wire_rx.try_recv().is_err());
+
+        // Plain text does not depend on long clipboard names.
+        backend.set_local_text("sample".into());
+        assert!(matches!(
+            wire_rx.try_recv(),
+            Ok(RdpInputEvent::Clipboard(
+                ClipboardMessage::SendInitiateCopy(_)
+            ))
+        ));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

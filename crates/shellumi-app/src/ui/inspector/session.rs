@@ -209,11 +209,8 @@ impl Shellumi {
                     ButtonVariant::Danger,
                     ActionIcon::Close,
                 )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                        app.remote_desktop_disconnect(idx, cx);
-                        app.inspector_close(cx);
-                    }
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.close_tab(tab_id, window, cx);
                 })),
             );
 

@@ -1176,6 +1176,12 @@ impl Shellumi {
             return;
         }
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
+            if self.tabs[pos].remote_desktop_state.is_some() {
+                if self.rd_menu_blocks_canvas(id) {
+                    self.close_rd_menu(cx);
+                }
+                tracing::debug!(tab_id = id, "Closing remote desktop session tab");
+            }
             let recording_panes: Vec<u64> = self.tabs[pos]
                 .panes
                 .iter()

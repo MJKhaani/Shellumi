@@ -6,6 +6,7 @@ pub mod inventory_toolbar;
 pub mod notice;
 pub mod page_tabs;
 pub mod popover;
+pub mod range_slider;
 pub mod safety_alert;
 pub mod scrollbar;
 pub mod segmented_control;
