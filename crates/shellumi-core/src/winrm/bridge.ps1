@@ -7,24 +7,56 @@ function Send-Response($kind, $value) {
     $packet = @{ kind = $kind; value = $value } | ConvertTo-Json -Compress
     [Console]::WriteLine($packet)
 }
+# Classify structured WinRM/WinHTTP/SSPI errors without forwarding their
+# messages, identities, hostnames, credential objects, or server payloads.
+function Get-ConnectFailure($stage, $failure) {
+    if ($stage -cne 'connect') { return $stage }
+    $id = ([string]$failure.FullyQualifiedErrorId -split ',', 2)[0]
+    if ($id -ceq 'AccessDenied' -or $failure.CategoryInfo.Category -in @('PermissionDenied', 'AuthenticationError')) {
+        return 'access'
+    }
+    foreach ($candidate in @($failure.Exception.ErrorCode, $id, $failure.Exception.HResult)) {
+        $code = 0L
+        if (![Int64]::TryParse([string]$candidate, [ref]$code) -or $code -lt -2147483648 -or $code -gt 4294967295) {
+            continue
+        }
+        if ($code -lt 0) { $code += 4294967296 }
+        # Normalize raw Win32 errors to their HRESULT_FROM_WIN32 equivalent.
+        if ($code -gt 0 -and $code -le 65535) { $code += 2147942400 }
+        switch ('{0:X8}' -f $code) {
+            # WinHTTP certificate/security failures.
+            { $_ -in @('80072F05', '80072F06', '80072F0D', '80072F19', '80072F7D', '80072F8F') } { return 'tls' }
+            # Access denied, logon failure, SSPI logon denied and WinHTTP login failure.
+            { $_ -in @('80070005', '8007052E', '8009030C', '80072EEF') } { return 'access' }
+            # WinHTTP timeout, DNS, connection errors; WSMan cannot connect / HTTP 400.
+            { $_ -in @('80072EE2', '80072EE7', '80072EFD', '80072EFE', '80338012', '80338171') } { return 'listener' }
+        }
+    }
+    return 'connect'
+}
+
 $session = $null
 $secret = $null
 try {
     try {
+        $stage = 'input'
         $request = [Console]::ReadLine() | ConvertFrom-Json
         $uri = [Uri]$request.uri
         if (!$uri.IsAbsoluteUri -or $uri.Scheme -cne 'https' -or $uri.UserInfo -or
             $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -cne '/wsman' -or
             !$request.user -or !$request.password) { throw 'Invalid session input' }
+        $stage = 'credential_setup'
         $secret = ConvertTo-SecureString -String $request.password -AsPlainText -Force
         $credential = [PSCredential]::new($request.user, $secret)
         # Only an exact JSON boolean can opt this one HTTPS connection out.
         $skipCertificateVerification = ($request.skip_certificate_verification -is [bool]) -and ($request.skip_certificate_verification -eq $true)
         $request = $null
+        $stage = 'options'
         $configuration = New-PSSessionOption -OpenTimeout 12000 -OperationTimeout 30000 -ProxyAccessType NoProxyServer -MaximumRedirection 0 -MaximumReceivedDataSizePerCommand 1048576 -MaximumReceivedObjectSize 262144
         $configuration.SkipCACheck = $skipCertificateVerification
         $configuration.SkipCNCheck = $skipCertificateVerification
         $configuration.SkipRevocationCheck = $skipCertificateVerification
+        $stage = 'connect'
         $session = New-PSSession -ConnectionUri $uri -Authentication Negotiate -Credential $credential -SessionOption $configuration
         $credential = $null
         $secret.Dispose()
@@ -32,7 +64,7 @@ try {
         if ($session.State -ne 'Opened') { throw 'Session not opened' }
     } catch {
         # Pre-auth errors may contain account or transport details. Do not forward them.
-        Send-Response 'connect_error' ''
+        Send-Response 'connect_error' (Get-ConnectFailure $stage $_)
         exit 1
     }
     Send-Response 'ready' ''

@@ -176,6 +176,36 @@ pub enum WinRmCertificateVerification {
     SkipOnce,
 }
 
+/// Translate the private helper’s fixed categories without passing through data
+/// from its response, even if it returns an unexpected value.
+fn connect_failure(packet: &Packet) -> &'static str {
+    let reason = if packet.kind == "connect_error" {
+        match packet.value.as_str() {
+            "input" => "input",
+            "credential_setup" => "credential_setup",
+            "options" => "options",
+            "tls" => "tls",
+            "access" => "access",
+            "listener" => "listener",
+            "connect" => "connect",
+            _ => "unexpected_response",
+        }
+    } else {
+        "unexpected_response"
+    };
+    tracing::warn!(reason, "WinRM connection could not be opened");
+    match reason {
+        "input" => "The Windows WinRM helper rejected the HTTPS endpoint or account input.",
+        "credential_setup" => "Windows PowerShell could not prepare the account for WinRM.",
+        "options" => "Windows PowerShell could not configure WinRM. Check the local Windows PowerShell 5.1 installation.",
+        "tls" => "WinRM could not establish TLS. Check the HTTPS listener and its certificate.",
+        "access" => "WinRM sign-in was denied. Check DOMAIN\\user or COMPUTER\\user and PowerShell remoting permissions. RDP access alone does not grant WinRM access.",
+        "listener" => "Could not reach the WinRM HTTPS listener. Check the host, listener port (usually 5986), WinRM service, and Windows firewall.",
+        "connect" => "Windows PowerShell could not open a WinRM session. Check the HTTPS listener and the account’s PowerShell remoting permissions.",
+        _ => "The Windows WinRM helper returned an unexpected connection response.",
+    }
+}
+
 impl WinRmSession {
     pub fn connect(
         endpoint: WinRmEndpoint,
@@ -237,7 +267,7 @@ impl WinRmSession {
         drop(password);
         let packet = transport.read_response()?;
         if packet.kind != "ready" {
-            return Err("WinRM authentication or connection failed. Check HTTPS, certificate trust, and account permissions.");
+            return Err(connect_failure(&packet));
         }
         tracing::debug!("Windows PowerShell established a WinRM session");
         Ok(transport)
@@ -331,7 +361,31 @@ mod tests {
             br#"{"uri":"http://127.0.0.1:1/wsman","user":"synthetic","password":"never-echo-credential","skip_certificate_verification":true}"#,
         );
         assert_eq!(reply.kind, "connect_error");
-        assert_eq!(reply.value, "");
+        assert_eq!(reply.value, "input");
+    }
+
+    #[test]
+    fn winrm_bridge_classifies_synthetic_failures_without_leaking_messages() {
+        let remote_call = "$session = New-PSSession -ConnectionUri $uri -Authentication Negotiate -Credential $credential -SessionOption $configuration";
+        assert!(BRIDGE.contains(remote_call));
+        let request = br#"{"uri":"https://winrm.example.invalid:5986/wsman","user":"synthetic","password":"never-echo-credential"}"#;
+        for (test_id, expected) in [
+            ("-2144108526", "listener"),
+            ("-2147024891", "access"),
+            ("12029", "listener"),
+            ("2147954438", "tls"),
+            ("never-echo-error", "connect"),
+        ] {
+            let fake_error =
+                format!(r#"Write-Error -Message 'never-echo-message' -ErrorId '{test_id}'"#);
+            let script = BRIDGE.replacen(remote_call, &fake_error, 1);
+            let reply = bridge_response(
+                launch_worker(&script).expect("launch trusted Windows PowerShell"),
+                request,
+            );
+            assert_eq!(reply.kind, "connect_error");
+            assert_eq!(reply.value, expected);
+        }
     }
 
     #[test]
@@ -357,7 +411,7 @@ mod tests {
                 1,
             )
             .replacen(
-                "Send-Response 'connect_error' ''",
+                "Send-Response 'connect_error' (Get-ConnectFailure $stage $_)",
                 // Synthetic input and no network call: expose error classification,
                 // not the pre-auth text the app intentionally suppresses.
                 r#"Send-Response 'fixture_error' ("{0} ({1}) at line {2}" -f $_.Exception.GetType().Name, $_.FullyQualifiedErrorId, $_.InvocationInfo.ScriptLineNumber)"#,
@@ -405,6 +459,27 @@ mod tests {
 #[cfg(test)]
 mod metrics_tests {
     use super::*;
+    #[test]
+    fn winrm_connection_diagnostics_are_fixed_and_actionable() {
+        for (category, hint) in [
+            ("input", "endpoint or account"),
+            ("credential_setup", "prepare"),
+            ("options", "PowerShell 5.1"),
+            ("tls", "TLS"),
+            ("access", "PowerShell remoting permissions"),
+            ("listener", "listener port"),
+            ("connect", "could not open"),
+            ("never-echo-this-payload", "unexpected"),
+        ] {
+            let error = connect_failure(&Packet {
+                kind: "connect_error".into(),
+                value: category.into(),
+            });
+            assert!(error.contains(hint), "{error}");
+            assert!(!error.contains("never-echo-this-payload"), "{error}");
+        }
+    }
+
     #[test]
     fn winrm_metrics_validate_bounds_and_network_counter_resets() {
         let initial = WinRmMetrics::parse(r#"{"cpu_percent":23.5,"total_memory_bytes":200,"available_memory_bytes":50,"received_bytes":10,"sent_bytes":20}"#).unwrap();

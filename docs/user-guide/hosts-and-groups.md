@@ -144,14 +144,11 @@ manual encrypted credential backup can restore that password on another
 device. Shellumi never reuses an SSH or RDP identity. The Windows host
 must have WinRM HTTPS configured at `/wsman` and a PowerShell remoting endpoint
 accessible to that account. Use a certificate trusted by the Windows client.
-For an individually trusted listener without a verified certificate, the WinRM tab
-offers **Skip TLS verification once**. It is off by default and applies only to
-the next explicit connection attempt on that tab, even if the attempt fails.
+For a listener you independently trust, select the saved host to open its **Inspector → WinRM TLS**, then choose **Skip TLS verification once**. The normal Connect action always verifies the certificate. The exception applies to only that attempt, even if it fails; it is not saved on the host.
 HTTPS still encrypts traffic, but an intermediary could impersonate the server
 or intercept your sign-in. Prefer trusting the server certificate instead.
 
-WinRM opens in a tab alongside your other sessions. Run one PowerShell command
-at a time with **Run remotely**; its output appears in that tab. This is a
+WinRM opens in a tab alongside your other sessions. A saved password starts the connection immediately; otherwise enter your Windows account and password in the compact prompt. Enter a PowerShell command at the bottom and press **Enter** or **Run**; output appears above it. This is a
 command-and-output console, not a PTY; interactive remote prompts and
 full-screen programs are not supported. Close the tab or
 choose **Disconnect** to close the helper. Disconnect interrupts the local

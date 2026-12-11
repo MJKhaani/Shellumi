@@ -195,6 +195,23 @@ impl Shellumi {
                 .child(self.render_detail_row("Username", host.destination.username().to_string()));
         }
         body = body.child(simple_section("Connection Details", conn_items));
+        if host.protocol() == ConnectionProtocol::WinRm && cfg!(target_os = "windows") {
+            let vault_id = self.active_vault_id.clone();
+            let selected_host = host.clone();
+            body = body.child(simple_section(
+                "WinRM TLS",
+                div().flex().flex_col().gap_2()
+                    .child(caption("Connect checks the server certificate. Only skip verification if you already trust this endpoint: a network intermediary could impersonate it."))
+                    .child(AppButton::with_icon(
+                        "inspector-winrm-connect-skip-tls-once",
+                        "Skip TLS verification once",
+                        ButtonVariant::Secondary,
+                        ActionIcon::Lock,
+                    ).on_click(cx.listener(move |app, _, window, cx| {
+                        app.open_winrm_inspector_exception(&selected_host, &vault_id, window, cx);
+                    }))),
+            ));
+        }
 
         // Group & Tags section
         let group_name_str = host.group_name.clone().unwrap_or_else(|| "— (Root)".into());
