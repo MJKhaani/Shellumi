@@ -7,8 +7,12 @@ use crate::{
 };
 use gpui::{div, prelude::*, Context, Entity, Render, Window};
 use shellumi_core::winrm::{
-    session::{WinRmCancellation, WinRmMetrics, WinRmSession},
+    session::{WinRmCancellation, WinRmCertificateVerification, WinRmMetrics, WinRmSession},
     WinRmEndpoint,
+};
+use shellumi_ui::components::{
+    button::ButtonSize,
+    notice::{notice_card, NoticeKind},
 };
 use std::{
     collections::VecDeque,
@@ -77,6 +81,9 @@ pub(crate) struct WinRmSessionView {
     info: &'static str,
     output: String,
     generation: u64,
+    // Pending opt-in is consumed when a connect attempt starts, never persisted.
+    certificate_verification: WinRmCertificateVerification,
+    certificate_verification_skipped: bool,
     monitor_enabled: bool,
     monitor_interval: Duration,
     monitor_generation: u64,
@@ -174,6 +181,8 @@ impl Shellumi {
             connected: false,
             output: String::new(),
             generation: 0,
+            certificate_verification: WinRmCertificateVerification::Verify,
+            certificate_verification_skipped: false,
             monitor_enabled: false,
             monitor_interval,
             monitor_generation: 0,
@@ -241,6 +250,24 @@ impl WinRmTab {
 }
 
 impl WinRmSessionView {
+    fn toggle_certificate_verification(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.connected {
+            return;
+        }
+        self.certificate_verification = match self.certificate_verification {
+            WinRmCertificateVerification::Verify => WinRmCertificateVerification::SkipOnce,
+            WinRmCertificateVerification::SkipOnce => WinRmCertificateVerification::Verify,
+        };
+        cx.notify();
+    }
+
+    fn begin_certificate_verification(&mut self) -> WinRmCertificateVerification {
+        let verification = std::mem::take(&mut self.certificate_verification);
+        self.certificate_verification_skipped =
+            verification == WinRmCertificateVerification::SkipOnce;
+        verification
+    }
+
     fn connect(&mut self, cx: &mut Context<Self>) {
         if self.busy || self.connected {
             return;
@@ -258,15 +285,27 @@ impl WinRmSessionView {
         let cancellation = self.cancellation.clone();
         let endpoint = self.endpoint.clone();
         let generation = self.generation;
+        let certificate_verification = self.begin_certificate_verification();
         self.busy = true;
-        self.info = "Connecting over verified HTTPS…";
+        self.info = if self.certificate_verification_skipped {
+            tracing::warn!("Using a user-approved, one-attempt WinRM certificate exception");
+            "Connecting over HTTPS without verifying the server identity…"
+        } else {
+            "Connecting over verified HTTPS…"
+        };
         tracing::debug!("Starting user-requested WinRM session");
         let task = cx.background_executor().spawn(async move {
             let (username, password) = match vault_credential {
                 Some(credential) => credential.resolve()?,
                 None => (username, password),
             };
-            WinRmSession::connect(endpoint, username, password, cancellation)
+            WinRmSession::connect(
+                endpoint,
+                username,
+                password,
+                certificate_verification,
+                cancellation,
+            )
         });
         cx.spawn(async move |view, cx| {
             let result = task.await;
@@ -282,6 +321,7 @@ impl WinRmSessionView {
                         this.info = "Connected · Remote Windows PowerShell";
                     }
                     Err(message) => {
+                        this.certificate_verification_skipped = false;
                         tracing::warn!("Could not establish the WinRM session");
                         this.info = message;
                     }
@@ -330,6 +370,7 @@ impl WinRmSessionView {
                     Err(message) => {
                         tracing::warn!("The WinRM session closed during command execution");
                         this.connected = false;
+                        this.certificate_verification_skipped = false;
                         this.info = message;
                     }
                 }
@@ -408,6 +449,7 @@ impl WinRmSessionView {
                     }
                     Err(message) => {
                         view.connected = false;
+                        view.certificate_verification_skipped = false;
                         view.monitor_enabled = false;
                         view.latest_metric = None;
                         view.samples.clear();
@@ -448,6 +490,8 @@ impl WinRmSessionView {
         self.command.update(cx, |field, cx| field.clear_secret(cx));
         self.connected = false;
         self.busy = false;
+        self.certificate_verification = WinRmCertificateVerification::Verify;
+        self.certificate_verification_skipped = false;
         self.info = "Disconnected.";
         tracing::debug!("WinRM session disconnected");
         cx.notify();
@@ -464,6 +508,7 @@ impl Drop for WinRmSessionView {
 
 impl Render for WinRmSessionView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let skip_selected = self.certificate_verification == WinRmCertificateVerification::SkipOnce;
         let form = if self.busy {
             div()
         } else if self.connected {
@@ -499,6 +544,29 @@ impl Render for WinRmSessionView {
                         ))
                 })
                 .child(
+                    AppButton::control(
+                        "winrm-skip-certificate-verification",
+                        ButtonVariant::Secondary,
+                        ButtonSize::Sm,
+                        skip_selected,
+                    )
+                    .child(if skip_selected {
+                        "Skip TLS verification once: On"
+                    } else {
+                        "Skip TLS verification once: Off"
+                    })
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.toggle_certificate_verification(cx);
+                    })),
+                )
+                .when(skip_selected, |form| {
+                    form.child(notice_card(
+                        NoticeKind::Warning,
+                        None,
+                        "The next attempt will not verify the WinRM server identity. An intermediary could impersonate the server or intercept your sign-in. Prefer trusting the server’s certificate and using its matching hostname.",
+                    ))
+                })
+                .child(
                     AppButton::new(
                         "winrm-connect",
                         "Connect with WinRM",
@@ -517,6 +585,13 @@ impl Render for WinRmSessionView {
             .text_color(rgb(MacTheme::TEXT_PRIMARY))
             .child(div().text_lg().child(format!("{} · WinRM", self.title)))
             .child(inline_notice(None, self.info, false))
+            .when(self.certificate_verification_skipped, |view| {
+                view.child(notice_card(
+                    NoticeKind::Warning,
+                    None,
+                    "The WinRM server identity was not verified for this connection.",
+                ))
+            })
             .when(self.connected, |view| {
                 view.child(
                     AppButton::new(
@@ -606,10 +681,34 @@ pub fn verify_winrm_tab_lifecycle(cx: &mut gpui::App) {
             assert_eq!(app.active_tab_idx, Some(0));
             let id = first.id;
             let view = first.winrm.as_ref().unwrap().view.clone();
+            view.update(cx, |view, cx| {
+                assert_eq!(
+                    view.certificate_verification,
+                    WinRmCertificateVerification::Verify
+                );
+                view.toggle_certificate_verification(cx);
+                assert_eq!(
+                    view.begin_certificate_verification(),
+                    WinRmCertificateVerification::SkipOnce
+                );
+                assert!(view.certificate_verification_skipped);
+                assert_eq!(
+                    view.begin_certificate_verification(),
+                    WinRmCertificateVerification::Verify,
+                    "a second attempt must verify without another opt-in"
+                );
+                view.toggle_certificate_verification(cx);
+            });
             open(app, window, cx);
             assert_eq!(app.tabs.len(), 2);
             assert_eq!(app.active_tab_idx, Some(1));
-            assert!(!app.tabs[1].winrm.as_ref().unwrap().view.read(cx).connected);
+            let second = app.tabs[1].winrm.as_ref().unwrap().view.read(cx);
+            assert!(!second.connected);
+            assert_eq!(
+                second.certificate_verification,
+                WinRmCertificateVerification::Verify,
+                "one tab’s opt-in must not affect another tab"
+            );
             app.select_tab(Some(0), window, cx);
             assert_eq!(app.active_tab_idx, Some(0));
             (id, view)
@@ -632,6 +731,11 @@ pub fn verify_winrm_tab_lifecycle(cx: &mut gpui::App) {
             assert_eq!(app.active_tab_idx, None);
             assert_eq!(app.tabs.len(), 1);
             assert!(view.read(cx).password.read(cx).value().is_empty());
+            assert_eq!(
+                view.read(cx).certificate_verification,
+                WinRmCertificateVerification::Verify
+            );
+            assert!(!view.read(cx).certificate_verification_skipped);
             app.close_winrm_tabs("another-vault", cx);
             assert_eq!(app.tabs.len(), 1);
             let vault_id = app.active_vault_id.clone();

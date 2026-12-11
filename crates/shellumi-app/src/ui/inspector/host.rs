@@ -19,63 +19,7 @@ use gpui::{
 };
 use shellumi_ui::components::action_icon::ActionIcon;
 
-/// Rank by the number of hosts in each group's subtree. Results are bounded,
-/// with stable name ordering when host counts tie.
-fn host_group_choices<'a>(
-    groups: &'a [shellumi_core::HostGroup],
-    assignments: impl Iterator<Item = &'a str>,
-    query: &str,
-) -> Vec<(&'a str, usize)> {
-    use std::collections::HashMap;
-    let by_name: HashMap<_, _> = groups.iter().map(|g| (g.name.as_str(), g)).collect();
-    let mut counts = HashMap::new();
-    for group in assignments {
-        *counts.entry(group).or_insert(0) += 1;
-        let mut parent = by_name.get(group).and_then(|g| g.parent_group.as_deref());
-        for _ in 1..64 {
-            let Some(current) = parent.and_then(|n| by_name.get(n)) else {
-                break;
-            };
-            *counts.entry(current.name.as_str()).or_insert(0) += 1;
-            parent = current.parent_group.as_deref();
-        }
-    }
-    let query = query.trim().to_lowercase();
-    let mut choices: Vec<_> = groups
-        .iter()
-        .map(|g| g.name.as_str())
-        .chain(
-            counts
-                .keys()
-                .copied()
-                .filter(|name| !by_name.contains_key(name)),
-        )
-        .filter(|name| name.to_lowercase().contains(&query))
-        .map(|name| (name, counts.get(name).copied().unwrap_or(0)))
-        .collect();
-    choices.sort_by(|(a, a_count), (b, b_count)| b_count.cmp(a_count).then_with(|| a.cmp(b)));
-    choices.truncate(5);
-    choices
-}
-
-#[cfg(test)]
-#[test]
-fn group_search_ranks_subtrees_and_limits_initial_results() {
-    let mut groups: Vec<_> = ["A", "B", "C", "D", "E", "F"]
-        .into_iter()
-        .map(|name| shellumi_core::HostGroup::new(name, None, None, &[]).unwrap())
-        .collect();
-    groups[5].parent_group = Some("A".into());
-    let assignments = ["F", "F", "B", "missing"];
-    assert_eq!(
-        host_group_choices(&groups, assignments.into_iter(), ""),
-        [("A", 2), ("F", 2), ("B", 1), ("missing", 1), ("C", 0)],
-    );
-    assert_eq!(
-        host_group_choices(&groups, assignments.into_iter(), " f "),
-        [("F", 2)]
-    );
-}
+use crate::hosts_view::{group_search_key, host_group_choices, resolve_host_group};
 
 impl Shellumi {
     /// Render the unified Host Inspector for viewing or editing a host.
@@ -740,7 +684,6 @@ impl Shellumi {
         let on_focus = cx.on_focus(&focus, window, move |app, _, cx| {
             if let Some(form) = app.form.as_mut().filter(|f| f.group.entity_id() == entity) {
                 form.group_picker_open = true;
-                form.group_search_base = form.group.read(cx).value().trim().to_string();
                 form.group_highlight = None;
                 form.protocol_picker_open = false;
                 form.identity_picker_open = false;
@@ -768,24 +711,16 @@ impl Shellumi {
             _ => &[],
         };
         let assignments = || hosts.iter().filter_map(|host| host.group_name.as_deref());
-        let wanted = selected.to_lowercase();
+        let resolved = resolve_host_group(groups, &selected);
         let is_new = !selected.is_empty()
-            && !groups
-                .iter()
-                .map(|g| g.name.as_str())
-                .chain(assignments())
-                .any(|name| name.to_lowercase() == wanted);
+            && matches!(resolved, Ok(None))
+            && !assignments().any(|name| group_search_key(name) == group_search_key(&selected));
         let mut options = Vec::new();
         if form.group_picker_open {
-            let query = if selected != form.group_search_base {
-                selected.as_str()
-            } else {
-                ""
-            };
             options.extend(
-                host_group_choices(groups, assignments(), query)
+                host_group_choices(groups, assignments(), &selected)
                     .into_iter()
-                    .map(|(name, count)| (name.to_string(), format!("{name} · {count}"))),
+                    .map(|(name, label)| (name.to_owned(), label)),
             );
             if is_new {
                 options.push((selected.clone(), format!("Create “{selected}” on save")));
@@ -811,7 +746,6 @@ impl Shellumi {
                     {
                         if !form.group_picker_open {
                             form.group_picker_open = true;
-                            form.group_search_base = form.group.read(cx).value().trim().to_string();
                             form.group_highlight = None;
                             cx.notify();
                         }
@@ -825,7 +759,6 @@ impl Shellumi {
                 match event.keystroke.key.as_str() {
                     "down" if !form.group_picker_open => {
                         form.group_picker_open = true;
-                        form.group_search_base = form.group.read(cx).value().trim().to_string();
                         form.group_highlight = None;
                     }
                     "down" if !names.is_empty() => {
@@ -856,13 +789,20 @@ impl Shellumi {
             .child(input);
         let menu = form.group_picker_open.then(|| {
             let mut menu = div().id("host-group-options");
+            if resolved.is_err() {
+                menu = menu.child(caption("Several groups match. Choose a group by its path."));
+            }
             if options.is_empty() {
                 return menu.child(caption("Type a group name to search or create it."));
             }
+            let selected_name = resolved
+                .ok()
+                .flatten()
+                .map_or(selected.as_str(), |group| group.name.as_str());
             for (index, (name, label)) in options.into_iter().enumerate() {
                 let active = form
                     .group_highlight
-                    .map_or(name == selected, |i| i == index);
+                    .map_or(name == selected_name, |i| i == index);
                 menu = menu.child(
                     combo_box_option(("host-group-choice", index), label, active)
                         .on_click(cx.listener(move |app, _, _, cx| select(app, &name, cx))),
@@ -1091,11 +1031,10 @@ impl Shellumi {
         if caps.allows_ask_on_connect {
             sources.push((Source::AskOnConnect, "Ask when connecting"));
         }
+        let can_save_host_password = self.active_vault_supports_host_password(form.protocol);
         if caps.allows_saved_identity
-            || (form.protocol == ConnectionProtocol::WinRm
-                && self.active_vault_id == shellumi_storage::LEGACY_LOCAL_VAULT_ID
-                && !self.is_active_vault_remote()
-                && !matches!(&self.drive_consent, Some((id, true)) if id == &self.active_vault_id))
+            || can_save_host_password
+            || auth_source == Source::EnterCredentials
         {
             sources.push((Source::EnterCredentials, "Enter credentials"));
         }
@@ -1116,7 +1055,6 @@ impl Shellumi {
                 {
                     form.auth_source_picker_open = !form.auth_source_picker_open;
                     form.identity_picker_open = false;
-                    form.auth_storage_picker_open = false;
                     form.protocol_picker_open = false;
                     cx.notify();
                 }
@@ -1235,7 +1173,7 @@ impl Shellumi {
                 if has_password {
                     section = section.child(simple_field(
                         if has_vault_password {
-                            "Password saved in local vault"
+                            "Password saved in active vault"
                         } else {
                             "Password saved on this device"
                         },
@@ -1314,104 +1252,59 @@ impl Shellumi {
                     _ => {}
                 }
 
+                use crate::HostPersistenceChoice as Storage;
                 let password_entered = matches!(
                     form.credential_kind,
                     shellumi_core::CredentialKind::Password
                         | shellumi_core::CredentialKind::RdpPassword
+                        | shellumi_core::CredentialKind::VncPassword
                         | shellumi_core::CredentialKind::VncUsernamePassword
-                ) && !form.auth_password.read(cx).value().is_empty()
-                    && !form.username.read(cx).value().trim().is_empty();
-                use crate::HostPersistenceChoice as Storage;
-                let stores = [
-                    (Storage::SessionOnly, "Do not save"),
-                    (Storage::SaveForThisHost, "This device only"),
-                    (Storage::SaveInLocalVault, "Encrypted local vault"),
-                    (Storage::SaveAsIdentity, "Save as reusable identity"),
-                ];
-                let can_offer_vault_password = matches!(
-                    form.protocol,
-                    ConnectionProtocol::Rdp | ConnectionProtocol::Vnc | ConnectionProtocol::WinRm
-                ) && self.active_vault_id
-                    == shellumi_storage::LEGACY_LOCAL_VAULT_ID
-                    && !self.is_active_vault_remote()
-                    && !matches!(&self.drive_consent, Some((vault_id, true)) if vault_id == &self.active_vault_id);
-                let storage_options = stores
-                    .into_iter()
-                    .filter(|(choice, _)| {
-                        if form.protocol == ConnectionProtocol::WinRm {
-                            return *choice == Storage::SaveInLocalVault
-                                && can_offer_vault_password;
-                        }
-                        *choice != Storage::SaveInLocalVault || can_offer_vault_password
-                    })
-                    .collect::<Vec<_>>();
-                let editing_secret = (!has_password
-                    || form.secret_update_action == SecretChange::Replace)
-                    && (!has_passphrase || form.passphrase_update_action == SecretChange::Replace);
-                let has_new_material = !form.auth_password.read(cx).value().is_empty()
-                    || !form.auth_key_path.read(cx).value().trim().is_empty()
-                    || !form.auth_passphrase.read(cx).value().is_empty();
-                let show_storage = (editing_secret && has_new_material)
-                    || form.persistence_choice == Storage::SaveAsIdentity;
-                if show_storage && !storage_options.is_empty() {
-                    let expanded = form.auth_storage_picker_open;
-                    let label = storage_options
-                        .iter()
-                        .find(|(choice, _)| *choice == form.persistence_choice)
-                        .map_or("Choose storage", |(_, label)| *label);
-                    let trigger = combo_box_trigger("inspector-secret-storage", label, expanded)
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            if let Some(form) = app
-                                .form
-                                .as_mut()
-                                .filter(|f| f.draft_generation == draft_gen)
-                            {
-                                form.auth_storage_picker_open = !form.auth_storage_picker_open;
-                                form.auth_source_picker_open = false;
-                                cx.notify();
-                            }
-                        }));
-                    let menu = expanded.then(|| {
-                        let mut list = div().id("inspector-secret-storage-options");
-                        for (index, (choice, label)) in storage_options.into_iter().enumerate() {
-                            list = list.child(
-                                combo_box_option(
-                                    ("host-persist-opt", index),
-                                    label,
-                                    form.persistence_choice == choice,
-                                )
-                                .on_click(cx.listener(
-                                    move |app, _, _, cx| {
-                                        app.apply_host_edit(
-                                            draft_gen,
-                                            crate::HostEditEvent::SetPersistence(choice),
-                                            cx,
-                                        );
-                                    },
-                                )),
-                            );
-                        }
-                        list
-                    });
-                    section = section.child(simple_field(
-                        "Save credential to",
-                        combo_box(trigger, menu, self.host_combo_width()),
-                    ));
+                ) && !form.auth_password.read(cx).value().is_empty();
+                let key_entered = form.credential_kind == shellumi_core::CredentialKind::SshKey
+                    && !form.auth_key_path.read(cx).value().trim().is_empty();
+                let creating_identity = form.persistence_choice == Storage::SaveAsIdentity;
+                if password_entered && !creating_identity {
+                    section = section.child(caption(if can_save_host_password {
+                        "The password will be saved in the active encrypted vault. Ordinary cloud sync and snapshot export are unavailable while it is stored."
+                    } else {
+                        "This protocol or vault can’t save a password directly. Create a reusable identity or choose Ask when connecting."
+                    }));
                 }
-                if show_storage && form.persistence_choice == Storage::SaveInLocalVault {
-                    section = section.child(caption(
-                        "This password stays in this encrypted vault. While it is stored, cloud sync and snapshot export are unavailable.",
-                    ));
-                }
-                if show_storage
-                    && form.persistence_choice == crate::HostPersistenceChoice::SessionOnly
+                if (creating_identity || password_entered || key_entered)
+                    && caps.allows_saved_identity
                 {
-                    section = section.child(crate::ui::components::inline_notice(
-                        None::<gpui::AnyElement>,
-                        "Entered secrets are not saved to the vault; future sessions will prompt again.",
-                        false,
+                    section = section.child(
+                        AppButton::with_icon(
+                            "host-reusable-identity-action",
+                            if creating_identity {
+                                "Cancel identity creation"
+                            } else {
+                                "Save as reusable identity"
+                            },
+                            ButtonVariant::Secondary,
+                            if creating_identity {
+                                ActionIcon::Close
+                            } else {
+                                ActionIcon::Add
+                            },
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.apply_host_edit(
+                                draft_gen,
+                                crate::HostEditEvent::SetPersistence(if creating_identity {
+                                    Storage::SessionOnly
+                                } else {
+                                    Storage::SaveAsIdentity
+                                }),
+                                cx,
+                            );
+                        })),
+                    );
+                }
+                if creating_identity {
+                    section = section.child(caption(
+                        "The identity belongs to the active vault. Its password or key passphrase is stored in this device’s credential store.",
                     ));
-                } else if form.persistence_choice == crate::HostPersistenceChoice::SaveAsIdentity {
                     if password_entered {
                         section = section.child(caption(
                             "If these credentials already match an identity in this vault, Shellumi will reuse it.",
@@ -1523,7 +1416,6 @@ impl Shellumi {
                     form.identity_picker_open = !form.identity_picker_open;
                     form.protocol_picker_open = false;
                     form.auth_source_picker_open = false;
-                    form.auth_storage_picker_open = false;
                     if form.identity_picker_open {
                         form.identity_search
                             .update(cx, |input, cx| input.set_value("", cx));

@@ -1,19 +1,103 @@
 //! Hosts actions.
 use super::*;
 
+// Existing OS-managed credentials remain usable, but the host editor never
+// silently writes a new password/passphrase to the OS credential store.
+#[allow(clippy::too_many_arguments)]
+fn host_credential_save_plan(
+    source: HostAuthSourceKind,
+    requested: HostPersistenceChoice,
+    kind: shellumi_core::CredentialKind,
+    supports_direct_password: bool,
+    saved_vault_password: bool,
+    saved_device_password: bool,
+    saved_device_passphrase: bool,
+    entered_password: bool,
+    entered_passphrase: bool,
+    has_key_path: bool,
+) -> Result<HostPersistenceChoice, &'static str> {
+    use shellumi_core::CredentialKind as Kind;
+    use HostPersistenceChoice as Save;
+    if source != HostAuthSourceKind::EnterCredentials {
+        return Ok(Save::SessionOnly);
+    }
+    if requested == Save::SaveAsIdentity {
+        return Ok(Save::SaveAsIdentity);
+    }
+    if kind == Kind::SshKey {
+        if entered_passphrase {
+            return Err("Use a reusable identity to save a key passphrase, or leave it blank to be prompted.");
+        }
+        return Ok(if has_key_path || saved_device_passphrase {
+            Save::SaveForThisHost
+        } else {
+            Save::SessionOnly
+        });
+    }
+    if matches!(
+        kind,
+        Kind::Password | Kind::RdpPassword | Kind::VncPassword | Kind::VncUsernamePassword
+    ) {
+        if entered_password {
+            return if supports_direct_password {
+                Ok(Save::SaveInLocalVault)
+            } else {
+                Err("This protocol or vault cannot save a host password directly. Use a reusable identity or choose Ask when connecting.")
+            };
+        }
+        if saved_vault_password {
+            return Ok(Save::SaveInLocalVault);
+        }
+        if saved_device_password {
+            return Ok(Save::SaveForThisHost);
+        }
+    }
+    Ok(Save::SessionOnly)
+}
+
+#[cfg(test)]
+#[test]
+fn host_password_plan_follows_active_vault_without_keychain_fallback() {
+    use shellumi_core::CredentialKind::Password;
+    use HostPersistenceChoice as Save;
+    let plan = |requested, supported, saved_vault, saved_device, entered| {
+        host_credential_save_plan(
+            HostAuthSourceKind::EnterCredentials,
+            requested,
+            Password,
+            supported,
+            saved_vault,
+            saved_device,
+            false,
+            entered,
+            false,
+            false,
+        )
+    };
+    assert_eq!(
+        plan(Save::SessionOnly, true, false, false, true),
+        Ok(Save::SaveInLocalVault)
+    );
+    assert!(plan(Save::SaveForThisHost, false, false, true, true).is_err());
+    assert_eq!(
+        plan(Save::SaveForThisHost, true, false, true, false),
+        Ok(Save::SaveForThisHost)
+    );
+    assert_eq!(
+        plan(Save::SaveInLocalVault, true, true, false, false),
+        Ok(Save::SaveInLocalVault)
+    );
+    assert_eq!(
+        plan(Save::SaveAsIdentity, false, false, false, true),
+        Ok(Save::SaveAsIdentity)
+    );
+}
+
 impl Shellumi {
     fn match_host_group(&self, query: &str) -> Option<&shellumi_core::HostGroup> {
-        self.desktop
-            .groups
-            .iter()
-            .find(|g| g.name == query)
-            .or_else(|| {
-                let query = query.to_lowercase();
-                self.desktop
-                    .groups
-                    .iter()
-                    .find(|g| g.name.to_lowercase() == query)
-            })
+        crate::hosts_view::resolve_host_group(&self.desktop.groups, query)
+            .ok()
+            .flatten()
     }
 
     fn host_group_defaults(&self, name: &str) -> Option<shellumi_core::HostGroup> {
@@ -265,9 +349,7 @@ impl Shellumi {
             identity_picker_open: false,
             identity_search,
             auth_source_picker_open: false,
-            auth_storage_picker_open: false,
             group_picker_open: false,
-            group_search_base: group.clone(),
             group_highlight: None,
             group_focus_subscriptions: None,
             auth_source_explicit: host.is_some(),
@@ -459,11 +541,7 @@ impl Shellumi {
                 form.auth_source_explicit = true;
                 form.auth_source_kind = source;
                 form.auth_source_picker_open = false;
-                form.auth_storage_picker_open = false;
-                if form.protocol == ConnectionProtocol::WinRm
-                    && source == HostAuthSourceKind::EnterCredentials
-                {
-                    form.persistence_choice = HostPersistenceChoice::SaveInLocalVault;
+                if form.protocol == ConnectionProtocol::WinRm {
                     form.credential_kind = shellumi_core::CredentialKind::Password;
                 }
                 form.identity_picker_open = false;
@@ -474,7 +552,6 @@ impl Shellumi {
             HostEditEvent::SetCredentialKind(kind) => {
                 if form.credential_kind != kind {
                     form.credential_kind = kind;
-                    form.auth_storage_picker_open = false;
                     // Do not retain a transient password or passphrase after its field disappears.
                     form.auth_password
                         .update(cx, |input, cx| input.set_value("", cx));
@@ -484,13 +561,20 @@ impl Shellumi {
             }
             HostEditEvent::SetPersistence(choice) => {
                 form.persistence_choice = choice;
-                form.auth_storage_picker_open = false;
             }
             HostEditEvent::SetSecretUpdateAction(action) => {
                 form.secret_update_action = action;
+                if action != shellumi_core::SecretUpdateAction::Replace {
+                    form.auth_password
+                        .update(cx, |input, cx| input.clear_secret(cx));
+                }
             }
             HostEditEvent::SetPassphraseUpdateAction(action) => {
                 form.passphrase_update_action = action;
+                if action != shellumi_core::SecretUpdateAction::Replace {
+                    form.auth_passphrase
+                        .update(cx, |input, cx| input.clear_secret(cx));
+                }
             }
             HostEditEvent::SetRdColorDepth(depth) => {
                 form.rd_color_depth = depth;
@@ -620,6 +704,9 @@ impl Shellumi {
         let old_caps = shellumi_core::ProtocolCapabilities::for_protocol(form.protocol);
         let new_caps = shellumi_core::ProtocolCapabilities::for_protocol(protocol);
         form.protocol = protocol;
+        if form.persistence_choice == HostPersistenceChoice::SaveAsIdentity {
+            form.persistence_choice = HostPersistenceChoice::SessionOnly;
+        }
         form.serial_picker_open = false;
         form.protocol_picker_open = false;
         form.identity_picker_open = false;
@@ -743,6 +830,16 @@ impl Shellumi {
         }
     }
 
+    /// A UI capability hint; the storage transaction rechecks the encrypted vault and sync state.
+    pub(crate) fn active_vault_supports_host_password(&self, protocol: ConnectionProtocol) -> bool {
+        matches!(
+            protocol,
+            ConnectionProtocol::Rdp | ConnectionProtocol::Vnc | ConnectionProtocol::WinRm
+        ) && self.active_vault_id == shellumi_storage::LEGACY_LOCAL_VAULT_ID
+            && !self.is_active_vault_remote()
+            && !matches!(&self.drive_consent, Some((id, true)) if id == &self.active_vault_id)
+    }
+
     pub(crate) fn save_host(&mut self, cx: &mut Context<Self>) {
         if self.saving {
             return;
@@ -759,21 +856,31 @@ impl Shellumi {
         let username = form.username.read(cx).value().to_owned();
         let port = form.port.read(cx).value().parse::<u16>();
         let group_raw = form.group.read(cx).value().trim();
-        let group = (!group_raw.is_empty()).then(|| {
-            if let Some(group) = self.match_host_group(group_raw) {
-                return group.name.clone();
+        let group = match crate::hosts_view::resolve_host_group(&self.desktop.groups, group_raw) {
+            Ok(Some(group)) => Some(group.name.clone()),
+            Ok(None) if group_raw.is_empty() => None,
+            Ok(None) => {
+                let hosts = match &self.hosts {
+                    HostState::Loaded(hosts) => hosts.as_slice(),
+                    _ => &[],
+                };
+                let wanted = crate::hosts_view::group_search_key(group_raw);
+                let existing = hosts
+                    .iter()
+                    .filter_map(|host| host.group_name.as_deref())
+                    .find(|name| crate::hosts_view::group_search_key(name) == wanted);
+                Some(existing.unwrap_or(group_raw).to_owned())
             }
-            let hosts = match &self.hosts {
-                HostState::Loaded(hosts) => hosts.as_slice(),
-                _ => &[],
-            };
-            let mut legacy = hosts.iter().filter_map(|h| h.group_name.as_deref());
-            let wanted = group_raw.to_lowercase();
-            legacy
-                .find(|name| name.to_lowercase() == wanted)
-                .unwrap_or(group_raw)
-                .to_string()
-        });
+            Err(()) => {
+                tracing::debug!("Host save requires an unambiguous group selection");
+                let message = "Several groups match. Choose the group by its path.".to_owned();
+                self.form_error = Some(message.clone());
+                self.inspector_coordinator
+                    .fail_save(&active_vid, gen, message);
+                cx.notify();
+                return;
+            }
+        };
         let auth_source_kind = self.effective_host_auth_source(form, cx);
         let tags: Vec<String> = form
             .tags
@@ -952,7 +1059,6 @@ impl Shellumi {
 
         // Gather authentication / credential choices
         let credential_kind = form.credential_kind;
-        let persistence_choice = form.persistence_choice;
         let secret_update_action = form.secret_update_action;
         let passphrase_update_action = form.passphrase_update_action;
         let existing_host_secret_ref = form.host_secret_ref.clone();
@@ -966,6 +1072,54 @@ impl Shellumi {
         let raw_password = form.auth_password.read(cx).value().to_string();
         let raw_passphrase = form.auth_passphrase.read(cx).value().to_string();
         let key_path = form.auth_key_path.read(cx).value().trim().to_string();
+        use shellumi_core::{CredentialKind, SecretUpdateAction};
+        let missing_replacement = auth_source_kind == HostAuthSourceKind::EnterCredentials
+            && match credential_kind {
+                CredentialKind::SshKey => {
+                    existing_host_passphrase_ref.is_some()
+                        && passphrase_update_action == SecretUpdateAction::Replace
+                        && raw_passphrase.is_empty()
+                }
+                CredentialKind::Password
+                | CredentialKind::RdpPassword
+                | CredentialKind::VncPassword
+                | CredentialKind::VncUsernamePassword => {
+                    (existing_vault_password || existing_host_secret_ref.is_some())
+                        && secret_update_action == SecretUpdateAction::Replace
+                        && raw_password.is_empty()
+                }
+                _ => false,
+            };
+        if missing_replacement {
+            let message = "Enter the replacement or choose Keep or Remove.".to_owned();
+            self.form_error = Some(message.clone());
+            self.inspector_coordinator
+                .fail_save(&active_vid, gen, message);
+            cx.notify();
+            return;
+        }
+        let persistence_choice = match host_credential_save_plan(
+            auth_source_kind,
+            form.persistence_choice,
+            credential_kind,
+            self.active_vault_supports_host_password(proto),
+            existing_vault_password,
+            existing_host_secret_ref.is_some(),
+            existing_host_passphrase_ref.is_some(),
+            !raw_password.is_empty(),
+            !raw_passphrase.is_empty(),
+            !key_path.is_empty(),
+        ) {
+            Ok(choice) => choice,
+            Err(message) => {
+                tracing::debug!("Host credential cannot be saved directly in active vault");
+                self.form_error = Some(message.into());
+                self.inspector_coordinator
+                    .fail_save(&active_vid, gen, message.into());
+                cx.notify();
+                return;
+            }
+        };
         let new_identity_name = form.new_identity_name.read(cx).value().trim().to_string();
         let new_identity_tags: Vec<String> = form
             .new_identity_tags
@@ -1123,19 +1277,6 @@ impl Shellumi {
             );
         let wants_vault_password =
             wants_host_secret && persistence_choice == HostPersistenceChoice::SaveInLocalVault;
-        if proto == ConnectionProtocol::WinRm
-            && auth_source_kind == HostAuthSourceKind::EnterCredentials
-            && !wants_vault_password
-        {
-            self.saving = false;
-            let message = "For WinRM, choose Save in Vault or Ask on Connect.".to_owned();
-            self.form_error = Some(message.clone());
-            self.inspector_coordinator
-                .fail_save(&active_vid, gen, message);
-            cx.notify();
-            return;
-        }
-
         let auth_mode_str = match auth_source_kind {
             HostAuthSourceKind::NoAuthentication => Some("no_auth".to_string()),
             HostAuthSourceKind::AskOnConnect => Some("ask".to_string()),

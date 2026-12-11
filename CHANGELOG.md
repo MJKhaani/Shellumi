@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Search host groups by visible name or full path, and use the active vault instead of a separate host credential storage picker.
+- Offer a one-attempt WinRM TLS certificate exception with an interception warning.
 - Block clicks behind Inspector discard and delete dialogs, and render the Command Palette with one rounded surface.
 - Open WinRM PowerShell sessions in workspace tabs on Windows instead of a separate window.
 - Close untouched Inspector drafts without a discard prompt and resume the original page or editor after a confirmed discard.

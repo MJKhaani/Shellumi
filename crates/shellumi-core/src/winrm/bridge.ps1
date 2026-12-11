@@ -18,8 +18,10 @@ try {
             !$request.user -or !$request.password) { throw 'Invalid session input' }
         $secret = ConvertTo-SecureString -String $request.password -AsPlainText -Force
         $credential = [PSCredential]::new($request.user, $secret)
+        # Only an exact JSON boolean can opt this one HTTPS connection out.
+        $skipCertificateVerification = ($request.skip_certificate_verification -is [bool]) -and ($request.skip_certificate_verification -eq $true)
         $request = $null
-        $configuration = New-PSSessionOption -OpenTimeout 12000 -OperationTimeout 30000 -ProxyAccessType NoProxyServer -MaximumReceivedDataSizePerCommand 1048576 -MaximumReceivedObjectSize 262144
+        $configuration = New-PSSessionOption -OpenTimeout 12000 -OperationTimeout 30000 -ProxyAccessType NoProxyServer -MaximumRedirection 0 -MaximumReceivedDataSizePerCommand 1048576 -MaximumReceivedObjectSize 262144 -SkipCACheck:$skipCertificateVerification -SkipCNCheck:$skipCertificateVerification -SkipRevocationCheck:$skipCertificateVerification
         $session = New-PSSession -ConnectionUri $uri -Authentication Negotiate -Credential $credential -SessionOption $configuration
         $credential = $null
         $secret.Dispose()

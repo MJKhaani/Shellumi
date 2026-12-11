@@ -34,6 +34,9 @@ Windows PowerShell bridge with no profile or interactive local console;
 the fixed worker opens one HTTPS PSSession and forwards explicit commands only
 to that runspace. Rust passes the username and password on a private stdin
 pipe, discards serialized request bytes after use, and classifies bounded
-response frames. Closing the tab or locking or switching its vault fences the in-flight
+response frames. The tab consumes its one-attempt TLS exception before launching
+the worker; the bridge applies it only to that typed HTTPS endpoint and disables
+redirects and proxies regardless of the option. Closing the tab or locking or
+switching its vault fences the in-flight
 session generation, clears credential inputs, and closes the worker. WinRM does not use terminal PTYs, RDP,
 Quick Connect, or the resource polling engine.

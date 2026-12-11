@@ -28,9 +28,13 @@ hostname exception.
 
 The Windows desktop WinRM session is separate from the probe. It launches
 Windows PowerShell from the OS system directory, uses a fixed helper script
-and explicit Negotiate authentication over HTTPS, and retains the native
-certificate-chain and hostname checks. It does not enable HTTP, redirection,
-certificate exceptions, credential delegation, or proxy use. The password
+and explicit Negotiate authentication over HTTPS, and verifies the certificate
+chain, hostname, and revocation by default. A user may skip these checks for
+one explicit attempt in the WinRM tab. This does not change the OS trust store
+or apply to future attempts. The exception permits an intermediary to
+impersonate the server; trust the appropriate CA and use the matching
+hostname whenever possible. HTTP, redirection, credential delegation, and
+proxy use stay disabled even for that attempt. The password
 is supplied on the child's private input pipe for that connection only,
 never on its command line or in its environment and logs. A host-specific
 password explicitly saved in the personal vault is encrypted and bound to

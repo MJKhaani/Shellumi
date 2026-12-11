@@ -43,7 +43,13 @@ On a disposable Windows listener, configure a certificate trusted and matching
 the hostname on the test Windows client. Save a WinRM host in the Host
 inspector, connect with a test account, and run a harmless hostname query.
 Verify the result is from the remote host. Repeat with a wrong password, a
-hostname mismatch and an untrusted certificate: none should reach Connected.
+hostname mismatch and an untrusted certificate: none should reach Connected
+by default. On the disposable untrusted listener only, check that enabling
+**Skip TLS verification once** shows a warning and permits that explicit
+attempt over HTTPS. Confirm the connected tab continues showing the warning.
+Disconnect and try again without enabling the option: the next attempt must
+verify the certificate. Verify a failed attempt also consumes the opt-in and
+opening a second tab starts with verification enabled.
 Verify WinRM opens beside other session tabs without a new window, and remains
 connected when switching tabs. Verify closing the tab, locking its vault, and
 switching to another vault stop its worker during connection and after login. Confirm no credential

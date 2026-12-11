@@ -29,3 +29,7 @@
       Staged --> RolledBack: Abort on DB error -> delete staged refs
   ```
 - On vault load, `HostStore::reconcile_credential_operations` cleans up any interrupted `Staged` or `Committed` operations without deleting secrets still referenced by other records.
+
+### Host Inspector save scope
+
+The window’s active vault is the only scope for a host draft and its optional reusable identity. The editor selects the eligible direct password format from the protocol and active vault; the storage transaction independently rechecks the encrypted vault and sync state. Legacy device references are kept when unchanged. A new direct password is never written to the device store as a fallback.

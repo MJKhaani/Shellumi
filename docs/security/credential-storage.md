@@ -14,11 +14,11 @@
 
 Only an explicit host **Save as Identity** requests a password comparison. The background lookup reads only eligible identities with the same username in the active vault and resolves their device-local secret references through that vault’s credential store. Passwords are compared without trimming and never logged or placed in sync metadata. A keychain access error stops the save rather than treating an unreadable secret as a mismatch. The Group Inspector uses the same journaled credential creation path as Keychain.
 
-## Experimental local RDP and VNC passwords
+## Experimental host passwords in the active personal vault
 
-The Host Inspector offers **Save in Vault (Local Only)** for RDP/VNC in the encrypted, unsynced default personal vault. Schema 36 stores only an AES-256-GCM envelope bound to the vault, stable host ID, protocol, destination, username and RDP domain. The saved password is resolved by the Remote Desktop connection worker after vault unlock; it is not included in logs, portable metadata, or sync records. A changed target requires replacing or removing its password. Authentication failures do not fall back to an unrelated identity.
+With **Enter credentials**, the Host Inspector stores new direct RDP, VNC, and WinRM passwords only in the selected encrypted, unsynced default personal vault. Schema 36 stores only an AES-256-GCM envelope bound to the vault, stable host ID, protocol, destination, username and RDP domain. Connections resolve the password after vault unlock. It is not included in logs or ordinary sync records. A changed target requires replacing or removing the password. Authentication failures do not fall back to an unrelated identity.
 
-Existing Keychain-backed passwords still work. To switch storage, explicitly select the vault option and re-enter the password. The old Keychain entry is not automatically deleted. Google Drive consent, server binding, and legacy snapshot import/export are blocked while these records are present to prevent silent password loss or sharing. The local-only choice is never made automatically. SSH/SFTP, reusable identities, team vaults, and cross-device password sync retain their existing behavior.
+Existing OS-backed host passwords still work. Select **Replace** and re-enter the password to migrate one to an eligible vault. The old OS credential is not automatically deleted during migration. Ordinary Drive sync, server binding and legacy snapshot import/export are blocked while these records are present. Ineligible protocols or vaults never silently fall back to a new device-backed host password. The explicit reusable identity action retains its existing device-backed secret behavior; the fenced shared-vault workflow remains separate.
 
 ## Experimental credential recovery format (backend only)
 

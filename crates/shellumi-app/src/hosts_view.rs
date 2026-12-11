@@ -144,6 +144,168 @@ fn subgroup_display_name<'a>(name: &'a str, parent: Option<&str>) -> &'a str {
         .unwrap_or(name)
 }
 
+/// Match both the stored key and what the Hosts view actually displays.
+pub(crate) fn group_search_key(text: &str) -> String {
+    text.split(['/', '›', '>'])
+        .map(|part| part.trim().to_lowercase())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn group_aliases(tree: &GroupTree<'_>, name: &str) -> [String; 3] {
+    let path = tree.path(name);
+    let leaf = path.last().map_or(name, |(_, leaf)| *leaf);
+    let path = path
+        .iter()
+        .map(|(_, label)| *label)
+        .collect::<Vec<_>>()
+        .join("/");
+    [
+        group_search_key(name),
+        group_search_key(leaf),
+        group_search_key(&path),
+    ]
+}
+
+/// Prefer an exact stored key, then allow a unique visible label or path.
+/// Ambiguous labels must be selected from the list instead of creating a group.
+pub(crate) fn resolve_host_group<'a>(
+    groups: &'a [shellumi_core::HostGroup],
+    typed: &str,
+) -> Result<Option<&'a shellumi_core::HostGroup>, ()> {
+    if typed.is_empty() {
+        return Ok(None);
+    }
+    if let Some(group) = groups.iter().find(|group| group.name == typed) {
+        return Ok(Some(group));
+    }
+    let query = group_search_key(typed);
+    let tree = GroupTree::new(groups);
+    for indices in [0..1, 1..3] {
+        let mut matches = groups
+            .iter()
+            .filter(|group| group_aliases(&tree, &group.name)[indices.clone()].contains(&query));
+        if let Some(group) = matches.next() {
+            return if matches.next().is_none() {
+                Ok(Some(group))
+            } else {
+                Err(())
+            };
+        }
+    }
+    Ok(None)
+}
+
+/// Start with the five largest subtrees, but always rank exact matches ahead
+/// of substring matches while searching.
+pub(crate) fn host_group_choices<'a>(
+    groups: &'a [shellumi_core::HostGroup],
+    assignments: impl Iterator<Item = &'a str>,
+    selected: &str,
+) -> Vec<(&'a str, String)> {
+    use std::collections::HashMap;
+    let tree = GroupTree::new(groups);
+    let by_name: HashMap<_, _> = groups.iter().map(|g| (g.name.as_str(), g)).collect();
+    let mut counts = HashMap::new();
+    for group in assignments {
+        *counts.entry(group).or_insert(0) += 1;
+        let mut parent = by_name.get(group).and_then(|g| g.parent_group.as_deref());
+        for _ in 1..64 {
+            let Some(current) = parent.and_then(|n| by_name.get(n)) else {
+                break;
+            };
+            *counts.entry(current.name.as_str()).or_insert(0) += 1;
+            parent = current.parent_group.as_deref();
+        }
+    }
+    let query = group_search_key(selected);
+    let mut choices: Vec<_> = groups
+        .iter()
+        .map(|group| group.name.as_str())
+        .chain(
+            counts
+                .keys()
+                .copied()
+                .filter(|name| !by_name.contains_key(name)),
+        )
+        .filter_map(|name| {
+            let aliases = group_aliases(&tree, name);
+            let score = if query.is_empty() {
+                0
+            } else if name == selected {
+                4
+            } else if aliases[0] == query {
+                3
+            } else if aliases[1..].contains(&query) {
+                2
+            } else if aliases.iter().any(|alias| alias.contains(&query)) {
+                1
+            } else {
+                return None;
+            };
+            let path = tree
+                .path(name)
+                .iter()
+                .map(|(_, label)| *label)
+                .collect::<Vec<_>>()
+                .join(" › ");
+            Some((name, path, score, counts.get(name).copied().unwrap_or(0)))
+        })
+        .collect();
+    choices.sort_by(|(a, _, a_score, a_count), (b, _, b_score, b_count)| {
+        b_score
+            .cmp(a_score)
+            .then_with(|| b_count.cmp(a_count))
+            .then_with(|| a.cmp(b))
+    });
+    choices.truncate(5);
+    choices
+        .into_iter()
+        .map(|(name, label, _, _)| (name, label))
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn group_search_shows_exact_small_groups_and_resolves_visible_paths() {
+    let mut groups: Vec<_> = [
+        "A", "B", "C", "D", "E", "F", "A / tiny", "tiny-1", "tiny-2", "tiny-3", "tiny-4", "tiny-5",
+    ]
+    .into_iter()
+    .map(|name| shellumi_core::HostGroup::new(name, None, None, &[]).unwrap())
+    .collect();
+    groups[5].parent_group = Some("A".into());
+    groups[6].parent_group = Some("A".into());
+    let assignments = [
+        "F", "F", "B", "missing", "tiny-1", "tiny-2", "tiny-3", "tiny-4", "tiny-5",
+    ];
+    let choices = |query| host_group_choices(&groups, assignments.into_iter(), query);
+    assert_eq!(
+        choices("")
+            .iter()
+            .map(|(name, _)| *name)
+            .collect::<Vec<_>>(),
+        ["A", "F", "B", "missing", "tiny-1"]
+    );
+    assert_eq!(choices("tiny")[0], ("A / tiny", "A › tiny".into()));
+    assert_eq!(choices(" a/tin ")[0].0, "A / tiny");
+    assert_eq!(
+        resolve_host_group(&groups, "a › tiny")
+            .unwrap()
+            .unwrap()
+            .name,
+        "A / tiny"
+    );
+    let mut other = shellumi_core::HostGroup::new("B / tiny", None, None, &[]).unwrap();
+    other.parent_group = Some("B".into());
+    groups.push(other);
+    assert!(resolve_host_group(&groups, "tiny").is_err());
+    assert_eq!(
+        resolve_host_group(&groups, "B/tiny").unwrap().unwrap().name,
+        "B / tiny"
+    );
+}
+
 fn inventory_group_name(name: &str, has_subgroups: bool) -> gpui::Div {
     let name = gpui::SharedString::from(name.to_owned());
     div()

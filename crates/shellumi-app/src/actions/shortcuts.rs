@@ -486,12 +486,10 @@ impl Shellumi {
             if form.protocol_picker_open
                 || form.identity_picker_open
                 || form.auth_source_picker_open
-                || form.auth_storage_picker_open
             {
                 form.protocol_picker_open = false;
                 form.identity_picker_open = false;
                 form.auth_source_picker_open = false;
-                form.auth_storage_picker_open = false;
                 cx.notify();
                 return true;
             }

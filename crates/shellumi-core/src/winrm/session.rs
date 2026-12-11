@@ -138,7 +138,14 @@ fn trusted_powershell() -> Result<PathBuf, &'static str> {
 }
 
 fn start_worker() -> Result<Child, &'static str> {
-    let bytes: Vec<u8> = BRIDGE.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    launch_worker(BRIDGE)
+}
+
+fn launch_worker(fixed_script: &str) -> Result<Child, &'static str> {
+    let bytes: Vec<u8> = fixed_script
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
     let executable = trusted_powershell()?;
     let mut worker = Command::new(executable);
     #[cfg(target_os = "windows")]
@@ -161,11 +168,20 @@ fn start_worker() -> Result<Child, &'static str> {
         .map_err(|_| "Could not start Windows PowerShell.")
 }
 
+/// Trust mode chosen explicitly for one desktop connection. Never persisted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WinRmCertificateVerification {
+    #[default]
+    Verify,
+    SkipOnce,
+}
+
 impl WinRmSession {
     pub fn connect(
         endpoint: WinRmEndpoint,
         username: String,
         password: Zeroizing<String>,
+        certificate_verification: WinRmCertificateVerification,
         cancellation: WinRmCancellation,
     ) -> Result<Self, &'static str> {
         if endpoint.0.path() != "/wsman" {
@@ -202,6 +218,7 @@ impl WinRmSession {
             uri: &'a str,
             user: &'a str,
             password: &'a str,
+            skip_certificate_verification: bool,
         }
         let mut request = Zeroizing::new(Vec::new());
         serde_json::to_writer(
@@ -210,6 +227,8 @@ impl WinRmSession {
                 uri: endpoint.0.as_str(),
                 user: &username,
                 password: &password,
+                skip_certificate_verification: certificate_verification
+                    == WinRmCertificateVerification::SkipOnce,
             },
         )
         .map_err(|_| "Could not format the WinRM connection request.")?;
@@ -291,10 +310,8 @@ impl Drop for WinRmSession {
 mod tests {
     use super::*;
 
-    #[test]
-    fn winrm_packaged_bridge_rejects_cleartext_before_connecting() {
+    fn bridge_response(mut child: Child, request: &[u8]) -> Packet {
         let cancel = WinRmCancellation::default();
-        let mut child = start_worker().expect("launch trusted Windows PowerShell");
         let stdin = child.stdin.take().expect("private worker input");
         let stdout = child.stdout.take().expect("private worker output");
         cancel.0.lock().unwrap().1 = Some(child);
@@ -303,10 +320,75 @@ mod tests {
             stdout: BufReader::new(stdout),
             cancellation: cancel,
         };
-        transport.write_line(br#"{"uri":"http://127.0.0.1:1/wsman","user":"synthetic","password":"never-echo-credential"}"#).expect("write fixture");
-        let reply = transport.read_response().expect("read bridge response");
+        transport.write_line(request).expect("write fixture");
+        transport.read_response().expect("read bridge response")
+    }
+
+    #[test]
+    fn winrm_packaged_bridge_rejects_cleartext_before_connecting() {
+        let reply = bridge_response(
+            start_worker().expect("launch trusted Windows PowerShell"),
+            br#"{"uri":"http://127.0.0.1:1/wsman","user":"synthetic","password":"never-echo-credential","skip_certificate_verification":true}"#,
+        );
         assert_eq!(reply.kind, "connect_error");
         assert_eq!(reply.value, "");
+    }
+
+    #[test]
+    fn winrm_bridge_applies_certificate_exception_only_for_json_true() {
+        // Use real Windows PowerShell to build the production options; intercept only
+        // the network call so CI can inspect the options without credentials or a listener.
+        let script = format!(
+            r#"
+function New-PSSession($ConnectionUri, $Authentication, $Credential, $SessionOption) {{
+    $observed = @{{
+        https = ($ConnectionUri.Scheme -ceq 'https')
+        path = $ConnectionUri.AbsolutePath
+        auth = $Authentication
+        ca = $SessionOption.SkipCACheck
+        hostname = $SessionOption.SkipCNCheck
+        revocation = $SessionOption.SkipRevocationCheck
+        no_redirection = ($SessionOption.MaximumConnectionRedirectionCount -eq 0)
+        no_proxy = ("$($SessionOption.ProxyAccessType)" -ceq 'NoProxyServer')
+    }}
+    [Console]::WriteLine((@{{kind = 'tested'; value = ($observed | ConvertTo-Json -Compress)}} | ConvertTo-Json -Compress))
+    exit 0
+}}
+{BRIDGE}"#
+        );
+        for (option, expected_skip) in [
+            (serde_json::Value::Null, false),
+            (serde_json::Value::Bool(false), false),
+            (serde_json::json!("true"), false),
+            (serde_json::Value::Bool(true), true),
+        ] {
+            let request = serde_json::json!({
+                "uri": "https://winrm.example.invalid:5986/wsman",
+                "user": "synthetic",
+                "password": "never-echo-credential",
+                "skip_certificate_verification": option,
+            });
+            let reply = bridge_response(
+                launch_worker(&script).expect("launch trusted Windows PowerShell"),
+                request.to_string().as_bytes(),
+            );
+            assert_eq!(reply.kind, "tested");
+            let observed: serde_json::Value =
+                serde_json::from_str(&reply.value).expect("typed bridge options");
+            assert_eq!(
+                observed,
+                serde_json::json!({
+                    "https": true,
+                    "path": "/wsman",
+                    "auth": "Negotiate",
+                    "ca": expected_skip,
+                    "hostname": expected_skip,
+                    "revocation": expected_skip,
+                    "no_redirection": true,
+                    "no_proxy": true,
+                })
+            );
+        }
     }
 }
 

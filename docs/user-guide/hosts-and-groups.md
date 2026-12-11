@@ -44,14 +44,13 @@ To invite someone to a server-backed team vault, use **Team and profile options 
 1. Click **New Host** in the **Hosts** view.
 2. Enter a **Label** (display name, e.g. `prod-api-01`) and choose the **Protocol**.
 3. Enter **Hostname / IP** and verify or customize **Port**.
-4. Choose **Group** above **Username**. Focusing the field offers up to five groups ranked by the number of hosts in each group and its subgroups. Type to filter by name, or type a new name to create a root group when you save the host. Use Up/Down and Enter to choose an option. The matching groups appear directly below the field. **Tags** and **Host logo** are separate fields.
+4. Choose **Group** above **Username**. Focusing the field offers up to five groups ranked by the number of hosts in each group and its subgroups. Type to filter by visible name or path (for example, `Office › Switches`). Exact matches appear before larger partial matches. If several groups share a name, choose the one with the right path; a genuinely new name creates a root group when you save. Use Up/Down and Enter to choose an option. The matching groups appear directly below the field. **Tags** and **Host logo** are separate fields.
 5. Under **Sign in with**, choose how Shellumi should sign in:
    - **Use group sign-in:** New hosts default to this when a compatible group identity is available. For SSH/Mosh or RDP, leave **Username** blank to use that identity’s username. Explicit authentication choices are preserved.
    - **Use a saved identity:** Select a protocol-compatible reusable identity from the current vault.
-   - **Enter credentials → Save as reusable identity:** Enter a username and password to get an inline suggestion. On save, Shellumi reuses an exact matching password identity in the current vault if it can read the credential locally. Otherwise, the new reusable identity is saved together with the host.
-   - **Enter credentials → This device only:** Store a host-specific credential in your OS credential store without adding a reusable identity.
-   - **Enter credentials → Encrypted local vault:** For RDP/VNC in the encrypted unsynced default vault, explicitly store the password inside the vault. This does not sync to other devices yet. Legacy snapshot backup/restore and enabling cloud sync are blocked while local-only passwords exist.
-   - **Ask when connecting / Do not save:** Prompt at connection time without storing secrets.
+   - **Enter credentials:** The vault selected at the top of this window owns the host and any identity you create. For RDP, VNC, and WinRM, entered host passwords save directly in the encrypted unsynced default personal vault. That storage is not supported in all vaults or protocols; if it is unavailable, Shellumi does not silently switch vaults or save a new host password in the system credential store.
+   - **Save as reusable identity:** Where supported, choose this inline action to reuse a matching identity or save a new one in the active vault. Its password or key passphrase still uses this device’s credential store. Existing device-backed host credentials remain usable.
+   - **Ask when connecting:** Prompt at connection time without storing secrets.
 6. Click **Save** in the Inspector footer.
 
 ### Fictional Protocol Examples
@@ -143,8 +142,13 @@ port (default **5986**), and a Windows username. Save the host, then choose
 to store the WinRM password in the encrypted default personal vault. The
 manual encrypted credential backup can restore that password on another
 device. Shellumi never reuses an SSH or RDP identity. The Windows host
-must have WinRM HTTPS configured at `/wsman`, a certificate trusted by the
-Windows client, and a PowerShell remoting endpoint accessible to that account.
+must have WinRM HTTPS configured at `/wsman` and a PowerShell remoting endpoint
+accessible to that account. Use a certificate trusted by the Windows client.
+For an individually trusted listener without a verified certificate, the WinRM tab
+offers **Skip TLS verification once**. It is off by default and applies only to
+the next explicit connection attempt on that tab, even if the attempt fails.
+HTTPS still encrypts traffic, but an intermediary could impersonate the server
+or intercept your sign-in. Prefer trusting the server certificate instead.
 
 WinRM opens in a tab alongside your other sessions. Run one PowerShell command
 at a time with **Run remotely**; its output appears in that tab. This is a
