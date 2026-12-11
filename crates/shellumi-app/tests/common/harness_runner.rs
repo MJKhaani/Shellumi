@@ -1,4 +1,4 @@
-use gpui::App;
+use gpui::{App, AsyncApp};
 use shellumi_app::ShellumiAssetSource;
 use std::sync::{Arc, Mutex};
 
@@ -193,9 +193,23 @@ impl TestLedger {
     }
 }
 
+// The monitoring harness additionally tests behavior across app transactions.
+#[allow(dead_code)]
 pub fn run_harness<F>(name: &'static str, test_fn: F)
 where
     F: FnOnce(&mut App, &mut TestLedger) + Send + 'static,
+{
+    run_harness_with_app_updates(name, |cx, ledger| {
+        cx.update(|cx| test_fn(cx, ledger))
+            .expect("foreground app update");
+    });
+}
+
+/// Run foreground checks that may need separate app updates so GPUI can
+/// deliver deferred notifications between the same actions a user performs.
+pub fn run_harness_with_app_updates<F>(name: &'static str, test_fn: F)
+where
+    F: FnOnce(&mut AsyncApp, &mut TestLedger) + Send + 'static,
 {
     // 1. Setup isolated ephemeral configuration
     std::env::set_var("SHELLUMI_CREDENTIAL_STORE", "ephemeral");
@@ -237,61 +251,58 @@ where
     // 4. Run application with foreground-scheduled test dispatch
     app.run(move |cx| {
         let ledger_fg = Arc::clone(&ledger_for_app);
-        cx.spawn(async move |async_cx| {
-            let res = async_cx.update(|cx| {
-                eprintln!("FOREGROUND_TASK_STARTED");
-                let mut guard = ledger_fg.lock().unwrap();
+        cx.spawn(async move |mut async_cx| {
+            eprintln!("FOREGROUND_TASK_STARTED");
+            let mut guard = ledger_fg.lock().unwrap();
 
-                // Run test closure with panic protection
-                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    test_fn(cx, &mut guard);
-                }));
+            // Run test closure with panic protection
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                test_fn(&mut async_cx, &mut guard);
+            }));
 
-                if let Err(payload) = outcome {
-                    let msg = if let Some(s) = payload.downcast_ref::<&str>() {
-                        s.to_string()
-                    } else if let Some(s) = payload.downcast_ref::<String>() {
-                        s.clone()
-                    } else {
-                        "unhandled panic in test closure".to_string()
-                    };
-                    eprintln!("FOREGROUND_TASK_PANIC: {msg}");
-                    if let Some(curr) = guard.current_case.take() {
-                        guard.fail_case(&curr, &msg);
-                    } else if guard.failure_reason.is_none() {
-                        guard.failure_reason = Some(msg);
-                    }
+            if let Err(payload) = outcome {
+                let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                    s.to_string()
+                } else if let Some(s) = payload.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "unhandled panic in test closure".to_string()
+                };
+                eprintln!("FOREGROUND_TASK_PANIC: {msg}");
+                if let Some(curr) = guard.current_case.take() {
+                    guard.fail_case(&curr, &msg);
+                } else if guard.failure_reason.is_none() {
+                    guard.failure_reason = Some(msg);
                 }
+            }
 
-                // If test closure didn't mark quit, mark it now
-                if !guard.quit_requested {
-                    guard.mark_quit_requested();
+            // If test closure didn't mark quit, mark it now
+            if !guard.quit_requested {
+                guard.mark_quit_requested();
+            }
+
+            #[cfg(target_os = "macos")]
+            {
+                eprintln!("EVENT_LOOP_RETURNED");
+                if guard.is_success() {
+                    eprintln!("HARNESS_PASS name={}", guard.harness_name);
+                } else {
+                    let reason = guard
+                        .failure_reason
+                        .as_deref()
+                        .unwrap_or("assertions failed or ledger incomplete");
+                    eprintln!(
+                        "HARNESS_FAIL name={}: {reason} (passed={}, failed={})",
+                        guard.harness_name,
+                        guard.passed_count(),
+                        guard.failed_count()
+                    );
+                    std::process::exit(1);
                 }
+            }
 
-                #[cfg(target_os = "macos")]
-                {
-                    eprintln!("EVENT_LOOP_RETURNED");
-                    if guard.is_success() {
-                        eprintln!("HARNESS_PASS name={}", guard.harness_name);
-                    } else {
-                        let reason = guard
-                            .failure_reason
-                            .as_deref()
-                            .unwrap_or("assertions failed or ledger incomplete");
-                        eprintln!(
-                            "HARNESS_FAIL name={}: {reason} (passed={}, failed={})",
-                            guard.harness_name,
-                            guard.passed_count(),
-                            guard.failed_count()
-                        );
-                        std::process::exit(1);
-                    }
-                }
-
-                cx.quit();
-            });
-
-            if let Err(e) = res {
+            drop(guard);
+            if let Err(e) = async_cx.update(|cx| cx.quit()) {
                 eprintln!("FOREGROUND_UPDATE_ERROR: {e:?}");
                 let mut guard = ledger_fg.lock().unwrap();
                 if guard.failure_reason.is_none() {

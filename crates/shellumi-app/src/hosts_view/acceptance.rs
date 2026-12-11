@@ -530,20 +530,23 @@ fn verify_inline_inspector_picker_layout(cx: &mut App) {
 }
 
 /// Exercises actual editor openers and the shared Back/Cancel and sidebar commands.
-fn verify_inventory_editor_discard(cx: &mut App) {
+pub fn verify_inventory_editor_discard(cx: &mut gpui::AsyncApp) {
     use crate::ui::inspector::{InspectorMode, InspectorTarget, NavigationRequest};
     let handle = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(780.0), px(580.0)),
-                    cx,
-                ))),
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
-        )
+        .update(|cx| {
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                        None,
+                        size(px(780.0), px(580.0)),
+                        cx,
+                    ))),
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+            )
+            .unwrap()
+        })
         .unwrap();
     type Field = fn(&Shellumi) -> gpui::Entity<crate::TextInput>;
     let forms: [(InspectorTarget, Field); 8] = [
@@ -669,7 +672,6 @@ fn verify_inventory_editor_discard(cx: &mut App) {
 /// Verify the key-review entry point is inside the new identity inspector
 /// and cannot silently replace an edited identity draft.
 pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
-    verify_inventory_editor_discard(cx);
     verify_inspector_dock_layout(cx);
     verify_inline_inspector_picker_layout(cx);
     use crate::ui::inspector::coordinator::InspectorMode;

@@ -89,3 +89,5 @@ python3 scripts/gpui-supervisor.py --test gpui_monitoring_harness --features mon
 ```
 
 The SSH fixture requires system OpenSSH tools and a usable `/run/sshd`. ICMP requires a native Linux ping helper with loopback permissions. The graphical fixture requires a supported desktop display; Linux CI uses Xvfb.
+
+The editor discard fixture uses separate GPUI updates for editing and navigation so field notifications are delivered between those actions, as in the app.
