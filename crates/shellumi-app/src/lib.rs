@@ -1510,6 +1510,7 @@ struct RemoteDesktopState {
     fps: Option<u32>,
     latency_ms: Option<u32>,
     clipboard_text: Option<String>,
+    clipboard_enabled: bool,
     error: Option<String>,
     last_action_note: Option<String>,
     framebuffer: Option<shellumi_remote_desktop::FramebufferSnapshot>,

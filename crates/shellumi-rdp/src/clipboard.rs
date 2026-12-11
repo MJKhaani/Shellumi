@@ -11,8 +11,8 @@ use ironrdp_cliprdr::pdu::{
     FileDescriptor, FormatDataRequest, FormatDataResponse, LockDataId, OwnedFormatDataResponse,
 };
 use ironrdp_core::AsAny;
-use shellumi_remote_desktop::{SessionEvent, TransferDirection};
-use std::collections::HashSet;
+use shellumi_remote_desktop::{SessionEvent, SessionIdentity, TransferDirection};
+use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -119,6 +119,9 @@ pub struct RemoteFile {
 /// Internal state for Shellumi CLIPRDR backend.
 #[derive(Debug)]
 pub struct CliprdrInner {
+    // Format List Responses carry no identifier. Track every sent list in FIFO order.
+    format_acknowledgements: VecDeque<Option<FileOffer>>,
+    upload_locks: HashSet<u32>,
     pub local_text: Option<String>,
     pub staged_files: Vec<StagedFile>,
     pub remote_files: Vec<RemoteFile>,
@@ -136,9 +139,19 @@ pub struct CliprdrInner {
     pub allow_receive: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct FileOffer {
+    identity: SessionIdentity,
+    paste_after_offer: bool,
+}
+
+const MAX_FORMAT_ACKNOWLEDGEMENTS: usize = 64;
+
 impl CliprdrInner {
     fn new() -> Self {
         Self {
+            format_acknowledgements: VecDeque::new(),
+            upload_locks: HashSet::new(),
             local_text: None,
             staged_files: Vec::new(),
             remote_files: Vec::new(),
@@ -319,6 +332,11 @@ impl ShellumiCliprdrBackend {
             if !allow_send {
                 inner.local_text = None;
                 inner.staged_files.clear();
+                inner.upload_locks.clear();
+                // Keep the queue positions to correlate subsequent acknowledgements.
+                for entry in &mut inner.format_acknowledgements {
+                    *entry = None;
+                }
             }
             if !allow_receive {
                 inner.pending_remote_format = None;
@@ -392,20 +410,39 @@ impl ShellumiCliprdrBackend {
             return;
         }
         let mut inner = self.inner.lock().unwrap();
-        if !inner.allow_send {
+        if !inner.allow_send || inner.format_acknowledgements.iter().any(Option::is_some) {
             return;
         }
         inner.staged_files.clear();
+        inner.upload_locks.clear();
         inner.local_text = Some(text);
         if inner.is_ready {
-            self.send_text_format_list();
+            self.send_text_format_list(&mut inner);
         }
     }
 
-    fn send_text_format_list(&self) {
-        self.send_message(ClipboardMessage::SendInitiateCopy(vec![
-            ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT),
-        ]));
+    fn send_format_list(
+        &self,
+        inner: &mut CliprdrInner,
+        message: ClipboardMessage,
+        offer: Option<FileOffer>,
+    ) {
+        if inner.format_acknowledgements.len() == MAX_FORMAT_ACKNOWLEDGEMENTS {
+            tracing::warn!("RDP clipboard format acknowledgements exceeded queue limit");
+            return;
+        }
+        inner.format_acknowledgements.push_back(offer);
+        self.send_message(message);
+    }
+
+    fn send_text_format_list(&self, inner: &mut CliprdrInner) {
+        self.send_format_list(
+            inner,
+            ClipboardMessage::SendInitiateCopy(vec![ClipboardFormat::new(
+                ClipboardFormatId::CF_UNICODETEXT,
+            )]),
+            None,
+        );
     }
 
     /// Retrieve currently staged local text.
@@ -415,10 +452,55 @@ impl ShellumiCliprdrBackend {
 
     /// Stage files on the host into an immutable private snapshot directory for transfer.
     pub fn stage_files(&self, paths: &[PathBuf]) -> Result<Vec<FileDescriptor>, String> {
+        self.stage_file_offer(paths, None)
+    }
+
+    pub(crate) fn offer_files(
+        &self,
+        paths: &[PathBuf],
+        identity: SessionIdentity,
+        paste_after_offer: bool,
+    ) -> Result<(), String> {
+        self.stage_file_offer(
+            paths,
+            Some(FileOffer {
+                identity,
+                paste_after_offer,
+            }),
+        )
+        .map(|_| ())
+    }
+
+    fn stage_file_offer(
+        &self,
+        paths: &[PathBuf],
+        offer: Option<FileOffer>,
+    ) -> Result<Vec<FileDescriptor>, String> {
         {
             let inner = self.inner.lock().unwrap();
             if !inner.allow_send {
                 return Err("Clipboard send is disabled by policy".into());
+            }
+            if offer.is_some() {
+                if !inner.is_ready {
+                    return Err("RDP clipboard is still starting. Try again in a moment.".into());
+                }
+                if !inner
+                    .negotiated_capabilities
+                    .contains(ClipboardGeneralCapabilityFlags::STREAM_FILECLIP_ENABLED)
+                {
+                    return Err(
+                        "The remote desktop did not enable clipboard file transfers.".into(),
+                    );
+                }
+                if inner.format_acknowledgements.iter().any(Option::is_some)
+                    || inner.format_acknowledgements.len() >= MAX_FORMAT_ACKNOWLEDGEMENTS
+                {
+                    return Err(
+                        "The remote desktop has not acknowledged the previous clipboard offer."
+                            .into(),
+                    );
+                }
             }
         }
         let staging = self
@@ -447,7 +529,15 @@ impl ShellumiCliprdrBackend {
                 ));
             }
             let raw_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            let file_name = sanitize_remote_filename(raw_name)?;
+            let file_name = sanitize_remote_filename(raw_name).inspect_err(|_| {
+                if let Err(error) = std::fs::remove_dir_all(&offer_dir) {
+                    tracing::warn!(kind = ?error.kind(), "Could not clean up rejected clipboard staging");
+                }
+            })?;
+            if file_name.encode_utf16().count() > 259 {
+                let _ = std::fs::remove_dir_all(&offer_dir);
+                return Err("A selected filename is too long for the RDP clipboard.".into());
+            }
             if !seen_names.insert(file_name.to_ascii_lowercase()) {
                 let _ = std::fs::remove_dir_all(&offer_dir);
                 return Err(format!("Duplicate or case-colliding filename: {file_name}"));
@@ -502,9 +592,14 @@ impl ShellumiCliprdrBackend {
                 return Err("Clipboard send revoked during staging".into());
             }
             inner.local_text = None;
+            inner.upload_locks.clear();
             inner.staged_files = staged;
             if inner.is_ready {
-                self.send_message(ClipboardMessage::SendInitiateFileCopy(descriptors.clone()));
+                self.send_format_list(
+                    &mut inner,
+                    ClipboardMessage::SendInitiateFileCopy(descriptors.clone()),
+                    offer,
+                );
             }
         }
         Ok(descriptors)
@@ -627,9 +722,13 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
                     .iter()
                     .map(|f| f.descriptor.clone())
                     .collect();
-                self.send_message(ClipboardMessage::SendInitiateFileCopy(descriptors));
+                self.send_format_list(
+                    &mut inner,
+                    ClipboardMessage::SendInitiateFileCopy(descriptors),
+                    None,
+                );
             } else if inner.local_text.is_some() {
-                self.send_text_format_list();
+                self.send_text_format_list(&mut inner);
             }
         }
         if let Some(format) = inner
@@ -647,11 +746,39 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
         // hasn't shared anything. IronRDP bundles the client capabilities
         // with this response and waits for its acknowledgement before Ready.
         // Never read the native clipboard to initialize the channel.
-        self.send_message(ClipboardMessage::SendInitiateCopy(Vec::new()));
+        let mut inner = self.inner.lock().unwrap();
+        self.send_format_list(
+            &mut inner,
+            ClipboardMessage::SendInitiateCopy(Vec::new()),
+            None,
+        );
     }
 
     fn on_format_list_response(&mut self, ok: bool) {
         tracing::debug!(ok, "CLIPRDR format list response received");
+        let mut inner = self.inner.lock().unwrap();
+        let offer = inner.format_acknowledgements.pop_front().flatten();
+        if let Some(offer) = offer.filter(|_| inner.allow_send) {
+            if !ok {
+                inner.staged_files.clear();
+                inner.upload_locks.clear();
+            }
+            if self
+                .worker_tx
+                .try_send(SessionEvent::ClipboardFileOffer {
+                    identity: offer.identity,
+                    paste_after_offer: offer.paste_after_offer,
+                    result: if ok {
+                        Ok(())
+                    } else {
+                        Err("The remote desktop rejected the clipboard file offer.".into())
+                    },
+                })
+                .is_err()
+            {
+                tracing::warn!("Could not publish RDP clipboard file offer acknowledgement");
+            }
+        }
     }
 
     fn on_process_negotiated_capabilities(
@@ -758,9 +885,13 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
     }
 
     fn on_file_contents_request(&mut self, request: FileContentsRequest) {
-        let (file_path, file_size, allow_send) = {
+        let (file_path, file_size) = {
             let inner = self.inner.lock().unwrap();
-            if !inner.allow_send {
+            if !inner.allow_send
+                || request
+                    .data_id
+                    .is_some_and(|id| !inner.upload_locks.contains(&id))
+            {
                 drop(inner);
                 self.send_message(ClipboardMessage::SendFileContentsResponse(
                     FileContentsResponse::new_error(request.stream_id),
@@ -779,9 +910,8 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
                 return;
             }
             let staged = &inner.staged_files[request.index as usize];
-            (staged.path.clone(), staged.size, inner.allow_send)
+            (staged.path.clone(), staged.size)
         };
-        let _ = allow_send;
 
         if request.flags.contains(FileContentsFlags::SIZE) {
             self.send_message(ClipboardMessage::SendFileContentsResponse(
@@ -823,7 +953,16 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
             let mut buffer = vec![0u8; capped_len];
             match file.read(&mut buffer) {
                 Ok(read_bytes) => {
-                    if !self.inner.lock().unwrap().allow_send {
+                    let inner = self.inner.lock().unwrap();
+                    if !inner.allow_send
+                        || request
+                            .data_id
+                            .is_some_and(|id| !inner.upload_locks.contains(&id))
+                        || !inner
+                            .staged_files
+                            .get(request.index as usize)
+                            .is_some_and(|entry| entry.path == file_path)
+                    {
                         self.send_message(ClipboardMessage::SendFileContentsResponse(
                             FileContentsResponse::new_error(request.stream_id),
                         ));
@@ -1068,12 +1207,13 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
 
     fn on_lock(&mut self, data_id: LockDataId) {
         let mut inner = self.inner.lock().unwrap();
-        inner.active_lock_id = Some(data_id.0);
+        if inner.allow_send && !inner.staged_files.is_empty() && inner.upload_locks.len() < 64 {
+            inner.upload_locks.insert(data_id.0);
+        }
     }
 
-    fn on_unlock(&mut self, _data_id: LockDataId) {
-        let mut inner = self.inner.lock().unwrap();
-        inner.active_lock_id = None;
+    fn on_unlock(&mut self, data_id: LockDataId) {
+        self.inner.lock().unwrap().upload_locks.remove(&data_id.0);
     }
 
     fn on_remote_file_list(&mut self, files: &[FileDescriptor], clip_data_id: Option<u32>) {
@@ -1202,5 +1342,148 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
             drop(inner);
             self.send_message(ClipboardMessage::SendFileContentsRequest(req));
         }
+    }
+}
+
+#[cfg(test)]
+mod outbound_file_tests {
+    use super::*;
+    use ironrdp_cliprdr::pdu::{
+        Capabilities, ClipboardPdu, ClipboardProtocolVersion, FormatListResponse,
+    };
+    use ironrdp_cliprdr::CliprdrClient;
+    use ironrdp_core::{decode, encode_vec};
+    use ironrdp_svc::{SvcMessage, SvcProcessor};
+
+    fn process(client: &mut CliprdrClient, pdu: ClipboardPdu<'_>) -> Vec<SvcMessage> {
+        client.process(&encode_vec(&pdu).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn explorer_file_offer_waits_for_its_own_acceptance_and_fences_locked_requests() {
+        let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();
+        let (ui_tx, ui_rx) = async_channel::bounded(4);
+        let staging = PrivateStaging::create().unwrap();
+        let root = staging.path().to_owned();
+        let source = root.join("résumé.txt");
+        std::fs::write(&source, b"authorized contents").unwrap();
+        let mut backend = ShellumiCliprdrBackend::new_with_staging(
+            Arc::new(Mutex::new(Some(wire_tx))),
+            ui_tx,
+            Some(staging),
+        );
+        let mut client = CliprdrClient::new(Box::new(backend.clone()));
+        let identity = SessionIdentity::new(11, 12, 13);
+        assert!(backend
+            .offer_files(std::slice::from_ref(&source), identity, true)
+            .is_err());
+        process(
+            &mut client,
+            ClipboardPdu::Capabilities(Capabilities::new(
+                ClipboardProtocolVersion::V2,
+                ClipboardGeneralCapabilityFlags::USE_LONG_FORMAT_NAMES
+                    | ClipboardGeneralCapabilityFlags::STREAM_FILECLIP_ENABLED
+                    | ClipboardGeneralCapabilityFlags::FILECLIP_NO_FILE_PATHS
+                    | ClipboardGeneralCapabilityFlags::CAN_LOCK_CLIPDATA,
+            )),
+        );
+        process(&mut client, ClipboardPdu::MonitorReady);
+        let RdpInputEvent::Clipboard(ClipboardMessage::SendInitiateCopy(initial)) =
+            wire_rx.try_recv().unwrap()
+        else {
+            panic!("expected initial empty offer")
+        };
+        client.initiate_copy(&initial).unwrap();
+        process(
+            &mut client,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        backend.set_local_text("separate text offer".into());
+        let RdpInputEvent::Clipboard(ClipboardMessage::SendInitiateCopy(text)) =
+            wire_rx.try_recv().unwrap()
+        else {
+            panic!("expected text offer")
+        };
+        client.initiate_copy(&text).unwrap();
+        backend
+            .offer_files(std::slice::from_ref(&source), identity, true)
+            .unwrap();
+        let RdpInputEvent::Clipboard(ClipboardMessage::SendInitiateFileCopy(files)) =
+            wire_rx.try_recv().unwrap()
+        else {
+            panic!("expected file offer")
+        };
+        let messages: Vec<SvcMessage> = client.initiate_file_copy(files).unwrap().into();
+        let encoded = messages.last().unwrap().encode_unframed_pdu().unwrap();
+        let ClipboardPdu::FormatList(list) = decode(&encoded).unwrap() else {
+            panic!("expected file format list")
+        };
+        let formats = list.get_formats(true).unwrap();
+        let format = formats
+            .iter()
+            .find(|f| f.name.as_ref() == Some(&ClipboardFormatName::FILE_LIST))
+            .unwrap()
+            .id;
+        assert!(formats
+            .iter()
+            .any(|f| f.name.as_ref() == Some(&ClipboardFormatName::PREFERRED_DROP_EFFECT)));
+
+        process(
+            &mut client,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        assert!(
+            ui_rx.try_recv().is_err(),
+            "text acknowledgement must not paste files"
+        );
+        process(
+            &mut client,
+            ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
+        );
+        assert!(
+            matches!(ui_rx.try_recv(), Ok(SessionEvent::ClipboardFileOffer { identity: received, paste_after_offer: true, result: Ok(()) }) if received == identity)
+        );
+
+        let messages = process(
+            &mut client,
+            ClipboardPdu::FormatDataRequest(FormatDataRequest { format }),
+        );
+        let encoded = messages[0].encode_unframed_pdu().unwrap();
+        let ClipboardPdu::FormatDataResponse(response) = decode(&encoded).unwrap() else {
+            panic!("expected Explorer file metadata")
+        };
+        let descriptor = &response.to_file_list().unwrap().files[0];
+        assert_eq!(descriptor.name, "résumé.txt");
+        assert_eq!(descriptor.file_size, Some(19));
+        assert!(descriptor.relative_path.is_none());
+
+        process(&mut client, ClipboardPdu::LockData(LockDataId(29)));
+        let request = FileContentsRequest {
+            stream_id: 30,
+            index: 0,
+            flags: FileContentsFlags::RANGE,
+            position: 0,
+            requested_size: 19,
+            data_id: Some(29),
+        };
+        process(
+            &mut client,
+            ClipboardPdu::FileContentsRequest(request.clone()),
+        );
+        let RdpInputEvent::Clipboard(ClipboardMessage::SendFileContentsResponse(response)) =
+            wire_rx.try_recv().unwrap()
+        else {
+            panic!("expected authorized contents")
+        };
+        assert_eq!(response.data(), b"authorized contents");
+        backend.set_policy(false, true);
+        backend.on_file_contents_request(request);
+        let RdpInputEvent::Clipboard(ClipboardMessage::SendFileContentsResponse(response)) =
+            wire_rx.try_recv().unwrap()
+        else {
+            panic!("expected rejected file request")
+        };
+        assert!(response.is_error());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

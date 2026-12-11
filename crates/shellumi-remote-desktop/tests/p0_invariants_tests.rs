@@ -345,6 +345,7 @@ fn p06_t01_t02_t03_t04_strict_identity_isolation_and_zero_rejection() {
             .try_send_command(SessionCommand::SendFiles {
                 identity: bad,
                 paths: vec![],
+                paste_after_offer: false,
             })
             .is_err());
         assert!(ui

@@ -775,6 +775,7 @@ fn verifies_remote_desktop_state_and_scaling_transitions() {
         fps: None,
         latency_ms: None,
         clipboard_text: None,
+        clipboard_enabled: true,
         error: None,
         last_action_note: None,
         framebuffer: None,
@@ -912,6 +913,7 @@ fn verifies_remote_desktop_never_claims_fake_connected_state_on_launch() {
         fps: None,
         latency_ms: None,
         clipboard_text: None,
+        clipboard_enabled: true,
         error: None,
         last_action_note: None,
         framebuffer: None,
@@ -1015,6 +1017,7 @@ fn verifies_framebuffer_snapshot_application_and_canvas_binding() {
         fps: None,
         latency_ms: None,
         clipboard_text: None,
+        clipboard_enabled: true,
         error: None,
         last_action_note: None,
         framebuffer: None,
@@ -1110,6 +1113,7 @@ fn verifies_remote_desktop_clipboard_sync_and_file_transfer_commands() {
         .try_send_command(shellumi_remote_desktop::SessionCommand::SendFiles {
             identity: id,
             paths: files.clone(),
+            paste_after_offer: false,
         })
         .unwrap();
     let cmd = worker_handle.try_recv_command().unwrap();
@@ -1118,6 +1122,7 @@ fn verifies_remote_desktop_clipboard_sync_and_file_transfer_commands() {
         Some(shellumi_remote_desktop::SessionCommand::SendFiles {
             identity: id,
             paths: files,
+            paste_after_offer: false,
         })
     );
 
@@ -1229,6 +1234,7 @@ fn verifies_phase5_graphical_quick_connect_and_ephemeral_credentials() {
         fps: None,
         latency_ms: None,
         clipboard_text: None,
+        clipboard_enabled: true,
         error: None,
         last_action_note: None,
         framebuffer: None,
@@ -1945,6 +1951,7 @@ fn verifies_remote_desktop_display_control_state_and_resizing() {
         fps: Some(60),
         latency_ms: Some(12),
         clipboard_text: None,
+        clipboard_enabled: true,
         error: None,
         last_action_note: None,
         framebuffer: None,
@@ -2061,6 +2068,7 @@ fn test_remote_desktop_drive_redirection_state_and_events() {
         fps: None,
         latency_ms: None,
         clipboard_text: None,
+        clipboard_enabled: true,
         error: None,
         last_action_note: None,
         framebuffer: None,
@@ -2198,6 +2206,7 @@ fn test_remote_desktop_microphone_redirection_state_and_events() {
         fps: Some(60),
         latency_ms: Some(15),
         clipboard_text: None,
+        clipboard_enabled: true,
         error: None,
         last_action_note: None,
         framebuffer: None,

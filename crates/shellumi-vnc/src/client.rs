@@ -50,7 +50,7 @@ pub async fn run_vnc_session(
     let policy = config.reconnect_policy;
     let mut attempt = 0;
     let mut view_only = config.view_only;
-    let mut clipboard_policy = shellumi_remote_desktop::ClipboardPolicy::default();
+    let mut clipboard_policy = config.clipboard_policy;
     let mut transport_epoch: u64 = 0;
 
     loop {
@@ -285,7 +285,7 @@ where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let mut view_only = config.view_only;
-    let mut clipboard_policy = shellumi_remote_desktop::ClipboardPolicy::default();
+    let mut clipboard_policy = config.clipboard_policy;
     run_vnc_session_with_stream_inner(
         stream,
         &config,

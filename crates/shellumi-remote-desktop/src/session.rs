@@ -186,6 +186,8 @@ pub struct SessionConfig {
     pub height: u32,
     pub color_depth: u8,
     pub view_only: bool,
+    #[serde(default)]
+    pub clipboard_policy: crate::ClipboardPolicy,
     pub scale_mode: ScaleMode,
     pub username: Option<String>,
     pub password: Option<String>,
@@ -211,6 +213,7 @@ impl std::fmt::Debug for SessionConfig {
             .field("height", &self.height)
             .field("color_depth", &self.color_depth)
             .field("view_only", &self.view_only)
+            .field("clipboard_policy", &self.clipboard_policy)
             .field("scale_mode", &self.scale_mode)
             .field("username", &self.username)
             .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
@@ -243,6 +246,7 @@ impl SessionConfig {
             height: 1080,
             color_depth: 24,
             view_only: false,
+            clipboard_policy: crate::ClipboardPolicy::default(),
             scale_mode: ScaleMode::Fit,
             username: None,
             password: None,

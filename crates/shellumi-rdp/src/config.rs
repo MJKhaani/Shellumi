@@ -200,6 +200,20 @@ impl RdpClientConfig {
             }
         }
 
+        if !self.enable_audio && drive_control.is_some() {
+            // [MS-RDPEFS] Appendix A <1>: Windows will not start RDPDR unless
+            // RDPSND is also advertised. Register only the protocol stub: keep
+            // INFO_NOAUDIOPLAYBACK, advertise no formats and never open a sink.
+            tracing::debug!(
+                "Registering the silent RDPSND companion channel for an authorized drive"
+            );
+            builder = builder.with_static_channel(|_ps| {
+                Some(ironrdp_rdpsnd::client::Rdpsnd::new(Box::new(
+                    ironrdp_rdpsnd::client::NoopRdpsndBackend,
+                )))
+            });
+        }
+
         if let (Some(dc_state), Some(tx)) = (display_control, worker_tx.as_ref()) {
             let dc_state_clone = dc_state.clone();
             let tx_clone = tx.clone();

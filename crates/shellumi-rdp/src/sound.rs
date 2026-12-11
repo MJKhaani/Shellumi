@@ -164,19 +164,27 @@ pub fn scale_pcm_16bit(data: &[u8], volume_percent: u16) -> Vec<u8> {
     out
 }
 
-// IronRDP reports indices into the negotiated intersection, not the handler's
-// complete format list. Advertising one interoperable format makes index zero
-// unambiguous even when the Windows server sends its formats in a different order.
-const PCM_FORMAT: AudioFormat = AudioFormat {
-    format: WaveFormat::PCM,
-    n_channels: 2,
-    n_samples_per_sec: 44_100,
-    n_avg_bytes_per_sec: 176_400,
-    n_block_align: 4,
-    bits_per_sample: 16,
-    data: None,
-};
-static PCM_FORMATS: [AudioFormat; 1] = [PCM_FORMAT];
+const fn pcm_format(sample_rate: u32, channels: u16) -> AudioFormat {
+    let frame_bytes = channels * 2;
+    AudioFormat {
+        format: WaveFormat::PCM,
+        n_channels: channels,
+        n_samples_per_sec: sample_rate,
+        n_avg_bytes_per_sec: sample_rate * frame_bytes as u32,
+        n_block_align: frame_bytes,
+        bits_per_sample: 16,
+        data: None,
+    }
+}
+
+static PCM_FORMATS: [AudioFormat; 6] = [
+    pcm_format(44_100, 2),
+    pcm_format(48_000, 2),
+    pcm_format(22_050, 2),
+    pcm_format(44_100, 1),
+    pcm_format(48_000, 1),
+    pcm_format(22_050, 1),
+];
 const PCM_PACKET_CAP: usize = 64 * 1024;
 const PCM_QUEUE_CAP: usize = 4;
 
@@ -217,6 +225,7 @@ struct NativePlayback {
 
 impl NativePlayback {
     fn spawn(
+        format: &'static AudioFormat,
         control: ShellumiRdpsndControl,
         events: async_channel::Sender<SessionEvent>,
     ) -> std::io::Result<Self> {
@@ -225,7 +234,7 @@ impl NativePlayback {
         let worker = thread::Builder::new()
             .name("shellumi-rdp-playback".into())
             .spawn(
-                move || match open_and_start_output(receiver, &control, &events) {
+                move || match open_and_start_output(format, receiver, &control, &events) {
                     Ok(stream) => {
                         let _ = stopped.recv();
                         drop(stream);
@@ -251,6 +260,7 @@ impl NativePlayback {
 }
 
 fn open_and_start_output(
+    format: &AudioFormat,
     receiver: mpsc::Receiver<Vec<u8>>,
     control: &ShellumiRdpsndControl,
     events: &async_channel::Sender<SessionEvent>,
@@ -264,8 +274,8 @@ fn open_and_start_output(
         .default_output_device()
         .ok_or("No default audio output device")?;
     let config = cpal::StreamConfig {
-        channels: PCM_FORMAT.n_channels,
-        sample_rate: PCM_FORMAT.n_samples_per_sec,
+        channels: format.n_channels,
+        sample_rate: format.n_samples_per_sec,
         buffer_size: cpal::BufferSize::Default,
     };
     let volume_control = control.clone();
@@ -319,6 +329,7 @@ fn observe_output_callback(control: &ShellumiRdpsndControl, failed: &AtomicBool)
 pub struct ShellumiRdpsndHandler {
     playback: Option<NativePlayback>,
     tried_playback: bool,
+    current_format: Option<usize>,
     control: ShellumiRdpsndControl,
     worker_tx: async_channel::Sender<SessionEvent>,
     last_status_sent: Instant,
@@ -340,6 +351,7 @@ impl ShellumiRdpsndHandler {
         Self {
             playback: None,
             tried_playback: false,
+            current_format: None,
             control,
             worker_tx,
             last_status_sent: Instant::now() - AUDIO_STATUS_THROTTLE,
@@ -357,6 +369,7 @@ impl ShellumiRdpsndHandler {
             playback.close();
         }
         self.tried_playback = false;
+        self.current_format = None;
         self.control.set_active(false);
     }
 }
@@ -377,12 +390,13 @@ impl RdpsndClientHandler for ShellumiRdpsndHandler {
     }
 
     fn wave(&mut self, format_no: usize, _ts: u32, data: Cow<'_, [u8]>) {
-        if format_no != 0
-            || data.is_empty()
+        let Some(format) = PCM_FORMATS.get(format_no) else {
+            trace!(format_no, "Ignoring unexpected PCM format index");
+            return;
+        };
+        if data.is_empty()
             || data.len() > PCM_PACKET_CAP
-            || !data
-                .len()
-                .is_multiple_of(usize::from(PCM_FORMAT.n_block_align))
+            || !data.len().is_multiple_of(usize::from(format.n_block_align))
         {
             trace!(
                 format_no,
@@ -391,20 +405,20 @@ impl RdpsndClientHandler for ShellumiRdpsndHandler {
             );
             return;
         }
+        if self.current_format != Some(format_no) {
+            self.close_output();
+            self.current_format = Some(format_no);
+            self.control
+                .set_negotiated_format("PCM", format.n_samples_per_sec, format.n_channels);
+            self.last_status_sent = Instant::now() - AUDIO_STATUS_THROTTLE;
+        }
         self.control.record_wave(data.len());
-        if !self.tried_playback {
-            self.control.set_negotiated_format(
-                "PCM",
-                PCM_FORMAT.n_samples_per_sec,
-                PCM_FORMAT.n_channels,
-            );
-            // A muted session need not open an output device; unmuting lets the next wave start it.
-            if !self.control.is_muted() {
-                self.tried_playback = true;
-                match NativePlayback::spawn(self.control.clone(), self.worker_tx.clone()) {
-                    Ok(playback) => self.playback = Some(playback),
-                    Err(error) => warn!(%error, "Could not start RDP audio playback worker"),
-                }
+        // A muted session need not open an output device; unmuting lets the next wave start it.
+        if !self.tried_playback && !self.control.is_muted() {
+            self.tried_playback = true;
+            match NativePlayback::spawn(format, self.control.clone(), self.worker_tx.clone()) {
+                Ok(playback) => self.playback = Some(playback),
+                Err(error) => warn!(%error, "Could not start RDP audio playback worker"),
             }
         }
         if let Some(playback) = &self.playback {

@@ -409,6 +409,7 @@ impl Shellumi {
             fps: None,
             latency_ms: None,
             clipboard_text: None,
+            clipboard_enabled: true,
             error: None,
             last_action_note: None,
             framebuffer: None,
@@ -790,6 +791,7 @@ impl Shellumi {
             fps: None,
             latency_ms: None,
             clipboard_text: None,
+            clipboard_enabled: true,
             error: None,
             last_action_note: None,
             framebuffer: None,
@@ -1372,6 +1374,11 @@ impl Shellumi {
                     height: rd.height,
                     color_depth: rd.color_depth,
                     view_only: rd.view_only,
+                    clipboard_policy: if rd.clipboard_enabled {
+                        shellumi_remote_desktop::ClipboardPolicy::default()
+                    } else {
+                        shellumi_remote_desktop::ClipboardPolicy::disabled()
+                    },
                     scale_mode,
                     username: rd.username.clone(),
                     password,
@@ -1490,6 +1497,7 @@ impl Shellumi {
                     while let Ok(event) = ui_handle.recv_event().await {
                         let mut keep_running = true;
                         let mut trigger_auto_resize = false;
+                        let mut paste_confirmed = false;
                         let mut ack_size: Option<(u32, u32)> = None;
                         let mut frame_deadline_epoch = None;
                         let mut next_resize = None;
@@ -1769,8 +1777,11 @@ impl Shellumi {
                                     }
                                 }
                                 shellumi_remote_desktop::SessionEvent::ServerClipboard(text) => {
+                                    if !rd.clipboard_enabled || rd.view_only {
+                                        return;
+                                    }
                                     rd.clipboard_text = Some(text.clone());
-                                    if clipboard_window_active && is_active_tab && !rd.view_only {
+                                    if clipboard_window_active && is_active_tab {
                                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
                                         let pb_change = crate::native_clipboard::pasteboard_change_count();
                                         app.rd_clipboard_brokers
@@ -1786,6 +1797,24 @@ impl Shellumi {
                                             "Remote clipboard received (held in session; inactive or view-only)"
                                                 .into(),
                                         );
+                                    }
+                                }
+                                shellumi_remote_desktop::SessionEvent::ClipboardFileOffer {
+                                    identity, paste_after_offer, result,
+                                } => {
+                                    let input = app.rd_input_controllers.get(&session_key.tab_id);
+                                    if rd.clipboard_enabled && input.is_some_and(|input| input.identity() == identity) {
+                                        match result {
+                                            Ok(()) => {
+                                                rd.last_action_note = Some("Remote desktop accepted the clipboard file offer.".into());
+                                                if paste_after_offer && clipboard_window_active && is_active_tab
+                                                    && !rd.view_only && input.is_some_and(|input| input.focused)
+                                                {
+                                                    paste_confirmed = true;
+                                                }
+                                            }
+                                            Err(reason) => rd.last_action_note = Some(reason),
+                                        }
                                     }
                                 }
                                 shellumi_remote_desktop::SessionEvent::TransferStarted {
@@ -1846,6 +1875,7 @@ impl Shellumi {
                                     if direction == shellumi_remote_desktop::TransferDirection::Download
                                         && clipboard_window_active
                                         && is_active_tab
+                                        && rd.clipboard_enabled
                                         && !rd.view_only
                                     {
                                         let mut clip_note = format!(
@@ -2049,6 +2079,11 @@ impl Shellumi {
                             if let Some(epoch) = frame_deadline_epoch {
                                 app.schedule_remote_desktop_frame_deadline(session_key, epoch, cx);
                             }
+                            if paste_confirmed {
+                                if let Some(index) = app.active_tab_idx {
+                                    app.remote_desktop_send_shortcut(index, shellumi_remote_desktop::RemoteShortcut::CtrlV, cx);
+                                }
+                            }
                             if trigger_auto_resize {
                                 app.schedule_rd_auto_resize(session_key.tab_id, cx);
                             }
@@ -2170,6 +2205,60 @@ impl Shellumi {
         .detach();
     }
 
+    pub(crate) fn remote_desktop_toggle_clipboard(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .active_tab_idx
+            .and_then(|idx| self.tabs.get_mut(idx))
+            .filter(|tab| tab.id == tab_id)
+        else {
+            return;
+        };
+        let Some(rd) = tab.remote_desktop_state.as_mut() else {
+            return;
+        };
+        if rd.status != RemoteDesktopStatus::Connected || rd.view_only {
+            return;
+        }
+        let Some(ui_handle) = &rd.ui_handle else {
+            return;
+        };
+        let Some(identity) = self
+            .rd_input_controllers
+            .get(&tab_id)
+            .map(|ctrl| ctrl.identity())
+            .filter(|identity| identity.is_transport_bound())
+        else {
+            return;
+        };
+        let enabled = !rd.clipboard_enabled;
+        let policy = if enabled {
+            shellumi_remote_desktop::ClipboardPolicy::default()
+        } else {
+            shellumi_remote_desktop::ClipboardPolicy::disabled()
+        };
+        match ui_handle.try_send_command(
+            shellumi_remote_desktop::SessionCommand::SetClipboardPolicy { identity, policy },
+        ) {
+            Ok(()) => {
+                rd.clipboard_enabled = enabled;
+                if !enabled {
+                    rd.clipboard_text = None;
+                }
+                self.rd_clipboard_brokers.entry(tab_id).or_default().reset();
+                tracing::debug!(tab_id, enabled, "Changed remote desktop clipboard policy");
+            }
+            Err(_) => {
+                tracing::warn!(
+                    tab_id,
+                    "Remote desktop clipboard policy change was not queued"
+                );
+                rd.last_action_note =
+                    Some("Could not change clipboard sharing. Reconnect and try again.".into());
+            }
+        }
+        cx.notify();
+    }
+
     pub(crate) fn remote_desktop_sync_clipboard(&mut self, tab_idx: usize, cx: &mut Context<Self>) {
         if self.active_tab_idx != Some(tab_idx)
             || cx
@@ -2181,6 +2270,9 @@ impl Shellumi {
         }
         if let Some(tab) = self.tabs.get_mut(tab_idx) {
             if let Some(rd) = &mut tab.remote_desktop_state {
+                if !rd.clipboard_enabled {
+                    return;
+                }
                 if rd.view_only {
                     rd.last_action_note = Some("View-only mode: clipboard sync blocked".into());
                     cx.notify();
@@ -2194,39 +2286,12 @@ impl Shellumi {
                     return;
                 }
 
-                // Prefer native file references if present on the OS clipboard (RDP only)
                 let tab_id = tab.id;
                 let identity = self
                     .rd_input_controllers
                     .get(&tab_id)
                     .map(|c| c.identity())
                     .unwrap_or_default();
-                if rd.protocol == RemoteDesktopProtocol::Rdp {
-                    let native_files = crate::native_clipboard::read_clipboard_files();
-                    if !native_files.is_empty() {
-                        let count = native_files.len();
-                        if let Some(ui_handle) = &rd.ui_handle {
-                            match ui_handle.try_send_command(
-                                shellumi_remote_desktop::SessionCommand::SendFiles {
-                                    identity,
-                                    paths: native_files,
-                                },
-                            ) {
-                                Ok(()) => {
-                                    rd.last_action_note = Some(format!(
-                                        "Staged {count} local clipboard file(s) for remote paste"
-                                    ));
-                                }
-                                Err(e) => {
-                                    rd.last_action_note =
-                                        Some(format!("Failed to stage clipboard files: {e}"));
-                                }
-                            }
-                        }
-                        cx.notify();
-                        return;
-                    }
-                }
 
                 // Never fall back to cached remote text when local clipboard has no text
                 let local_text = cx.read_from_clipboard().and_then(|item| item.text());
@@ -2285,19 +2350,65 @@ impl Shellumi {
         }
     }
 
-    /// Ordered paste transaction: sync local clipboard offer (if session/policy permits)
-    /// into the worker command FIFO *before* atomically queuing `Ctrl+V`.
+    /// A file paste waits for the peer's CLIPRDR Format List Response. Sending
+    /// the key after merely queuing the offer races Explorer's clipboard update.
     pub(crate) fn remote_desktop_paste_transaction(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let Some(tab_idx) = self.tabs.iter().position(|t| t.id == tab_id) else {
             return;
         };
-        let _pb_change = crate::native_clipboard::pasteboard_change_count();
+        if self.try_submit_rd_file_paste(tab_idx, cx) {
+            return;
+        }
         self.remote_desktop_sync_clipboard(tab_idx, cx);
         self.remote_desktop_send_shortcut(
             tab_idx,
             shellumi_remote_desktop::RemoteShortcut::CtrlV,
             cx,
         );
+    }
+
+    fn try_submit_rd_file_paste(&mut self, tab_idx: usize, cx: &mut Context<Self>) -> bool {
+        if self.active_tab_idx != Some(tab_idx)
+            || cx
+                .active_window()
+                .is_none_or(|window| window.window_id() != self.clipboard_window_id)
+        {
+            return false;
+        }
+        let tab = &mut self.tabs[tab_idx];
+        let Some(rd) = tab.remote_desktop_state.as_mut().filter(|rd| {
+            rd.protocol == RemoteDesktopProtocol::Rdp
+                && rd.status == RemoteDesktopStatus::Connected
+                && rd.clipboard_enabled
+                && !rd.view_only
+        }) else {
+            return false;
+        };
+        let Some(ui) = rd.ui_handle.as_ref() else {
+            return false;
+        };
+        let Some(identity) = self
+            .rd_input_controllers
+            .get(&tab.id)
+            .map(|controller| controller.identity())
+        else {
+            return false;
+        };
+        let paths = crate::native_clipboard::read_clipboard_files();
+        if paths.is_empty() {
+            return false;
+        }
+        let result = ui.try_send_command(shellumi_remote_desktop::SessionCommand::SendFiles {
+            identity,
+            paths,
+            paste_after_offer: true,
+        });
+        rd.last_action_note = Some(match result {
+            Ok(()) => "Waiting for the remote desktop to accept the clipboard files.".into(),
+            Err(error) => format!("Could not offer the clipboard files: {error}"),
+        });
+        cx.notify();
+        true
     }
 
     pub(crate) fn remote_desktop_cancel_transfer(
@@ -2348,6 +2459,17 @@ impl Shellumi {
         let Some(tab) = self.tabs.get(tab_idx) else {
             return;
         };
+        if self.active_tab_idx != Some(tab_idx)
+            || cx
+                .active_window()
+                .is_none_or(|handle| handle.window_id() != self.clipboard_window_id)
+            || tab
+                .remote_desktop_state
+                .as_ref()
+                .is_none_or(|rd| !rd.clipboard_enabled || rd.view_only)
+        {
+            return;
+        }
         let tab_id = tab.id;
         let paths = self
             .rd_transfers
@@ -2392,10 +2514,24 @@ impl Shellumi {
             .unwrap_or_default();
         if let Some(tab) = self.tabs.get_mut(tab_idx) {
             if let Some(rd) = &mut tab.remote_desktop_state {
+                if !rd.clipboard_enabled
+                    || rd.view_only
+                    || rd.protocol != RemoteDesktopProtocol::Rdp
+                {
+                    tracing::debug!(
+                        tab_id,
+                        "Rejected file staging outside an eligible clipboard session"
+                    );
+                    return;
+                }
                 if let Some(ui_handle) = &rd.ui_handle {
                     let count = paths.len();
                     if let Err(e) = ui_handle.try_send_command(
-                        shellumi_remote_desktop::SessionCommand::SendFiles { identity, paths },
+                        shellumi_remote_desktop::SessionCommand::SendFiles {
+                            identity,
+                            paths,
+                            paste_after_offer: false,
+                        },
                     ) {
                         rd.last_action_note = Some(format!("Failed to stage files: {e}"));
                     } else {

@@ -51,8 +51,8 @@ fn test_sound_control_state_lifecycle() {
             channels,
             bytes_received,
         } => {
-            assert!(!active);
-            assert!(muted);
+            assert!(active);
+            assert!(!muted);
             assert_eq!(volume, 100);
             assert_eq!(format, "PCM");
             assert_eq!(sample_rate, 48000);
@@ -122,15 +122,15 @@ fn test_rdpsnd_handler_formats_and_wave_processing() {
             bytes_received,
             ..
         } => {
-            assert!(active);
-            assert!(!muted);
+            assert!(!active);
+            assert!(muted);
             assert_eq!(volume, 100);
             assert_eq!(bytes_received, 4);
         }
         other => panic!("Unexpected event: {other:?}"),
     }
 
-    handler.wave(1, 110, Cow::Borrowed(&pcm_chunk));
+    handler.wave(99, 110, Cow::Borrowed(&pcm_chunk));
     handler.wave(0, 120, Cow::Borrowed(&pcm_chunk[..3]));
     assert_eq!(control.packets_received(), 1);
 
@@ -159,4 +159,73 @@ fn test_rdpsnd_muting_behavior() {
     assert_eq!(control.packets_received(), 1);
     assert_eq!(control.bytes_received(), 4);
     assert!(control.is_muted());
+}
+
+#[test]
+fn rdpsnd_wave_format_index_tracks_the_negotiated_client_reply() {
+    use ironrdp_core::{encode_vec, Decode as _, ReadCursor};
+    use ironrdp_rdpsnd::client::Rdpsnd;
+    use ironrdp_rdpsnd::pdu::{
+        ClientAudioOutputPdu, ServerAudioFormatPdu, ServerAudioOutputPdu, TrainingPdu, Version,
+        Wave2Pdu,
+    };
+    use ironrdp_svc::SvcProcessor as _;
+
+    let (events, output) = bounded(16);
+    let control = ShellumiRdpsndControl::new(true, 100);
+    let handler = ShellumiRdpsndHandler::new(control.clone(), events);
+    let pcm_48khz_mono = handler
+        .get_formats()
+        .iter()
+        .find(|format| format.n_samples_per_sec == 48_000 && format.n_channels == 1)
+        .unwrap()
+        .clone();
+    assert_ne!(handler.get_formats()[0], pcm_48khz_mono);
+
+    let mut rdpsnd = Rdpsnd::new(Box::new(handler));
+    let offer = ServerAudioOutputPdu::AudioFormat(ServerAudioFormatPdu {
+        version: Version::V8,
+        formats: vec![pcm_48khz_mono.clone()],
+    });
+    let reply = rdpsnd.process(&encode_vec(&offer).unwrap()).unwrap();
+    let response = reply[0].encode_unframed_pdu().unwrap();
+    let reply = ClientAudioOutputPdu::decode(&mut ReadCursor::new(&response)).unwrap();
+    let ClientAudioOutputPdu::AudioFormat(reply) = reply else {
+        panic!("Expected client audio formats");
+    };
+    assert_eq!(reply.formats, [pcm_48khz_mono]);
+
+    let train = ServerAudioOutputPdu::Training(TrainingPdu {
+        timestamp: 5,
+        data: Vec::new(),
+    });
+    assert_eq!(
+        rdpsnd.process(&encode_vec(&train).unwrap()).unwrap().len(),
+        1
+    );
+    let wave = |format_no| {
+        encode_vec(&ServerAudioOutputPdu::Wave2(Wave2Pdu {
+            timestamp: 10,
+            format_no,
+            block_no: 0,
+            audio_timestamp: 10,
+            data: Cow::Borrowed(&[0x00, 0x10]), // exactly one mono sample
+        }))
+        .unwrap()
+    };
+    rdpsnd.process(&wave(1)).unwrap(); // never advertised
+    assert_eq!(control.bytes_received(), 0);
+    assert!(output.is_empty());
+    rdpsnd.process(&wave(0)).unwrap();
+    assert_eq!(control.bytes_received(), 2);
+    assert!(matches!(
+        output.try_recv().unwrap(),
+        SessionEvent::AudioStatus {
+            active: false,
+            muted: true,
+            sample_rate: 48_000,
+            channels: 1,
+            ..
+        }
+    ));
 }

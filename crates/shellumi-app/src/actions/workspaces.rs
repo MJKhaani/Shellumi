@@ -684,6 +684,7 @@ impl Shellumi {
                     fps: None,
                     latency_ms: None,
                     clipboard_text: None,
+                    clipboard_enabled: true,
                     error: None,
                     last_action_note: None,
                     framebuffer: None,

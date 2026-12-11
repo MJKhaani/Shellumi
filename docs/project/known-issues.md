@@ -77,7 +77,7 @@ The logging layer filters dependency targets and named sensitive fields, but gen
 
 ### `RD-AUDIO-01` — RDP packets could arrive without starting playback
 
-The previous sound backend created a native stream but never started it. Shellumi now explicitly starts the output stream and reports active only after successful startup. Verify playback through a live Windows RDP host and local default audio device; actual speaker output and reconnect behavior remain unverified. See [Remote Desktop](../user-guide/remote-desktop.md).
+The previous sound backend created a native stream but never started it. Shellumi now explicitly starts the output stream and reports active only after successful startup. Verify playback through a live Windows RDP host and local default audio device; actual speaker output and reconnect behavior remain unverified. RDPSND supports negotiated 16-bit mono/stereo PCM at 22.05, 44.1, or 48 kHz; older wave forms and compressed codecs remain unsupported. See [Remote Desktop](../user-guide/remote-desktop.md).
 
 ### `RD-INPUT-01` — RDP desktop renders but interactive input remains unverified
 

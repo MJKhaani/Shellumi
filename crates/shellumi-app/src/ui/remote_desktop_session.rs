@@ -2,7 +2,7 @@
 use super::*;
 use crate::ui::components::{AppButton, ButtonVariant, IconButton};
 use crate::ui::icon::{Icon, IconName};
-use shellumi_ui::components::button::ButtonSize;
+use shellumi_ui::components::{action_icon::ActionIcon, button::ButtonSize};
 
 fn format_network_bytes(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
@@ -176,11 +176,12 @@ impl Shellumi {
             .text_color(status_color)
             .child(status_text);
 
-        let cad_btn = AppButton::sized(
+        let cad_btn = AppButton::with_icon_sized(
             ("rd-cad", tab_idx),
             "Ctrl+Alt+Del",
             ButtonVariant::Secondary,
             ButtonSize::Sm,
+            ActionIcon::Lock,
         )
         .on_click(cx.listener(move |app, _, _, cx| {
             app.remote_desktop_send_shortcut(
@@ -190,11 +191,12 @@ impl Shellumi {
             );
         }));
 
-        let win_btn = AppButton::sized(
+        let win_btn = AppButton::with_icon_sized(
             ("rd-win", tab_idx),
             "Windows key",
             ButtonVariant::Secondary,
             ButtonSize::Sm,
+            ActionIcon::Key,
         )
         .on_click(cx.listener(move |app, _, _, cx| {
             app.remote_desktop_send_shortcut(
@@ -204,11 +206,12 @@ impl Shellumi {
             );
         }));
 
-        let alt_tab_btn = AppButton::sized(
+        let alt_tab_btn = AppButton::with_icon_sized(
             ("rd-alttab", tab_idx),
             "Alt+Tab",
             ButtonVariant::Secondary,
             ButtonSize::Sm,
+            ActionIcon::Forward,
         )
         .on_click(cx.listener(move |app, _, _, cx| {
             app.remote_desktop_send_shortcut(
@@ -218,21 +221,38 @@ impl Shellumi {
             );
         }));
 
-        let clip_btn = AppButton::sized(
-            ("rd-clip", tab_idx),
-            "Sync clipboard",
-            ButtonVariant::Secondary,
-            ButtonSize::Sm,
-        )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.remote_desktop_sync_clipboard(tab_idx, cx);
-        }));
+        let clip_btn = if state.view_only {
+            AppButton::disabled("Clipboard sharing unavailable in View Only", ButtonSize::Sm)
+                .into_any_element()
+        } else {
+            AppButton::control(
+                ("rd-clipboard-toggle", tab_id),
+                ButtonVariant::Secondary,
+                ButtonSize::Sm,
+                state.clipboard_enabled,
+            )
+            .child(
+                Icon::new(IconName::RemoteClipboard)
+                    .size(14.0)
+                    .active(state.clipboard_enabled),
+            )
+            .child(if state.clipboard_enabled {
+                "Clipboard sharing: On"
+            } else {
+                "Clipboard sharing: Off"
+            })
+            .on_click(
+                cx.listener(move |app, _, _, cx| app.remote_desktop_toggle_clipboard(tab_id, cx)),
+            )
+            .into_any_element()
+        };
 
-        let send_files_btn = AppButton::sized(
+        let send_files_btn = AppButton::with_icon_sized(
             ("rd-send-files", tab_idx),
             "Send files…",
             ButtonVariant::Secondary,
             ButtonSize::Sm,
+            ActionIcon::Upload,
         )
         .on_click(cx.listener(move |app, _, _, cx| {
             app.remote_desktop_choose_and_send_files(tab_idx, cx);
@@ -429,11 +449,12 @@ impl Shellumi {
             .is_some_and(|rd| rd.display_control_ready);
 
         let res_match_viewport = if has_measured_viewport {
-            AppButton::sized(
+            AppButton::with_icon_sized(
                 ("rd-res-viewport", tab_id),
                 "Match Viewport",
                 ButtonVariant::Secondary,
                 ButtonSize::Sm,
+                ActionIcon::Refresh,
             )
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.remote_desktop_match_viewport(tab_id, cx);
@@ -481,22 +502,24 @@ impl Shellumi {
             (!is_vnc).then(|| {
                 let (choose, clear) = if self.can_change_remote_desktop_share(tab_id) {
                     (
-                        AppButton::sized(
+                        AppButton::with_icon_sized(
                             ("rd-shared-drive", tab_idx),
                             "Choose local folder…",
                             ButtonVariant::Secondary,
                             ButtonSize::Sm,
+                            ActionIcon::Folder,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             app.close_rd_menu(cx);
                             app.remote_desktop_choose_shared_folder(tab_id, cx);
                         }))
                         .into_any_element(),
-                        AppButton::sized(
+                        AppButton::with_icon_sized(
                             ("rd-clear-shared-drive", tab_idx),
                             "Clear shared folder",
                             ButtonVariant::Ghost,
                             ButtonSize::Sm,
+                            ActionIcon::Close,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             app.remote_desktop_clear_shared_folder(tab_id, cx)
@@ -867,7 +890,8 @@ impl Shellumi {
                                                 .text_color(rgb(MacTheme::TEXT_SECONDARY))
                                                 .child("FILE & DRIVE REDIRECTION"),
                                         )
-                                        .child(send_files_btn)
+                                        .children((state.clipboard_enabled && !state.view_only).then_some(send_files_btn))
+                                        .children((!state.clipboard_enabled && !state.view_only).then(|| div().text_xs().child("Turn on Clipboard sharing to send files.")))
                                         .children(drive_controls())
                                         .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
                                         .child(
@@ -877,14 +901,23 @@ impl Shellumi {
                                                 .text_color(rgb(MacTheme::TEXT_SECONDARY))
                                                 .child("AUDIO OUTPUT"),
                                         )
-                                        .child(
+                                        .child(if state.enable_audio {
                                             div()
                                                 .flex()
                                                 .items_center()
                                                 .gap_2()
                                                 .child(mute_btn)
-                                                .child(volume_ctrl),
-                                        ),
+                                                .child(volume_ctrl)
+                                        } else {
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                                .child(if self.shared_rdp_selections.contains_key(&tab_id) {
+                                                    "Audio redirection is unavailable in shared RDP sessions."
+                                                } else {
+                                                    "For a saved host, open Edit → Advanced Settings → Audio Redirection, then save and reconnect. Windows creates the Remote Audio device when redirection is negotiated."
+                                                })
+                                        }),
                                 )
                             } else {
                                 Some(

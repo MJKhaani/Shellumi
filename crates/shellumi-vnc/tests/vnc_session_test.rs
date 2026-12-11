@@ -326,8 +326,8 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
     use flate2::write::ZlibEncoder;
     use flate2::Compression;
     use shellumi_remote_desktop::{
-        create_session_channels, RemoteProtocol, SessionCommand, SessionConfig, SessionEvent,
-        SessionState,
+        create_session_channels, ClipboardPolicy, RemoteProtocol, SessionCommand, SessionConfig,
+        SessionEvent, SessionState,
     };
     use shellumi_vnc::client::run_vnc_session_with_stream;
     use shellumi_vnc::decoder::hextile::HEXTILE_RAW;
@@ -339,6 +339,7 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
     use std::io::Write;
 
     let (client_stream, mut server_stream) = duplex(8192);
+    let (finish, wait_for_finish) = tokio::sync::oneshot::channel();
     let (empty_update_processed, empty_update) = tokio::sync::oneshot::channel();
     let (send_pixels, wait_to_send_pixels) = tokio::sync::oneshot::channel();
 
@@ -475,6 +476,37 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
         let mut c_text = vec![0u8; c_len];
         server_stream.read_exact(&mut c_text).await.unwrap();
         assert_eq!(c_text, b"Client clipboard test");
+
+        // The clipboard disable and test offer precede this refresh in the FIFO.
+        // A leaked post-disable ClientCutText would be the next message instead.
+        let mut refresh = [0u8; 10];
+        server_stream.read_exact(&mut refresh).await.unwrap();
+        assert_eq!(refresh[0], client_msg::FRAMEBUFFER_UPDATE_REQUEST);
+        assert_eq!(refresh[1], 0);
+        let mut suppressed = vec![server_msg::SERVER_CUT_TEXT, 0, 0, 0, 0, 0, 0, 7];
+        suppressed.extend_from_slice(b"blocked");
+        server_stream.write_all(&suppressed).await.unwrap();
+        // The resize marks that the server's preceding clipboard message was processed.
+        let resize = [
+            server_msg::FRAMEBUFFER_UPDATE,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            145,
+            1,
+            44,
+            255,
+            255,
+            255,
+            33,
+        ];
+        server_stream.write_all(&resize).await.unwrap();
+        wait_for_finish.await.unwrap();
     });
 
     let (ui_handle, worker_handle) = create_session_channels(32, 64);
@@ -525,11 +557,6 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
                         text: "Client clipboard test".into(),
                     })
                     .unwrap();
-
-                // Stop session
-                ui_handle
-                    .try_send_command(SessionCommand::Disconnect)
-                    .unwrap();
             }
             _ => {}
         }
@@ -539,7 +566,42 @@ async fn test_vnc_session_runner_with_advanced_decoders_and_clipboard() {
     }
 
     assert!(frame_received && clipboard_received);
+    ui_handle
+        .try_send_command(SessionCommand::SetClipboardPolicy {
+            identity,
+            policy: ClipboardPolicy::disabled(),
+        })
+        .unwrap();
+    ui_handle
+        .try_send_command(SessionCommand::SendClipboard {
+            identity,
+            text: "must not be sent".into(),
+        })
+        .unwrap();
+    ui_handle
+        .try_send_command(SessionCommand::Refresh { identity })
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match ui_handle.recv_event().await.unwrap() {
+                SessionEvent::ServerClipboard(_) => {
+                    panic!("VNC received clipboard text after it was disabled")
+                }
+                SessionEvent::RemoteResize {
+                    width: 401,
+                    height: 300,
+                } => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    ui_handle
+        .try_send_command(SessionCommand::Disconnect)
+        .unwrap();
     client_task.await.unwrap();
+    finish.send(()).unwrap();
     server_task.await.unwrap();
 }
 

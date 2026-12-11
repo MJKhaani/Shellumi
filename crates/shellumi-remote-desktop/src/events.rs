@@ -35,6 +35,17 @@ pub struct ClipboardPolicy {
     pub allow_receive: bool,
 }
 
+impl ClipboardPolicy {
+    /// Turn off both directions, including RDP clipboard file offers.
+    pub const fn disabled() -> Self {
+        Self {
+            mode: ClipboardSyncMode::Disabled,
+            allow_send: false,
+            allow_receive: false,
+        }
+    }
+}
+
 impl Default for ClipboardPolicy {
     fn default() -> Self {
         Self {
@@ -82,6 +93,8 @@ pub enum SessionCommand {
     SendFiles {
         identity: SessionIdentity,
         paths: Vec<std::path::PathBuf>,
+        /// Ask the UI to dispatch its paste shortcut only after peer acceptance.
+        paste_after_offer: bool,
     },
     /// Request desktop resize (if protocol extension supported).
     RequestResize {
@@ -209,6 +222,12 @@ pub enum SessionEvent {
     },
     /// Clipboard text received from the remote host.
     ServerClipboard(String),
+    /// Peer acknowledged an outbound file list, or the offer failed before acknowledgement.
+    ClipboardFileOffer {
+        identity: SessionIdentity,
+        paste_after_offer: bool,
+        result: Result<(), String>,
+    },
     /// File transfer received from the remote host.
     ServerFilesReceived {
         files: Vec<String>,
@@ -467,6 +486,19 @@ impl SessionUiHandle {
             if env.input_epoch != st.min_valid_input_epoch {
                 return Err("Unexpected input epoch rejected".into());
             }
+        }
+
+        // Revoking clipboard sharing also withdraws any local text or file
+        // offers that have not yet been taken by the worker.
+        if matches!(&cmd, SessionCommand::SetClipboardPolicy { policy, .. }
+            if policy.mode == ClipboardSyncMode::Disabled || !policy.allow_send)
+        {
+            st.queue.retain(|queued| {
+                !matches!(
+                    queued,
+                    SessionCommand::SendClipboard { .. } | SessionCommand::SendFiles { .. }
+                )
+            });
         }
 
         let is_policy_barrier = matches!(
@@ -905,6 +937,7 @@ mod tests {
         ui.try_send_command(SessionCommand::SendFiles {
             identity: id,
             paths: test_paths.clone(),
+            paste_after_offer: false,
         })
         .unwrap();
         let cmd = worker.try_recv_command().unwrap();
@@ -912,7 +945,8 @@ mod tests {
             cmd,
             Some(SessionCommand::SendFiles {
                 identity: id,
-                paths: test_paths
+                paths: test_paths,
+                paste_after_offer: false,
             })
         );
 
@@ -977,6 +1011,31 @@ mod tests {
         };
         worker.try_send_event(caps.clone()).unwrap();
         assert_eq!(ui.try_recv_event().unwrap(), Some(caps));
+    }
+
+    #[test]
+    fn turning_off_clipboard_withdraws_queued_file_and_text_offers() {
+        let (ui, worker) = create_session_channels(8, 8);
+        let identity = SessionIdentity::new(1, 1, 1);
+        ui.set_active_identity(identity);
+        ui.try_send_command(SessionCommand::SendClipboard {
+            identity,
+            text: "unsent text".into(),
+        })
+        .unwrap();
+        ui.try_send_command(SessionCommand::SendFiles {
+            identity,
+            paths: vec!["fixture.txt".into()],
+            paste_after_offer: true,
+        })
+        .unwrap();
+        let off = SessionCommand::SetClipboardPolicy {
+            identity,
+            policy: ClipboardPolicy::disabled(),
+        };
+        ui.try_send_command(off.clone()).unwrap();
+        assert_eq!(worker.try_recv_command().unwrap(), Some(off));
+        assert_eq!(worker.try_recv_command().unwrap(), None);
     }
 
     #[test]

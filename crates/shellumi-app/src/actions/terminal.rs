@@ -1199,6 +1199,7 @@ impl Shellumi {
             self.rd_pan_state.remove(&id);
             self.rd_resize_state.remove(&id);
             self.rd_input_controllers.remove(&id);
+            self.rd_clipboard_brokers.remove(&id);
             self.rd_focus_handles.remove(&id);
             self.rd_credential_edit_gen.remove(&id);
             self.cancel_shared_rdp(id);

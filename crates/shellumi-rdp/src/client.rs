@@ -145,7 +145,7 @@ async fn run_rdp_session_inner(
     let policy = config.reconnect_policy;
     let mut attempt = 0;
     let mut view_only = config.view_only;
-    let mut clipboard_policy = shellumi_remote_desktop::ClipboardPolicy::default();
+    let mut clipboard_policy = config.clipboard_policy;
     if view_only {
         revoke_redirection(&mut config);
     }
@@ -656,17 +656,25 @@ async fn run_rdp_session_attempt(
                                 clipboard_backend.set_local_text(text);
                             }
                         }
-                        SessionCommand::SendFiles { identity, paths } => {
+                        SessionCommand::SendFiles { identity, paths, paste_after_offer } => {
                             if !identity.is_transport_bound() || identity.transport_epoch != transport_epoch {
                                 continue;
                             }
                             let send_allowed = !*view_only
                                 && clipboard_policy.mode != shellumi_remote_desktop::ClipboardSyncMode::Disabled
                                 && clipboard_policy.allow_send;
-                            if send_allowed {
-                                if let Err(e) = clipboard_backend.stage_files(&paths) {
-                                    tracing::warn!("Failed to stage files for RDP transfer: {e}");
-                                }
+                            let result = if send_allowed {
+                                clipboard_backend.offer_files(&paths, identity, paste_after_offer)
+                            } else {
+                                Err("Clipboard file sending is disabled for this session.".into())
+                            };
+                            if let Err(reason) = result {
+                                tracing::warn!("Could not stage outbound RDP clipboard file offer");
+                                let _ = worker.send_event(SessionEvent::ClipboardFileOffer {
+                                    identity,
+                                    paste_after_offer,
+                                    result: Err(reason),
+                                }).await;
                             }
                         }
                         SessionCommand::SetAudioMute { identity, muted } => {

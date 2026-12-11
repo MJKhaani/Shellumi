@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Enable clipboard sharing in new interactive RDP and VNC tabs with an icon and a per-tab toggle.
 - Move the one-attempt WinRM TLS exception into the Host Inspector and open saved-password sessions directly in a terminal-style tab.
 - Complete RDP clipboard negotiation even when the local clipboard has no data.
 - Let RDP users explicitly choose a read-only local folder instead of defaulting to Downloads or a temporary folder.

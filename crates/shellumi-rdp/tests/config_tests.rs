@@ -149,5 +149,37 @@ fn test_to_ironrdp_config_with_sound_backend() {
         Some(microphone_control),
         Some(event_tx),
     );
-    assert!(iron_cfg.is_ok());
+    let iron_cfg = iron_cfg.expect("valid RDP configuration with audio");
+    assert!(iron_cfg.channels().sound);
+    assert!(iron_cfg.connector().enable_audio_playback);
+}
+
+#[test]
+fn test_sound_opt_out_does_not_advertise_audio_playback_to_the_host() {
+    let session = SessionConfig::new("127.0.0.1", 3389, RemoteProtocol::Rdp);
+    let mut profile = RdpClientConfig::from_session_config(&session);
+    profile.enable_audio = false;
+    let iron_cfg = profile
+        .to_ironrdp_config()
+        .expect("valid RDP configuration");
+    assert!(!iron_cfg.channels().sound);
+    assert!(!iron_cfg.connector().enable_audio_playback);
+}
+
+#[test]
+fn test_authorized_drive_does_not_imply_audio_playback() {
+    let session = SessionConfig::new("127.0.0.1", 3389, RemoteProtocol::Rdp);
+    let mut profile = RdpClientConfig::from_session_config(&session);
+    profile.enable_audio = false;
+    let (events, _rx) = async_channel::bounded(16);
+    let drive = shellumi_rdp::drive::DriveControlState::new(
+        shellumi_rdp::drive::DEFAULT_DRIVE_DEVICE_ID,
+        "Shared",
+        std::env::temp_dir(),
+    );
+    let iron_cfg = profile
+        .to_ironrdp_config_with_backends(None, None, None, Some(drive), None, Some(events))
+        .expect("a drive can be authorized without enabling audio");
+    assert!(!iron_cfg.channels().sound);
+    assert!(!iron_cfg.connector().enable_audio_playback);
 }
