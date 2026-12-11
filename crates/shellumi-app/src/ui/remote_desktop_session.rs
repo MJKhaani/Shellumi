@@ -260,17 +260,6 @@ impl Shellumi {
             app.remote_desktop_choose_and_send_files(tab_idx, cx);
         }));
 
-        let offer_copied_files = AppButton::with_icon_sized(
-            ("rd-offer-copied-files", tab_id),
-            "Offer copied files",
-            ButtonVariant::Secondary,
-            ButtonSize::Sm,
-            ActionIcon::Paste,
-        )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.remote_desktop_offer_copied_files(tab_id, cx);
-        }));
-
         let audio_icon = if state.audio_muted || !state.enable_audio {
             IconName::RemoteAudioMuted
         } else {
@@ -914,7 +903,6 @@ impl Shellumi {
                 body
                     .child(menu_heading("Files and shared folder"))
                     .children((state.clipboard_enabled && !state.view_only).then_some(send_files_btn))
-                    .children((state.clipboard_enabled && !state.view_only).then_some(offer_copied_files))
                     .children((!state.clipboard_enabled && !state.view_only).then(|| device_hint("Turn on Clipboard sharing to send files.")))
                     .children(drive_controls())
                     .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))

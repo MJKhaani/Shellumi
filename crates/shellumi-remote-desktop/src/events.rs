@@ -95,6 +95,9 @@ pub enum SessionCommand {
         paths: Vec<std::path::PathBuf>,
         /// Ask the UI to dispatch its paste shortcut only after peer acceptance.
         paste_after_offer: bool,
+        /// Native clipboard sequence when automatically publishing local files.
+        #[serde(default)]
+        clipboard_sequence: Option<isize>,
     },
     /// Request desktop resize (if protocol extension supported).
     RequestResize {
@@ -222,10 +225,14 @@ pub enum SessionEvent {
     },
     /// Clipboard text received from the remote host.
     ServerClipboard(String),
+    /// This transport negotiated and initialized the file clipboard channel.
+    FileClipboardReady { transport_epoch: u64 },
     /// Peer acknowledged an outbound file list, or the offer failed before acknowledgement.
     ClipboardFileOffer {
         identity: SessionIdentity,
         paste_after_offer: bool,
+        #[serde(default)]
+        clipboard_sequence: Option<isize>,
         result: Result<(), String>,
     },
     /// File transfer received from the remote host.
@@ -938,6 +945,7 @@ mod tests {
             identity: id,
             paths: test_paths.clone(),
             paste_after_offer: false,
+            clipboard_sequence: None,
         })
         .unwrap();
         let cmd = worker.try_recv_command().unwrap();
@@ -947,6 +955,7 @@ mod tests {
                 identity: id,
                 paths: test_paths,
                 paste_after_offer: false,
+                clipboard_sequence: None,
             })
         );
 
@@ -1027,6 +1036,7 @@ mod tests {
             identity,
             paths: vec!["fixture.txt".into()],
             paste_after_offer: true,
+            clipboard_sequence: None,
         })
         .unwrap();
         let off = SessionCommand::SetClipboardPolicy {

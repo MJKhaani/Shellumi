@@ -346,6 +346,7 @@ fn p06_t01_t02_t03_t04_strict_identity_isolation_and_zero_rejection() {
                 identity: bad,
                 paths: vec![],
                 paste_after_offer: false,
+                clipboard_sequence: None,
             })
             .is_err());
         assert!(ui

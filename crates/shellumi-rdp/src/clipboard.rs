@@ -143,6 +143,7 @@ pub struct CliprdrInner {
 struct FileOffer {
     identity: SessionIdentity,
     paste_after_offer: bool,
+    clipboard_sequence: Option<isize>,
 }
 
 const MAX_FORMAT_ACKNOWLEDGEMENTS: usize = 64;
@@ -271,6 +272,7 @@ pub struct ShellumiCliprdrBackend {
     pub worker_tx: async_channel::Sender<SessionEvent>,
     pub staging: Option<PrivateStaging>,
     pub temp_dir: String,
+    file_clipboard_epoch: Option<u64>,
 }
 
 impl AsAny for ShellumiCliprdrBackend {
@@ -304,7 +306,13 @@ impl ShellumiCliprdrBackend {
             worker_tx,
             staging,
             temp_dir,
+            file_clipboard_epoch: None,
         }
+    }
+
+    pub(crate) fn with_file_clipboard_epoch(mut self, epoch: u64) -> Self {
+        self.file_clipboard_epoch = Some(epoch);
+        self
     }
 
     /// Create a new clipboard backend instance (fail-closed if `temp_dir` is empty/invalid).
@@ -460,12 +468,14 @@ impl ShellumiCliprdrBackend {
         paths: &[PathBuf],
         identity: SessionIdentity,
         paste_after_offer: bool,
+        clipboard_sequence: Option<isize>,
     ) -> Result<(), String> {
         self.stage_file_offer(
             paths,
             Some(FileOffer {
                 identity,
                 paste_after_offer,
+                clipboard_sequence,
             }),
         )
         .map(|_| ())
@@ -748,6 +758,21 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
         {
             self.send_message(ClipboardMessage::SendInitiatePaste(format));
         }
+        if let Some(transport_epoch) = self.file_clipboard_epoch.filter(|_| {
+            self.staging.is_some()
+                && inner.negotiated_capabilities.contains(
+                    ClipboardGeneralCapabilityFlags::STREAM_FILECLIP_ENABLED
+                        | ClipboardGeneralCapabilityFlags::USE_LONG_FORMAT_NAMES,
+                )
+        }) {
+            if self
+                .worker_tx
+                .try_send(SessionEvent::FileClipboardReady { transport_epoch })
+                .is_err()
+            {
+                tracing::warn!("Could not publish file clipboard readiness");
+            }
+        }
         tracing::debug!("CLIPRDR channel is ready for clipboard operations");
     }
 
@@ -778,6 +803,7 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
                 .try_send(SessionEvent::ClipboardFileOffer {
                     identity: offer.identity,
                     paste_after_offer: offer.paste_after_offer,
+                    clipboard_sequence: offer.clipboard_sequence,
                     result: if ok {
                         Ok(())
                     } else {
@@ -1400,7 +1426,7 @@ mod outbound_file_tests {
             ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
         );
         let error = backend
-            .offer_files(&[], SessionIdentity::new(1, 2, 3), false)
+            .offer_files(&[], SessionIdentity::new(1, 2, 3), false, None)
             .unwrap_err();
         assert!(error.contains("long clipboard format names"));
         assert!(wire_rx.try_recv().is_err());
@@ -1428,11 +1454,12 @@ mod outbound_file_tests {
             Arc::new(Mutex::new(Some(wire_tx))),
             ui_tx,
             Some(staging),
-        );
+        )
+        .with_file_clipboard_epoch(12);
         let mut client = CliprdrClient::new(Box::new(backend.clone()));
         let identity = SessionIdentity::new(11, 12, 13);
         assert!(backend
-            .offer_files(std::slice::from_ref(&source), identity, true)
+            .offer_files(std::slice::from_ref(&source), identity, true, None)
             .is_err());
         process(
             &mut client,
@@ -1455,6 +1482,12 @@ mod outbound_file_tests {
             &mut client,
             ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
         );
+        assert!(matches!(
+            ui_rx.try_recv(),
+            Ok(SessionEvent::FileClipboardReady {
+                transport_epoch: 12
+            })
+        ));
         backend.set_local_text("separate text offer".into());
         let RdpInputEvent::Clipboard(ClipboardMessage::SendInitiateCopy(text)) =
             wire_rx.try_recv().unwrap()
@@ -1463,7 +1496,7 @@ mod outbound_file_tests {
         };
         client.initiate_copy(&text).unwrap();
         backend
-            .offer_files(std::slice::from_ref(&source), identity, true)
+            .offer_files(std::slice::from_ref(&source), identity, false, Some(77))
             .unwrap();
         let RdpInputEvent::Clipboard(ClipboardMessage::SendInitiateFileCopy(files)) =
             wire_rx.try_recv().unwrap()
@@ -1498,7 +1531,7 @@ mod outbound_file_tests {
             ClipboardPdu::FormatListResponse(FormatListResponse::Ok),
         );
         assert!(
-            matches!(ui_rx.try_recv(), Ok(SessionEvent::ClipboardFileOffer { identity: received, paste_after_offer: true, result: Ok(()) }) if received == identity)
+            matches!(ui_rx.try_recv(), Ok(SessionEvent::ClipboardFileOffer { identity: received, paste_after_offer: false, clipboard_sequence: Some(77), result: Ok(()) }) if received == identity)
         );
 
         let messages = process(

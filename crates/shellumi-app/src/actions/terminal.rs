@@ -1206,6 +1206,10 @@ impl Shellumi {
             self.rd_resize_state.remove(&id);
             self.rd_input_controllers.remove(&id);
             self.rd_clipboard_brokers.remove(&id);
+            self.rd_auto_file_clipboards.remove(&id);
+            if self.rd_auto_file_clipboards.is_empty() {
+                self.rd_file_clipboard_watch = None;
+            }
             self.rd_focus_handles.remove(&id);
             self.rd_credential_edit_gen.remove(&id);
             self.cancel_shared_rdp(id);
@@ -1275,6 +1279,7 @@ impl Shellumi {
         }
         self.page = None;
         self.active_tab_idx = idx;
+        self.poll_active_rd_file_clipboard(cx);
         self.pending_terminal_split = None;
         self.measured_workspace_width = None;
         self.invalidate_layout();

@@ -51,7 +51,7 @@ The source review identified independent credential cancellation, initial VNC fr
 | RD-A07 | Secure RDP file streaming (`PrivateStaging`, `ExpectedResponseKind`, filename sanitization) | Implemented (L1/L2 PASS; L4 BLOCKED) | `crates/shellumi-rdp/src/clipboard.rs`, `crates/shellumi-rdp/tests/clipboard_tests.rs` |
 | RD-A08 | Explicit shared-folder authorization & read-only default | Implemented (L1 PASS; L4 BLOCKED) | `crates/shellumi-rdp/src/drive.rs`, `crates/shellumi-rdp/src/client.rs` |
 | RD-A09 | Bidirectional text clipboard & empty-text handling | Implemented (L1/L2 PASS; L4/L5 BLOCKED) | `crates/shellumi-rdp/src/clipboard.rs`, `crates/shellumi-vnc/src/wire.rs` |
-| RD-A10 | Native file copy/paste & Send Files | Partial (RDP CLIPRDR streaming PASS; macOS `NSPasteboard` implemented; Windows/Linux L5 BLOCKED) | `crates/shellumi-rdp/src/clipboard.rs`, `crates/shellumi-app/src/native_clipboard.rs` |
+| RD-A10 | Native file copy/paste & Send Files | Partial (foreground auto-offer on Windows/macOS and explicit Ctrl+V on Linux; native Explorer and multi-tab acceptance NOT TESTED) | `crates/shellumi-rdp/src/clipboard.rs`, `crates/shellumi-app/src/native_clipboard.rs` |
 | RD-A11 | Real cross-platform `ShellumiFsRdpdrBackend` (replaces Windows `NoopRdpdrBackend`) | Implemented (L1 PASS; Windows L4 BLOCKED) | `crates/shellumi-rdp/src/drive.rs` |
 | RD-A12 | Capability-driven UI (hide/disable VNC unsupported controls) | Implemented (L1 PASS; L3/L5 NOT TESTED) | `crates/shellumi-app/src/ui/remote_desktop_session.rs` |
 | RD-A13 | RDP audio output & volume scaling | Native stream start, bounded PCM, and local mix-format conversion regression coverage; live Windows/external speakers not tested | `crates/shellumi-rdp/src/sound.rs` |
@@ -91,6 +91,8 @@ For ordinary RDP input, final admission to the nonblocking IronRDP sender is ser
 See [remote-desktop-matrix.csv](remote-desktop-matrix.csv) for machine-readable cell status.
 
 The RDP download handler checks the aggregate actual SIZE responses before creating each file. The `actual_download_sizes_share_one_budget` regression exercises the production callback with understated descriptors. Download failure and advancement also check the captured job ID before mutating the active job, and a flush failure prevents completion.
+
+For native file acceptance, open two independent RDP tabs with clipboard sharing on. Copy one local file while Shellumi is out of focus, return to one tab, and paste via remote Explorer's menu without using the toolbar. The other tab must not receive the same offer. Repeat with clipboard disabled, view-only, and files already downloaded from another RDP session; none should publish. Verify fast Ctrl+V sends one key sequence only after the queued file offer is acknowledged. Native interactive acceptance is NOT TESTED.
 
 RDP applies clipboard policy before backend registration and carries runtime clipboard restrictions across reconnects. View-only revokes drive and microphone permissions before releasing held input and removes those permissions from subsequent attempts. The `revoked_redirection_is_absent_from_reconnect_config` test covers configuration propagation. VNC also keeps its runtime clipboard policy across reconnects. Channel negotiation and full lifecycle acceptance remain open.
 

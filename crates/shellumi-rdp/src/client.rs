@@ -315,7 +315,8 @@ async fn run_rdp_session_attempt(
         proxy.clone(),
         worker.event_sender(),
         staging,
-    );
+    )
+    .with_file_clipboard_epoch(transport_epoch);
     let clipboard_enabled = !*view_only
         && clipboard_policy.mode != shellumi_remote_desktop::ClipboardSyncMode::Disabled;
     clipboard_backend.set_policy(
@@ -656,7 +657,7 @@ async fn run_rdp_session_attempt(
                                 clipboard_backend.set_local_text(text);
                             }
                         }
-                        SessionCommand::SendFiles { identity, paths, paste_after_offer } => {
+                        SessionCommand::SendFiles { identity, paths, paste_after_offer, clipboard_sequence } => {
                             if !identity.is_transport_bound() || identity.transport_epoch != transport_epoch {
                                 continue;
                             }
@@ -664,7 +665,7 @@ async fn run_rdp_session_attempt(
                                 && clipboard_policy.mode != shellumi_remote_desktop::ClipboardSyncMode::Disabled
                                 && clipboard_policy.allow_send;
                             let result = if send_allowed {
-                                clipboard_backend.offer_files(&paths, identity, paste_after_offer)
+                                clipboard_backend.offer_files(&paths, identity, paste_after_offer, clipboard_sequence)
                             } else {
                                 Err("Clipboard file sending is disabled for this session.".into())
                             };
@@ -673,6 +674,7 @@ async fn run_rdp_session_attempt(
                                 let _ = worker.send_event(SessionEvent::ClipboardFileOffer {
                                     identity,
                                     paste_after_offer,
+                                    clipboard_sequence,
                                     result: Err(reason),
                                 }).await;
                             }

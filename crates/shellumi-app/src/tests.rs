@@ -1114,6 +1114,7 @@ fn verifies_remote_desktop_clipboard_sync_and_file_transfer_commands() {
             identity: id,
             paths: files.clone(),
             paste_after_offer: false,
+            clipboard_sequence: None,
         })
         .unwrap();
     let cmd = worker_handle.try_recv_command().unwrap();
@@ -1123,6 +1124,7 @@ fn verifies_remote_desktop_clipboard_sync_and_file_transfer_commands() {
             identity: id,
             paths: files,
             paste_after_offer: false,
+            clipboard_sequence: None,
         })
     );
 

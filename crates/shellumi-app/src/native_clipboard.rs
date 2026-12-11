@@ -32,6 +32,52 @@ fn file_path_fingerprint(paths: &[PathBuf]) -> u64 {
     hasher.finish()
 }
 
+// A native clipboard change is automatically handed to at most one remote
+// destination across all tabs and vault windows in this process.
+static HANDLED_AUTOMATIC_FILE_SEQUENCE: Mutex<Option<isize>> = Mutex::new(None);
+
+pub(crate) const CLIPBOARD_BUSY: &str =
+    "The local clipboard is busy. Try pasting the copied files again.";
+
+pub(crate) fn automatic_file_sequence_is_new(sequence: isize, baseline: isize) -> bool {
+    HANDLED_AUTOMATIC_FILE_SEQUENCE
+        .lock()
+        .is_ok_and(|handled| should_observe_file_sequence(sequence, baseline, *handled))
+}
+
+fn should_observe_file_sequence(sequence: isize, baseline: isize, handled: Option<isize>) -> bool {
+    sequence != 0 && baseline != 0 && sequence != baseline && handled != Some(sequence)
+}
+
+pub(crate) fn record_automatic_file_sequence(sequence: isize) {
+    if let Ok(mut handled) = HANDLED_AUTOMATIC_FILE_SEQUENCE.lock() {
+        *handled = Some(sequence);
+    }
+}
+
+// Avoid opening UNC paths, device paths, or mapped network drives through an
+// automatic offer. Explicit transfers still use the normal file picker.
+#[cfg(target_os = "windows")]
+pub(crate) fn can_automatically_offer_file(path: &std::path::Path) -> bool {
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let drive = match prefix.kind() {
+        Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => drive,
+        _ => return false,
+    };
+    // Disk type: removable, fixed, CD-ROM and RAM disk; never remote (4).
+    let root = [u16::from(drive), 58, 92, 0]; // X:\ plus terminator
+    matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 5 | 6)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn can_automatically_offer_file(path: &std::path::Path) -> bool {
+    path.is_absolute()
+}
+
 pub enum ClipboardFiles {
     Empty,
     Local(Vec<PathBuf>),
@@ -323,7 +369,7 @@ fn try_read_clipboard_files() -> Result<Vec<PathBuf>, &'static str> {
             return Ok(Vec::new());
         }
         if OpenClipboard(std::ptr::null_mut()) == 0 {
-            return Err("The local clipboard is busy. Try offering the copied files again.");
+            return Err(CLIPBOARD_BUSY);
         }
         let guard = ClipboardRead;
         let hdrop = GetClipboardData(CF_HDROP);
@@ -562,6 +608,16 @@ fn write_native_clipboard_files(_paths: &[PathBuf]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_file_sequences_skip_existing_unknown_and_already_handed_off_content() {
+        assert!(!should_observe_file_sequence(0, 20, None));
+        assert!(!should_observe_file_sequence(20, 0, None));
+        assert!(!should_observe_file_sequence(20, 20, None));
+        assert!(should_observe_file_sequence(21, 20, None));
+        assert!(!should_observe_file_sequence(21, 17, Some(21)));
+        assert!(should_observe_file_sequence(22, 17, Some(21)));
+    }
 
     #[test]
     fn downloaded_clipboard_file_references_are_not_reoffered_implicitly() {

@@ -1101,10 +1101,28 @@ struct Shellumi {
     pub(crate) clipboard_window_id: gpui::WindowId,
     pub(crate) rd_clipboard_brokers:
         std::collections::HashMap<u64, crate::native_clipboard::NativeClipboardBroker>,
+    rd_auto_file_clipboards: std::collections::HashMap<u64, AutomaticRdpFileClipboard>,
+    rd_file_clipboard_watch: Option<gpui::Task<()>>,
     pub(crate) vault_trigger_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub(crate) tab_overflow_trigger_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub(crate) pending_rotation_recoveries: Vec<vault_rotation::PendingRotationRecovery>,
     pub(crate) startup_ready_tx: Option<async_channel::Sender<Result<(), String>>>,
+}
+
+#[derive(Default)]
+struct AutomaticRdpFileClipboard {
+    baseline: isize,
+    ready_epoch: Option<u64>,
+    offer: Option<AutomaticRdpFileOffer>,
+}
+
+#[derive(Clone, Copy)]
+struct AutomaticRdpFileOffer {
+    identity: shellumi_remote_desktop::SessionIdentity,
+    sequence: isize,
+    acknowledged: bool,
+    paste_requested: bool,
+    started: std::time::Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2723,6 +2741,8 @@ impl Shellumi {
             rd_transfers: std::collections::HashMap::new(),
             clipboard_window_id: window.window_handle().window_id(),
             rd_clipboard_brokers: std::collections::HashMap::new(),
+            rd_auto_file_clipboards: std::collections::HashMap::new(),
+            rd_file_clipboard_watch: None,
             vault_trigger_bounds: None,
             tab_overflow_trigger_bounds: None,
             pending_rotation_recoveries: Vec::new(),
