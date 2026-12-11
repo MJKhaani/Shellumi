@@ -390,14 +390,7 @@ impl Shellumi {
                     cx.new(|cx| TextInput::new(cx, &initial_secret, "Secret token").masked());
                 let region = cx.new(|cx| TextInput::new(cx, &initial_region, "Region"));
 
-                cx.observe(&name, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
-                cx.observe(&api_key, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
-                cx.observe(&secret_key, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
-                cx.observe(&region, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
+                self.observe_inspector_inputs([&name, &api_key, &secret_key, &region], cx);
 
                 self.provider_form = Some(ProviderFormState {
                     id: provider_id,

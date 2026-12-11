@@ -820,6 +820,7 @@ struct GroupInspectorState {
     group_picker: Option<&'static str>,
     advanced_defaults_open: bool,
     inline_identity: Option<(bool, IdentityModalState)>,
+    inline_base_dirty: bool,
     cloud_sync: bool,
     error: Option<String>,
 }

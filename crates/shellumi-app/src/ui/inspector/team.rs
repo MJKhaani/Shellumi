@@ -987,10 +987,7 @@ impl Shellumi {
                 let public_key =
                     cx.new(|cx| TextInput::new(cx, &initial_pk, "ssh-ed25519 ... (optional)"));
 
-                cx.observe(&email, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
-                cx.observe(&public_key, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
+                self.observe_inspector_inputs([&email, &public_key], cx);
 
                 self.team_form = Some(TeamFormState {
                     member_id: existing.map(|m| m.id.clone()).or(member_id),

@@ -529,9 +529,147 @@ fn verify_inline_inspector_picker_layout(cx: &mut App) {
         .unwrap();
 }
 
+/// Exercises actual editor openers and the shared Back/Cancel and sidebar commands.
+fn verify_inventory_editor_discard(cx: &mut App) {
+    use crate::ui::inspector::{InspectorMode, InspectorTarget, NavigationRequest};
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(780.0), px(580.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+        )
+        .unwrap();
+    type Field = fn(&Shellumi) -> gpui::Entity<crate::TextInput>;
+    let forms: [(InspectorTarget, Field); 8] = [
+        (InspectorTarget::Host(None), |app| {
+            app.form.as_ref().unwrap().name.clone()
+        }),
+        (InspectorTarget::Group(None), |app| {
+            app.group_inspector.as_ref().unwrap().name.clone()
+        }),
+        (InspectorTarget::Snippet(None), |app| {
+            app.snippet_form.as_ref().unwrap().name.clone()
+        }),
+        (InspectorTarget::Tunnel(None), |app| {
+            app.tunnel_form.as_ref().unwrap().name.clone()
+        }),
+        (InspectorTarget::Workspace(None), |app| {
+            app.workspace_form.as_ref().unwrap().name.clone()
+        }),
+        (InspectorTarget::Vault(None), |app| {
+            app.vault_form.as_ref().unwrap().name.clone()
+        }),
+        (InspectorTarget::Provider(None), |app| {
+            app.provider_form.as_ref().unwrap().name.clone()
+        }),
+        (InspectorTarget::TeamMember(None), |app| {
+            app.team_form.as_ref().unwrap().email.clone()
+        }),
+    ];
+    for (target, field) in forms {
+        let previous = handle
+            .update(cx, |app, window, cx| {
+                app.hosts = crate::HostState::Loaded(Vec::new());
+                app.navigate_page("Hosts", Some(window), cx);
+                app.open_snippet_inspector_mode(None, InspectorMode::Create, cx);
+                let name = app.snippet_form.as_ref().unwrap().name.clone();
+                name.update(cx, |input, cx| input.set_value("Old edited snippet", cx));
+                name
+            })
+            .unwrap();
+        let active_field = handle
+            .update(cx, |app, window, cx| {
+                assert!(app.inspector_coordinator.is_dirty());
+                app.apply_navigation_request(
+                    NavigationRequest::SwitchTarget(target.clone(), InspectorMode::Create),
+                    Some(window),
+                    cx,
+                );
+                assert!(app.inspector_coordinator.is_guard_active());
+                app.inspector_confirm_discard(Some(window), cx);
+                assert_eq!(app.inspector_coordinator.active().unwrap().target, target);
+                assert!(!app.inspector_coordinator.is_dirty());
+                let active = field(app);
+                // A stale text event must not dirty even a subsequent draft of the same type.
+                previous.update(cx, |input, cx| input.set_value("Retired input", cx));
+                // These events notify GPUI but do not change the draft's values.
+                let value = active.read(cx).value().to_owned();
+                active.update(cx, |input, cx| {
+                    input.set_value(&value, cx);
+                    input.set_error(true, cx);
+                });
+                active
+            })
+            .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+        handle
+            .update(cx, |app, window, cx| {
+                assert!(!app.inspector_coordinator.is_dirty());
+                app.inspector_back(cx);
+                assert!(!app.inspector_coordinator.is_guard_active());
+                assert!(!app.inspector_coordinator.is_open());
+                app.apply_navigation_request(
+                    NavigationRequest::SwitchTarget(target.clone(), InspectorMode::Create),
+                    Some(window),
+                    cx,
+                );
+                assert_ne!(field(app), active_field);
+                field(app).update(cx, |input, cx| input.set_value("User edit", cx));
+            })
+            .unwrap();
+        handle
+            .update(cx, |app, window, cx| {
+                assert!(app.inspector_coordinator.is_dirty());
+                app.navigate_page("Snippets", Some(window), cx);
+                assert!(app.inspector_coordinator.is_guard_active());
+                assert_eq!(app.page, None);
+                app.inspector_coordinator.cancel_guard();
+                assert_eq!(field(app).read(cx).value(), "User edit");
+                app.navigate_page("Snippets", Some(window), cx);
+                app.inspector_confirm_discard(Some(window), cx);
+                assert_eq!(app.page, Some("Snippets"));
+                assert!(!app.inspector_coordinator.is_open());
+            })
+            .unwrap();
+    }
+    handle
+        .update(cx, |app, window, cx| {
+            app.inspector_new_child_group("Fixture parent", cx);
+            assert_eq!(
+                app.group_inspector
+                    .as_ref()
+                    .unwrap()
+                    .parent_group
+                    .read(cx)
+                    .value(),
+                "Fixture parent"
+            );
+            app.inspector_back(cx);
+            assert!(!app.inspector_coordinator.is_guard_active());
+            app.open_captured_workspace_draft(
+                "Captured fixture".into(),
+                "vertical".into(),
+                Vec::new(),
+                cx,
+            );
+            app.inspector_back(cx);
+            assert!(!app.inspector_coordinator.is_guard_active());
+            window.remove_window();
+        })
+        .unwrap();
+}
+
 /// Verify the key-review entry point is inside the new identity inspector
 /// and cannot silently replace an edited identity draft.
 pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
+    verify_inventory_editor_discard(cx);
     verify_inspector_dock_layout(cx);
     verify_inline_inspector_picker_layout(cx);
     use crate::ui::inspector::coordinator::InspectorMode;

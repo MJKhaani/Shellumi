@@ -504,20 +504,16 @@ impl Shellumi {
                 let confirm_passphrase =
                     cx.new(|cx| TextInput::new(cx, "", "Confirm new passphrase").masked());
 
-                cx.observe(&name, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
-                cx.observe(&server_url, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
-                cx.observe(&current_passphrase, |app, _, cx| {
-                    app.inspector_mark_dirty(cx)
-                })
-                .detach();
-                cx.observe(&passphrase, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
-                cx.observe(&confirm_passphrase, |app, _, cx| {
-                    app.inspector_mark_dirty(cx)
-                })
-                .detach();
+                self.observe_inspector_inputs(
+                    [
+                        &name,
+                        &server_url,
+                        &current_passphrase,
+                        &passphrase,
+                        &confirm_passphrase,
+                    ],
+                    cx,
+                );
 
                 self.vault_form = Some(VaultFormState {
                     change_passphrase_open: false,

@@ -528,10 +528,7 @@ impl Shellumi {
                 let description =
                     cx.new(|cx| TextInput::new(cx, desc_val, "Description (optional)"));
 
-                cx.observe(&name, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
-                cx.observe(&description, |app, _, cx| app.inspector_mark_dirty(cx))
-                    .detach();
+                self.observe_inspector_inputs([&name, &description], cx);
 
                 let host_search = cx.new(|cx| TextInput::new(cx, "", "Search terminal hosts"));
                 cx.observe(&host_search, |app, field, cx| {
@@ -573,6 +570,17 @@ impl Shellumi {
         sessions: Vec<WorkspaceSession>,
         cx: &mut Context<Self>,
     ) {
+        if self.inspector_coordinator.is_dirty() {
+            let _ = self.inspector_coordinator.request_navigation(
+                super::NavigationRequest::CaptureWorkspace {
+                    name: default_name,
+                    layout,
+                    sessions,
+                },
+            );
+            cx.notify();
+            return;
+        }
         if !self.inspector_coordinator.open(
             self.active_vault_id.clone(),
             InspectorTarget::Workspace(None),
@@ -583,10 +591,7 @@ impl Shellumi {
         }
         let name = cx.new(|cx| TextInput::new(cx, &default_name, "Workspace name"));
         let description = cx.new(|cx| TextInput::new(cx, "", "Description (optional)"));
-        cx.observe(&name, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&description, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
+        self.observe_inspector_inputs([&name, &description], cx);
         self.workspace_form = Some(WorkspaceFormState {
             host_picker_open: false,
             host_search: cx.new(|cx| TextInput::new(cx, "", "Search terminal hosts")),
@@ -601,7 +606,7 @@ impl Shellumi {
             saving: false,
         });
         self.invalidate_layout();
-        self.inspector_mark_dirty(cx);
+        cx.notify();
     }
 
     /// Save workspace inspector form data.

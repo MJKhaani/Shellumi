@@ -157,21 +157,84 @@ impl Shellumi {
     }
 
     pub(crate) fn inspector_new_child_group(&mut self, parent: &str, cx: &mut Context<Self>) {
-        let target = InspectorTarget::Group(None);
-        let vault_id = self.active_vault_id.clone();
-        if self
+        if !self
             .inspector_coordinator
-            .open(vault_id, target, InspectorMode::Create, None)
+            .request_navigation(NavigationRequest::CreateChildGroup(parent.to_owned()))
         {
+            cx.notify();
+            return;
+        }
+        self.clear_inspector_forms();
+        let target = InspectorTarget::Group(None);
+        if self.inspector_coordinator.open(
+            self.active_vault_id.clone(),
+            target,
+            InspectorMode::Create,
+            None,
+        ) {
             self.selected_host_id = None;
-            self.open_group_inspector("", cx);
-            if let Some(ins) = &self.group_inspector {
-                let input = ins.parent_group.clone();
-                input.update(cx, |input, cx| input.set_value(parent, cx));
-            }
+            self.open_group_inspector_with_parent("", Some(parent), cx);
             self.invalidate_layout();
         }
         cx.notify();
+    }
+
+    pub(crate) fn clear_inspector_forms(&mut self) {
+        self.form = None;
+        self.identity_modal = None;
+        self.reset_identity_key_review();
+        self.group_inspector = None;
+        self.snippet_form = None;
+        self.tunnel_form = None;
+        self.workspace_form = None;
+        self.vault_form = None;
+        self.provider_form = None;
+        self.team_form = None;
+    }
+
+    /// Listen to user-visible field values without retaining a copy of secrets.
+    /// A focus, selection or masking notification is not an edit, and a
+    /// retired draft's notification must never affect the next editor.
+    pub(crate) fn observe_inspector_input(
+        &self,
+        field: &gpui::Entity<crate::TextInput>,
+        cx: &mut Context<Self>,
+        after_change: impl Fn(&mut Self, &gpui::Entity<crate::TextInput>, &mut Context<Self>) + 'static,
+    ) {
+        let Some(active) = self.inspector_coordinator.active() else {
+            return;
+        };
+        let epoch = active.draft_epoch;
+        let scope = self.current_vault_scope();
+        let mut revision = field.read(cx).content_revision();
+        cx.observe(field, move |app, field, cx| {
+            let next = field.read(cx).content_revision();
+            if next == revision {
+                return;
+            }
+            revision = next;
+            if app.current_vault_scope() != scope
+                || !app.inspector_coordinator.active().is_some_and(|state| {
+                    state.draft_epoch == epoch
+                        && matches!(state.mode, InspectorMode::Create | InspectorMode::Edit)
+                })
+            {
+                return;
+            }
+            after_change(app, &field, cx);
+            app.inspector_mark_dirty(cx);
+        })
+        .detach();
+    }
+
+    pub(crate) fn observe_inspector_inputs<'a>(
+        &self,
+        fields: impl IntoIterator<Item = &'a gpui::Entity<crate::TextInput>>,
+        cx: &mut Context<Self>,
+    ) {
+        for field in fields {
+            self.observe_inspector_input(field, cx, |_, _, _| {});
+        }
     }
 
     /// Close inspector (guarded if dirty).
@@ -179,16 +242,7 @@ impl Shellumi {
         if self.inspector_coordinator.request_close() {
             self.invalidate_invitation_scope();
             self.selected_host_id = None;
-            self.form = None;
-            self.identity_modal = None;
-            self.reset_identity_key_review();
-            self.group_inspector = None;
-            self.snippet_form = None;
-            self.tunnel_form = None;
-            self.workspace_form = None;
-            self.vault_form = None;
-            self.provider_form = None;
-            self.team_form = None;
+            self.clear_inspector_forms();
         }
         cx.notify();
     }
@@ -206,16 +260,7 @@ impl Shellumi {
                         InspectorMode::View,
                         None,
                     ) {
-                        self.form = None;
-                        self.identity_modal = None;
-                        self.reset_identity_key_review();
-                        self.group_inspector = None;
-                        self.snippet_form = None;
-                        self.tunnel_form = None;
-                        self.workspace_form = None;
-                        self.vault_form = None;
-                        self.provider_form = None;
-                        self.team_form = None;
+                        self.clear_inspector_forms();
                     }
                 }
                 InspectorMode::Create | InspectorMode::View => {
@@ -230,6 +275,19 @@ impl Shellumi {
 
     /// Mark inspector coordinator draft dirty and refresh UI.
     pub(crate) fn inspector_mark_dirty(&mut self, cx: &mut Context<Self>) {
+        if self
+            .inspector_coordinator
+            .active()
+            .is_some_and(|state| matches!(state.target, InspectorTarget::Group(_)))
+        {
+            if let Some(group) = self
+                .group_inspector
+                .as_mut()
+                .filter(|group| group.inline_identity.is_some())
+            {
+                group.inline_base_dirty = true;
+            }
+        }
         self.inspector_coordinator.set_dirty(true);
         cx.notify();
     }
@@ -493,47 +551,36 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) {
         match req {
-            crate::ui::inspector::NavigationRequest::SwitchTarget(target, mode) => {
-                let vault_id = self.active_vault_id.clone();
-                let _ = self
-                    .inspector_coordinator
-                    .open(vault_id, target.clone(), mode, None);
+            NavigationRequest::SwitchTarget(target, mode) => {
                 match target {
-                    InspectorTarget::Host(Some(id)) => {
-                        self.selected_host_id = Some(id);
-                        self.group_inspector = None;
-                    }
-                    InspectorTarget::Host(None) => {
-                        self.selected_host_id = None;
-                        self.edit_host(None, cx);
-                    }
+                    InspectorTarget::Host(id) => self.open_host_inspector(id, mode, cx),
                     InspectorTarget::Identity(id) => {
-                        self.open_identity_inspector_mode(id, mode, cx);
+                        self.open_identity_inspector_mode(id, mode, cx)
                     }
                     InspectorTarget::Group(Some(name)) => {
-                        self.selected_host_id = None;
-                        self.open_group_inspector(&name, cx);
+                        self.open_group_inspector_mode(&name, mode, cx)
                     }
-                    InspectorTarget::Group(None) => {
-                        self.selected_host_id = None;
-                        self.open_group_inspector("", cx);
+                    InspectorTarget::Group(None) => self.inspector_new_group(cx),
+                    InspectorTarget::Snippet(id) => self.open_snippet_inspector_mode(id, mode, cx),
+                    InspectorTarget::Tunnel(id) => self.open_tunnel_inspector_mode(id, mode, cx),
+                    InspectorTarget::Workspace(id) => {
+                        self.open_workspace_inspector_mode(id, mode, cx)
                     }
-                    _ => {
-                        self.selected_host_id = None;
+                    InspectorTarget::Vault(id) => self.open_vault_inspector_mode(id, mode, cx),
+                    InspectorTarget::Provider(id) => {
+                        self.open_provider_inspector_mode(id, mode, cx)
+                    }
+                    InspectorTarget::TeamMember(id) => self.open_team_inspector_mode(id, mode, cx),
+                    InspectorTarget::Session(id) => {
+                        if let Some(index) = self.tabs.iter().position(|tab| Some(tab.id) == id) {
+                            self.toggle_session_inspector(index, cx);
+                        }
                     }
                 }
                 self.invalidate_layout();
             }
-            crate::ui::inspector::NavigationRequest::CloseInspector => {
-                self.selected_host_id = None;
-                self.form = None;
-                self.group_inspector = None;
-                self.snippet_form = None;
-                self.tunnel_form = None;
-                self.workspace_form = None;
-                self.vault_form = None;
-                self.provider_form = None;
-                self.team_form = None;
+            NavigationRequest::CloseInspector => {
+                self.inspector_close(cx);
                 self.invalidate_layout();
             }
             crate::ui::inspector::NavigationRequest::SwitchVault(new_vault_id) => {
@@ -545,26 +592,19 @@ impl Shellumi {
                     .unwrap_or_else(|| new_vault_id.clone());
                 self.switch_vault(new_vault_id, vname, window, cx);
             }
-            crate::ui::inspector::NavigationRequest::SwitchPage(page_name) => {
-                let canonical = match page_name.as_str() {
-                    "Hosts" => "Hosts",
-                    "Logs" | "Session Logs" => "Session Logs",
-                    "Terminal" => "Terminal",
-                    "Keychain" => "Keychain",
-                    "Known Hosts" => "Known Hosts",
-                    "SFTP Files" => "SFTP Files",
-                    "Settings" => "Settings",
-                    "Overview" => "Overview",
-                    "Workspaces" => "Workspaces",
-                    "Port Forwarding" => "Port Forwarding",
-                    "Vaults" => "Vaults",
-                    "Integrations" => "Integrations",
-                    _ => "Hosts",
-                };
-                self.navigate_page(canonical, window, cx);
-            }
+            NavigationRequest::SwitchPage(page) => self.navigate_page(page, window, cx),
             crate::ui::inspector::NavigationRequest::BrowseGroup(group) => {
                 self.browse_host_group_path(group.as_deref(), cx);
+            }
+            NavigationRequest::CreateChildGroup(parent) => {
+                self.inspector_new_child_group(&parent, cx)
+            }
+            NavigationRequest::CaptureWorkspace {
+                name,
+                layout,
+                sessions,
+            } => {
+                self.open_captured_workspace_draft(name, layout, sessions, cx);
             }
             crate::ui::inspector::NavigationRequest::SwitchTab(idx) => {
                 if let Some(win) = window {
@@ -606,10 +646,9 @@ impl Shellumi {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(req) = self.inspector_coordinator.pending_guard().cloned() {
-            self.inspector_coordinator.confirm_discard();
-            self.identity_modal = None;
-            self.reset_identity_key_review();
+        if let Some(req) = self.inspector_coordinator.take_discarded_navigation() {
+            self.clear_inspector_forms();
+            self.selected_host_id = None;
             self.apply_navigation_request(req, window, cx);
         }
         cx.notify();

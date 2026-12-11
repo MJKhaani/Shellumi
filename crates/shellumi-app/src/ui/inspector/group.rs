@@ -547,7 +547,7 @@ impl Shellumi {
             ins.group_picker = None;
             let input = ins.parent_group.clone();
             input.update(cx, |input, cx| input.set_value(parent, cx));
-            self.inspector_mark_dirty(cx);
+            cx.notify();
         }
     }
 
@@ -749,12 +749,17 @@ impl Shellumi {
         }
         if let Some(ins) = &mut self.group_inspector {
             ins.group_picker = None;
-            if windows {
-                ins.windows_identity_id = identity;
+            let selected = if windows {
+                &mut ins.windows_identity_id
             } else {
-                ins.identity_id = identity;
+                &mut ins.identity_id
+            };
+            if *selected != identity {
+                *selected = identity;
+                self.inspector_mark_dirty(cx);
+            } else {
+                cx.notify();
             }
-            self.inspector_mark_dirty(cx);
         }
     }
 

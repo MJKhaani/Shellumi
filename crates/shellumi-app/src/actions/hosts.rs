@@ -346,68 +346,38 @@ impl Shellumi {
             serial_flow_control: serial_cfg.flow_control,
         };
 
-        // Connect dirty-state tracking to inspector coordinator
-        cx.observe(&form.name, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&form.hostname, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&form.username, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&form.port, |app, _, cx| {
-            if let Some(f) = &mut app.form {
-                f.port_is_manual = true;
+        self.observe_inspector_inputs(
+            [
+                &form.name,
+                &form.hostname,
+                &form.username,
+                &form.tags,
+                &form.jump_host,
+                &form.startup_snippet,
+                &form.auth_password,
+                &form.auth_key_path,
+                &form.auth_passphrase,
+                &form.new_identity_name,
+                &form.new_identity_tags,
+                &form.rd_domain,
+                &form.rd_width,
+                &form.rd_height,
+                &form.serial_baud,
+            ],
+            cx,
+        );
+        self.observe_inspector_input(&form.port, cx, |app, field, cx| {
+            if let Some(form) = app.form.as_mut() {
+                let value = field.read(cx).value().trim();
+                let caps = shellumi_core::ProtocolCapabilities::for_protocol(form.protocol);
+                form.port_is_manual = !value.is_empty() && value != caps.default_port_str();
             }
-            app.inspector_mark_dirty(cx);
-        })
-        .detach();
-        cx.observe(&form.group, move |app, _, cx| {
-            if let Some(form) = app
-                .form
-                .as_mut()
-                .filter(|f| f.draft_generation == draft_generation)
-            {
+        });
+        self.observe_inspector_input(&form.group, cx, |app, _, _| {
+            if let Some(form) = app.form.as_mut() {
                 form.group_highlight = None;
-                app.inspector_mark_dirty(cx);
-                cx.notify();
             }
-        })
-        .detach();
-        cx.observe(&form.tags, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&form.jump_host, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&form.startup_snippet, |app, _, cx| {
-            app.inspector_mark_dirty(cx)
-        })
-        .detach();
-        cx.observe(&form.auth_password, |app, _, cx| {
-            app.inspector_mark_dirty(cx)
-        })
-        .detach();
-        cx.observe(&form.auth_key_path, |app, _, cx| {
-            app.inspector_mark_dirty(cx)
-        })
-        .detach();
-        cx.observe(&form.auth_passphrase, |app, _, cx| {
-            app.inspector_mark_dirty(cx)
-        })
-        .detach();
-        cx.observe(&form.new_identity_name, |app, _, cx| {
-            app.inspector_mark_dirty(cx)
-        })
-        .detach();
-        cx.observe(&form.new_identity_tags, |app, _, cx| {
-            app.inspector_mark_dirty(cx)
-        })
-        .detach();
-        cx.observe(&form.rd_domain, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&form.rd_width, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&form.rd_height, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&form.serial_baud, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
+        });
 
         self.form = Some(form);
         self.form_error = None;

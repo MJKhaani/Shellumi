@@ -799,7 +799,6 @@ impl Shellumi {
             if let Some(form) = app.form.as_mut().filter(|f| f.group.entity_id() == entity) {
                 form.group_picker_open = false;
                 form.group.update(cx, |input, cx| input.set_value(name, cx));
-                app.inspector_mark_dirty(cx);
                 cx.notify();
             }
         };

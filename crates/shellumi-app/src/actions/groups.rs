@@ -16,6 +16,15 @@ impl Shellumi {
     }
 
     pub(crate) fn open_group_inspector(&mut self, group_name: &str, cx: &mut Context<Self>) {
+        self.open_group_inspector_with_parent(group_name, None, cx);
+    }
+
+    pub(crate) fn open_group_inspector_with_parent(
+        &mut self,
+        group_name: &str,
+        preferred_parent: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let existing = self.desktop.groups.iter().find(|g| g.name == group_name);
         let default_user = existing
             .and_then(|g| g.default_username.clone())
@@ -30,7 +39,9 @@ impl Shellumi {
             .and_then(|g| g.parent_group.clone())
             .or_else(|| {
                 if group_name.is_empty() {
-                    self.selected_group.clone()
+                    preferred_parent
+                        .map(str::to_owned)
+                        .or_else(|| self.selected_group.clone())
                 } else {
                     None
                 }
@@ -42,14 +53,7 @@ impl Shellumi {
         let default_username = cx.new(|cx| TextInput::new(cx, &default_user, "Default username"));
         let default_port = cx.new(|cx| TextInput::new(cx, &default_port, "22"));
 
-        cx.observe(&name, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&parent_group, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&default_username, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
-        cx.observe(&default_port, |app, _, cx| app.inspector_mark_dirty(cx))
-            .detach();
+        self.observe_inspector_inputs([&name, &parent_group, &default_username, &default_port], cx);
 
         self.group_inspector = Some(GroupInspectorState {
             original_name: group_name.to_string(),
@@ -62,6 +66,7 @@ impl Shellumi {
             group_picker: None,
             advanced_defaults_open: false,
             inline_identity: None,
+            inline_base_dirty: false,
             cloud_sync: true,
             error: None,
         });

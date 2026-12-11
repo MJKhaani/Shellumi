@@ -8,6 +8,12 @@ Shellumi organizes every remote endpoint—SSH, Mosh, Telnet, Serial, RDP, and V
 
 When the Hosts grid or list is longer than the viewport, use the scrollbar on the right to jump or drag to a position. Mouse wheel and trackpad scrolling still work.
 
+**Leaving an editor:** Back and Cancel leave an untouched draft without a
+prompt, including an editor with default values. Moving focus, selecting text,
+or revealing a credential does not change the draft. If you edited a value,
+choose **Keep Editing** to return to your draft or discard it to continue to
+the page or item you selected.
+
 ## Prerequisites & Access
 
 - An unlocked local or remote vault.

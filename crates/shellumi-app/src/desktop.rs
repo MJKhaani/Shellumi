@@ -552,9 +552,10 @@ impl Shellumi {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if !self.inspector_coordinator.request_navigation(
-            crate::ui::inspector::NavigationRequest::SwitchPage(page.to_string()),
-        ) {
+        if !self
+            .inspector_coordinator
+            .request_navigation(crate::ui::inspector::NavigationRequest::SwitchPage(page))
+        {
             cx.notify();
             return;
         }
@@ -568,14 +569,7 @@ impl Shellumi {
         self.rd_display_menu_open = false;
         self.rd_keyboard_menu_open = false;
         self.rd_more_menu_open = false;
-        self.form = None;
-        self.group_inspector = None;
-        self.snippet_form = None;
-        self.tunnel_form = None;
-        self.workspace_form = None;
-        self.vault_form = None;
-        self.provider_form = None;
-        self.team_form = None;
+        self.clear_inspector_forms();
         self.selected_host_id = None;
         self.team_modal = None;
         self.infra_modal = None;

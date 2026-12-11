@@ -78,16 +78,12 @@ impl Shellumi {
                         && changed_input.is_none_or(|field| draft.contains_input(field))
                 })
                 .map(|draft| draft.has_edits(cx)),
-            InspectorTarget::Group(_) => self
-                .group_inspector
-                .as_ref()
-                .and_then(|group| group.inline_identity.as_ref())
-                .filter(|(_, draft)| {
-                    changed_input.is_some_and(|field| draft.contains_input(field))
-                        && draft.has_edits(cx)
-                })
-                // Group changes outside this inline editor have their own observers.
-                .map(|_| true),
+            InspectorTarget::Group(_) => self.group_inspector.as_ref().and_then(|group| {
+                let (_, draft) = group.inline_identity.as_ref()?;
+                changed_input
+                    .is_none_or(|field| draft.contains_input(field))
+                    .then(|| group.inline_base_dirty || draft.has_edits(cx))
+            }),
             _ => None,
         };
         if let Some(dirty) = dirty.filter(|dirty| *dirty != active.dirty) {
@@ -170,10 +166,11 @@ impl Shellumi {
             return;
         }
         let draft = self.build_identity_draft(None, None, cx);
+        let group_was_dirty = self.inspector_coordinator.is_dirty();
         if let Some(group) = self.group_inspector.as_mut() {
             group.group_picker = None;
+            group.inline_base_dirty = group_was_dirty;
             group.inline_identity = Some((windows, draft));
-            self.inspector_mark_dirty(cx);
             cx.notify();
         }
     }
@@ -183,8 +180,11 @@ impl Shellumi {
             return;
         }
         if let Some(group) = self.group_inspector.as_mut() {
-            group.inline_identity = None;
-            cx.notify();
+            if group.inline_identity.take().is_some() {
+                self.inspector_coordinator
+                    .set_dirty(group.inline_base_dirty);
+                cx.notify();
+            }
         }
     }
 

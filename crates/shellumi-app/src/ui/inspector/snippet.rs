@@ -309,14 +309,7 @@ impl Shellumi {
                 cx.new(|cx| TextInput::new(cx, cmd_val, "Command script (e.g. docker ps)"));
             let tags = cx.new(|cx| TextInput::new(cx, &tags_val, "Tags (comma-separated)"));
 
-            cx.observe(&name, |app, _, cx| app.inspector_mark_dirty(cx))
-                .detach();
-            cx.observe(&description, |app, _, cx| app.inspector_mark_dirty(cx))
-                .detach();
-            cx.observe(&command, |app, _, cx| app.inspector_mark_dirty(cx))
-                .detach();
-            cx.observe(&tags, |app, _, cx| app.inspector_mark_dirty(cx))
-                .detach();
+            self.observe_inspector_inputs([&name, &description, &command, &tags], cx);
 
             self.snippet_form = Some(SnippetFormState {
                 id: snippet_id,

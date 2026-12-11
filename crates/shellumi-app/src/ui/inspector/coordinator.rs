@@ -47,8 +47,14 @@ pub enum NavigationRequest {
     SwitchTarget(InspectorTarget, InspectorMode),
     CloseInspector,
     SwitchVault(String),
-    SwitchPage(String),
+    SwitchPage(&'static str),
     BrowseGroup(Option<String>),
+    CreateChildGroup(String),
+    CaptureWorkspace {
+        name: String,
+        layout: String,
+        sessions: Vec<shellumi_core::workspace::WorkspaceSession>,
+    },
     SwitchTab(Option<usize>),
     CloseTab(u64),
     CloseWindow,
@@ -64,6 +70,8 @@ pub struct InspectorState {
     pub draft: Option<InspectorDraft>,
     pub dirty: bool,
     pub generation: u64,
+    // Unlike generation, this does not change when a save starts or fails.
+    pub draft_epoch: u64,
     pub operation: AsyncOperationState,
 }
 
@@ -158,6 +166,7 @@ impl InspectorCoordinator {
             draft,
             dirty: false,
             generation: self.generation_counter,
+            draft_epoch: self.generation_counter,
             operation: AsyncOperationState::Idle,
         });
         self.pending_guard = None;
@@ -320,6 +329,13 @@ impl InspectorCoordinator {
     /// User confirmed discarding unsaved changes.
     ///
     /// Executes the pending navigation request (if any) or reverts the active draft.
+    /// Releases the discarded draft before the app replays the actual UI command.
+    pub fn take_discarded_navigation(&mut self) -> Option<NavigationRequest> {
+        let req = self.pending_guard.take()?;
+        self.active = None;
+        Some(req)
+    }
+
     pub fn confirm_discard(&mut self) {
         self.set_dirty(false);
 
@@ -337,6 +353,8 @@ impl InspectorCoordinator {
                 | NavigationRequest::SwitchVault(_)
                 | NavigationRequest::SwitchPage(_)
                 | NavigationRequest::BrowseGroup(_)
+                | NavigationRequest::CreateChildGroup(_)
+                | NavigationRequest::CaptureWorkspace { .. }
                 | NavigationRequest::SwitchTab(_)
                 | NavigationRequest::CloseTab(_)
                 | NavigationRequest::CloseWindow
@@ -790,7 +808,7 @@ mod tests {
         );
         coord.set_dirty(true);
 
-        let allowed = coord.request_navigation(NavigationRequest::SwitchPage("Settings".into()));
+        let allowed = coord.request_navigation(NavigationRequest::SwitchPage("Settings"));
         assert!(!allowed);
         assert!(coord.is_guard_active());
 
@@ -943,7 +961,7 @@ mod tests {
         coord.set_dirty(true);
 
         // Attempt navigation -> guard queues SwitchPage
-        let allowed = coord.request_navigation(NavigationRequest::SwitchPage("Settings".into()));
+        let allowed = coord.request_navigation(NavigationRequest::SwitchPage("Settings"));
         assert!(!allowed);
         assert!(coord.is_guard_active());
 
@@ -955,10 +973,7 @@ mod tests {
 
         // Pending guard must be retrieved and cleared
         let pending = coord.take_pending_guard();
-        assert_eq!(
-            pending,
-            Some(NavigationRequest::SwitchPage("Settings".into()))
-        );
+        assert_eq!(pending, Some(NavigationRequest::SwitchPage("Settings")));
         assert!(!coord.is_guard_active());
 
         // Second take returns None

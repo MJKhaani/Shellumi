@@ -43,6 +43,7 @@ pub(crate) enum TextInputVariant {
 pub(crate) struct TextInput {
     focus_handle: Option<FocusHandle>,
     content: SharedString,
+    content_revision: u64,
     placeholder: SharedString,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -367,9 +368,8 @@ impl TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
+        let next = self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
+        self.replace_content(next.into());
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.marked_range.take();
         self.last_unmarked = None;
@@ -389,9 +389,8 @@ impl TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
+        let next = self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
+        self.replace_content(next.into());
         if !new_text.is_empty() {
             self.marked_range = Some(range.start..range.start + new_text.len());
         } else {
@@ -893,6 +892,7 @@ impl TextInput {
         Self {
             focus_handle: Some(cx.focus_handle().tab_stop(true)),
             content: value.to_owned().into(),
+            content_revision: 0,
             placeholder: placeholder.to_owned().into(),
             selected_range: value.len()..value.len(),
             selection_reversed: false,
@@ -916,6 +916,7 @@ impl TextInput {
         Self {
             focus_handle: None,
             content: value.to_owned().into(),
+            content_revision: 0,
             placeholder: "".into(),
             selected_range: value.len()..value.len(),
             selection_reversed: false,
@@ -980,7 +981,7 @@ impl TextInput {
         }
     }
     pub(crate) fn clear_secret(&mut self, cx: &mut Context<Self>) {
-        self.content = SharedString::default();
+        self.replace_content(SharedString::default());
         self.selected_range = 0..0;
         self.marked_range = None;
         if let Some((_, ref mut s)) = self.last_unmarked {
@@ -1002,8 +1003,19 @@ impl TextInput {
     pub(crate) fn value(&self) -> &str {
         &self.content
     }
+    pub(crate) fn content_revision(&self) -> u64 {
+        self.content_revision
+    }
+
+    fn replace_content(&mut self, value: SharedString) {
+        if self.content != value {
+            self.content = value;
+            self.content_revision = self.content_revision.wrapping_add(1);
+        }
+    }
+
     pub(crate) fn set_value(&mut self, value: &str, cx: &mut Context<Self>) {
-        self.content = value.to_owned().into();
+        self.replace_content(value.to_owned().into());
         self.selected_range = value.len()..value.len();
         self.marked_range = None;
         self.last_unmarked = None;

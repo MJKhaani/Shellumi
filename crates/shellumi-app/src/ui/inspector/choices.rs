@@ -50,6 +50,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for InspectorSegments<T> {
         });
         let focus = Rc::new(focus);
         let mut group = segmented_group(self.id, SegmentSize::Compact);
+        let selected = self.selected;
         for (index, (value, label)) in options.iter().copied().enumerate() {
             let app = self.app.clone();
             let change = self.change.clone();
@@ -68,7 +69,9 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for InspectorSegments<T> {
                     &focus[index],
                 )
                 .on_click(move |_, _, cx| {
-                    let _ = app.update(cx, |app, cx| change(app, value, cx));
+                    if selected != Some(value) {
+                        let _ = app.update(cx, |app, cx| change(app, value, cx));
+                    }
                 })
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     if event.keystroke.modifiers.modified() {
@@ -76,8 +79,10 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for InspectorSegments<T> {
                     }
                     if let Some(index) = segment_navigation(index, count, &event.keystroke.key) {
                         key_focus[index].focus(window);
-                        let _ =
-                            key_app.update(cx, |app, cx| key_change(app, key_options[index].0, cx));
+                        let value = key_options[index].0;
+                        if selected != Some(value) {
+                            let _ = key_app.update(cx, |app, cx| key_change(app, value, cx));
+                        }
                         cx.stop_propagation();
                     }
                 }),

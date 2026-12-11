@@ -466,14 +466,7 @@ impl Shellumi {
             let target_host = cx.new(|cx| TextInput::new(cx, &target_host_val, "Target host"));
             let target_port = cx.new(|cx| TextInput::new(cx, &target_port_val, "Target port"));
 
-            cx.observe(&name, |app, _, cx| app.inspector_mark_dirty(cx))
-                .detach();
-            cx.observe(&bind_port, |app, _, cx| app.inspector_mark_dirty(cx))
-                .detach();
-            cx.observe(&target_host, |app, _, cx| app.inspector_mark_dirty(cx))
-                .detach();
-            cx.observe(&target_port, |app, _, cx| app.inspector_mark_dirty(cx))
-                .detach();
+            self.observe_inspector_inputs([&name, &bind_port, &target_host, &target_port], cx);
 
             let host_search = cx.new(|cx| TextInput::new(cx, "", "Search SSH hosts"));
             cx.observe(&host_search, |app, field, cx| {
