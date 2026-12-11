@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Block clicks behind Inspector discard and delete dialogs, and render the Command Palette with one rounded surface.
 - Open WinRM PowerShell sessions in workspace tabs on Windows instead of a separate window.
 - Close untouched Inspector drafts without a discard prompt and resume the original page or editor after a confirmed discard.
 - Keep the inventory visible beside the Inspector, move record actions into a compact footer, and add native SSH key browsing for Identity, Host and Group forms.

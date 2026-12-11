@@ -7,9 +7,9 @@ pub use host_reachability::acceptance::verify_host_logo_heartbeat;
 #[cfg(feature = "monitoring-acceptance")]
 #[doc(hidden)]
 pub use hosts_view::acceptance::{
-    verify_command_palette_keyboard, verify_host_grid_labels, verify_inventory_editor_discard,
-    verify_inventory_toolbar_layout, verify_new_identity_ssh_key_review,
-    verify_session_logs_inventory,
+    verify_alert_blocks_underlying_clicks, verify_command_palette_keyboard,
+    verify_host_grid_labels, verify_inventory_editor_discard, verify_inventory_toolbar_layout,
+    verify_new_identity_ssh_key_review, verify_session_logs_inventory,
 };
 pub use shellumi_core::{
     OnboardingRoute, OperationPhase, OperationState, SetupState, SetupStep, SetupWizardMode,

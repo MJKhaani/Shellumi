@@ -90,4 +90,6 @@ python3 scripts/gpui-supervisor.py --test gpui_monitoring_harness --features mon
 
 The SSH fixture requires system OpenSSH tools and a usable `/run/sshd`. ICMP requires a native Linux ping helper with loopback permissions. The graphical fixture requires a supported desktop display; Linux CI uses Xvfb.
 
-The editor discard fixture uses separate GPUI updates for editing and navigation so field notifications are delivered between those actions, as in the app.
+The editor discard fixture uses separate GPUI updates for editing and navigation so field notifications are delivered between those actions, as in the app. A separate graphical fixture verifies that the actual discard and delete backdrops create a viewport-sized blocking hitbox in GPUI. In a native pass, click both the dimmed area and the Discard button with a host card underneath; the underlying host should not become selected. Check the same behavior when canceling a delete confirmation.
+
+For Windows visual acceptance, open the Command Palette in light and dark themes at 100% and 125% scaling. Check that the top and bottom corners have one continuous rounded outline and that the header and footer dividers stay inside it.

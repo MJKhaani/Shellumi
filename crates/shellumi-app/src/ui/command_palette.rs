@@ -58,7 +58,8 @@ impl Shellumi {
             .flex_col()
             .on_key_down(cx.listener(Self::handle_palette_key_down));
 
-        // Search Input Header
+        // The card alone paints the surface; full-width child fills would
+        // paint square corners inside GPUI's rectangular overflow clip.
         let search_icon = if let Some(p) = resolve_icon_path("search", false, 48) {
             div()
                 .w(px(20.0))
@@ -77,7 +78,6 @@ impl Shellumi {
             .gap_3()
             .px_4()
             .py_3()
-            .bg(rgb(MacTheme::SIDEBAR_BG))
             .border_b_1()
             .border_color(rgb(MacTheme::SEPARATOR))
             .child(search_icon)
@@ -353,7 +353,6 @@ impl Shellumi {
             .py_2()
             .border_t_1()
             .border_color(rgb(MacTheme::SEPARATOR))
-            .bg(rgb(MacTheme::INPUT_BG))
             .child(
                 div()
                     .text_xs()

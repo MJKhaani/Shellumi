@@ -9,8 +9,8 @@ use crate::theme::{
     danger, separator, surface, text_primary, text_secondary, warning, ShellumiTheme,
 };
 use gpui::{
-    div, px, rgb, rgba, AnyElement, Div, ElementId, IntoElement, ParentElement, SharedString,
-    Styled,
+    div, px, rgb, rgba, AnyElement, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled,
 };
 
 /// Theme-compatible GPUI renderer for safety prompts that must not depend on a
@@ -100,6 +100,7 @@ impl gpui::Render for SafetyPrompt {
 /// The standard blocking modal backdrop.
 pub fn alert_backdrop(content: impl IntoElement) -> Div {
     div()
+        .occlude()
         .absolute()
         .inset_0()
         .bg(rgba(0x000000a0))

@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{size, Bounds, StyledText, TextLayout, WindowBounds, WindowOptions};
+use gpui::{size, Bounds, Div, StyledText, TextLayout, WindowBounds, WindowOptions};
 
 const SHORT: &str = "Lab gateway";
 const LONG: &str = "Branch gateway with a long display name that must stay on a single line";
@@ -778,4 +778,146 @@ pub fn verify_new_identity_ssh_key_review(cx: &mut App) {
             window.remove_window();
         })
         .unwrap();
+}
+
+struct AlertHitboxProbe {
+    dialog: Div,
+    hitbox: std::rc::Rc<std::cell::RefCell<Option<gpui::Hitbox>>>,
+}
+
+impl IntoElement for AlertHitboxProbe {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl gpui::Element for AlertHitboxProbe {
+    type RequestLayoutState = <Div as gpui::Element>::RequestLayoutState;
+    type PrepaintState = <Div as gpui::Element>::PrepaintState;
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        gpui::Element::id(&self.dialog)
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.dialog.source_location()
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&gpui::GlobalElementId>,
+        inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
+        self.dialog.request_layout(id, inspector_id, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&gpui::GlobalElementId>,
+        inspector_id: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<gpui::Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let hitbox = self
+            .dialog
+            .prepaint(id, inspector_id, bounds, layout, window, cx);
+        self.hitbox.replace(hitbox.clone());
+        hitbox
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&gpui::GlobalElementId>,
+        inspector_id: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<gpui::Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.dialog
+            .paint(id, inspector_id, bounds, layout, prepaint, window, cx);
+    }
+}
+
+struct AlertHitboxFixture {
+    delete: bool,
+    hitbox: std::rc::Rc<std::cell::RefCell<Option<gpui::Hitbox>>>,
+}
+
+impl Render for AlertHitboxFixture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let button = AppButton::new(
+            "modal-action",
+            if self.delete { "Cancel" } else { "Discard" },
+            ButtonVariant::Secondary,
+        );
+        let dialog = if self.delete {
+            shellumi_ui::components::safety_alert::delete_confirmation_dialog(
+                "host",
+                "Fixture",
+                div().child("Delete"),
+                button,
+            )
+        } else {
+            shellumi_ui::components::safety_alert::unsaved_changes_guard_dialog(
+                "New Host",
+                div().child("Keep Editing"),
+                button,
+                div().child("Save"),
+            )
+        };
+        div()
+            .relative()
+            .size_full()
+            .child(div().id("underlying-host-card").size_full())
+            .child(AlertHitboxProbe {
+                dialog,
+                hitbox: self.hitbox.clone(),
+            })
+    }
+}
+
+/// Inspect the engine's actual blocking hitbox, not only a dialog's appearance.
+pub fn verify_alert_blocks_underlying_clicks(cx: &mut App) {
+    for delete in [false, true] {
+        let handle = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                        None,
+                        size(px(740.0), px(490.0)),
+                        cx,
+                    ))),
+                    ..Default::default()
+                },
+                |_, cx| {
+                    cx.new(|_| AlertHitboxFixture {
+                        delete,
+                        hitbox: Default::default(),
+                    })
+                },
+            )
+            .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+        handle
+            .update(cx, |fixture, window, _| {
+                let hitbox = fixture.hitbox.borrow();
+                let hitbox = hitbox
+                    .as_ref()
+                    .expect("safety backdrop must participate in hit testing");
+                assert_eq!(hitbox.behavior, gpui::HitboxBehavior::BlockMouse);
+                assert_eq!(hitbox.bounds.origin, gpui::point(px(0.0), px(0.0)));
+                assert_eq!(hitbox.bounds.size, window.viewport_size());
+                window.remove_window();
+            })
+            .unwrap();
+    }
 }

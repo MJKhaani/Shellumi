@@ -39,7 +39,11 @@ fn main() {
         ledger.start_case("inventory_editors_guard_content_changes_only");
         shellumi_app::verify_inventory_editor_discard(cx);
         ledger.pass_case("inventory_editors_guard_content_changes_only");
-        ledger.mark_assertions_completed(11);
+        ledger.start_case("modal_backdrop_blocks_full_viewport");
+        cx.update(shellumi_app::verify_alert_blocks_underlying_clicks)
+            .expect("foreground modal pointer checks");
+        ledger.pass_case("modal_backdrop_blocks_full_viewport");
+        ledger.mark_assertions_completed(12);
         ledger.mark_cleanup_completed();
         ledger.mark_quit_requested();
     });
