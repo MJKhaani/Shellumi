@@ -1,5 +1,7 @@
 //! Hosts actions.
 use super::*;
+use crate::winrm_host_options::{winrm_port_is_custom, WinRmHostOptions, WinRmTlsException};
+use shellumi_core::winrm::{WinRmEndpoint, WinRmTransport};
 
 // Existing OS-managed credentials remain usable, but the host editor never
 // silently writes a new password/passphrase to the OS credential store.
@@ -325,10 +327,27 @@ impl Shellumi {
             .as_ref()
             .map(|f| f.draft_generation.wrapping_add(1))
             .unwrap_or(1);
-        let port_is_manual = host.is_some()
-            && caps
-                .default_port
-                .is_some_and(|dp| dp.to_string() != port.trim());
+        let winrm_options = if protocol == ConnectionProtocol::WinRm {
+            WinRmHostOptions::from_config(protocol_config.as_deref())
+        } else {
+            WinRmHostOptions::default()
+        };
+        let default_port = if protocol == ConnectionProtocol::WinRm {
+            Some(winrm_options.transport.default_port())
+        } else {
+            caps.default_port
+        };
+        let port_is_manual =
+            host.is_some() && default_port.is_some_and(|dp| port.trim().parse::<u16>() != Ok(dp));
+
+        let winrm_tls_exception = if host.is_some_and(|host| {
+            winrm_options
+                .allows_tls_exception(host.destination.host(), host.destination.port().get())
+        }) {
+            winrm_options.tls_exception
+        } else {
+            None
+        };
 
         let identity_search = cx.new(|cx| TextInput::new(cx, "", "Search vault identities"));
         cx.observe(&identity_search, |app, field, cx| {
@@ -371,6 +390,8 @@ impl Shellumi {
                 .new(|cx| TextInput::new(cx, &startup_snip, "Startup snippet ID (optional)")),
             protocol,
             protocol_config,
+            winrm_transport: winrm_options.transport,
+            winrm_tls_exception,
             auth_source_kind,
             credential_kind,
             persistence_choice,
@@ -431,7 +452,6 @@ impl Shellumi {
         self.observe_inspector_inputs(
             [
                 &form.name,
-                &form.hostname,
                 &form.username,
                 &form.tags,
                 &form.jump_host,
@@ -448,11 +468,21 @@ impl Shellumi {
             ],
             cx,
         );
+        self.observe_inspector_input(&form.hostname, cx, |app, _, cx| {
+            if let Some(form) = app.form.as_mut() {
+                form.winrm_tls_exception_clear_if_stale(cx);
+            }
+        });
         self.observe_inspector_input(&form.port, cx, |app, field, cx| {
             if let Some(form) = app.form.as_mut() {
                 let value = field.read(cx).value().trim();
-                let caps = shellumi_core::ProtocolCapabilities::for_protocol(form.protocol);
-                form.port_is_manual = !value.is_empty() && value != caps.default_port_str();
+                let default = if form.protocol == ConnectionProtocol::WinRm {
+                    Some(form.winrm_transport.default_port())
+                } else {
+                    shellumi_core::ProtocolCapabilities::for_protocol(form.protocol).default_port
+                };
+                form.port_is_manual = !value.is_empty() && value.parse::<u16>().ok() != default;
+                form.winrm_tls_exception_clear_if_stale(cx);
             }
         });
         self.observe_inspector_input(&form.group, cx, |app, _, _| {
@@ -530,6 +560,55 @@ impl Shellumi {
             HostEditEvent::SetProtocol(protocol) => {
                 self.set_form_protocol(protocol, cx);
                 return;
+            }
+            HostEditEvent::SetWinRmTransport(transport) => {
+                if form.protocol != ConnectionProtocol::WinRm || form.winrm_transport == transport {
+                    return;
+                }
+                let port_is_manual = winrm_port_is_custom(
+                    form.port.read(cx).value(),
+                    form.winrm_transport,
+                    form.port_is_manual,
+                );
+                form.winrm_transport = transport;
+                form.winrm_tls_exception = None;
+                form.port_is_manual = port_is_manual;
+                if !port_is_manual {
+                    form.port.update(cx, |input, cx| {
+                        input.set_value(&transport.default_port().to_string(), cx);
+                    });
+                }
+            }
+            HostEditEvent::ToggleWinRmTlsException => {
+                if form.protocol != ConnectionProtocol::WinRm
+                    || form.winrm_transport != WinRmTransport::Https
+                {
+                    return;
+                }
+                if form.winrm_tls_exception_enabled(cx) {
+                    form.winrm_tls_exception = None;
+                } else {
+                    let Some(exception) =
+                        form.port
+                            .read(cx)
+                            .value()
+                            .trim()
+                            .parse()
+                            .ok()
+                            .and_then(|port| {
+                                WinRmTlsException::new(form.hostname.read(cx).value(), port)
+                            })
+                    else {
+                        self.form_error = Some(
+                            "Enter a valid hostname and port before allowing a TLS exception."
+                                .into(),
+                        );
+                        cx.notify();
+                        return;
+                    };
+                    form.winrm_tls_exception = Some(exception);
+                }
+                self.form_error = None;
             }
             HostEditEvent::SelectIdentity(id) => {
                 form.identity_id = id;
@@ -703,7 +782,14 @@ impl Shellumi {
         }
         let old_caps = shellumi_core::ProtocolCapabilities::for_protocol(form.protocol);
         let new_caps = shellumi_core::ProtocolCapabilities::for_protocol(protocol);
+        let old_default_port = if form.protocol == ConnectionProtocol::WinRm {
+            Some(form.winrm_transport.default_port())
+        } else {
+            old_caps.default_port
+        };
         form.protocol = protocol;
+        form.winrm_transport = WinRmTransport::Https;
+        form.winrm_tls_exception = None;
         if form.persistence_choice == HostPersistenceChoice::SaveAsIdentity {
             form.persistence_choice = HostPersistenceChoice::SessionOnly;
         }
@@ -769,9 +855,8 @@ impl Shellumi {
             form.port_is_manual = false;
         } else {
             let cur_port = form.port.read(cx).value().trim().to_string();
-            let was_old_default = old_caps
-                .default_port
-                .is_some_and(|dp| dp.to_string() == cur_port);
+            let was_old_default =
+                old_default_port.is_some_and(|dp| cur_port.parse::<u16>() == Ok(dp));
             if !form.port_is_manual
                 || cur_port.is_empty()
                 || was_old_default
@@ -1006,9 +1091,10 @@ impl Shellumi {
         };
 
         if proto == ConnectionProtocol::WinRm
-            && shellumi_core::winrm::WinRmEndpoint::from_saved_host(
+            && WinRmEndpoint::from_saved_host_with_transport(
                 destination.host(),
                 destination.port().get(),
+                form.winrm_transport,
             )
             .is_err()
         {
@@ -1254,6 +1340,13 @@ impl Shellumi {
                 cfg.enable_microphone = form.rd_enable_microphone;
                 serde_json::to_string(&cfg).ok()
             }
+            ConnectionProtocol::WinRm => WinRmHostOptions::write(
+                form.protocol_config.as_deref(),
+                form.winrm_transport,
+                form.winrm_tls_exception.as_ref(),
+                destination.host(),
+                destination.port().get(),
+            ),
             ConnectionProtocol::Serial => serial_config_json,
             _ => form.protocol_config.clone(),
         };
@@ -1496,6 +1589,9 @@ impl Shellumi {
                                 .ok()
                         })
                         .unwrap_or_default();
+                    if proto != ConnectionProtocol::WinRm {
+                        WinRmHostOptions::strip(&mut map);
+                    }
                     for stale_key in [
                         "host_secret_ref",
                         "host_key_path",

@@ -54,7 +54,7 @@ impl ConnectionProtocol {
             Self::Local => "Local Terminal",
             Self::Vnc => "VNC",
             Self::Rdp => "RDP",
-            Self::WinRm => "WinRM (HTTPS)",
+            Self::WinRm => "WinRM",
         }
     }
 

@@ -17,6 +17,7 @@ use gpui::{
     div, prelude::*, px, Context, Div, Focusable, FontWeight, IntoElement, ParentElement, Stateful,
     Styled, Window,
 };
+use shellumi_core::winrm::WinRmTransport;
 use shellumi_ui::components::action_icon::ActionIcon;
 
 use crate::hosts_view::{group_search_key, host_group_choices, resolve_host_group};
@@ -195,21 +196,53 @@ impl Shellumi {
                 .child(self.render_detail_row("Username", host.destination.username().to_string()));
         }
         body = body.child(simple_section("Connection Details", conn_items));
-        if host.protocol() == ConnectionProtocol::WinRm && cfg!(target_os = "windows") {
-            let vault_id = self.active_vault_id.clone();
-            let selected_host = host.clone();
+        if host.protocol() == ConnectionProtocol::WinRm {
+            let options = crate::winrm_host_options::WinRmHostOptions::from_config(
+                host.protocol_config.as_deref(),
+            );
+            let mut transport = div().flex().flex_col().gap_2();
+            if options.transport == WinRmTransport::Http {
+                transport = transport.child(caption(
+                    "HTTP uses encrypted WinRM messages but has no TLS certificate check.",
+                ));
+            } else if options
+                .allows_tls_exception(host.destination.host(), host.destination.port().get())
+            {
+                let vault_id = self.active_vault_id.clone();
+                let selected_host = host.clone();
+                transport = transport.child(caption(
+                    "Normal Connect verifies the certificate. Skip it only if you already trust this endpoint.",
+                ));
+                if cfg!(target_os = "windows") {
+                    transport = transport.child(
+                        AppButton::with_icon(
+                            "inspector-winrm-connect-skip-tls-once",
+                            "Connect without TLS verification",
+                            ButtonVariant::Secondary,
+                            ActionIcon::Lock,
+                        )
+                        .on_click(cx.listener(
+                            move |app, _, window, cx| {
+                                app.open_winrm_inspector_exception(
+                                    &selected_host,
+                                    &vault_id,
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )),
+                    );
+                }
+            } else {
+                transport = transport.child(caption("HTTPS verifies the server certificate."));
+            }
             body = body.child(simple_section(
-                "WinRM TLS",
-                div().flex().flex_col().gap_2()
-                    .child(caption("Connect checks the server certificate. Only skip verification if you already trust this endpoint: a network intermediary could impersonate it."))
-                    .child(AppButton::with_icon(
-                        "inspector-winrm-connect-skip-tls-once",
-                        "Skip TLS verification once",
-                        ButtonVariant::Secondary,
-                        ActionIcon::Lock,
-                    ).on_click(cx.listener(move |app, _, window, cx| {
-                        app.open_winrm_inspector_exception(&selected_host, &vault_id, window, cx);
-                    }))),
+                if options.transport == WinRmTransport::Http {
+                    "WinRM over HTTP"
+                } else {
+                    "WinRM over HTTPS"
+                },
+                transport,
             ));
         }
 
@@ -477,6 +510,28 @@ impl Shellumi {
             form_body = form_body.child(inline_notice(None, warning_msg, true));
         }
 
+        if proto == ConnectionProtocol::WinRm {
+            form_body = form_body.child(simple_field(
+                "Transport",
+                super::choices::compact_choices(
+                    "winrm-transport",
+                    [
+                        (WinRmTransport::Https, "HTTPS"),
+                        (WinRmTransport::Http, "HTTP"),
+                    ],
+                    Some(form.winrm_transport),
+                    cx,
+                    move |app, transport, cx| {
+                        app.apply_host_edit(
+                            draft_gen,
+                            crate::HostEditEvent::SetWinRmTransport(transport),
+                            cx,
+                        )
+                    },
+                ),
+            ));
+        }
+
         if proto == ConnectionProtocol::Serial {
             if form.invalid_serial_profile {
                 form_body = form_body.child(inline_notice(
@@ -533,11 +588,28 @@ impl Shellumi {
         form_body = form_body.child(self.render_host_group_picker(form, cx));
 
         if proto == ConnectionProtocol::WinRm {
-            form_body = form_body.child(inline_notice(
-                None,
-                "WinRM opens a remote PowerShell command session over trusted HTTPS. Connect from the Windows app with an explicit password prompt or the password saved to this personal vault.",
-                false,
-            ));
+            if form.winrm_transport == WinRmTransport::Https {
+                let exception = form.winrm_tls_exception_enabled(cx);
+                form_body = form_body.child(
+                    crate::ui::components::toggle_switch(
+                        "winrm-allow-tls-exception",
+                        exception,
+                        "Allow skipping TLS verification",
+                    ).on_click(cx.listener(move |app, _, _, cx| {
+                        app.apply_host_edit(draft_gen, crate::HostEditEvent::ToggleWinRmTlsException, cx);
+                    })),
+                ).child(caption(if exception {
+                    "Shows a separate Connect without TLS verification button after saving. Skipping verification exposes the connection to impersonation."
+                } else {
+                    "Connect verifies the server certificate by default."
+                }));
+            } else {
+                form_body = form_body.child(inline_notice(
+                    None,
+                    "HTTP uses encrypted WinRM messages and Windows authentication, not TLS. Shellumi does not change Windows trust settings.",
+                    false,
+                ));
+            }
         }
         if caps.allows_saved_identity
             || caps.allows_ask_on_connect

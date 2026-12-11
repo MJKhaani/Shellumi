@@ -8,7 +8,7 @@ use crate::{
 use gpui::{div, prelude::*, px, Context, Entity, Focusable, Render, Window};
 use shellumi_core::winrm::{
     session::{WinRmCancellation, WinRmCertificateVerification, WinRmMetrics, WinRmSession},
-    WinRmEndpoint,
+    WinRmEndpoint, WinRmTransport,
 };
 use shellumi_ui::components::{
     action_icon::ActionIcon,
@@ -27,6 +27,8 @@ struct WinRmVaultCredential {
     vault_id: String,
     host_id: i64,
     destination: shellumi_core::SshDestination,
+    transport: WinRmTransport,
+    requires_exception: bool,
     key: shellumi_core::VaultKey,
 }
 
@@ -54,6 +56,20 @@ impl WinRmVaultCredential {
                 || host.auth_dependency_unresolved
             {
                 return Err("The saved WinRM host changed. Reopen it before connecting.");
+            }
+            let options = crate::winrm_host_options::WinRmHostOptions::from_config(
+                host.protocol_config.as_deref(),
+            );
+            if options.transport != self.transport
+                || (self.requires_exception
+                    && !options.allows_tls_exception(
+                        host.destination.host(),
+                        host.destination.port().get(),
+                    ))
+            {
+                return Err(
+                    "The saved WinRM transport or trust setting changed. Reopen this host.",
+                );
             }
             let password = store
                 .resolve_vault_host_password(&host, Some(&self.key))
@@ -147,6 +163,14 @@ impl Shellumi {
             _ => None,
         };
         if let Some(host) = current {
+            let options = crate::winrm_host_options::WinRmHostOptions::from_config(
+                host.protocol_config.as_deref(),
+            );
+            if !options.allows_tls_exception(host.destination.host(), host.destination.port().get())
+            {
+                tracing::debug!("Discarded a stale or disabled WinRM TLS exception");
+                return;
+            }
             self.open_winrm_with_certificate_verification(
                 &host,
                 WinRmCertificateVerification::SkipOnce,
@@ -174,11 +198,15 @@ impl Shellumi {
             cx.notify();
             return;
         }
-        let Ok(endpoint) =
-            WinRmEndpoint::from_saved_host(host.destination.host(), host.destination.port().get())
-        else {
-            self.desktop.message =
-                Some("This saved host has an invalid WinRM HTTPS endpoint.".into());
+        let options = crate::winrm_host_options::WinRmHostOptions::from_config(
+            host.protocol_config.as_deref(),
+        );
+        let Ok(endpoint) = WinRmEndpoint::from_saved_host_with_transport(
+            host.destination.host(),
+            host.destination.port().get(),
+            options.transport,
+        ) else {
+            self.desktop.message = Some("This saved host has an invalid WinRM endpoint.".into());
             tracing::warn!("Rejected an invalid WinRM endpoint");
             cx.notify();
             return;
@@ -195,6 +223,9 @@ impl Shellumi {
                     vault_id: self.active_vault_id.clone(),
                     host_id: host.id,
                     destination: host.destination.clone(),
+                    transport: options.transport,
+                    requires_exception: certificate_verification
+                        == WinRmCertificateVerification::SkipOnce,
                     key,
                 }),
                 _ => {
@@ -359,10 +390,12 @@ impl WinRmSessionView {
         self.info = if self.certificate_verification_skipped {
             tracing::warn!("Using a user-approved, one-attempt WinRM certificate exception");
             "Connecting over HTTPS without verifying the server identity…"
+        } else if endpoint.transport() == WinRmTransport::Http {
+            "Connecting over HTTP with WinRM message encryption…"
         } else {
             "Connecting over verified HTTPS…"
         };
-        tracing::debug!("Starting user-requested WinRM session");
+        tracing::debug!(transport = ?endpoint.transport(), "Starting user-requested WinRM session");
         let task = cx.background_executor().spawn(async move {
             let (username, password) = match vault_credential {
                 Some(credential) => credential.resolve()?,
@@ -712,7 +745,8 @@ impl Render for WinRmSessionView {
                         AppButton::with_icon(
                             "winrm-connect",
                             if pending_exception { "Connect without verification" }
-                            else if self.connection_failed { "Retry with TLS verification" }
+                            else if self.connection_failed && self.endpoint.transport() == WinRmTransport::Https { "Retry with TLS verification" }
+                            else if self.connection_failed { "Retry" }
                             else { "Connect" },
                             ButtonVariant::Primary, ActionIcon::Play,
                         ).on_click(cx.listener(|view, _, _, cx| view.connect(cx)))

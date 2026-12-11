@@ -42,17 +42,23 @@ try {
         $stage = 'input'
         $request = [Console]::ReadLine() | ConvertFrom-Json
         $uri = [Uri]$request.uri
-        if (!$uri.IsAbsoluteUri -or $uri.Scheme -cne 'https' -or $uri.UserInfo -or
-            $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -cne '/wsman' -or
-            !$request.user -or !$request.password) { throw 'Invalid session input' }
+        $explicitHttp = ($request.http_message_encryption -is [bool]) -and ($request.http_message_encryption -eq $true)
+        $isHttps = $uri.Scheme -ceq 'https'
+        $isHttp = $uri.Scheme -ceq 'http'
+        # Only an exact JSON boolean can opt one HTTPS connection out of certificate verification.
+        $skipCertificateVerification = ($request.skip_certificate_verification -is [bool]) -and ($request.skip_certificate_verification -eq $true)
+        if (!$uri.IsAbsoluteUri -or (!$isHttps -and !$isHttp) -or ($isHttp -ne $explicitHttp) -or
+            ($isHttp -and $skipCertificateVerification) -or $uri.UserInfo -or $uri.Query -or
+            $uri.Fragment -or $uri.AbsolutePath -cne '/wsman' -or !$request.user -or
+            !$request.password) { throw 'Invalid session input' }
         $stage = 'credential_setup'
         $secret = ConvertTo-SecureString -String $request.password -AsPlainText -Force
         $credential = [PSCredential]::new($request.user, $secret)
-        # Only an exact JSON boolean can opt this one HTTPS connection out.
-        $skipCertificateVerification = ($request.skip_certificate_verification -is [bool]) -and ($request.skip_certificate_verification -eq $true)
         $request = $null
         $stage = 'options'
         $configuration = New-PSSessionOption -OpenTimeout 12000 -OperationTimeout 30000 -ProxyAccessType NoProxyServer -MaximumRedirection 0 -MaximumReceivedDataSizePerCommand 1048576 -MaximumReceivedObjectSize 262144
+        # Negotiate must protect WS-Management messages, including when TLS is absent.
+        $configuration.NoEncryption = $false
         $configuration.SkipCACheck = $skipCertificateVerification
         $configuration.SkipCNCheck = $skipCertificateVerification
         $configuration.SkipRevocationCheck = $skipCertificateVerification

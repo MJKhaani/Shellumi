@@ -14,13 +14,53 @@ const IDENTIFY: &str = concat!(
     r#"<s:Header/><s:Body><i:Identify xmlns:i="http://schemas.dmtf.org/wbem/wsman/identity/1/wsmanidentity.xsd"/></s:Body></s:Envelope>"#,
 );
 
-/// An explicitly chosen WinRM HTTPS URL. HTTP, embedded credentials, query strings and
-/// fragments are not valid endpoints. Without an explicit port, use WinRM's HTTPS port.
+/// Authenticated desktop transport. HTTPS is the default; HTTP is an explicit
+/// choice and uses Negotiate with WS-Management message encryption.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WinRmTransport {
+    #[default]
+    Https,
+    Http,
+}
+
+impl WinRmTransport {
+    pub const fn default_port(self) -> u16 {
+        match self {
+            Self::Https => 5986,
+            Self::Http => 5985,
+        }
+    }
+
+    const fn scheme(self) -> &'static str {
+        match self {
+            Self::Https => "https",
+            Self::Http => "http",
+        }
+    }
+
+    const fn scheme_prefix(self) -> &'static str {
+        match self {
+            Self::Https => "https://",
+            Self::Http => "http://",
+        }
+    }
+}
+
+/// A validated WinRM endpoint. The public URL parser remains HTTPS-only for
+/// the anonymous probe; desktop hosts must choose HTTP explicitly.
 #[derive(Clone, PartialEq, Eq)]
 pub struct WinRmEndpoint(Url);
 
 impl WinRmEndpoint {
     pub fn from_saved_host(host: &str, port: u16) -> Result<Self, WinRmProbeError> {
+        Self::from_saved_host_with_transport(host, port, WinRmTransport::Https)
+    }
+
+    pub fn from_saved_host_with_transport(
+        host: &str,
+        port: u16,
+        transport: WinRmTransport,
+    ) -> Result<Self, WinRmProbeError> {
         if host.is_empty()
             || host
                 .chars()
@@ -39,23 +79,43 @@ impl WinRmEndpoint {
         } else {
             host.to_owned()
         };
-        Self::parse(&format!("https://{host}:{port}/wsman"))
+        Self::parse_for_transport(
+            &format!("{}{host}:{port}/wsman", transport.scheme_prefix()),
+            transport,
+        )
     }
 
     pub fn parse(value: &str) -> Result<Self, WinRmProbeError> {
-        if !value.starts_with("https://")
+        Self::parse_for_transport(value, WinRmTransport::Https)
+    }
+
+    pub fn transport(&self) -> WinRmTransport {
+        if self.0.scheme() == "http" {
+            WinRmTransport::Http
+        } else {
+            WinRmTransport::Https
+        }
+    }
+
+    fn parse_for_transport(
+        value: &str,
+        transport: WinRmTransport,
+    ) -> Result<Self, WinRmProbeError> {
+        let rest = value
+            .strip_prefix(transport.scheme_prefix())
+            .ok_or(WinRmProbeError::InvalidEndpoint)?;
+        let authority = rest.split('/').next().unwrap_or_default();
+        if authority.is_empty()
+            || authority.contains('@')
             || value
                 .chars()
                 .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
-            || value[8..]
-                .split('/')
-                .next()
-                .is_some_and(|a| a.contains('@'))
         {
             return Err(WinRmProbeError::InvalidEndpoint);
         }
         let mut url = Url::parse(value).map_err(|_| WinRmProbeError::InvalidEndpoint)?;
-        if !url.has_host()
+        if url.scheme() != transport.scheme()
+            || !url.has_host()
             || !url.username().is_empty()
             || url.password().is_some()
             || url.port() == Some(0)
@@ -64,12 +124,8 @@ impl WinRmEndpoint {
         {
             return Err(WinRmProbeError::InvalidEndpoint);
         }
-        // The URL crate removes an explicitly supplied scheme-default port (443).
-        // Test the original authority so that an explicit :443 still means port 443.
-        let authority = value[8..].split('/').next().unwrap_or_default();
-        if authority.is_empty() {
-            return Err(WinRmProbeError::InvalidEndpoint);
-        }
+        // URL removes explicit scheme-default ports (443/80). Preserve those
+        // values instead of replacing them with WinRM's 5986/5985.
         let explicit_port = authority
             .rsplit_once(':')
             .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()));
@@ -77,7 +133,7 @@ impl WinRmEndpoint {
             if authority.ends_with(':') {
                 return Err(WinRmProbeError::InvalidEndpoint);
             }
-            url.set_port(Some(5986))
+            url.set_port(Some(transport.default_port()))
                 .map_err(|_| WinRmProbeError::InvalidEndpoint)?;
         }
         if url.path() == "/" {
@@ -159,6 +215,9 @@ pub async fn identify_winrm(endpoint: &WinRmEndpoint) -> Result<(), WinRmProbeEr
 }
 
 async fn identify_inner(endpoint: &WinRmEndpoint) -> Result<(), WinRmProbeError> {
+    if endpoint.transport() != WinRmTransport::Https {
+        return Err(WinRmProbeError::InvalidEndpoint);
+    }
     let client = reqwest::Client::builder()
         .use_rustls_tls()
         .https_only(true)
@@ -240,6 +299,58 @@ fn parse_identify_response(body: &[u8]) -> Result<(), WinRmProbeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn winrm_desktop_http_is_explicit_and_keeps_the_wsman_authority() {
+        assert_eq!(WinRmTransport::default(), WinRmTransport::Https);
+        assert_eq!(WinRmTransport::Https.default_port(), 5986);
+        assert_eq!(WinRmTransport::Http.default_port(), 5985);
+        let endpoint =
+            WinRmEndpoint::from_saved_host_with_transport("::1", 5985, WinRmTransport::Http)
+                .unwrap();
+        assert_eq!(endpoint.transport(), WinRmTransport::Http);
+        assert_eq!(endpoint.0.as_str(), "http://[::1]:5985/wsman");
+        let standard = WinRmEndpoint::from_saved_host_with_transport(
+            "winrm.example",
+            80,
+            WinRmTransport::Http,
+        )
+        .unwrap();
+        assert_eq!(standard.0.port_or_known_default(), Some(80));
+        for host in [
+            "http://example",
+            "foo/path",
+            "user@host",
+            "host:5985",
+            "bad%00host",
+            " host",
+        ] {
+            assert!(WinRmEndpoint::from_saved_host_with_transport(
+                host,
+                5985,
+                WinRmTransport::Http
+            )
+            .is_err());
+        }
+        assert!(
+            WinRmEndpoint::from_saved_host_with_transport("host", 0, WinRmTransport::Http).is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn desktop_http_endpoint_cannot_be_used_for_the_anonymous_probe() {
+        let endpoint = WinRmEndpoint::from_saved_host_with_transport(
+            "example.invalid",
+            5985,
+            WinRmTransport::Http,
+        )
+        .unwrap();
+        assert_eq!(
+            identify_winrm(&endpoint).await,
+            Err(WinRmProbeError::InvalidEndpoint)
+        );
+        assert!(WinRmEndpoint::parse("http://example.invalid:5985/wsman").is_err());
+    }
 
     #[test]
     fn winrm_saved_host_cannot_override_scheme_path_or_authority() {

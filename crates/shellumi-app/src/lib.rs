@@ -72,6 +72,7 @@ mod native_clipboard;
 pub mod session;
 mod sftp_controller;
 mod sftp_editor;
+mod winrm_host_options;
 pub use sftp_editor::{
     byte_to_utf16, range_from_utf16, range_to_utf16, utf16_to_byte, CodeEditorView,
 };
@@ -1998,6 +1999,8 @@ impl PersistedHostAuth {
 #[derive(Clone, Debug)]
 pub(crate) enum HostEditEvent {
     SetProtocol(ConnectionProtocol),
+    SetWinRmTransport(shellumi_core::winrm::WinRmTransport),
+    ToggleWinRmTlsException,
     SelectIdentity(Option<i64>),
     SetAuthSource(HostAuthSourceKind),
     SetCredentialKind(shellumi_core::CredentialKind),
@@ -2045,6 +2048,8 @@ struct HostForm {
     startup_snippet: Entity<TextInput>,
     protocol: ConnectionProtocol,
     protocol_config: Option<String>,
+    winrm_transport: shellumi_core::winrm::WinRmTransport,
+    winrm_tls_exception: Option<winrm_host_options::WinRmTlsException>,
     auth_source_kind: HostAuthSourceKind,
     credential_kind: shellumi_core::CredentialKind,
     persistence_choice: HostPersistenceChoice,

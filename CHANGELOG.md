@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Add explicit WinRM HTTP with encrypted messages and a saved, endpoint-bound setting for showing the HTTPS certificate exception action.
 - Enable clipboard sharing in new interactive RDP and VNC tabs with an icon and a per-tab toggle.
 - Move the one-attempt WinRM TLS exception into the Host Inspector and open saved-password sessions directly in a terminal-style tab.
 - Complete RDP clipboard negotiation even when the local clipboard has no data.

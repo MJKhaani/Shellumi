@@ -495,6 +495,8 @@ pub struct PortableProtocolSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_logo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winrm_transport: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_credentials_required: Option<bool>,
@@ -559,6 +561,13 @@ impl PortableProtocolSettings {
         {
             map.remove("host_logo");
         }
+        if !matches!(
+            map.get("winrm_transport")
+                .and_then(serde_json::Value::as_str),
+            Some("https" | "http")
+        ) {
+            map.remove("winrm_transport");
+        }
         let mut settings: Self =
             serde_json::from_value(serde_json::Value::Object(map.clone())).ok()?;
         let has_key = map
@@ -595,6 +604,9 @@ impl PortableProtocolSettings {
                 .is_some_and(|name| shellumi_core::host_logo::icon_name(name).is_some())
             {
                 map.remove("host_logo");
+            }
+            if !matches!(self.winrm_transport.as_deref(), Some("https" | "http")) {
+                map.remove("winrm_transport");
             }
         }
         if val.as_object().is_some_and(|m| m.is_empty()) {
@@ -716,6 +728,106 @@ async fn winrm_host_reopens_as_a_distinct_protocol_without_a_credential() {
     assert_eq!(host.protocol(), shellumi_core::ConnectionProtocol::WinRm);
     assert_eq!(host.destination, destination);
     assert!(host.identity_id.is_none());
+}
+
+/// A synchronized snapshot may update the transport and endpoint, but never
+/// grants permission to offer an unchecked TLS attempt. Recover an allowance
+/// from the receiving device only while its exact WinRM HTTPS endpoint survives.
+pub(crate) fn retain_local_winrm_tls_exception(
+    local_raw: Option<&str>,
+    merged: Option<String>,
+    protocol: &str,
+    hostname: &str,
+    port: u16,
+) -> Option<String> {
+    if protocol != "winrm"
+        || shellumi_core::winrm::WinRmEndpoint::from_saved_host(hostname, port).is_err()
+    {
+        return merged;
+    }
+    let local = local_raw.and_then(|raw| {
+        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok()
+    });
+    let Some(local) = local else {
+        return merged;
+    };
+    let Some(exception) = local
+        .get("winrm_tls_exception")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return merged;
+    };
+    if !matches!(
+        local.get("winrm_transport").map(serde_json::Value::as_str),
+        None | Some(Some("https"))
+    ) || exception.len() != 2
+        || exception
+            .get("hostname")
+            .and_then(serde_json::Value::as_str)
+            != Some(hostname)
+        || exception.get("port").and_then(serde_json::Value::as_u64) != Some(u64::from(port))
+    {
+        return merged;
+    }
+    let mut map = merged
+        .as_deref()
+        .and_then(|raw| {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok()
+        })
+        .unwrap_or_default();
+    if !matches!(
+        map.get("winrm_transport").map(serde_json::Value::as_str),
+        None | Some(Some("https"))
+    ) {
+        return merged;
+    }
+    map.insert(
+        "winrm_tls_exception".into(),
+        serde_json::Value::Object(exception.clone()),
+    );
+    serde_json::to_string(&map).ok()
+}
+
+#[cfg(test)]
+#[test]
+fn portable_winrm_transport_does_not_export_or_create_tls_exceptions() {
+    let local = r#"{"winrm_transport":"https","winrm_tls_exception":{"hostname":"host.invalid","port":5986}}"#;
+    let imported = r#"{"winrm_transport":"http","winrm_tls_exception":{"hostname":"host.invalid","port":5986}}"#;
+    let portable = PortableProtocolSettings::from_local_json(Some(imported)).unwrap();
+    let raw = portable.to_sanitized_json().unwrap();
+    assert_eq!(raw, r#"{"winrm_transport":"http"}"#);
+    let remote_http = merge_synced_protocol_config(Some(local), Some(&portable), None);
+    assert!(!retain_local_winrm_tls_exception(
+        Some(local),
+        remote_http,
+        "winrm",
+        "host.invalid",
+        5986,
+    )
+    .unwrap()
+    .contains("winrm_tls_exception"));
+    let merged_https = merge_synced_protocol_config(None, None, Some(local));
+    assert!(!merged_https
+        .as_ref()
+        .unwrap()
+        .contains("winrm_tls_exception"));
+    for (previous, host, port, expected) in [
+        (Some(local), "host.invalid", 5986, true),
+        (Some(local), "host.invalid", 5985, false),
+        (Some(local), "other.invalid", 5986, false),
+        (None, "host.invalid", 5986, false),
+    ] {
+        let merged =
+            retain_local_winrm_tls_exception(previous, merged_https.clone(), "winrm", host, port);
+        assert_eq!(merged.unwrap().contains("winrm_tls_exception"), expected);
+    }
+    let invalid = PortableProtocolSettings::from_local_json(Some(
+        r#"{"winrm_transport":true,"auth_mode":"ask"}"#,
+    ))
+    .unwrap()
+    .to_sanitized_json()
+    .unwrap();
+    assert_eq!(invalid, r#"{"auth_mode":"ask"}"#);
 }
 
 /// Merge an incoming portable host configuration with the receiving device's
@@ -10010,7 +10122,13 @@ impl HostStore {
             .as_ref()
             .filter(|host| host.destination == destination && host.protocol == payload.protocol)
             .and_then(|host| host.protocol_config.as_deref());
-        let config = merge_synced_protocol_config(local, portable.as_ref(), None);
+        let config = retain_local_winrm_tls_exception(
+            local,
+            merge_synced_protocol_config(local, portable.as_ref(), None),
+            protocol.as_str(),
+            destination.host(),
+            destination.port().get(),
+        );
         let id = if let Some(existing) = existing {
             self.update_full(
                 existing.id,

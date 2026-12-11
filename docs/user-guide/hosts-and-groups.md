@@ -135,18 +135,26 @@ On a fresh installation, sign into the same Google account, then choose **Restor
 
 ## WinRM PowerShell (experimental)
 
-In the Windows desktop app, choose **Hosts → New host → Connection Type → WinRM (HTTPS)**.
-Enter the Windows hostname that matches its certificate, the HTTPS listener
-port (default **5986**), and a Windows username. Save the host, then choose
-**Connect to host**. Choose **Ask on Connect**, or choose **Enter Credentials**
-to store the WinRM password in the encrypted default personal vault. The
-manual encrypted credential backup can restore that password on another
-device. Shellumi never reuses an SSH or RDP identity. The Windows host
-must have WinRM HTTPS configured at `/wsman` and a PowerShell remoting endpoint
-accessible to that account. Use a certificate trusted by the Windows client.
-For a listener you independently trust, select the saved host to open its **Inspector → WinRM TLS**, then choose **Skip TLS verification once**. The normal Connect action always verifies the certificate. The exception applies to only that attempt, even if it fails; it is not saved on the host.
-HTTPS still encrypts traffic, but an intermediary could impersonate the server
-or intercept your sign-in. Prefer trusting the server certificate instead.
+In the Windows desktop app, choose **Hosts → New host → Protocol → WinRM**.
+Select **HTTPS** (default port **5986**) or **HTTP** (default port **5985**) to
+match the server’s listener and enter the host and Windows account. The server
+must expose `/wsman` and authorize that account for PowerShell remoting.
+**Ask when connecting** prompts each time; **Enter credentials** can save the
+password in the encrypted default personal vault. Shellumi does not reuse an
+SSH or RDP identity.
+
+HTTPS is the default and recommended option. For a known HTTPS server you
+independently trust, edit the host, enable **Allow skipping TLS verification**,
+and save. The Host Inspector then offers **Connect without TLS verification**
+for one attempt. Normal **Connect** still verifies, and the setting is off by
+default and tied to the saved address and port. Turn it off in **Edit** to
+remove the extra button. The exception allowance is not sent through ordinary inventory sync. Skipping verification can allow impersonation.
+
+HTTP still requires Negotiate authentication with encrypted WinRM messages;
+it has no TLS server certificate to verify. Shellumi does not turn off
+message encryption, change Windows TrustedHosts, or automatically fall back
+from HTTPS to HTTP. For workgroup or IP-address connections, Windows can
+require further trust setup; prefer a verified HTTPS listener in that case.
 
 WinRM opens in a tab alongside your other sessions. A saved password starts the connection immediately; otherwise enter your Windows account and password in the compact prompt. Enter a PowerShell command at the bottom and press **Enter** or **Run**; output appears above it. This is a
 command-and-output console, not a PTY; interactive remote prompts and

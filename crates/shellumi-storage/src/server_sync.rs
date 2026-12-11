@@ -3702,10 +3702,16 @@ async fn apply_change_item_inner(
                         (None, None)
                     };
 
-                    let merged_protocol_config = crate::merge_synced_protocol_config(
+                    let merged_protocol_config = crate::retain_local_winrm_tls_exception(
                         local_protocol_config.as_deref(),
-                        payload.portable_settings.as_ref(),
-                        payload.protocol_config.as_deref(),
+                        crate::merge_synced_protocol_config(
+                            local_protocol_config.as_deref(),
+                            payload.portable_settings.as_ref(),
+                            payload.protocol_config.as_deref(),
+                        ),
+                        payload.protocol.as_str(),
+                        payload.hostname.as_str(),
+                        payload.port,
                     );
 
                     if let Some(id) = existing_id {

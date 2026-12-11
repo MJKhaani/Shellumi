@@ -21,7 +21,7 @@ Technical architecture of Shellumi's 8-crate Rust workspace, storage, connection
 
 ## Experimental WinRM foundation
 
-`shellumi_core::winrm` owns the typed HTTPS endpoint and the single anonymous
+`shellumi_core::winrm` owns the typed endpoint. HTTPS remains mandatory for the single anonymous
 WS-Management Identify exchange used by the [CLI probe](../reference/cli.md#winrm-https-endpoint-check-experimental).
 It does not read the host inventory, run a poller, accept credentials or create
 a session. Neither RDP nor SSH transport state participates in this check.
@@ -31,12 +31,14 @@ The experimental Windows desktop session uses the distinct `winrm` stored
 protocol and a GPUI command/output view hosted in a standard workspace session
 tab. Core starts the system
 Windows PowerShell bridge with no profile or interactive local console;
-the fixed worker opens one HTTPS PSSession and forwards explicit commands only
-to that runspace. Rust passes the username and password on a private stdin
+the fixed worker opens one Negotiate PSSession and forwards explicit commands only
+to that runspace. HTTPS is the default, and an explicit HTTP profile uses
+encrypted WS-Management messages without changing Windows trust policy. Rust passes the username and password on a private stdin
 pipe, discards serialized request bytes after use, and classifies bounded
-response frames. The tab consumes its one-attempt TLS exception before launching
-the worker; the bridge applies it only to that typed HTTPS endpoint and disables
-redirects and proxies regardless of the option. Closing the tab or locking or
+response frames. The saved host can allow an explicit one-attempt TLS exception from its Inspector.
+The tab consumes the request before launching the worker; the bridge applies it
+only to that exact HTTPS endpoint. There is no automatic transport downgrade;
+redirects and proxies are disabled for both transports. Closing the tab or locking or
 switching its vault fences the in-flight
 session generation, clears credential inputs, and closes the worker. WinRM does not use terminal PTYs, RDP,
 Quick Connect, or the resource polling engine.

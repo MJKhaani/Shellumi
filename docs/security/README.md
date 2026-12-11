@@ -27,14 +27,21 @@ hostname exception.
 
 
 The Windows desktop WinRM session is separate from the probe. It launches
-Windows PowerShell from the OS system directory, uses a fixed helper script
-and explicit Negotiate authentication over HTTPS, and verifies the certificate
-chain, hostname, and revocation by default. A user may skip these checks for
-one explicit attempt from the saved host’s WinRM Inspector. This does not change the OS trust store
-or apply to future attempts. The exception permits an intermediary to
-impersonate the server; trust the appropriate CA and use the matching
-hostname whenever possible. HTTP, redirection, credential delegation, and
-proxy use stay disabled even for that attempt. The password
+Windows PowerShell from the OS system directory and uses a fixed helper script
+with explicit Negotiate authentication. HTTPS is the default and checks the
+certificate chain, hostname, and revocation. A host can opt into displaying
+a separate one-attempt exception button in its Inspector. Normal Connect
+always verifies HTTPS. The preference is bound to the saved host and port;
+it is not exported through portable inventory sync, and never changes system trust.
+Using the separate button permits an intermediary
+to impersonate the server; prefer trusting the appropriate CA instead.
+
+Explicitly configured HTTP still requires encrypted WS-Management messages.
+Windows decides whether its authentication/trust rules permit the connection;
+the app never changes TrustedHosts or enables unencrypted traffic. HTTP gives
+no TLS certificate validation, and no failure automatically downgrades HTTPS.
+Redirects, credential delegation, and proxy use stay disabled.
+The password
 is supplied on the child's private input pipe for that connection only,
 never on its command line or in its environment and logs. A host-specific
 password explicitly saved in the personal vault is encrypted and bound to

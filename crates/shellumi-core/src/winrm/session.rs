@@ -1,5 +1,5 @@
 //! Windows-only, credential-scoped PowerShell remoting worker.
-use super::WinRmEndpoint;
+use super::{WinRmEndpoint, WinRmTransport};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use std::{
@@ -178,7 +178,7 @@ pub enum WinRmCertificateVerification {
 
 /// Translate the private helper’s fixed categories without passing through data
 /// from its response, even if it returns an unexpected value.
-fn connect_failure(packet: &Packet) -> &'static str {
+fn connect_failure(packet: &Packet, transport: WinRmTransport) -> &'static str {
     let reason = if packet.kind == "connect_error" {
         match packet.value.as_str() {
             "input" => "input",
@@ -195,12 +195,14 @@ fn connect_failure(packet: &Packet) -> &'static str {
     };
     tracing::warn!(reason, "WinRM connection could not be opened");
     match reason {
-        "input" => "The Windows WinRM helper rejected the HTTPS endpoint or account input.",
+        "input" => "The Windows WinRM helper rejected the endpoint or account input.",
         "credential_setup" => "Windows PowerShell could not prepare the account for WinRM.",
         "options" => "Windows PowerShell could not configure WinRM. Check the local Windows PowerShell 5.1 installation.",
         "tls" => "WinRM could not establish TLS. Check the HTTPS listener and its certificate.",
         "access" => "WinRM sign-in was denied. Check DOMAIN\\user or COMPUTER\\user and PowerShell remoting permissions. RDP access alone does not grant WinRM access.",
+        "listener" if transport == WinRmTransport::Http => "Could not reach the WinRM HTTP listener. Check the host, listener port (usually 5985), WinRM service, and Windows firewall.",
         "listener" => "Could not reach the WinRM HTTPS listener. Check the host, listener port (usually 5986), WinRM service, and Windows firewall.",
+        "connect" if transport == WinRmTransport::Http => "Windows PowerShell could not open an encrypted WinRM HTTP session. Check the HTTP listener, Windows client trust policy, and PowerShell remoting permissions.",
         "connect" => "Windows PowerShell could not open a WinRM session. Check the HTTPS listener and the account’s PowerShell remoting permissions.",
         _ => "The Windows WinRM helper returned an unexpected connection response.",
     }
@@ -216,6 +218,12 @@ impl WinRmSession {
     ) -> Result<Self, &'static str> {
         if endpoint.0.path() != "/wsman" {
             return Err("The WinRM desktop endpoint must use /wsman.");
+        }
+        let endpoint_transport = endpoint.transport();
+        if endpoint_transport == WinRmTransport::Http
+            && certificate_verification == WinRmCertificateVerification::SkipOnce
+        {
+            return Err("The WinRM TLS certificate exception is only available for HTTPS.");
         }
         if username.is_empty()
             || username.len() > 256
@@ -249,6 +257,7 @@ impl WinRmSession {
             user: &'a str,
             password: &'a str,
             skip_certificate_verification: bool,
+            http_message_encryption: bool,
         }
         let mut request = Zeroizing::new(Vec::new());
         serde_json::to_writer(
@@ -259,6 +268,7 @@ impl WinRmSession {
                 password: &password,
                 skip_certificate_verification: certificate_verification
                     == WinRmCertificateVerification::SkipOnce,
+                http_message_encryption: endpoint_transport == WinRmTransport::Http,
             },
         )
         .map_err(|_| "Could not format the WinRM connection request.")?;
@@ -267,7 +277,7 @@ impl WinRmSession {
         drop(password);
         let packet = transport.read_response()?;
         if packet.kind != "ready" {
-            return Err(connect_failure(&packet));
+            return Err(connect_failure(&packet, endpoint_transport));
         }
         tracing::debug!("Windows PowerShell established a WinRM session");
         Ok(transport)
@@ -355,13 +365,28 @@ mod tests {
     }
 
     #[test]
-    fn winrm_packaged_bridge_rejects_cleartext_before_connecting() {
-        let reply = bridge_response(
-            start_worker().expect("launch trusted Windows PowerShell"),
-            br#"{"uri":"http://127.0.0.1:1/wsman","user":"synthetic","password":"never-echo-credential","skip_certificate_verification":true}"#,
-        );
-        assert_eq!(reply.kind, "connect_error");
-        assert_eq!(reply.value, "input");
+    fn winrm_bridge_rejects_http_without_explicit_opt_in_or_with_tls_skip() {
+        for options in [
+            serde_json::json!({}),
+            serde_json::json!({"http_message_encryption":"true"}),
+            serde_json::json!({"http_message_encryption":true,"skip_certificate_verification":true}),
+        ] {
+            let mut request = serde_json::json!({
+                "uri":"http://127.0.0.1:1/wsman",
+                "user":"synthetic",
+                "password":"never-echo-credential"
+            });
+            request
+                .as_object_mut()
+                .unwrap()
+                .extend(options.as_object().unwrap().clone());
+            let reply = bridge_response(
+                start_worker().expect("launch trusted Windows PowerShell"),
+                request.to_string().as_bytes(),
+            );
+            assert_eq!(reply.kind, "connect_error");
+            assert_eq!(reply.value, "input");
+        }
     }
 
     #[test]
@@ -389,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn winrm_bridge_applies_certificate_exception_only_for_json_true() {
+    fn winrm_bridge_keeps_message_encryption_and_checks_certificate_options() {
         // Use real Windows PowerShell to build the production options; intercept only
         // the network call so CI can inspect the options without credentials or a listener.
         let remote_call = "$session = New-PSSession -ConnectionUri $uri -Authentication Negotiate -Credential $credential -SessionOption $configuration";
@@ -398,7 +423,8 @@ mod tests {
             .replacen(
                 remote_call,
                 r#"$observed = @{
-            https = ($uri.Scheme -ceq 'https')
+            scheme = $uri.Scheme
+            message_encryption = (!$configuration.NoEncryption)
             path = $uri.AbsolutePath
             ca = $configuration.SkipCACheck
             hostname = $configuration.SkipCNCheck
@@ -417,17 +443,19 @@ mod tests {
                 r#"Send-Response 'fixture_error' ("{0} ({1}) at line {2}" -f $_.Exception.GetType().Name, $_.FullyQualifiedErrorId, $_.InvocationInfo.ScriptLineNumber)"#,
                 1,
             );
-        for (option, expected_skip) in [
-            (serde_json::Value::Null, false),
-            (serde_json::Value::Bool(false), false),
-            (serde_json::json!("true"), false),
-            (serde_json::Value::Bool(true), true),
+        for (scheme, port, option, expected_skip) in [
+            ("https", 5986, serde_json::Value::Null, false),
+            ("https", 5986, serde_json::Value::Bool(false), false),
+            ("https", 5986, serde_json::json!("true"), false),
+            ("https", 5986, serde_json::Value::Bool(true), true),
+            ("http", 5985, serde_json::Value::Bool(false), false),
         ] {
             let request = serde_json::json!({
-                "uri": "https://winrm.example.invalid:5986/wsman",
+                "uri": format!("{scheme}://winrm.example.invalid:{port}/wsman"),
                 "user": "synthetic",
                 "password": "never-echo-credential",
                 "skip_certificate_verification": option,
+                "http_message_encryption": scheme == "http",
             });
             let reply = bridge_response(
                 launch_worker(&script).expect("launch trusted Windows PowerShell"),
@@ -435,7 +463,7 @@ mod tests {
             );
             assert_eq!(
                 reply.kind, "tested",
-                "PowerShell fixture failed for TLS input {option}: {}",
+                "PowerShell fixture failed for {scheme} and TLS input {option}: {}",
                 reply.value
             );
             let observed: serde_json::Value =
@@ -443,7 +471,8 @@ mod tests {
             assert_eq!(
                 observed,
                 serde_json::json!({
-                    "https": true,
+                    "scheme": scheme,
+                    "message_encryption": true,
                     "path": "/wsman",
                     "ca": expected_skip,
                     "hostname": expected_skip,
@@ -471,13 +500,38 @@ mod metrics_tests {
             ("connect", "could not open"),
             ("never-echo-this-payload", "unexpected"),
         ] {
-            let error = connect_failure(&Packet {
-                kind: "connect_error".into(),
-                value: category.into(),
-            });
+            let error = connect_failure(
+                &Packet {
+                    kind: "connect_error".into(),
+                    value: category.into(),
+                },
+                WinRmTransport::Https,
+            );
             assert!(error.contains(hint), "{error}");
             assert!(!error.contains("never-echo-this-payload"), "{error}");
         }
+    }
+
+    #[test]
+    fn winrm_refuses_a_certificate_exception_over_http_before_startup() {
+        let endpoint = WinRmEndpoint::from_saved_host_with_transport(
+            "example.invalid",
+            5985,
+            WinRmTransport::Http,
+        )
+        .unwrap();
+        let error = WinRmSession::connect(
+            endpoint,
+            "synthetic".into(),
+            Zeroizing::new("fixture-only".into()),
+            WinRmCertificateVerification::SkipOnce,
+            WinRmCancellation::default(),
+        )
+        .err();
+        assert_eq!(
+            error,
+            Some("The WinRM TLS certificate exception is only available for HTTPS.")
+        );
     }
 
     #[test]

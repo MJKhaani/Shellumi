@@ -37,7 +37,7 @@ This document describes how Shellumi verifies each remote protocol and synchroni
 - **Live Shellumi Server Verification:** `NOT TESTED` in automated CI against a live Shellumi Server instance; see [Known Issues](../project/known-issues.md) for remaining multi-device edge cases.
 
 
-### Desktop WinRM HTTPS (manual, not tested)
+### Desktop WinRM HTTP and HTTPS (manual, not tested)
 
 On a disposable Windows listener, configure a certificate trusted and matching
 the hostname on the test Windows client. Save a WinRM host in the Host
@@ -45,11 +45,18 @@ inspector, connect with a test account, and run a harmless hostname query.
 Verify the result is from the remote host. Repeat with a wrong password, a
 hostname mismatch and an untrusted certificate: none should reach Connected
 by default. On the disposable untrusted listener only, check that enabling
-**Skip TLS verification once** in the saved host Inspector permits that explicit
-attempt over HTTPS. Confirm the connected tab continues showing the warning.
+**Allow skipping TLS verification** in the host editor, save, then use the Inspector’s
+**Connect without TLS verification** action for that explicit attempt over HTTPS. Confirm the connected tab continues showing the warning.
 Disconnect and try again without enabling the option: the next attempt must
 verify the certificate. Verify a failed attempt also consumes the opt-in and
 opening a second tab with Connect starts with verification enabled. Confirm a saved password starts without a second Connect click and an unsaved password uses the centered prompt.
+Then choose HTTP on a disposable listener that supports encrypted Negotiate
+and verify the default port is 5985 and the authenticated command works.
+Confirm HTTP never offers a TLS exception, existing hosts still open HTTPS by
+default, and no attempt retries with a different scheme. Check that changing
+the address or port disables the saved exception and that disabling the option
+removes the separate Inspector button.
+
 Verify WinRM opens beside other session tabs without a new window, and remains
 connected when switching tabs. Verify closing the tab, locking its vault, and
 switching to another vault stop its worker during connection and after login. Confirm no credential
