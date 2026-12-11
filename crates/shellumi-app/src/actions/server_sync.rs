@@ -228,7 +228,7 @@ impl Shellumi {
         let old_vault = self.active_vault_id.clone();
         if old_vault != vault_id {
             self.cancel_shared_rdp_in_vault(&old_vault, cx);
-            self.close_winrm_windows(&old_vault, cx);
+            self.close_winrm_tabs(&old_vault, cx);
         }
         self.invalidate_invitation_scope();
         self.active_vault_id = vault_id;

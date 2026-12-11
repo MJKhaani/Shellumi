@@ -140,12 +140,13 @@ device. Shellumi never reuses an SSH or RDP identity. The Windows host
 must have WinRM HTTPS configured at `/wsman`, a certificate trusted by the
 Windows client, and a PowerShell remoting endpoint accessible to that account.
 
-Run one PowerShell command at a time with **Run remotely**. Output appears in
-the same window. This is a command-and-output console, not a PTY; interactive
-remote prompts and full-screen programs are not supported. Close the window or
+WinRM opens in a tab alongside your other sessions. Run one PowerShell command
+at a time with **Run remotely**; its output appears in that tab. This is a
+command-and-output console, not a PTY; interactive remote prompts and
+full-screen programs are not supported. Close the tab or
 choose **Disconnect** to close the helper. Disconnect interrupts the local
 request; a command already started remotely might continue on the Windows host.
-Locking or switching the originating vault closes its WinRM windows.
+Locking or switching the originating vault closes its WinRM tabs.
 
 The authenticated session requires Windows PowerShell 5.1 on the Windows
 client. macOS and Linux can keep the host profile but cannot open the session

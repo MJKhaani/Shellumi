@@ -172,6 +172,10 @@ impl Shellumi {
         let Some(tab) = self.tabs.get(active_idx) else {
             return;
         };
+        if tab.kind == SessionKind::WinRm {
+            // Credentials are entered through the tab; this shortcut must not replay them.
+            return;
+        }
         if let Some(pane) = tab.panes.get(tab.active_pane_idx) {
             if pane.kind == SessionKind::Serial {
                 self.reconnect_serial_pane(tab.id, pane.id, cx);

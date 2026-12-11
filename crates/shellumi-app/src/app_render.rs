@@ -31,7 +31,7 @@ impl Render for Shellumi {
                 }
                 PendingWindowAction::CloseWindow => {
                     self.inspector_coordinator.close();
-                    self.close_all_winrm_windows(cx);
+                    self.close_all_winrm_tabs(cx);
                     self.approved_close_once = true;
                     window.remove_window();
                 }
@@ -270,6 +270,19 @@ impl Render for Shellumi {
 
         if let Some(active_idx) = self.active_tab_idx {
             if let Some(tab) = self.tabs.get(active_idx) {
+                if let Some(winrm) = &tab.winrm {
+                    let view = winrm.view.clone().into_any_element();
+                    let workspace = if self.inspector_coordinator.is_open() {
+                        self.compose_workspace_with_inspector(view, window, cx)
+                    } else {
+                        self.workspace_with_notice(view, cx)
+                    };
+                    let mut row = div().flex().flex_1().min_h_0();
+                    if self.sidebar_visible {
+                        row = row.child(self.workspace_sidebar("Terminal", cx));
+                    }
+                    return self.session_overlays(root.child(row.child(workspace)), window, cx);
+                }
                 let available_width = f32::from(window.viewport_size().width)
                     - if self.sidebar_visible {
                         if self.sidebar_collapsed {
@@ -301,6 +314,7 @@ impl Render for Shellumi {
                     SessionKind::Serial => format!("Serial · {}", tab.name),
                     SessionKind::Local => format!("Local · {}", tab.name),
                     SessionKind::Sftp => format!("SFTP · {}", tab.name),
+                    SessionKind::WinRm => format!("WinRM · {}", tab.name),
                     SessionKind::RemoteDesktop => {
                         if tab
                             .remote_desktop_state
@@ -327,6 +341,7 @@ impl Render for Shellumi {
                         "Physical serial line / UART connection."
                     }
                     SessionKind::Local => "Local shell session.",
+                    SessionKind::WinRm => "Remote Windows PowerShell over verified HTTPS.",
                     SessionKind::Sftp => {
                         if is_sftp_dual_pane {
                             "Dual-pane graphical SFTP file manager. Select files to transfer or navigate directories."
@@ -1796,7 +1811,7 @@ impl Render for Shellumi {
                     }
                 }
 
-                let mut result = if is_sftp_dual_pane {
+                let result = if is_sftp_dual_pane {
                     let sftp_state = tab.sftp_state.as_ref().unwrap();
                     let row = div().flex().flex_1().min_h_0();
                     root.child(
@@ -1856,60 +1871,7 @@ impl Render for Shellumi {
                         ))
                     }
                 };
-                if let Some(picker) = self.render_terminal_split_picker(cx) {
-                    result = result.child(picker);
-                }
-                if let Some(guard) = self.render_unsaved_changes_guard(cx) {
-                    result = result.child(guard);
-                }
-                if let Some(modal) = &self.conflict_modal {
-                    result = result.child(self.render_conflict_modal(modal, cx));
-                }
-                if let Some(modal) = &self.snippet_modal {
-                    result = result.child(self.render_snippet_modal(modal, cx));
-                }
-                if let Some(modal) = &self.batch_modal {
-                    result = result.child(self.render_batch_modal(modal, cx));
-                }
-                if let Some(palette) = &self.command_palette {
-                    result = result.child(self.render_command_palette(palette, cx));
-                }
-                if let Some(modal) = &self.team_modal {
-                    result = result.child(self.render_team_modal(modal, cx));
-                }
-                if !self.inspector_coordinator.is_open() {
-                    if let Some(modal) = &self.tunnel_modal {
-                        result = result.child(self.render_tunnel_modal(modal, cx));
-                    }
-                }
-                if let Some(modal) = &self.diagnostics_modal {
-                    result = result.child(self.render_diagnostics_modal(modal, cx));
-                }
-                if let Some(modal) = &self.mobile_modal {
-                    result = result.child(self.render_mobile_modal(modal, cx));
-                }
-                if let Some(modal) = &self.shell_integration_modal {
-                    result = result.child(self.render_shell_integration_modal(modal, cx));
-                }
-                if let Some(modal) = &self.create_vault_modal {
-                    result = result.child(self.render_create_vault_modal(modal, cx));
-                }
-                if let Some(modal) = &self.unlock_vault_modal {
-                    result = result.child(self.render_unlock_vault_modal(modal, cx));
-                }
-                if let Some(modal) = &self.invite_modal {
-                    result = result.child(self.render_invite_team_modal(modal, cx));
-                }
-                if let Some(modal) = &self.setup_wizard_modal {
-                    result = result.child(self.render_setup_wizard_modal(modal, cx));
-                }
-                if let Some(dropdown) = self.render_vault_dropdown_overlay(window, cx) {
-                    result = result.child(dropdown);
-                }
-                if let Some(overflow) = self.render_tab_overflow_popover(window, cx) {
-                    result = result.child(overflow);
-                }
-                return result;
+                return self.session_overlays(result, window, cx);
             }
         }
         self.render_hosts_view(root, window, cx)
@@ -1931,6 +1893,70 @@ fn inventory_route_has_motion(page: &str, playback: bool) -> bool {
                 | "Integrations"
                 | "Settings"
         )
+}
+
+impl Shellumi {
+    fn session_overlays(
+        &mut self,
+        mut result: gpui::Stateful<gpui::Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        if let Some(picker) = self.render_terminal_split_picker(cx) {
+            result = result.child(picker);
+        }
+        if let Some(guard) = self.render_unsaved_changes_guard(cx) {
+            result = result.child(guard);
+        }
+        if let Some(modal) = &self.conflict_modal {
+            result = result.child(self.render_conflict_modal(modal, cx));
+        }
+        if let Some(modal) = &self.snippet_modal {
+            result = result.child(self.render_snippet_modal(modal, cx));
+        }
+        if let Some(modal) = &self.batch_modal {
+            result = result.child(self.render_batch_modal(modal, cx));
+        }
+        if let Some(palette) = &self.command_palette {
+            result = result.child(self.render_command_palette(palette, cx));
+        }
+        if let Some(modal) = &self.team_modal {
+            result = result.child(self.render_team_modal(modal, cx));
+        }
+        if !self.inspector_coordinator.is_open() {
+            if let Some(modal) = &self.tunnel_modal {
+                result = result.child(self.render_tunnel_modal(modal, cx));
+            }
+        }
+        if let Some(modal) = &self.diagnostics_modal {
+            result = result.child(self.render_diagnostics_modal(modal, cx));
+        }
+        if let Some(modal) = &self.mobile_modal {
+            result = result.child(self.render_mobile_modal(modal, cx));
+        }
+        if let Some(modal) = &self.shell_integration_modal {
+            result = result.child(self.render_shell_integration_modal(modal, cx));
+        }
+        if let Some(modal) = &self.create_vault_modal {
+            result = result.child(self.render_create_vault_modal(modal, cx));
+        }
+        if let Some(modal) = &self.unlock_vault_modal {
+            result = result.child(self.render_unlock_vault_modal(modal, cx));
+        }
+        if let Some(modal) = &self.invite_modal {
+            result = result.child(self.render_invite_team_modal(modal, cx));
+        }
+        if let Some(modal) = &self.setup_wizard_modal {
+            result = result.child(self.render_setup_wizard_modal(modal, cx));
+        }
+        if let Some(dropdown) = self.render_vault_dropdown_overlay(window, cx) {
+            result = result.child(dropdown);
+        }
+        if let Some(overflow) = self.render_tab_overflow_popover(window, cx) {
+            result = result.child(overflow);
+        }
+        result
+    }
 }
 
 impl Shellumi {

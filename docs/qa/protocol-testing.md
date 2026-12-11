@@ -44,8 +44,9 @@ the hostname on the test Windows client. Save a WinRM host in the Host
 inspector, connect with a test account, and run a harmless hostname query.
 Verify the result is from the remote host. Repeat with a wrong password, a
 hostname mismatch and an untrusted certificate: none should reach Connected.
-Verify closing the session, locking its vault, and switching to another vault
-close the window during connection and after login. Confirm no credential
+Verify WinRM opens beside other session tabs without a new window, and remains
+connected when switching tabs. Verify closing the tab, locking its vault, and
+switching to another vault stop its worker during connection and after login. Confirm no credential
 appears in process arguments, logs or the saved host metadata. Repeat using
 **Save in Vault** and an encrypted credential backup restored into a clean
 personal vault. Enable monitoring only after confirming the initial

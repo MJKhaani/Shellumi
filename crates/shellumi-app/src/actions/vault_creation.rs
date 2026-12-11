@@ -418,7 +418,7 @@ impl Shellumi {
                                 is_locked: false,
                             });
                             let old_vault = app.active_vault_id.clone();
-                            app.close_winrm_windows(&old_vault, cx);
+                            app.close_winrm_tabs(&old_vault, cx);
                             app.active_vault = created_name;
                             app.invalidate_invitation_scope();
                             app.active_vault_id = vault_id.clone();
@@ -801,7 +801,7 @@ impl Shellumi {
                                 is_locked: false,
                             });
                             let old_vault = app.active_vault_id.clone();
-                            app.close_winrm_windows(&old_vault, cx);
+                            app.close_winrm_tabs(&old_vault, cx);
                             app.active_vault = created_name;
                             app.invalidate_invitation_scope();
                             app.active_vault_id = vault_id.clone();

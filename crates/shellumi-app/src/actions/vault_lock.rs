@@ -237,7 +237,7 @@ impl Shellumi {
                         app.invalidate_invitation_scope();
                         app.inspector_coordinator.invalidate_scope();
                         let old_vault = app.active_vault_id.clone();
-                        app.close_winrm_windows(&old_vault, cx);
+                        app.close_winrm_tabs(&old_vault, cx);
                         app.active_vault_id = vault_id_str;
                         app.drive_consent = None;
                         app.selected_group = None;
@@ -284,7 +284,7 @@ impl Shellumi {
         // 1. Evict from active in-memory keys and clear decrypted recovery/replay state for this vault
         let _ = self.active_vault_keys.remove(&vault_id);
         self.cancel_shared_rdp_in_vault(&vault_id, cx);
-        self.close_winrm_windows(&vault_id, cx);
+        self.close_winrm_tabs(&vault_id, cx);
         self.revoke_terminal_monitor_vault(&vault_id);
         self.failed_recordings.retain(|f| f.vault_id != vault_id);
         if is_active {

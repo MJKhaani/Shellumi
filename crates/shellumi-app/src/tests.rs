@@ -291,9 +291,14 @@ fn formats_session_tab_labels_and_titles() {
         SessionKind::Local => name.to_string(),
         SessionKind::Sftp => format!("SFTP: {name}"),
         SessionKind::RemoteDesktop => format!("Desktop: {name}"),
+        SessionKind::WinRm => format!("WinRM: {name}"),
     };
 
     assert_eq!(format_tab_label(SessionKind::Ssh, "Prod"), "SSH: Prod");
+    assert_eq!(
+        format_tab_label(SessionKind::WinRm, "Server"),
+        "WinRM: Server"
+    );
     assert_eq!(
         format_tab_label(SessionKind::Mosh, "Roaming"),
         "Mosh: Roaming"

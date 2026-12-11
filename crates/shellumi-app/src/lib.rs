@@ -25,6 +25,8 @@ pub use ui::managed_discovery::verify_managed_discovery_panel;
 #[doc(hidden)]
 pub use ui::setup_wizard_window::appearance::acceptance::verify_monitoring_wizard;
 pub use ui::setup_wizard_window::SetupWizardView;
+#[cfg(feature = "monitoring-acceptance")]
+pub use ui::winrm_session::verify_winrm_tab_lifecycle;
 
 pub(crate) struct CreatedInvite {
     pub(crate) scope: InviteScope,
@@ -957,10 +959,6 @@ struct Shellumi {
         u64,
         shellumi_storage::server_sync::fenced_inventory::SharedDesktopSelection,
     >,
-    winrm_windows: Vec<(
-        String,
-        gpui::WindowHandle<ui::winrm_session::WinRmSessionView>,
-    )>,
     shared_rdp_cancel: std::collections::HashMap<u64, tokio::sync::watch::Sender<bool>>,
     desktop: desktop::DesktopUi,
     pub(crate) terminal_resources: terminal_resources::TerminalResources,
@@ -1468,6 +1466,7 @@ enum SessionKind {
     Local,
     Sftp,
     RemoteDesktop,
+    WinRm,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1866,6 +1865,7 @@ struct SessionTab {
     remote_desktop_state: Option<RemoteDesktopState>,
     multiplayer: Option<MultiplayerSession>,
     collab_state: Option<TabCollabState>,
+    winrm: Option<ui::winrm_session::WinRmTab>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2573,7 +2573,6 @@ impl Shellumi {
             },
             rd_credential_edit_gen: std::collections::HashMap::new(),
             shared_rdp_selections: std::collections::HashMap::new(),
-            winrm_windows: Vec::new(),
             shared_rdp_cancel: std::collections::HashMap::new(),
             desktop,
             terminal_resources: terminal_resources::TerminalResources::default(),
@@ -3308,7 +3307,7 @@ impl Shellumi {
         if self.approved_close_once {
             self.approved_close_once = false;
             self.finalize_all_active_recordings("Window closed", cx);
-            self.close_all_winrm_windows(cx);
+            self.close_all_winrm_tabs(cx);
             return true;
         }
         // A hidden window stays alive with its draft, sessions and recordings.
@@ -3328,7 +3327,7 @@ impl Shellumi {
             return false;
         }
         self.finalize_all_active_recordings("Window closed", cx);
-        self.close_all_winrm_windows(cx);
+        self.close_all_winrm_tabs(cx);
         true
     }
 
@@ -3754,7 +3753,7 @@ impl Shellumi {
                     .size(18.0)
                     .active(is_active)
                     .into_any_element(),
-                SessionKind::Telnet => {
+                SessionKind::Telnet | SessionKind::WinRm => {
                     crate::ui::icon::Icon::new(crate::ui::icon::IconName::Terminal)
                         .size(18.0)
                         .active(is_active)

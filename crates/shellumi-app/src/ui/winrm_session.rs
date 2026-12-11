@@ -1,16 +1,11 @@
-//! Native window for one opt-in remote Windows PowerShell command session.
+//! In-workspace tab for one opt-in remote Windows PowerShell command session.
 use crate::{
     text_input::TextInput,
     theme::{rgb, MacTheme},
-    ui::{
-        components::{inline_notice, AppButton, ButtonVariant, PasswordField, TextField},
-        window_chrome::shellumi_titlebar,
-    },
-    SavedHost, Shellumi,
+    ui::components::{inline_notice, AppButton, ButtonVariant, PasswordField, TextField},
+    SavedHost, SessionKind, SessionTab, SessionTabOrigin, Shellumi,
 };
-use gpui::{
-    div, prelude::*, px, size, Bounds, Context, Entity, Render, Window, WindowBounds, WindowOptions,
-};
+use gpui::{div, prelude::*, Context, Entity, Render, Window};
 use shellumi_core::winrm::{
     session::{WinRmCancellation, WinRmMetrics, WinRmSession},
     WinRmEndpoint,
@@ -92,7 +87,12 @@ pub(crate) struct WinRmSessionView {
 }
 
 impl Shellumi {
-    pub(crate) fn open_winrm_session(&mut self, host: &SavedHost, cx: &mut Context<Self>) {
+    pub(crate) fn open_winrm_session(
+        &mut self,
+        host: &SavedHost,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !cfg!(target_os = "windows") {
             self.desktop.message = Some(
                 "WinRM PowerShell sessions are available from the Windows desktop app only.".into(),
@@ -134,90 +134,108 @@ impl Shellumi {
         } else {
             None
         };
+        self.insert_winrm_tab(host, endpoint, vault_credential, window, cx);
+    }
+
+    fn insert_winrm_tab(
+        &mut self,
+        host: &SavedHost,
+        endpoint: WinRmEndpoint,
+        vault_credential: Option<WinRmVaultCredential>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.prepare_new_session_view(cx) {
+            return;
+        }
         let title = host.name.clone();
-        let initial_user = host.destination.username().to_owned();
+        let initial_user = host.destination.username();
         let monitor_interval = Duration::from_secs(u64::from(
             self.desktop
                 .preferences
                 .terminal_resources_seconds
                 .clamp(5, 300),
         ));
-        let opts = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(720.), px(510.)),
-                cx,
-            ))),
-            window_min_size: Some(size(px(520.), px(400.))),
-            titlebar: Some(shellumi_titlebar("Shellumi · WinRM".into())),
-            window_decorations: Some(gpui::WindowDecorations::Server),
-            ..Default::default()
-        };
-        self.winrm_windows
-            .retain(|(_, handle)| handle.read(cx).is_ok());
-        let result = cx.open_window(opts, |_, cx| {
-            cx.new(|cx| WinRmSessionView {
-                endpoint,
-                title,
-                username: cx
-                    .new(|cx| TextInput::new(cx, &initial_user, "DOMAIN\\user or user@domain")),
-                password: cx.new(|cx| TextInput::new(cx, "", "Windows account password").masked()),
-                info: if vault_credential.is_some() {
-                    "This host uses its saved vault password over verified HTTPS."
-                } else {
-                    "Enter the Windows account password to connect with WinRM over trusted HTTPS."
-                },
-                vault_credential,
-                command: cx.new(|cx| TextInput::new(cx, "", "PowerShell command")),
-                session: None,
-                cancellation: WinRmCancellation::default(),
-                busy: false,
-                connected: false,
-                output: String::new(),
-                generation: 0,
-                monitor_enabled: false,
-                monitor_interval,
-                monitor_generation: 0,
-                collecting: false,
-                latest_metric: None,
-                samples: VecDeque::new(),
-                metrics_status: None,
-            })
+        let view = cx.new(|cx| WinRmSessionView {
+            endpoint,
+            title: title.clone(),
+            username: cx.new(|cx| TextInput::new(cx, initial_user, "DOMAIN\\user or user@domain")),
+            password: cx.new(|cx| TextInput::new(cx, "", "Windows account password").masked()),
+            info: if vault_credential.is_some() {
+                "This host uses its saved vault password over verified HTTPS."
+            } else {
+                "Enter the Windows account password to connect with WinRM over trusted HTTPS."
+            },
+            vault_credential,
+            command: cx.new(|cx| TextInput::new(cx, "", "PowerShell command")),
+            session: None,
+            cancellation: WinRmCancellation::default(),
+            busy: false,
+            connected: false,
+            output: String::new(),
+            generation: 0,
+            monitor_enabled: false,
+            monitor_interval,
+            monitor_generation: 0,
+            collecting: false,
+            latest_metric: None,
+            samples: VecDeque::new(),
+            metrics_status: None,
         });
-        match result {
-            Ok(handle) => self
-                .winrm_windows
-                .push((self.active_vault_id.clone(), handle)),
-            Err(_) => {
-                tracing::warn!("Could not open WinRM session window");
-                self.desktop.message = Some("Could not open the WinRM window.".into());
-                cx.notify();
+        self.next_tab_id = self.next_tab_id.wrapping_add(1);
+        self.tabs.push(SessionTab {
+            origin: SessionTabOrigin::capture(self.page, self.active_tab_idx),
+            id: self.next_tab_id,
+            name: title,
+            kind: SessionKind::WinRm,
+            panes: Vec::new(),
+            active_pane_idx: 0,
+            split: None,
+            layout_tree: None,
+            sftp_state: None,
+            remote_desktop_state: None,
+            multiplayer: None,
+            collab_state: None,
+            winrm: Some(WinRmTab {
+                vault_id: self.active_vault_id.clone(),
+                view,
+            }),
+        });
+        self.select_tab(Some(self.tabs.len() - 1), window, cx);
+        tracing::debug!("Opened WinRM as a workspace tab");
+    }
+
+    pub(crate) fn close_all_winrm_tabs(&mut self, cx: &mut Context<Self>) {
+        self.remove_winrm_tabs(None, cx);
+    }
+
+    pub(crate) fn close_winrm_tabs(&mut self, vault_id: &str, cx: &mut Context<Self>) {
+        self.remove_winrm_tabs(Some(vault_id), cx);
+    }
+
+    fn remove_winrm_tabs(&mut self, vault_id: Option<&str>, cx: &mut Context<Self>) {
+        for pos in (0..self.tabs.len()).rev() {
+            if self.tabs[pos]
+                .winrm
+                .as_ref()
+                .is_some_and(|tab| vault_id.is_none_or(|vault_id| tab.vault_id == vault_id))
+            {
+                self.remove_session_tab(pos, cx);
             }
         }
     }
 }
 
-impl Shellumi {
-    pub(crate) fn close_all_winrm_windows(&mut self, cx: &mut Context<Self>) {
-        for (_, handle) in self.winrm_windows.drain(..) {
-            let _ = handle.update(cx, |view, window, cx| {
-                view.disconnect(cx);
-                window.remove_window();
-            });
-        }
-    }
+pub(crate) struct WinRmTab {
+    vault_id: String,
+    pub(crate) view: Entity<WinRmSessionView>,
+}
 
-    pub(crate) fn close_winrm_windows(&mut self, vault_id: &str, cx: &mut Context<Self>) {
-        self.winrm_windows.retain(|(vault, handle)| {
-            if vault == vault_id {
-                let _ = handle.update(cx, |view, window, cx| {
-                    view.disconnect(cx);
-                    window.remove_window();
-                });
-                false
-            } else {
-                true
-            }
+impl WinRmTab {
+    pub(crate) fn close(self, cx: &mut gpui::App) {
+        self.view.update(cx, |view, cx| {
+            view.disconnect(cx);
+            view.vault_credential = None;
         });
     }
 }
@@ -537,4 +555,90 @@ impl Render for WinRmSessionView {
                 )
             })
     }
+}
+
+/// Exercise tab wiring with a reserved test endpoint, without opening a network session.
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub fn verify_winrm_tab_lifecycle(cx: &mut gpui::App) {
+    let handle = cx
+        .open_window(gpui::WindowOptions::default(), |window, cx| {
+            cx.new(|cx| Shellumi::new(None, window, cx))
+        })
+        .unwrap();
+    let host = SavedHost {
+        id: 1,
+        name: "WinRM Fixture".into(),
+        destination: shellumi_core::SshDestination::new("winrm.example.invalid", "fixture", 5986)
+            .expect("fixture destination"),
+        group_name: None,
+        tags: Vec::new(),
+        jump_host: None,
+        startup_snippet_id: None,
+        protocol: "winrm".into(),
+        protocol_config: None,
+        identity_id: None,
+        auth_dependency_unresolved: false,
+        unresolved_identity_name: None,
+    };
+    let window_count = cx.windows().len();
+    let (first_id, view) = handle
+        .update(cx, |app, window, cx| {
+            app.page = Some("Overview");
+            app.hosts = crate::HostState::Loaded(Vec::new());
+            let open = |app: &mut Shellumi, window: &mut Window, cx: &mut Context<Shellumi>| {
+                if cfg!(target_os = "windows") {
+                    app.connect(&host, window, cx);
+                } else {
+                    // The UI is portable; the authenticated transport is Windows-only.
+                    let endpoint = WinRmEndpoint::from_saved_host(
+                        host.destination.host(),
+                        host.destination.port().get(),
+                    )
+                    .unwrap();
+                    app.insert_winrm_tab(&host, endpoint, None, window, cx);
+                }
+            };
+            open(app, window, cx);
+            let first = &app.tabs[0];
+            assert_eq!(first.kind, SessionKind::WinRm);
+            assert!(first.panes.is_empty());
+            assert_eq!(app.active_tab_idx, Some(0));
+            let id = first.id;
+            let view = first.winrm.as_ref().unwrap().view.clone();
+            open(app, window, cx);
+            assert_eq!(app.tabs.len(), 2);
+            assert_eq!(app.active_tab_idx, Some(1));
+            assert!(!app.tabs[1].winrm.as_ref().unwrap().view.read(cx).connected);
+            app.select_tab(Some(0), window, cx);
+            assert_eq!(app.active_tab_idx, Some(0));
+            (id, view)
+        })
+        .unwrap();
+    assert_eq!(
+        cx.windows().len(),
+        window_count,
+        "WinRM must not open a separate window"
+    );
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            view.read(cx).password.clone().update(cx, |field, cx| {
+                field.set_value("fixture-only", cx);
+            });
+            app.close_tab(first_id, window, cx);
+            assert_eq!(app.page, Some("Overview"));
+            assert_eq!(app.active_tab_idx, None);
+            assert_eq!(app.tabs.len(), 1);
+            assert!(view.read(cx).password.read(cx).value().is_empty());
+            app.close_winrm_tabs("another-vault", cx);
+            assert_eq!(app.tabs.len(), 1);
+            let vault_id = app.active_vault_id.clone();
+            app.close_winrm_tabs(&vault_id, cx);
+            assert!(app.tabs.is_empty());
+            assert_eq!(app.page, Some("Overview"));
+            window.remove_window();
+        })
+        .unwrap();
 }

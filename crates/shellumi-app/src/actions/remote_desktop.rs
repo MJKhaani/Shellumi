@@ -465,6 +465,7 @@ impl Shellumi {
             remote_desktop_state: Some(rd_state),
             multiplayer: None,
             collab_state: None,
+            winrm: None,
         });
 
         self.page = None;
@@ -848,6 +849,7 @@ impl Shellumi {
             remote_desktop_state: Some(rd_state),
             multiplayer: None,
             collab_state: None,
+            winrm: None,
         });
 
         self.page = None;

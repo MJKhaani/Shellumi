@@ -813,6 +813,7 @@ impl Shellumi {
             remote_desktop_state: first_rd_state,
             multiplayer: None,
             collab_state: None,
+            winrm: None,
         };
 
         self.tabs.push(tab);

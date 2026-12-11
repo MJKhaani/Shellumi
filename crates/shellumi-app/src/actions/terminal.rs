@@ -476,6 +476,7 @@ impl Shellumi {
             remote_desktop_state: None,
             multiplayer: None,
             collab_state: None,
+            winrm: None,
         });
         self.page = None;
         self.active_tab_idx = Some(self.tabs.len() - 1);
@@ -1221,13 +1222,25 @@ impl Shellumi {
                     input.update(cx, |input, cx| input.clear_secret(cx));
                 }
             }
-            let origin = self.tabs.remove(pos).origin;
-            self.invalidate_layout();
-            (self.page, self.active_tab_idx) =
-                tab_close_destination(self.page, self.active_tab_idx, pos, self.tabs.len(), origin);
+            self.remove_session_tab(pos, cx);
             window.focus(&self.focus);
-            cx.notify();
         }
+    }
+
+    pub(crate) fn remove_session_tab(&mut self, pos: usize, cx: &mut Context<Self>) {
+        let tab = self.tabs.remove(pos);
+        if let Some(winrm) = tab.winrm {
+            winrm.close(cx);
+        }
+        self.invalidate_layout();
+        (self.page, self.active_tab_idx) = tab_close_destination(
+            self.page,
+            self.active_tab_idx,
+            pos,
+            self.tabs.len(),
+            tab.origin,
+        );
+        cx.notify();
     }
 
     pub(crate) fn select_tab(
@@ -1492,10 +1505,10 @@ impl Shellumi {
             }
             ConnectionProtocol::WinRm => {
                 if split.is_none() {
-                    self.open_winrm_session(host, cx);
+                    self.open_winrm_session(host, window, cx);
                 } else {
                     self.desktop.message =
-                        Some("WinRM opens its own PowerShell window; it cannot be split.".into());
+                        Some("WinRM opens a PowerShell tab and does not support splitting.".into());
                     cx.notify();
                 }
             }

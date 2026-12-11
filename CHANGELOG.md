@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Open WinRM PowerShell sessions in workspace tabs on Windows instead of a separate window.
 - Keep the inventory visible beside the Inspector, move record actions into a compact footer, and add native SSH key browsing for Identity, Host and Group forms.
 - Refine the ten desktop Inspectors with compact controls, shared segments, searchable identity selection, clearer sign-in and explicit credential replacement.
 - Flatten Discovery into Self-Hosted, Cloud Providers, and Ansible tabs, with shared segmented source choices, searchable identity pickers, and explicit CDP neighbor review status.
