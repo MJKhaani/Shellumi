@@ -186,6 +186,11 @@ fn connect_failure(packet: &Packet, transport: WinRmTransport) -> &'static str {
             "options" => "options",
             "tls" => "tls",
             "access" => "access",
+            "server_trust" => "server_trust",
+            "kerberos_target" => "kerberos_target",
+            "domain_unavailable" => "domain_unavailable",
+            "auth_policy" => "auth_policy",
+            "powershell_endpoint" => "powershell_endpoint",
             "listener" => "listener",
             "connect" => "connect",
             _ => "unexpected_response",
@@ -200,9 +205,15 @@ fn connect_failure(packet: &Packet, transport: WinRmTransport) -> &'static str {
         "options" => "Windows PowerShell could not configure WinRM. Check the local Windows PowerShell 5.1 installation.",
         "tls" => "WinRM could not establish TLS. Check the HTTPS listener and its certificate.",
         "access" => "WinRM sign-in was denied. Check DOMAIN\\user or COMPUTER\\user and PowerShell remoting permissions. RDP access alone does not grant WinRM access.",
+        "server_trust" if transport == WinRmTransport::Http => "Windows could not verify the server for WinRM over HTTP. For a trusted domain, use the server’s verified DNS name and a domain account for Kerberos. For workgroup or IP-only access, use WinRM HTTPS with a trusted certificate.",
+        "server_trust" => "Windows could not verify the server for WinRM. Use its verified DNS name and a certificate trusted by this Windows client.",
+        "kerberos_target" => "Windows could not verify the WinRM Kerberos service identity. Use the server’s verified DNS name and ask the administrator to check its service principal name (SPN).",
+        "domain_unavailable" => "Windows could not contact an authentication authority for WinRM. Check connectivity to the account’s domain, then retry using the server’s verified DNS name.",
+        "auth_policy" => "Windows rejected WinRM Negotiate authentication under the current policy. Ask the administrator to check whether WinRM and Kerberos are allowed. Shellumi did not change Windows trust settings.",
+        "powershell_endpoint" => "The listener did not offer the requested PowerShell session. Ask the administrator to check the Microsoft.PowerShell remoting endpoint and your account’s access.",
         "listener" if transport == WinRmTransport::Http => "Could not reach the WinRM HTTP listener. Check the host, listener port (usually 5985), WinRM service, and Windows firewall.",
         "listener" => "Could not reach the WinRM HTTPS listener. Check the host, listener port (usually 5986), WinRM service, and Windows firewall.",
-        "connect" if transport == WinRmTransport::Http => "Windows PowerShell could not open an encrypted WinRM HTTP session. Check the HTTP listener, Windows client trust policy, and PowerShell remoting permissions.",
+        "connect" if transport == WinRmTransport::Http => "Windows PowerShell could not open an encrypted WinRM HTTP session. Check the HTTP listener and remoting permissions. For domain access, use the server’s verified DNS name. For workgroup or IP-only access, prefer WinRM HTTPS with a trusted certificate.",
         "connect" => "Windows PowerShell could not open a WinRM session. Check the HTTPS listener and the account’s PowerShell remoting permissions.",
         _ => "The Windows WinRM helper returned an unexpected connection response.",
     }
@@ -399,6 +410,13 @@ mod tests {
             ("-2147024891", "access"),
             ("12029", "listener"),
             ("2147954438", "tls"),
+            ("ServerNotTrusted", "server_trust"),
+            ("CannotUseIPAddress", "server_trust"),
+            ("-2144108316", "server_trust"),
+            ("-2146893022", "kerberos_target"),
+            ("ClientKerberosDisabled", "auth_policy"),
+            ("InvalidResourceUri", "powershell_endpoint"),
+            ("CannotConnect", "listener"),
             ("never-echo-error", "connect"),
         ] {
             let fake_error =
@@ -496,6 +514,10 @@ mod metrics_tests {
             ("options", "PowerShell 5.1"),
             ("tls", "TLS"),
             ("access", "PowerShell remoting permissions"),
+            ("kerberos_target", "service principal name"),
+            ("domain_unavailable", "authentication authority"),
+            ("auth_policy", "current policy"),
+            ("powershell_endpoint", "Microsoft.PowerShell"),
             ("listener", "listener port"),
             ("connect", "could not open"),
             ("never-echo-this-payload", "unexpected"),
@@ -510,6 +532,21 @@ mod metrics_tests {
             assert!(error.contains(hint), "{error}");
             assert!(!error.contains("never-echo-this-payload"), "{error}");
         }
+    }
+
+    #[test]
+    fn winrm_http_trust_failure_recommends_verified_dns_without_policy_changes() {
+        let message = connect_failure(
+            &Packet {
+                kind: "connect_error".into(),
+                value: "server_trust".into(),
+            },
+            WinRmTransport::Http,
+        );
+        assert!(message.contains("verified DNS name"));
+        assert!(message.contains("Kerberos"));
+        assert!(message.contains("trusted certificate"));
+        assert!(!message.contains("TrustedHosts"));
     }
 
     #[test]

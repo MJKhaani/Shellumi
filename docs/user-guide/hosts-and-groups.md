@@ -153,8 +153,17 @@ remove the extra button. The exception allowance is not sent through ordinary in
 HTTP still requires Negotiate authentication with encrypted WinRM messages;
 it has no TLS server certificate to verify. Shellumi does not turn off
 message encryption, change Windows TrustedHosts, or automatically fall back
-from HTTPS to HTTP. For workgroup or IP-address connections, Windows can
-require further trust setup; prefer a verified HTTPS listener in that case.
+from HTTPS to HTTP. Switching between the two default ports on the same saved
+host and account keeps its encrypted vault password; changing the hostname,
+account, or port independently still requires a credential decision.
+
+If Windows cannot verify the server over HTTP, use its verified DNS name and
+a domain account for Kerberos on a trusted domain. Use a trusted WinRM HTTPS
+listener for workgroup or IP-only connections. An open port or working RDP
+login does not establish WinRM authorization. If the reported issue is the
+PowerShell endpoint rather than trust, ask the administrator to check access
+to the `Microsoft.PowerShell` remoting endpoint. See
+[Microsoft’s WinRM security guidance](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/winrm-security).
 
 WinRM opens in a tab alongside your other sessions. A saved password starts the connection immediately; otherwise enter your Windows account and password in the compact prompt. Enter a PowerShell command at the bottom and press **Enter** or **Run**; output appears above it. This is a
 command-and-output console, not a PTY; interactive remote prompts and

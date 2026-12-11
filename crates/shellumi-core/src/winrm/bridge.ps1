@@ -11,11 +11,30 @@ function Send-Response($kind, $value) {
 # messages, identities, hostnames, credential objects, or server payloads.
 function Get-ConnectFailure($stage, $failure) {
     if ($stage -cne 'connect') { return $stage }
-    $id = ([string]$failure.FullyQualifiedErrorId -split ',', 2)[0]
-    if ($id -ceq 'AccessDenied' -or $failure.CategoryInfo.Category -in @('PermissionDenied', 'AuthenticationError')) {
-        return 'access'
+    $ids = @(([string]$failure.FullyQualifiedErrorId -split ',', 2)[0])
+    $codes = @()
+    # Windows PowerShell can wrap a transport exception in its stopping error.
+    # Look through a bounded cause chain, never exception messages.
+    $exception = $failure.Exception
+    for ($depth = 0; $null -ne $exception -and $depth -lt 6; $depth++) {
+        if ($exception -is [System.Management.Automation.IContainsErrorRecord]) {
+            $ids += ([string]$exception.ErrorRecord.FullyQualifiedErrorId -split ',', 2)[0]
+        }
+        $codes += @($exception.ErrorCode, $exception.HResult)
+        $exception = $exception.InnerException
     }
-    foreach ($candidate in @($failure.Exception.ErrorCode, $id, $failure.Exception.HResult)) {
+    # PowerShell remoting maps native status codes to these stable FQID prefixes.
+    foreach ($id in $ids) {
+        switch -CaseSensitive ($id) {
+            { $_ -cin @('ServerNotTrusted', 'WorkgroupCannotUseKerberos', 'CannotUseIPAddress') } { return 'server_trust' }
+            'TargetUnknown' { return 'kerberos_target' }
+            { $_ -cin @('ClientKerberosDisabled', 'InvalidAuthentication') } { return 'auth_policy' }
+            { $_ -cin @('AccessDenied', 'AuthenticationFailed', 'LogonFailure', 'ExplicitCredentialsRequired', 'RemoteSessionDisallowed', 'RemoteConnectionDisallowed') } { return 'access' }
+            'InvalidResourceUri' { return 'powershell_endpoint' }
+            { $_ -cin @('ComputerNotFound', 'NetworkPathNotFound', 'CannotConnect', 'CannotConnectWinRMService', 'URLNotAvailable', 'WinRMOperationTimeout', 'WinRMHttpError') } { return 'listener' }
+        }
+    }
+    foreach ($candidate in ($ids + $codes)) {
         $code = 0L
         if (![Int64]::TryParse([string]$candidate, [ref]$code) -or $code -lt -2147483648 -or $code -gt 4294967295) {
             continue
@@ -24,13 +43,24 @@ function Get-ConnectFailure($stage, $failure) {
         # Normalize raw Win32 errors to their HRESULT_FROM_WIN32 equivalent.
         if ($code -gt 0 -and $code -le 65535) { $code += 2147942400 }
         switch ('{0:X8}' -f $code) {
+            # WinRM server not trusted, IP-address policy, or mutual-authentication failures.
+            { $_ -in @('803380E4', '803381BB', '803381F0') } { return 'server_trust' }
+            # SSPI unknown target or wrong service principal.
+            { $_ -in @('80090303', '80090322') } { return 'kerberos_target' }
+            # SSPI could not contact an authentication authority.
+            '80090311' { return 'domain_unavailable' }
+            # WinRM client has disabled Negotiate or Kerberos.
+            { $_ -in @('803380E1', '803380E2') } { return 'auth_policy' }
             # WinHTTP certificate/security failures.
             { $_ -in @('80072F05', '80072F06', '80072F0D', '80072F19', '80072F7D', '80072F8F') } { return 'tls' }
-            # Access denied, logon failure, SSPI logon denied and WinHTTP login failure.
-            { $_ -in @('80070005', '8007052E', '8009030C', '80072EEF') } { return 'access' }
+            # Access denied, logon failure, SSPI credentials failures and WinHTTP login failure.
+            { $_ -in @('80070005', '8007052E', '8009030C', '8009030D', '8009030E', '80072EEF') } { return 'access' }
             # WinHTTP timeout, DNS, connection errors; WSMan cannot connect / HTTP 400.
-            { $_ -in @('80072EE2', '80072EE7', '80072EFD', '80072EFE', '80338012', '80338171') } { return 'listener' }
+            { $_ -in @('80072EE2', '80072EE7', '80072EFD', '80072EFE', '80338012', '80338171', '803381B9') } { return 'listener' }
         }
+    }
+    if ($failure.CategoryInfo.Category -in @('PermissionDenied', 'AuthenticationError')) {
+        return 'access'
     }
     return 'connect'
 }

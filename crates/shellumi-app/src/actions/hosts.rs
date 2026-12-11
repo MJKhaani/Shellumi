@@ -1525,6 +1525,10 @@ impl Shellumi {
                     )
                 } else if existing_vault_password && !keep_vault_password {
                     VaultHostPasswordEdit::Remove
+                } else if keep_vault_password && proto == ConnectionProtocol::WinRm {
+                    vault_key
+                        .as_ref()
+                        .map_or(VaultHostPasswordEdit::Keep, VaultHostPasswordEdit::KeepWinRm)
                 } else {
                     VaultHostPasswordEdit::Keep
                 };

@@ -57,6 +57,10 @@ default, and no attempt retries with a different scheme. Check that changing
 the address or port disables the saved exception and that disabling the option
 removes the separate Inspector button.
 
+For HTTP, also check a disposable domain endpoint via its verified DNS name, and a
+non-domain or IP-only setup whose Windows client policy does not trust that host.
+A trust or Kerberos failure should give separate DNS/domain or HTTPS guidance
+without changing client policy or displaying the raw PowerShell error.
 Verify WinRM opens beside other session tabs without a new window, and remains
 connected when switching tabs. Verify closing the tab, locking its vault, and
 switching to another vault stop its worker during connection and after login. Confirm no credential

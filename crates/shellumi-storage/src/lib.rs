@@ -5965,6 +5965,7 @@ impl HostStore {
                 existing_identity_id
             };
 
+            let mut password_rebound = false;
             let (saved_host_id, host_sync_id) = if let Some(id) = host_id {
                 let existing_sync_id: Option<String> = {
                     let mut rows = self
@@ -5983,6 +5984,13 @@ impl HostStore {
                     _ => shellumi_core::VaultCredentialStore::generate_credential_id()
                         .map_err(StorageError::InvalidCredential)?,
                 };
+                if let VaultHostPasswordEdit::KeepWinRm(key) = password_edit {
+                    if proto == "winrm" && has_vault_password {
+                        password_rebound = self.keep_winrm_password_for_transport_edit(
+                            id, &sync_id, destination, protocol_config, key,
+                        ).await?;
+                    }
+                }
                 let changed = self
                     .connection
                     .execute(
@@ -6035,7 +6043,9 @@ impl HostStore {
                 (self.connection.last_insert_rowid(), sync_id)
             };
 
-            self.apply_vault_host_password_edit(password_edit, saved_host_id, &host_sync_id, destination, proto, protocol_config).await?;
+            if !password_rebound {
+                self.apply_vault_host_password_edit(password_edit, saved_host_id, &host_sync_id, destination, proto, protocol_config).await?;
+            }
 
             if record_sync_mutations {
                 if inject_sync_failure {

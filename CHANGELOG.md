@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Keep the encrypted WinRM password when switching the same host and account between the default HTTP and HTTPS ports.
+- Distinguish WinRM server trust, Kerberos, remoting endpoint, and listener failures without weakening Windows policy.
 - Add explicit WinRM HTTP with encrypted messages and a saved, endpoint-bound setting for showing the HTTPS certificate exception action.
 - Enable clipboard sharing in new interactive RDP and VNC tabs with an icon and a per-tab toggle.
 - Move the one-attempt WinRM TLS exception into the Host Inspector and open saved-password sessions directly in a terminal-style tab.

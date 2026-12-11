@@ -1,5 +1,6 @@
 //! Encrypted host-only passwords. Team-vault and flat sync payloads do not carry these records.
 use crate::{HostStore, SavedHost, StorageError};
+use shellumi_core::winrm::WinRmTransport;
 use shellumi_core::{SecretString, SshDestination, VaultCipher, VaultKey};
 
 pub const VAULT_HOST_PASSWORD_MARKER: &str = "vault_host_password";
@@ -7,6 +8,8 @@ pub const VAULT_HOST_PASSWORD_MARKER: &str = "vault_host_password";
 #[derive(Clone, Copy)]
 pub enum VaultHostPasswordEdit<'a> {
     Keep,
+    /// Keep an existing WinRM password, allowing a verified same-host transport change.
+    KeepWinRm(&'a VaultKey),
     Replace(&'a VaultKey, &'a SecretString),
     Remove,
 }
@@ -79,7 +82,7 @@ impl HostStore {
         let has_marker = has_marker(config);
         let tag = binding(host_sync_id, destination, protocol, config);
         match edit {
-            VaultHostPasswordEdit::Keep => {
+            VaultHostPasswordEdit::Keep | VaultHostPasswordEdit::KeepWinRm(_) => {
                 let row = self.connection.query(
                     "SELECT binding FROM vault_host_passwords WHERE host_id = ?1 AND vault_id = ?2",
                     (host_id, self.vault_id().as_str()),
@@ -147,6 +150,67 @@ impl HostStore {
             }
         }
         Ok(())
+    }
+
+    /// Re-seal the existing secret before changing the host row, in the caller's
+    /// transaction. A same-port edit has no new binding and needs no decryption.
+    pub(crate) async fn keep_winrm_password_for_transport_edit(
+        &self,
+        host_id: i64,
+        host_sync_id: &str,
+        destination: &SshDestination,
+        config: Option<&str>,
+        key: &VaultKey,
+    ) -> Result<bool, StorageError> {
+        fn transport(config: Option<&str>) -> Option<WinRmTransport> {
+            let value: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(config?).ok()?;
+            match value.get("winrm_transport") {
+                None => Some(WinRmTransport::Https),
+                Some(value) if value.as_str() == Some("https") => Some(WinRmTransport::Https),
+                Some(value) if value.as_str() == Some("http") => Some(WinRmTransport::Http),
+                _ => None,
+            }
+        }
+
+        let Some(old) = self.get_host(host_id).await? else {
+            return Ok(false);
+        };
+        if old.protocol != "winrm"
+            || old.destination.host() != destination.host()
+            || old.destination.username() != destination.username()
+            || !has_marker(config)
+        {
+            return Ok(false);
+        }
+        let Some((previous, next)) =
+            transport(old.protocol_config.as_deref()).zip(transport(config))
+        else {
+            return Ok(false);
+        };
+        if previous == next
+            || old.destination.port().get() != previous.default_port()
+            || destination.port().get() != next.default_port()
+        {
+            return Ok(false);
+        }
+        let Some(password) = self.resolve_vault_host_password(&old, Some(key)).await? else {
+            return Ok(false);
+        };
+        self.apply_vault_host_password_edit(
+            VaultHostPasswordEdit::Replace(key, &password),
+            host_id,
+            host_sync_id,
+            destination,
+            "winrm",
+            config,
+        )
+        .await?;
+        tracing::debug!(
+            host_id,
+            "Preserved the vault password across a same-host WinRM transport change"
+        );
+        Ok(true)
     }
 
     pub(crate) async fn has_vault_host_passwords(
@@ -244,6 +308,155 @@ pub(crate) async fn contains_vault_host_passwords(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn keep_winrm_password_rebinds_only_a_same_host_default_transport_switch() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = directory.path().join("winrm.db");
+        let path = db.to_str().unwrap();
+        let key = VaultKey::generate().unwrap();
+        let another_key = VaultKey::generate().unwrap();
+        let mut store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        let password = SecretString::new("synthetic WinRM password".into());
+        let https = SshDestination::new("desktop.invalid", "LAB\\operator", 5986).unwrap();
+        let http = SshDestination::new("desktop.invalid", "LAB\\operator", 5985).unwrap();
+        let old_config = r#"{"vault_host_password":true}"#;
+        let http_config = r#"{"vault_host_password":true,"winrm_transport":"http"}"#;
+        macro_rules! save {
+            ($id:expr, $target:expr, $protocol:expr, $config:expr, $edit:expr) => {
+                store
+                    .save_host_with_vault_password_and_journal_tx(
+                        $id,
+                        "WinRM",
+                        $target,
+                        None,
+                        &[],
+                        None,
+                        None,
+                        $protocol,
+                        Some($config),
+                        None,
+                        None,
+                        None,
+                        false,
+                        $edit,
+                    )
+                    .await
+            };
+        }
+        let (id, _) = save!(
+            None,
+            &https,
+            "winrm",
+            old_config,
+            VaultHostPasswordEdit::Replace(&key, &password)
+        )
+        .unwrap();
+        let old_host = store.get_host(id).await.unwrap().unwrap();
+        for (host, username, port, protocol, config, rebind_key) in [
+            (
+                "other.invalid",
+                https.username(),
+                5985,
+                "winrm",
+                http_config,
+                &key,
+            ),
+            (https.host(), "another", 5985, "winrm", http_config, &key),
+            (
+                https.host(),
+                https.username(),
+                55985,
+                "winrm",
+                http_config,
+                &key,
+            ),
+            (
+                https.host(),
+                https.username(),
+                5985,
+                "winrm",
+                old_config,
+                &key,
+            ),
+            (
+                https.host(),
+                https.username(),
+                5985,
+                "rdp",
+                http_config,
+                &key,
+            ),
+            (
+                https.host(),
+                https.username(),
+                5985,
+                "winrm",
+                http_config,
+                &another_key,
+            ),
+        ] {
+            let target = SshDestination::new(host, username, port).unwrap();
+            assert!(save!(
+                Some(id),
+                &target,
+                protocol,
+                config,
+                VaultHostPasswordEdit::KeepWinRm(rebind_key)
+            )
+            .is_err());
+            let unchanged = store.get_host(id).await.unwrap().unwrap();
+            assert_eq!(unchanged.destination, https);
+            assert_eq!(unchanged.protocol_config.as_deref(), Some(old_config));
+            assert_eq!(
+                store
+                    .resolve_vault_host_password(&unchanged, Some(&key))
+                    .await
+                    .unwrap(),
+                Some(password.clone())
+            );
+        }
+        save!(
+            Some(id),
+            &http,
+            "winrm",
+            http_config,
+            VaultHostPasswordEdit::KeepWinRm(&key)
+        )
+        .unwrap();
+        let host = store.get_host(id).await.unwrap().unwrap();
+        assert_eq!(host.destination, http);
+        assert_eq!(
+            store
+                .resolve_vault_host_password(&host, Some(&key))
+                .await
+                .unwrap(),
+            Some(password.clone())
+        );
+        assert!(store
+            .resolve_vault_host_password(&old_host, Some(&key))
+            .await
+            .is_err());
+        save!(
+            Some(id),
+            &https,
+            "winrm",
+            old_config,
+            VaultHostPasswordEdit::KeepWinRm(&key)
+        )
+        .unwrap();
+        drop(store);
+        let store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        let host = store.get_host(id).await.unwrap().unwrap();
+        assert_eq!(host.destination, https);
+        assert_eq!(
+            store
+                .resolve_vault_host_password(&host, Some(&key))
+                .await
+                .unwrap(),
+            Some(password)
+        );
+    }
 
     #[tokio::test]
     async fn legacy_schema_header_cannot_reinterpret_existing_host_passwords() {
