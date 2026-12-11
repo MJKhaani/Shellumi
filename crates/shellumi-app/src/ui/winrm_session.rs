@@ -5,14 +5,13 @@ use crate::{
     ui::components::{AppButton, ButtonVariant, PasswordField, TextField},
     SavedHost, SessionKind, SessionTab, SessionTabOrigin, Shellumi,
 };
-use gpui::{div, prelude::*, px, Context, Entity, Focusable, Render, Window};
+use gpui::{div, prelude::*, px, Context, Entity, Focusable, Render, ScrollHandle, Window};
 use shellumi_core::winrm::{
     session::{WinRmCancellation, WinRmCertificateVerification, WinRmMetrics, WinRmSession},
     WinRmEndpoint, WinRmTransport,
 };
 use shellumi_ui::components::{
     action_icon::ActionIcon,
-    button::ButtonSize,
     notice::{notice_card, NoticeKind},
 };
 use std::{
@@ -84,6 +83,91 @@ impl WinRmVaultCredential {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct ConsoleAppearance {
+    theme: shellumi_storage::desktop::TerminalTheme,
+    font: shellumi_storage::desktop::TerminalFont,
+    font_size: u16,
+    line_height: f32,
+}
+
+impl From<&shellumi_storage::desktop::Preferences> for ConsoleAppearance {
+    fn from(prefs: &shellumi_storage::desktop::Preferences) -> Self {
+        Self {
+            theme: prefs.terminal_theme,
+            font: prefs.terminal_font,
+            font_size: prefs.terminal_font_size,
+            line_height: prefs.terminal_line_height(),
+        }
+    }
+}
+
+const WINRM_SCROLLBACK_BYTES: usize = 64 * 1024;
+const WINRM_HISTORY_LINES: usize = 80;
+
+#[derive(Default)]
+struct WinRmPromptHistory {
+    commands: VecDeque<String>,
+    position: Option<usize>,
+    draft: String,
+}
+
+impl WinRmPromptHistory {
+    fn record(&mut self, command: &str) {
+        self.position = None;
+        self.draft.clear();
+        if self.commands.back().is_some_and(|last| last == command) {
+            return;
+        }
+        if self.commands.len() == WINRM_HISTORY_LINES {
+            self.commands.pop_front();
+        }
+        self.commands.push_back(command.to_owned());
+    }
+
+    fn navigate(&mut self, older: bool, current: &str) -> Option<&str> {
+        if older {
+            if self.commands.is_empty() {
+                return None;
+            }
+            let index = if let Some(index) = self.position {
+                index.saturating_sub(1)
+            } else {
+                self.draft = current.to_owned();
+                self.commands.len() - 1
+            };
+            self.position = Some(index);
+            return self.commands.get(index).map(String::as_str);
+        }
+        let index = self.position?;
+        if index + 1 < self.commands.len() {
+            self.position = Some(index + 1);
+            return self.commands.get(index + 1).map(String::as_str);
+        }
+        self.position = None;
+        Some(&self.draft)
+    }
+}
+
+fn append_winrm_scrollback(transcript: &mut String, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    // A transcript is inert text, not a terminal escape/control stream.
+    transcript.extend(
+        text.chars()
+            .filter(|ch| matches!(ch, '\n' | '\t') || !ch.is_control()),
+    );
+    if !transcript.ends_with('\n') {
+        transcript.push('\n');
+    }
+    let mut excess = transcript.len().saturating_sub(WINRM_SCROLLBACK_BYTES);
+    while !transcript.is_char_boundary(excess) {
+        excess += 1;
+    }
+    transcript.drain(..excess);
+}
+
 pub(crate) struct WinRmSessionView {
     endpoint: WinRmEndpoint,
     title: String,
@@ -98,6 +182,12 @@ pub(crate) struct WinRmSessionView {
     info: &'static str,
     connection_failed: bool,
     output: String,
+    directory: Option<String>,
+    appearance: ConsoleAppearance,
+    scroll: ScrollHandle,
+    history: WinRmPromptHistory,
+    focus_prompt_on_render: bool,
+    pending_command: Option<String>,
     generation: u64,
     // Pending opt-in is consumed when a connect attempt starts, never persisted.
     certificate_verification: WinRmCertificateVerification,
@@ -269,6 +359,7 @@ impl Shellumi {
                 .terminal_resources_seconds
                 .clamp(5, 300),
         ));
+        let appearance = ConsoleAppearance::from(&self.desktop.preferences);
         let view = cx.new(|cx| WinRmSessionView {
             endpoint,
             title: title.clone(),
@@ -277,12 +368,18 @@ impl Shellumi {
             info: "Enter the Windows account and password.",
             connection_failed: false,
             vault_credential,
-            command: cx.new(|cx| TextInput::new(cx, "", "PowerShell command")),
+            command: cx.new(|cx| TextInput::new(cx, "", "").terminal_line()),
             session: None,
             cancellation: WinRmCancellation::default(),
             busy: false,
             connected: false,
             output: String::new(),
+            directory: None,
+            appearance,
+            scroll: ScrollHandle::new(),
+            history: WinRmPromptHistory::default(),
+            focus_prompt_on_render: false,
+            pending_command: None,
             generation: 0,
             certificate_verification,
             certificate_verification_skipped: false,
@@ -359,6 +456,41 @@ impl WinRmTab {
 }
 
 impl WinRmSessionView {
+    pub(crate) fn apply_terminal_preferences(
+        &mut self,
+        preferences: &shellumi_storage::desktop::Preferences,
+        cx: &mut Context<Self>,
+    ) {
+        let appearance = ConsoleAppearance::from(preferences);
+        if self.appearance != appearance {
+            self.appearance = appearance;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn focus_prompt(&self, window: &mut Window, cx: &gpui::App) {
+        if self.connected {
+            window.focus(&self.command.read(cx).focus_handle(cx));
+        }
+    }
+
+    fn prompt(&self) -> String {
+        self.directory
+            .as_ref()
+            .map_or_else(|| "PS>".to_owned(), |directory| format!("PS {directory}>"))
+    }
+
+    fn browse_history(&mut self, older: bool, cx: &mut Context<Self>) {
+        if self.busy || self.pending_command.is_some() {
+            return;
+        }
+        let current = self.command.read(cx).value().to_owned();
+        if let Some(value) = self.history.navigate(older, &current) {
+            self.command
+                .update(cx, |input, cx| input.set_value(value, cx));
+        }
+    }
+
     fn begin_certificate_verification(&mut self) -> WinRmCertificateVerification {
         let verification = std::mem::take(&mut self.certificate_verification);
         self.certificate_verification_skipped =
@@ -380,6 +512,11 @@ impl WinRmSessionView {
             cx.notify();
             return;
         }
+        self.output.clear();
+        self.directory = None;
+        self.history = WinRmPromptHistory::default();
+        self.pending_command = None;
+        self.command.update(cx, |field, cx| field.clear_secret(cx));
         self.cancellation = WinRmCancellation::default();
         let cancellation = self.cancellation.clone();
         let endpoint = self.endpoint.clone();
@@ -418,8 +555,10 @@ impl WinRmSessionView {
                 this.busy = false;
                 match result {
                     Ok(session) => {
+                        this.directory = session.directory().map(str::to_owned);
                         this.session = Some(session);
                         this.connected = true;
+                        this.focus_prompt_on_render = true;
                         this.info = "Connected · Remote Windows PowerShell";
                     }
                     Err(message) => {
@@ -437,7 +576,7 @@ impl WinRmSessionView {
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
-        if self.busy || !self.connected {
+        if self.busy || !self.connected || self.pending_command.is_some() {
             return;
         }
         let command = self.command.read(cx).value().trim().to_owned();
@@ -446,10 +585,34 @@ impl WinRmSessionView {
             cx.notify();
             return;
         }
+        if self.collecting {
+            self.pending_command = Some(command);
+            cx.notify();
+            return;
+        }
+        self.send_command(command, cx);
+    }
+
+    fn send_command(&mut self, command: String, cx: &mut Context<Self>) {
+        if command.eq_ignore_ascii_case("exit") || command.eq_ignore_ascii_case("Exit-PSSession") {
+            self.disconnect(cx);
+            return;
+        }
+        if matches!(command.to_ascii_lowercase().as_str(), "cls" | "clear-host") {
+            self.history.record(&command);
+            self.output.clear();
+            self.command.update(cx, |field, cx| field.clear_secret(cx));
+            cx.notify();
+            return;
+        }
         let Some(mut session) = self.session.take() else {
             return;
         };
         self.command.update(cx, |field, cx| field.clear_secret(cx));
+        self.history.record(&command);
+        let echoed = format!("{} {}", self.prompt(), command);
+        append_winrm_scrollback(&mut self.output, &echoed);
+        self.scroll.scroll_to_bottom();
         self.busy = true;
         self.info = "Running command on the remote host…";
         let generation = self.generation;
@@ -466,9 +629,16 @@ impl WinRmSessionView {
                 this.busy = false;
                 match result {
                     Ok(output) => {
-                        this.output = output;
+                        append_winrm_scrollback(&mut this.output, &output.text);
+                        this.directory = session.directory().map(str::to_owned);
+                        this.scroll.scroll_to_bottom();
+                        this.focus_prompt_on_render = true;
                         this.session = Some(session);
-                        this.info = "Connected · Remote Windows PowerShell";
+                        this.info = if output.failed {
+                            "Connected · Last command could not run"
+                        } else {
+                            "Connected · Remote Windows PowerShell"
+                        };
                     }
                     Err(message) => {
                         tracing::warn!("The WinRM session closed during command execution");
@@ -527,6 +697,9 @@ impl WinRmSessionView {
                 match result {
                     Ok(sample) => {
                         view.session = Some(session);
+                        if let Some(command) = view.pending_command.take() {
+                            view.send_command(command, cx);
+                        }
                         if view.monitor_enabled && generation == view.monitor_generation {
                             if let Some(metrics) = sample {
                                 let now = Instant::now();
@@ -552,6 +725,7 @@ impl WinRmSessionView {
                     }
                     Err(message) => {
                         view.connected = false;
+                        view.pending_command = None;
                         view.certificate_verification_skipped = false;
                         view.monitor_enabled = false;
                         view.latest_metric = None;
@@ -583,6 +757,10 @@ impl WinRmSessionView {
             self.cancellation.cancel();
         }
         self.output.clear();
+        self.directory = None;
+        self.history = WinRmPromptHistory::default();
+        self.focus_prompt_on_render = false;
+        self.pending_command = None;
         self.monitor_generation = self.monitor_generation.wrapping_add(1);
         self.monitor_enabled = false;
         self.collecting = false;
@@ -611,7 +789,10 @@ impl Drop for WinRmSessionView {
 }
 
 impl Render for WinRmSessionView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_prompt_on_render) && window.is_window_active() {
+            self.focus_prompt(window, cx);
+        }
         let pending_exception =
             self.certificate_verification == WinRmCertificateVerification::SkipOnce;
         let connected = self.connected;
@@ -678,46 +859,60 @@ impl Render for WinRmSessionView {
                         self.metrics_status,
                     ))
                 })
-                .child(
+                .child({
+                    let palette = crate::terminal_theme::Palette::from(self.appearance.theme);
                     div()
                         .id("winrm-output")
                         .flex_1()
                         .min_h_0()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .track_scroll(&self.scroll)
                         .overflow_y_scroll()
                         .p_3()
-                        .font_family(crate::MONOSPACE_FONT)
-                        .text_sm()
-                        .child(self.output.clone()),
-                )
-                .child(
-                    div()
-                        .id("winrm-command-row")
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .p_2()
-                        .border_t_1()
-                        .border_color(rgb(MacTheme::SEPARATOR))
-                        .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
-                            if event.keystroke.key == "enter" {
-                                cx.stop_propagation();
-                                view.send(cx);
-                            }
-                        }))
-                        .child(div().flex_1().min_w_0().child(self.command.clone()))
-                        .child(if self.collecting || self.busy {
-                            AppButton::disabled("Busy", ButtonSize::Sm).into_any_element()
-                        } else {
-                            AppButton::with_icon(
-                                "winrm-run",
-                                "Run",
-                                ButtonVariant::Primary,
-                                ActionIcon::Play,
+                        .bg(rgb(palette.background))
+                        .text_color(rgb(palette.foreground))
+                        .font_family(crate::terminal_fonts::effective(self.appearance.font))
+                        .text_size(px(f32::from(self.appearance.font_size)))
+                        .line_height(px(self.appearance.line_height))
+                        .when(!self.output.is_empty(), |screen| {
+                            screen.child(div().flex_shrink_0().child(self.output.clone()))
+                        })
+                        .when(!self.busy && self.pending_command.is_none(), |screen| {
+                            screen.child(
+                                div()
+                                    .id("winrm-prompt")
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_start()
+                                    .min_w_0()
+                                    .gap_2()
+                                    .on_key_down(cx.listener(
+                                        |view, event: &gpui::KeyDownEvent, _, cx| {
+                                            if event.keystroke.modifiers.modified() {
+                                                return;
+                                            }
+                                            match event.keystroke.key.as_str() {
+                                                "enter" => view.send(cx),
+                                                "up" => view.browse_history(true, cx),
+                                                "down" => view.browse_history(false, cx),
+                                                _ => return,
+                                            }
+                                            cx.stop_propagation();
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .max_w(gpui::relative(0.65))
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .child(self.prompt()),
+                                    )
+                                    .child(div().flex_1().min_w_0().child(self.command.clone())),
                             )
-                            .on_click(cx.listener(|view, _, _, cx| view.send(cx)))
-                            .into_any_element()
-                        }),
-                )
+                        })
+                })
         } else {
             let status = if self.connection_failed {
                 NoticeKind::Error
@@ -864,10 +1059,32 @@ pub fn verify_winrm_tab_lifecycle(cx: &mut gpui::App) {
         window_count,
         "WinRM must not open a separate window"
     );
+    // Paint a connected console with synthetic output, without contacting the fixture endpoint.
+    handle
+        .update(cx, |app, _, cx| {
+            app.desktop.preferences.terminal_theme = shellumi_storage::desktop::TerminalTheme::Nord;
+            app.desktop.preferences.terminal_font_size = 18;
+            view.update(cx, |view, cx| {
+                view.connected = true;
+                view.directory = Some("C:\\Fixture".to_owned());
+                append_winrm_scrollback(&mut view.output, "fixture output");
+                view.history.record("Get-Location");
+                assert_eq!(view.prompt(), "PS C:\\Fixture>");
+                view.browse_history(true, cx);
+                assert_eq!(view.command.read(cx).value(), "Get-Location");
+                cx.notify();
+            });
+        })
+        .unwrap();
     cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
         .unwrap();
     handle
         .update(cx, |app, window, cx| {
+            assert_eq!(
+                view.read(cx).appearance.theme,
+                shellumi_storage::desktop::TerminalTheme::Nord
+            );
+            assert_eq!(view.read(cx).appearance.font_size, 18);
             view.read(cx).password.clone().update(cx, |field, cx| {
                 field.set_value("fixture-only", cx);
             });
@@ -876,6 +1093,9 @@ pub fn verify_winrm_tab_lifecycle(cx: &mut gpui::App) {
             assert_eq!(app.active_tab_idx, None);
             assert_eq!(app.tabs.len(), 1);
             assert!(view.read(cx).password.read(cx).value().is_empty());
+            assert!(view.read(cx).history.commands.is_empty());
+            assert!(view.read(cx).output.is_empty());
+            assert!(view.read(cx).directory.is_none());
             assert_eq!(
                 view.read(cx).certificate_verification,
                 WinRmCertificateVerification::Verify
@@ -890,4 +1110,38 @@ pub fn verify_winrm_tab_lifecycle(cx: &mut gpui::App) {
             window.remove_window();
         })
         .unwrap();
+}
+
+#[cfg(test)]
+mod console_tests {
+    use super::*;
+
+    #[test]
+    fn winrm_history_is_bounded_and_restores_unsent_text() {
+        let mut history = WinRmPromptHistory::default();
+        assert_eq!(history.navigate(true, "unsent"), None);
+        for index in 0..(WINRM_HISTORY_LINES + 1) {
+            history.record(&format!("command {index}"));
+        }
+        assert_eq!(history.commands.len(), WINRM_HISTORY_LINES);
+        assert_eq!(history.commands.front().unwrap(), "command 1");
+        history.record(&format!("command {WINRM_HISTORY_LINES}"));
+        assert_eq!(history.commands.front().unwrap(), "command 1");
+        assert_eq!(history.navigate(true, "unsent"), Some("command 80"));
+        assert_eq!(history.navigate(true, "ignored"), Some("command 79"));
+        assert_eq!(history.navigate(false, "ignored"), Some("command 80"));
+        assert_eq!(history.navigate(false, "ignored"), Some("unsent"));
+        assert_eq!(history.navigate(false, "unsent"), None);
+    }
+
+    #[test]
+    fn winrm_transcript_keeps_commands_and_output_as_bounded_inert_text() {
+        let mut transcript = String::new();
+        append_winrm_scrollback(&mut transcript, "PS C:\\> Get-Location");
+        append_winrm_scrollback(&mut transcript, "\x1bC:\\\r\n");
+        assert_eq!(transcript, "PS C:\\> Get-Location\nC:\\\n");
+        append_winrm_scrollback(&mut transcript, &"€".repeat(WINRM_SCROLLBACK_BYTES));
+        assert!(transcript.len() <= WINRM_SCROLLBACK_BYTES);
+        assert!(transcript.ends_with("€\n"));
+    }
 }

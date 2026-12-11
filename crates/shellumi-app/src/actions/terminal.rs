@@ -1284,6 +1284,12 @@ impl Shellumi {
         self.measured_workspace_width = None;
         self.invalidate_layout();
         window.focus(&self.focus);
+        if let Some(winrm) = idx
+            .and_then(|index| self.tabs.get(index))
+            .and_then(|tab| tab.winrm.as_ref())
+        {
+            winrm.view.read(cx).focus_prompt(window, cx);
+        }
         cx.notify();
     }
 

@@ -58,12 +58,25 @@ pub struct WinRmSession {
     stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
     cancellation: WinRmCancellation,
+    directory: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Packet {
     kind: String,
     value: String,
+    #[serde(default)]
+    directory: String,
+}
+
+pub struct WinRmCommandOutput {
+    pub text: String,
+    pub failed: bool,
+}
+
+fn safe_remote_directory(directory: &str) -> Option<String> {
+    (!directory.is_empty() && directory.len() <= 4096 && !directory.chars().any(char::is_control))
+        .then(|| directory.to_owned())
 }
 
 /// Bounded, read-only host-wide counters returned by the WinRM worker.
@@ -261,6 +274,7 @@ impl WinRmSession {
             stdin: Some(stdin),
             stdout: BufReader::new(stdout),
             cancellation,
+            directory: None,
         };
         #[derive(serde::Serialize)]
         struct Request<'a> {
@@ -290,11 +304,16 @@ impl WinRmSession {
         if packet.kind != "ready" {
             return Err(connect_failure(&packet, endpoint_transport));
         }
+        transport.directory = safe_remote_directory(&packet.directory);
         tracing::debug!("Windows PowerShell established a WinRM session");
         Ok(transport)
     }
 
-    pub fn invoke(&mut self, command: &str) -> Result<String, &'static str> {
+    pub fn directory(&self) -> Option<&str> {
+        self.directory.as_deref()
+    }
+
+    pub fn invoke(&mut self, command: &str) -> Result<WinRmCommandOutput, &'static str> {
         if command.trim().is_empty()
             || command.len() > MAX_INPUT
             || command.chars().any(|c| c == '\r' || c == '\n' || c == '\0')
@@ -307,8 +326,17 @@ impl WinRmSession {
         self.write_line(&request)?;
         let packet = self.read_response()?;
         match packet.kind.as_str() {
-            "output" => Ok(packet.value),
-            "command_error" => Ok("PowerShell could not run that command.".into()),
+            "output" => {
+                self.directory = safe_remote_directory(&packet.directory);
+                Ok(WinRmCommandOutput {
+                    text: packet.value,
+                    failed: false,
+                })
+            }
+            "command_error" => Ok(WinRmCommandOutput {
+                text: "PowerShell could not run that command.".into(),
+                failed: true,
+            }),
             _ => Err("The remote PowerShell session closed."),
         }
     }
@@ -370,6 +398,7 @@ mod tests {
             stdin: Some(stdin),
             stdout: BufReader::new(stdout),
             cancellation: cancel,
+            directory: None,
         };
         transport.write_line(request).expect("write fixture");
         transport.read_response().expect("read bridge response")
@@ -509,6 +538,18 @@ mod tests {
 mod metrics_tests {
     use super::*;
     #[test]
+    fn winrm_prompt_location_must_be_bounded_and_single_line() {
+        assert_eq!(
+            safe_remote_directory("C:\\Temp").as_deref(),
+            Some("C:\\Temp")
+        );
+        assert_eq!(safe_remote_directory(""), None);
+        assert_eq!(safe_remote_directory("C:\\Temp\nfake prompt"), None);
+        assert_eq!(safe_remote_directory("C:\\Temp\u{001b}"), None);
+        assert_eq!(safe_remote_directory(&"x".repeat(4097)), None);
+    }
+
+    #[test]
     fn winrm_connection_diagnostics_are_fixed_and_actionable() {
         for (category, hint) in [
             ("input", "endpoint or account"),
@@ -528,6 +569,7 @@ mod metrics_tests {
                 &Packet {
                     kind: "connect_error".into(),
                     value: category.into(),
+                    directory: String::new(),
                 },
                 WinRmTransport::Https,
             );
@@ -542,6 +584,7 @@ mod metrics_tests {
             &Packet {
                 kind: "connect_error".into(),
                 value: "connect".into(),
+                directory: String::new(),
             },
             WinRmTransport::Http,
         );
@@ -555,6 +598,7 @@ mod metrics_tests {
             &Packet {
                 kind: "connect_error".into(),
                 value: "server_trust".into(),
+                directory: String::new(),
             },
             WinRmTransport::Http,
         );

@@ -271,6 +271,9 @@ impl Render for Shellumi {
         if let Some(active_idx) = self.active_tab_idx {
             if let Some(tab) = self.tabs.get(active_idx) {
                 if let Some(winrm) = &tab.winrm {
+                    winrm.view.update(cx, |view, cx| {
+                        view.apply_terminal_preferences(&self.desktop.preferences, cx);
+                    });
                     let view = winrm.view.clone().into_any_element();
                     let workspace = if self.inspector_coordinator.is_open() {
                         self.compose_workspace_with_inspector(view, window, cx)

@@ -70,3 +70,14 @@ personal vault. Enable monitoring only after confirming the initial
 connection: observe CPU, RAM, and conditional network traffic and verify
 sampling stops on disconnect. The fixture tests and
 Windows runner bridge checks do not replace this live acceptance.
+
+### WinRM prompt in the desktop tab
+
+For live Windows acceptance, connect with a supported WinRM account. Run
+`Get-Location`, change to a harmless existing directory, then run `Get-Location`
+again. Verify the prompt tracks the remote location, the earlier output is still
+visible, and Up/Down restores the command and any unsent draft. Change the
+terminal colors/font and return to the live tab without reconnecting. Verify
+`Exit-PSSession` and vault-lock clean up the session without keeping history on
+disk. Check an endpoint that does not return its location still shows `PS>`.
+Live Windows acceptance is not covered by the synthetic bridge fixture.

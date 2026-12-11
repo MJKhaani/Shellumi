@@ -7,8 +7,8 @@ $ProgressPreference = 'SilentlyContinue'
 $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
 [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-function Send-Response($kind, $value) {
-    $packet = @{ kind = $kind; value = $value } | ConvertTo-Json -Compress
+function Send-Response($kind, $value, $directory = '') {
+    $packet = @{ kind = $kind; value = $value; directory = $directory } | ConvertTo-Json -Compress
     [Console]::WriteLine($packet)
 }
 # Classify structured WinRM/WinHTTP/SSPI errors without forwarding their
@@ -107,7 +107,20 @@ try {
         Send-Response 'connect_error' (Get-ConnectFailure $stage $_)
         exit 1
     }
-    Send-Response 'ready' ''
+    function Get-RemoteDirectory($remoteSession) {
+        # Run a fixed, read-only query in the authenticated remote runspace.
+        # Never evaluate a server-supplied prompt on the client.
+        try {
+            $path = [string](Invoke-Command -Session $remoteSession -ScriptBlock {
+                $ExecutionContext.SessionState.Path.CurrentLocation.Path
+            } -HideComputerName -ErrorAction Stop)
+            if ($path.Length -le 1024) { return $path }
+        } catch {
+            # A constrained endpoint may allow commands but not this query.
+        }
+        return ''
+    }
+    Send-Response 'ready' '' (Get-RemoteDirectory $session)
     while ($null -ne ($line = [Console]::ReadLine())) {
         if (!$line) { continue }
         try {
@@ -179,7 +192,7 @@ try {
                 Send-Response 'disconnected' ''
                 exit 1
             }
-            Send-Response 'output' ($output.ToString())
+            Send-Response 'output' ($output.ToString()) (Get-RemoteDirectory $session)
         } catch {
             if ($session.State -ne 'Opened') {
                 Send-Response 'disconnected' ''

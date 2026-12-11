@@ -38,6 +38,8 @@ pub(crate) enum TextInputVariant {
     Framed,
     /// Borderless/backgroundless editor embedded inside a parent container (e.g. Quick Connect).
     Embedded,
+    /// Inherit the terminal surface's foreground, font size and line height.
+    Terminal,
 }
 
 pub(crate) struct TextInput {
@@ -649,7 +651,11 @@ impl Element for TextElement {
                         point(bounds.left() + cursor_pos - scroll_x, bounds.top()),
                         size(px(2.), bounds.bottom() - bounds.top()),
                     ),
-                    gpui::blue(),
+                    if input.variant == TextInputVariant::Terminal {
+                        style.color
+                    } else {
+                        gpui::blue()
+                    },
                 )),
             )
         } else {
@@ -780,7 +786,10 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move));
 
-        if self.variant == TextInputVariant::Embedded {
+        if self.variant == TextInputVariant::Terminal {
+            base.w_full()
+                .child(div().w_full().child(TextElement { input: cx.entity() }))
+        } else if self.variant == TextInputVariant::Embedded {
             base.text_color(crate::theme::text_primary())
                 .line_height(px(if dense { 17.0 } else { 22.0 }))
                 .text_size(shellumi_ui::density::input_text_size())
@@ -935,6 +944,11 @@ impl TextInput {
             was_focused: false,
         }
     }
+    pub(crate) fn terminal_line(mut self) -> Self {
+        self.variant = TextInputVariant::Terminal;
+        self
+    }
+
     pub(crate) fn bare(mut self) -> Self {
         self.variant = TextInputVariant::Embedded;
         self

@@ -165,10 +165,18 @@ PowerShell endpoint rather than trust, ask the administrator to check access
 to the `Microsoft.PowerShell` remoting endpoint. See
 [Microsoft’s WinRM security guidance](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/winrm-security).
 
-WinRM opens in a tab alongside your other sessions. A saved password starts the connection immediately; otherwise enter your Windows account and password in the compact prompt. Enter a PowerShell command at the bottom and press **Enter** or **Run**; output appears above it. This is a
-command-and-output console, not a PTY; interactive remote prompts and
-full-screen programs are not supported. Close the tab or
-choose **Disconnect** to close the helper. Disconnect interrupts the local
+WinRM opens in a tab alongside your other sessions. A saved password starts
+the connection immediately; otherwise enter your Windows account and password.
+Once connected, type at the **PS …>** prompt and press **Enter**. Commands and
+their output remain in the scrollback, and the prompt shows the remote working
+directory when the endpoint reports it. Use **Up/Down** for session-only command
+history. The prompt and scrollback use your selected terminal color scheme,
+font, and size; the toolbar follows the app theme.
+
+Commands reuse one remote PowerShell session, but this isn't a PTY. Interactive
+program input (including `Read-Host`), full-screen applications, and remote tab
+completion aren't supported. Type `exit` or `Exit-PSSession`, close the tab, or
+choose **Disconnect** to end the session. Disconnect interrupts the local
 request; a command already started remotely might continue on the Windows host.
 Locking or switching the originating vault closes its WinRM tabs.
 
