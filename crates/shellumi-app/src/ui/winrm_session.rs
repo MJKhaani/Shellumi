@@ -2,7 +2,11 @@
 use crate::{
     text_input::TextInput,
     theme::{rgb, MacTheme},
-    ui::components::{AppButton, ButtonVariant, PasswordField, TextField},
+    ui::{
+        components::{AppButton, ButtonVariant, PasswordField, TextField},
+        icon::{Icon, IconName},
+        terminal_chrome::{terminal_header, terminal_pane_frame, terminal_pane_toolbar},
+    },
     SavedHost, SessionKind, SessionTab, SessionTabOrigin, Shellumi,
 };
 use gpui::{div, prelude::*, px, Context, Entity, Focusable, Render, ScrollHandle, Window};
@@ -188,6 +192,8 @@ pub(crate) struct WinRmSessionView {
     history: WinRmPromptHistory,
     focus_prompt_on_render: bool,
     pending_command: Option<String>,
+    #[cfg(feature = "monitoring-acceptance")]
+    prompt_bounds: std::rc::Rc<std::cell::Cell<Option<(gpui::Pixels, gpui::Pixels)>>>,
     generation: u64,
     // Pending opt-in is consumed when a connect attempt starts, never persisted.
     certificate_verification: WinRmCertificateVerification,
@@ -380,6 +386,8 @@ impl Shellumi {
             history: WinRmPromptHistory::default(),
             focus_prompt_on_render: false,
             pending_command: None,
+            #[cfg(feature = "monitoring-acceptance")]
+            prompt_bounds: Default::default(),
             generation: 0,
             certificate_verification,
             certificate_verification_skipped: false,
@@ -587,6 +595,8 @@ impl WinRmSessionView {
         }
         if self.collecting {
             self.pending_command = Some(command);
+            self.command
+                .update(cx, |input, cx| input.set_read_only(true, cx));
             cx.notify();
             return;
         }
@@ -632,7 +642,6 @@ impl WinRmSessionView {
                         append_winrm_scrollback(&mut this.output, &output.text);
                         this.directory = session.directory().map(str::to_owned);
                         this.scroll.scroll_to_bottom();
-                        this.focus_prompt_on_render = true;
                         this.session = Some(session);
                         this.info = if output.failed {
                             "Connected · Last command could not run"
@@ -698,6 +707,8 @@ impl WinRmSessionView {
                     Ok(sample) => {
                         view.session = Some(session);
                         if let Some(command) = view.pending_command.take() {
+                            view.command
+                                .update(cx, |input, cx| input.set_read_only(false, cx));
                             view.send_command(command, cx);
                         }
                         if view.monitor_enabled && generation == view.monitor_generation {
@@ -726,6 +737,8 @@ impl WinRmSessionView {
                     Err(message) => {
                         view.connected = false;
                         view.pending_command = None;
+                        view.command
+                            .update(cx, |input, cx| input.set_read_only(false, cx));
                         view.certificate_verification_skipped = false;
                         view.monitor_enabled = false;
                         view.latest_metric = None;
@@ -768,7 +781,10 @@ impl WinRmSessionView {
         self.samples.clear();
         self.metrics_status = None;
         self.password.update(cx, |field, cx| field.clear_secret(cx));
-        self.command.update(cx, |field, cx| field.clear_secret(cx));
+        self.command.update(cx, |field, cx| {
+            field.set_read_only(false, cx);
+            field.clear_secret(cx);
+        });
         self.connected = false;
         self.busy = false;
         self.certificate_verification = WinRmCertificateVerification::Verify;
@@ -797,55 +813,57 @@ impl Render for WinRmSessionView {
             self.certificate_verification == WinRmCertificateVerification::SkipOnce;
         let connected = self.connected;
         let connecting = self.busy && !connected;
-        let toolbar = div()
+        let compact = window.viewport_size().width < px(850.0);
+        let actions = div()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(MacTheme::SEPARATOR))
-            .child(div().text_sm().child(format!("{} · WinRM", self.title)))
-            .when(connected, |toolbar| {
-                toolbar
+            .flex_wrap()
+            .when(connected, |actions| {
+                actions
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                            .child(self.info),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        AppButton::with_icon(
+                        AppButton::responsive_toolbar(
                             "winrm-monitor-toggle",
+                            Icon::new(IconName::Diagnostics).size(18.0),
                             if self.monitor_enabled {
                                 "Stop monitoring"
                             } else {
                                 "Monitor resources (Experimental)"
                             },
-                            ButtonVariant::Ghost,
-                            ActionIcon::Terminal,
+                            ButtonVariant::Secondary,
+                            self.monitor_enabled,
+                            compact,
                         )
                         .on_click(cx.listener(|view, _, _, cx| view.toggle_monitoring(cx))),
                     )
                     .child(
-                        AppButton::with_icon(
+                        AppButton::responsive_toolbar(
                             "winrm-disconnect",
+                            Icon::new(IconName::Disconnect).size(18.0),
                             "Disconnect",
-                            ButtonVariant::Ghost,
-                            ActionIcon::Stop,
+                            ButtonVariant::Secondary,
+                            false,
+                            compact,
                         )
                         .on_click(cx.listener(|view, _, _, cx| view.disconnect(cx))),
                     )
             });
+        let toolbar = terminal_header(
+            format!("WinRM · {}", self.title),
+            "Remote Windows PowerShell",
+        )
+        .child(actions);
         let body = if connected {
-            div()
+            terminal_pane_frame(true)
                 .id("winrm-console")
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
+                .child(
+                    terminal_pane_toolbar().child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MacTheme::ACCENT_BLUE))
+                            .child(self.info),
+                    ),
+                )
                 .when(self.certificate_verification_skipped, |view| {
                     view.child(notice_card(
                         NoticeKind::Warning,
@@ -861,6 +879,47 @@ impl Render for WinRmSessionView {
                 })
                 .child({
                     let palette = crate::terminal_theme::Palette::from(self.appearance.theme);
+                    let terminal_font = crate::terminal_fonts::effective(self.appearance.font);
+                    let font_size = px(f32::from(self.appearance.font_size));
+                    let prompt: gpui::SharedString = self.prompt().into();
+                    // Give the label its measured width rather than relying on
+                    // a percentage cap and the input's 100%-wide flex child.
+                    let prompt_width = window
+                        .text_system()
+                        .shape_line(
+                            prompt.clone(),
+                            font_size,
+                            &[gpui::TextRun {
+                                len: prompt.len(),
+                                font: gpui::font(terminal_font),
+                                color: rgb(palette.foreground).into(),
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            }],
+                            None,
+                        )
+                        .width;
+                    let prompt_label = div()
+                        .relative()
+                        .w(prompt_width + px(2.0))
+                        .min_w(px(24.0))
+                        .max_w(gpui::relative(0.65))
+                        .flex_shrink_0()
+                        .truncate()
+                        .child(prompt);
+                    #[cfg(feature = "monitoring-acceptance")]
+                    let prompt_label = prompt_label.child({
+                        let observed = self.prompt_bounds.clone();
+                        gpui::canvas(
+                            move |bounds, _, _| {
+                                observed.set(Some((bounds.size.width, bounds.size.height)))
+                            },
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .inset_0()
+                    });
                     div()
                         .id("winrm-output")
                         .flex_1()
@@ -873,45 +932,37 @@ impl Render for WinRmSessionView {
                         .p_3()
                         .bg(rgb(palette.background))
                         .text_color(rgb(palette.foreground))
-                        .font_family(crate::terminal_fonts::effective(self.appearance.font))
-                        .text_size(px(f32::from(self.appearance.font_size)))
+                        .font_family(terminal_font)
+                        .text_size(font_size)
                         .line_height(px(self.appearance.line_height))
                         .when(!self.output.is_empty(), |screen| {
                             screen.child(div().flex_shrink_0().child(self.output.clone()))
                         })
-                        .when(!self.busy && self.pending_command.is_none(), |screen| {
-                            screen.child(
-                                div()
-                                    .id("winrm-prompt")
-                                    .flex()
-                                    .flex_shrink_0()
-                                    .items_start()
-                                    .min_w_0()
-                                    .gap_2()
-                                    .on_key_down(cx.listener(
-                                        |view, event: &gpui::KeyDownEvent, _, cx| {
-                                            if event.keystroke.modifiers.modified() {
-                                                return;
-                                            }
-                                            match event.keystroke.key.as_str() {
-                                                "enter" => view.send(cx),
-                                                "up" => view.browse_history(true, cx),
-                                                "down" => view.browse_history(false, cx),
-                                                _ => return,
-                                            }
-                                            cx.stop_propagation();
-                                        },
-                                    ))
-                                    .child(
-                                        div()
-                                            .max_w(gpui::relative(0.65))
-                                            .overflow_hidden()
-                                            .text_ellipsis()
-                                            .child(self.prompt()),
-                                    )
-                                    .child(div().flex_1().min_w_0().child(self.command.clone())),
-                            )
-                        })
+                        .child(
+                            div()
+                                .id("winrm-prompt")
+                                .flex()
+                                .flex_shrink_0()
+                                .items_start()
+                                .min_w_0()
+                                .gap_2()
+                                .on_key_down(cx.listener(
+                                    |view, event: &gpui::KeyDownEvent, _, cx| {
+                                        if event.keystroke.modifiers.modified() {
+                                            return;
+                                        }
+                                        match event.keystroke.key.as_str() {
+                                            "enter" => view.send(cx),
+                                            "up" => view.browse_history(true, cx),
+                                            "down" => view.browse_history(false, cx),
+                                            _ => return,
+                                        }
+                                        cx.stop_propagation();
+                                    },
+                                ))
+                                .child(prompt_label)
+                                .child(div().flex_1().min_w_0().child(self.command.clone())),
+                        )
                 })
         } else {
             let status = if self.connection_failed {
@@ -951,6 +1002,10 @@ impl Render for WinRmSessionView {
             .size_full()
             .flex()
             .flex_col()
+            .min_w_0()
+            .min_h_0()
+            .gap_3()
+            .p_6()
             .bg(rgb(MacTheme::CONTENT_BG))
             .text_color(rgb(MacTheme::TEXT_PRIMARY))
             .child(toolbar)
@@ -1059,7 +1114,8 @@ pub fn verify_winrm_tab_lifecycle(cx: &mut gpui::App) {
         window_count,
         "WinRM must not open a separate window"
     );
-    // Paint a connected console with synthetic output, without contacting the fixture endpoint.
+    // Paint the console before the first command, while it runs, and after
+    // output arrives. Each render must give the prompt label a visible width.
     handle
         .update(cx, |app, _, cx| {
             app.desktop.preferences.terminal_theme = shellumi_storage::desktop::TerminalTheme::Nord;
@@ -1067,7 +1123,6 @@ pub fn verify_winrm_tab_lifecycle(cx: &mut gpui::App) {
             view.update(cx, |view, cx| {
                 view.connected = true;
                 view.directory = Some("C:\\Fixture".to_owned());
-                append_winrm_scrollback(&mut view.output, "fixture output");
                 view.history.record("Get-Location");
                 assert_eq!(view.prompt(), "PS C:\\Fixture>");
                 view.browse_history(true, cx);
@@ -1076,8 +1131,29 @@ pub fn verify_winrm_tab_lifecycle(cx: &mut gpui::App) {
             });
         })
         .unwrap();
-    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
-        .unwrap();
+    for step in 0..3 {
+        view.update(cx, |view, cx| {
+            view.prompt_bounds.set(None);
+            view.busy = step == 1;
+            if step == 2 {
+                append_winrm_scrollback(&mut view.output, "fixture output");
+                view.scroll.scroll_to_bottom();
+            }
+            cx.notify();
+        });
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+        let bounds = view
+            .read(cx)
+            .prompt_bounds
+            .get()
+            .expect("prompt label laid out");
+        assert!(
+            bounds.0 > px(24.0),
+            "prompt collapsed at step {step}: {bounds:?}"
+        );
+        assert!(bounds.1 > px(0.0), "prompt has no height at step {step}");
+    }
     handle
         .update(cx, |app, window, cx| {
             assert_eq!(

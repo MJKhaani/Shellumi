@@ -377,26 +377,7 @@ impl Render for Shellumi {
                     .when(tab.kind != SessionKind::RemoteDesktop, |body| body.p_6());
                 if tab.kind != SessionKind::RemoteDesktop {
                     body = body.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(div().text_2xl().truncate().child(header_title))
-                                    .child(
-                                        div()
-                                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                            .child(header_subtitle),
-                                    ),
-                            )
+                        crate::ui::terminal_chrome::terminal_header(header_title, header_subtitle)
                             .child({
                                 let mut actions_bar =
                                     div().flex().flex_wrap().items_center().gap_2();
@@ -1027,42 +1008,20 @@ impl Render for Shellumi {
                     let is_active_pane = tab.active_pane_idx == pane_idx;
                     let grid = pane.terminal.grid();
 
-                    let mut pane_el = div()
-                        .id(("terminal-pane", pane_id))
-                        .min_h_0()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .p_2()
-                        .rounded_md()
-                        .bg(rgb(MacTheme::SURFACE))
-                        .border_1()
-                        .border_color(if is_active_pane {
-                            rgb(MacTheme::ACCENT_BLUE)
-                        } else {
-                            rgb(MacTheme::BORDER)
-                        })
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            if let Some(active_idx) = app.active_tab_idx {
-                                if let Some(tab) = app.tabs.get_mut(active_idx) {
-                                    tab.active_pane_idx = pane_idx;
-                                    cx.notify();
+                    let mut pane_el =
+                        crate::ui::terminal_chrome::terminal_pane_frame(is_active_pane)
+                            .id(("terminal-pane", pane_id))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                if let Some(active_idx) = app.active_tab_idx {
+                                    if let Some(tab) = app.tabs.get_mut(active_idx) {
+                                        tab.active_pane_idx = pane_idx;
+                                        cx.notify();
+                                    }
                                 }
-                            }
-                        }));
+                            }));
 
                     // Pane controls header
-                    let mut pane_controls = div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px_2()
-                        .py_1()
-                        .bg(rgb(MacTheme::SURFACE))
-                        .rounded_sm();
+                    let mut pane_controls = crate::ui::terminal_chrome::terminal_pane_toolbar();
 
                     let mut pane_info_group = div().flex().items_center().gap_2();
 

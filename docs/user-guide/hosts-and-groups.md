@@ -171,7 +171,9 @@ Once connected, type at the **PS …>** prompt and press **Enter**. Commands and
 their output remain in the scrollback, and the prompt shows the remote working
 directory when the endpoint reports it. Use **Up/Down** for session-only command
 history. The prompt and scrollback use your selected terminal color scheme,
-font, and size; the toolbar follows the app theme.
+font, and size. The WinRM heading, pane frame, and toolbar use the same
+layout as SSH with controls for monitoring and disconnecting. The prompt stays
+visible while a command runs; wait for it to finish before submitting the next one.
 
 Commands reuse one remote PowerShell session, but this isn't a PTY. Interactive
 program input (including `Read-Host`), full-screen applications, and remote tab

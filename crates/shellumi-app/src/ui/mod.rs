@@ -31,6 +31,7 @@ pub(crate) mod setup_wizard_window;
 mod shell_integration_modal;
 mod snippet_modal;
 mod team_modal;
+pub(crate) mod terminal_chrome;
 mod tunnel_modal;
 mod unlock_vault_modal;
 

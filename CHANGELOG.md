@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
-- Open WinRM at a terminal-themed PowerShell prompt with remote location, scrollback, and session-only history.
+- Open WinRM at a terminal-themed PowerShell prompt with remote location, scrollback, and session-only history. Keep the prompt visible and share SSH’s pane and toolbar layout.
 - Keep the encrypted WinRM password when switching the same host and account between the default HTTP and HTTPS ports.
 - Distinguish WinRM server trust, Kerberos, remoting endpoint, and listener failures without weakening Windows policy.
 - Add explicit WinRM HTTP with encrypted messages and a saved, endpoint-bound setting for showing the HTTPS certificate exception action.
