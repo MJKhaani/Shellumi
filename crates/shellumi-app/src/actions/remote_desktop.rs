@@ -1089,6 +1089,8 @@ impl Shellumi {
                 }
                 rd.display_control_ready = false;
                 rd.status = RemoteDesktopStatus::Disconnected;
+                rd.drive_mounted = false;
+                rd.drive_name = None;
                 rd.error = None;
                 rd.status_message = Some("Session disconnected by user.".into());
                 rd.last_action_note = Some("Disconnected".into());
@@ -1324,6 +1326,21 @@ impl Shellumi {
                 ctrl.view_only = rd.view_only;
                 ctrl.connected = false;
                 rd.status = RemoteDesktopStatus::Connecting;
+                rd.drive_mounted = false;
+                rd.drive_bytes_read = 0;
+                rd.drive_bytes_written = 0;
+                rd.drive_operations_count = 0;
+                let shared_folder = if rd.protocol == RemoteDesktopProtocol::Rdp
+                    && !rd.view_only
+                    && shared.is_none()
+                {
+                    rd.shared_folder.clone()
+                } else {
+                    None
+                };
+                rd.drive_name = shared_folder
+                    .as_ref()
+                    .map(|_| shellumi_rdp::SHELLUMI_DRIVE_NAME.into());
                 rd.status_message = Some(format!(
                     "Connecting to {host}:{port} via {}…",
                     match rd.protocol {
@@ -1362,7 +1379,7 @@ impl Shellumi {
                     tls_strict: rd.tls_strict,
                     enable_audio: rd.enable_audio,
                     enable_microphone: rd.enable_microphone,
-                    shared_folder: rd.shared_folder.clone(),
+                    shared_folder,
                     reconnect_policy: if shared.is_some() {
                         shellumi_remote_desktop::ReconnectPolicy::disabled()
                     } else {
@@ -1477,6 +1494,9 @@ impl Shellumi {
                         let mut frame_deadline_epoch = None;
                         let mut next_resize = None;
                         let res = this.update(cx, |app, cx| {
+                            let clipboard_window_active = cx.active_window().is_some_and(|handle| {
+                                handle.window_id() == app.clipboard_window_id
+                            });
                             let is_active_tab = app
                                 .active_tab_idx
                                 .and_then(|i| app.tabs.get(i))
@@ -1523,6 +1543,8 @@ impl Shellumi {
                                             cx.drop_image(image, None);
                                         }
                                         rd.framebuffer = None;
+                                        rd.drive_mounted = false;
+                                        rd.drive_name = None;
                                         rd.status = RemoteDesktopStatus::Reconnecting {
                                             attempt,
                                             max_attempts,
@@ -1535,6 +1557,8 @@ impl Shellumi {
                                             Some(format!("Reconnecting ({attempt}/{max_attempts})"));
                                     }
                                     shellumi_remote_desktop::SessionState::Disconnected => {
+                                        rd.drive_mounted = false;
+                                        rd.drive_name = None;
                                         if let Some(broker) = app.rd_clipboard_brokers.get_mut(&session_key.tab_id) {
                                             broker.reset();
                                         }
@@ -1556,6 +1580,8 @@ impl Shellumi {
                                             ctrl.release_all();
                                             ctrl.connected = false;
                                         }
+                                        rd.drive_mounted = false;
+                                        rd.drive_name = None;
                                         rd.status = RemoteDesktopStatus::Error;
                                         rd.error = Some(err.clone());
                                         rd.status_message = Some(format!("Error: {err}"));
@@ -1576,6 +1602,11 @@ impl Shellumi {
                                         });
                                     if accepted {
                                         rd.view_only = enabled;
+                                        if enabled {
+                                            rd.drive_mounted = false;
+                                            rd.drive_name = None;
+                                            rd.shared_folder = None;
+                                        }
                                         rd.last_action_note = Some(if enabled {
                                             "View-only mode active".into()
                                         } else {
@@ -1739,7 +1770,7 @@ impl Shellumi {
                                 }
                                 shellumi_remote_desktop::SessionEvent::ServerClipboard(text) => {
                                     rd.clipboard_text = Some(text.clone());
-                                    if is_active_tab && !rd.view_only {
+                                    if clipboard_window_active && is_active_tab && !rd.view_only {
                                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
                                         let pb_change = crate::native_clipboard::pasteboard_change_count();
                                         app.rd_clipboard_brokers
@@ -1813,6 +1844,7 @@ impl Shellumi {
                                         }
                                     }
                                     if direction == shellumi_remote_desktop::TransferDirection::Download
+                                        && clipboard_window_active
                                         && is_active_tab
                                         && !rd.view_only
                                     {
@@ -1938,18 +1970,16 @@ impl Shellumi {
                                     bytes_written,
                                     operations_count,
                                 } => {
-                                    rd.drive_name = Some(drive_name.clone());
-                                    rd.shared_folder =
-                                        Some(std::path::PathBuf::from(local_path.clone()));
-                                    rd.drive_mounted = mounted;
-                                    rd.drive_bytes_read = bytes_read;
-                                    rd.drive_bytes_written = bytes_written;
-                                    rd.drive_operations_count = operations_count;
-                                    if mounted {
-                                        rd.last_action_note = Some(format!(
-                                            "Shared drive \"{}\" mounted ({})",
-                                            drive_name, local_path
-                                        ));
+                                    // An event from the wire is not authorization to change
+                                    // the local selection. Ignore stale/revoked drive events.
+                                    if rd.drive_name.as_deref() == Some(drive_name.as_str())
+                                        && rd.shared_folder.as_deref() == Some(std::path::Path::new(&local_path))
+                                        && !rd.view_only
+                                    {
+                                        rd.drive_mounted = mounted;
+                                        rd.drive_bytes_read = bytes_read;
+                                        rd.drive_bytes_written = bytes_written;
+                                        rd.drive_operations_count = operations_count;
                                     }
                                 }
                                 shellumi_remote_desktop::SessionEvent::AuthenticationRequired => {
@@ -2037,6 +2067,8 @@ impl Shellumi {
                             return;
                         };
                         rd.ui_handle = None;
+                        rd.drive_mounted = false;
+                        rd.drive_name = None;
                         rd.display_control_ready = false;
                         if let Some(image) = rd.render_image.take() {
                             cx.drop_image(image, None);
@@ -2139,6 +2171,14 @@ impl Shellumi {
     }
 
     pub(crate) fn remote_desktop_sync_clipboard(&mut self, tab_idx: usize, cx: &mut Context<Self>) {
+        if self.active_tab_idx != Some(tab_idx)
+            || cx
+                .active_window()
+                .is_none_or(|handle| handle.window_id() != self.clipboard_window_id)
+        {
+            tracing::debug!("Blocked clipboard sync outside the active remote desktop");
+            return;
+        }
         if let Some(tab) = self.tabs.get_mut(tab_idx) {
             if let Some(rd) = &mut tab.remote_desktop_state {
                 if rd.view_only {
@@ -2657,45 +2697,161 @@ impl Shellumi {
         Ok(())
     }
 
+    pub(crate) fn can_change_remote_desktop_share(&self, tab_id: u64) -> bool {
+        let Some(tab) = self
+            .active_tab_idx
+            .and_then(|idx| self.tabs.get(idx))
+            .filter(|tab| tab.id == tab_id)
+        else {
+            return false;
+        };
+        self.page.is_none()
+            && self.unlock_vault_modal.is_none()
+            && !self.shared_rdp_selections.contains_key(&tab_id)
+            && tab
+                .panes
+                .iter()
+                .all(|pane| pane.host_id.is_none() || pane.vault_id == self.active_vault_id)
+            && tab.remote_desktop_state.as_ref().is_some_and(|rd| {
+                rd.protocol == RemoteDesktopProtocol::Rdp
+                    && !rd.view_only
+                    && rd.drive_name.is_none()
+                    && !matches!(
+                        rd.status,
+                        RemoteDesktopStatus::Connecting | RemoteDesktopStatus::Reconnecting { .. }
+                    )
+            })
+    }
+
+    pub(crate) fn remote_desktop_shared_folder_status(&self, tab_id: u64) -> String {
+        let Some(rd) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.id == tab_id)
+            .and_then(|tab| tab.remote_desktop_state.as_ref())
+        else {
+            return String::new();
+        };
+        if rd.protocol != RemoteDesktopProtocol::Rdp {
+            return "Folder redirection is available only for RDP.".into();
+        }
+        if self.shared_rdp_selections.contains_key(&tab_id) {
+            return "Folder redirection is unavailable for shared-vault RDP.".into();
+        }
+        let Some(path) = &rd.shared_folder else {
+            return "No local folder shared.".into();
+        };
+        let path = path.display();
+        if rd.drive_mounted {
+            format!(r"{path} · Read-only. On remote Windows, open \\tsclient\Shellumi.")
+        } else if rd.drive_name.is_some() {
+            format!(
+                r"{path} · Not mounted yet. If the server permits drive redirection, open \\tsclient\Shellumi if available."
+            )
+        } else {
+            format!("{path} · Read-only on the next manual connection. If connected, disconnect and reconnect to share.")
+        }
+    }
+
     pub(crate) fn remote_desktop_choose_shared_folder(
         &mut self,
-        tab_idx: usize,
-        folder_path: std::path::PathBuf,
+        tab_id: u64,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab_id) = self.tabs.get(tab_idx).map(|t| t.id) else {
+        if !self.can_change_remote_desktop_share(tab_id) {
+            self.remote_desktop_share_note(tab_id, "Disconnect before changing a share. Folder redirection requires interactive, personal RDP.", cx);
+            return;
+        }
+        let Some(generation) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.id == tab_id)
+            .and_then(|tab| tab.remote_desktop_state.as_ref())
+            .map(|rd| rd.connection_generation)
+        else {
             return;
         };
-        let identity = self
-            .rd_input_controllers
-            .get(&tab_id)
-            .map(|c| c.identity())
-            .unwrap_or_default();
-        if let Some(tab) = self.tabs.get_mut(tab_idx) {
-            if let Some(rd) = &mut tab.remote_desktop_state {
-                let drive_name = folder_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("Shared")
-                    .to_string();
-                rd.shared_folder = Some(folder_path.clone());
-                rd.drive_name = Some(drive_name.clone());
-                rd.last_action_note = Some(format!(
-                    "Redirecting shared folder: {}",
-                    folder_path.display()
-                ));
-
-                if let Some(ui_handle) = &rd.ui_handle {
-                    let _ = ui_handle.try_send_command(
-                        shellumi_remote_desktop::SessionCommand::ConfigureDrivePolicy {
-                            identity,
-                            path: Some(folder_path),
-                            read_only: true,
-                        },
-                    );
+        let vault = self.active_vault_id.clone();
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(
+                "Choose one local folder to share read-only on the next connection".into(),
+            ),
+        });
+        cx.spawn(async move |entity, cx| {
+            let path = match rx.await {
+                Ok(Ok(Some(mut paths))) if paths.len() == 1 => paths.remove(0),
+                Ok(Err(_)) => {
+                    tracing::warn!("Could not open the RDP folder picker");
+                    let _ = entity.update(cx, |app, cx| app.remote_desktop_share_note(tab_id, "Could not open the local folder picker.", cx));
+                    return;
+                }
+                _ => return,
+            };
+            let folder = cx.background_executor().spawn(async move {
+                shellumi_rdp::validate_shared_folder(&path)
+            }).await;
+            let _ = entity.update(cx, |app, cx| {
+                if app.active_vault_id != vault || !app.can_change_remote_desktop_share(tab_id) {
+                    return;
+                }
+                let Some(rd) = app.tabs.iter_mut().find(|tab| tab.id == tab_id)
+                    .and_then(|tab| tab.remote_desktop_state.as_mut()).filter(|rd| rd.connection_generation == generation)
+                else { return };
+                match folder {
+                    Ok(folder) => {
+                        rd.shared_folder = Some(folder);
+                        rd.last_action_note = Some("Read-only folder selected for the next manual connection.".into());
+                    }
+                    Err(error) => {
+                        tracing::warn!(tab_id, kind = ?error.kind(), "Rejected an unavailable or invalid RDP share root");
+                        rd.last_action_note = Some("Choose an existing local folder, not an entire drive.".into());
+                    }
                 }
                 cx.notify();
-            }
+            });
+        }).detach();
+    }
+
+    pub(crate) fn remote_desktop_clear_shared_folder(
+        &mut self,
+        tab_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_change_remote_desktop_share(tab_id) {
+            self.remote_desktop_share_note(
+                tab_id,
+                "Disconnect before clearing a live folder share.",
+                cx,
+            );
+            return;
+        }
+        if let Some(rd) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == tab_id)
+            .and_then(|tab| tab.remote_desktop_state.as_mut())
+        {
+            rd.shared_folder = None;
+        }
+        self.remote_desktop_share_note(
+            tab_id,
+            "No local folder will be shared on the next connection.",
+            cx,
+        );
+    }
+
+    fn remote_desktop_share_note(&mut self, tab_id: u64, message: &str, cx: &mut Context<Self>) {
+        if let Some(rd) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == tab_id)
+            .and_then(|tab| tab.remote_desktop_state.as_mut())
+        {
+            rd.last_action_note = Some(message.into());
+            cx.notify();
         }
     }
 

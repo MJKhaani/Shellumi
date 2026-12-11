@@ -566,9 +566,7 @@ impl Shellumi {
         self.vault_dropdown_open = false;
         self.tab_overflow_menu_open = false;
         self.sftp_context_menu = None;
-        self.rd_display_menu_open = false;
-        self.rd_keyboard_menu_open = false;
-        self.rd_more_menu_open = false;
+        self.rd_menu = None;
         self.clear_inspector_forms();
         self.selected_host_id = None;
         self.team_modal = None;

@@ -229,6 +229,8 @@ fn p04_t01_t05_t06_immutable_upload_snapshot_and_policy_revocation() {
     let staging = PrivateStaging::create().expect("create private staging");
     let mut backend = ShellumiCliprdrBackend::new_with_staging(proxy, ev_tx, Some(staging));
 
+    backend.on_ready();
+
     // Create source file A outside staging
     let user_dir = PrivateStaging::create().unwrap();
     let user_file = user_dir.path().join("doc.txt");

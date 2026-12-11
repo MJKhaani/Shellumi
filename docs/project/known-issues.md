@@ -75,6 +75,10 @@ The Settings and backup pages contain manual sync actions, but OAuth configurati
 
 The logging layer filters dependency targets and named sensitive fields, but generic debug/error/message fields can still contain arbitrary values. The proposed HTTP request/response and OAuth token-bundle Debug implementations redact payloads, headers and token values; audit all log sites, OAuth/HTTP errors, protocol errors, diagnostic copies, recordings, crash output and OS sinks using synthetic sentinel secrets. Do not infer a confirmed credential disclosure from this source-level risk.
 
+### `RD-AUDIO-01` — RDP packets could arrive without starting playback
+
+The previous sound backend created a native stream but never started it. Shellumi now explicitly starts the output stream and reports active only after successful startup. Verify playback through a live Windows RDP host and local default audio device; actual speaker output and reconnect behavior remain unverified. See [Remote Desktop](../user-guide/remote-desktop.md).
+
 ### `RD-INPUT-01` — RDP desktop renders but interactive input remains unverified
 
 A macOS user reported a visible Windows desktop after the auto-logon mitigation, but mouse and keyboard interaction did not work. The prior log established frame delivery, not input delivery. Remote desktop focus and hit-testing have been isolated from the terminal workspace; trace counters distinguish UI rejection, command admission and IronRDP queue admission. The user subsequently confirmed mouse input works on macOS x86_64 at the audited source baseline; keyboard and full native acceptance remain pending. The user also reported significantly improved responsiveness in the release build compared to the debug build; no controlled benchmark has been completed. A later write-response error and TCP reconnect failures also require independent transport investigation. See [settings diagnostics](../user-guide/settings.md).

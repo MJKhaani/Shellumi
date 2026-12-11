@@ -54,7 +54,7 @@ The source review identified independent credential cancellation, initial VNC fr
 | RD-A10 | Native file copy/paste & Send Files | Partial (RDP CLIPRDR streaming PASS; macOS `NSPasteboard` implemented; Windows/Linux L5 BLOCKED) | `crates/shellumi-rdp/src/clipboard.rs`, `crates/shellumi-app/src/native_clipboard.rs` |
 | RD-A11 | Real cross-platform `ShellumiFsRdpdrBackend` (replaces Windows `NoopRdpdrBackend`) | Implemented (L1 PASS; Windows L4 BLOCKED) | `crates/shellumi-rdp/src/drive.rs` |
 | RD-A12 | Capability-driven UI (hide/disable VNC unsupported controls) | Implemented (L1 PASS; L3/L5 NOT TESTED) | `crates/shellumi-app/src/ui/remote_desktop_session.rs` |
-| RD-A13 | RDP audio output & volume scaling | Implemented (L1 PASS; L4/L5 BLOCKED) | `crates/shellumi-rdp/src/sound.rs` |
+| RD-A13 | RDP audio output & volume scaling | Native stream start and bounded PCM regression coverage; live Windows/external speakers not tested | `crates/shellumi-rdp/src/sound.rs` |
 | RD-A14 | Microphone default-off, `OpenReply` reflects actual capture, format-change restart | Implemented (L1 PASS; L4/L5 BLOCKED) | `crates/shellumi-rdp/src/microphone.rs`, `crates/shellumi-remote-desktop/src/session.rs` |
 | RD-A15 | Dynamic resize `settling_after_timeout` (`RD-001`) | Implemented (L1 PASS; L4 BLOCKED) | `crates/shellumi-app/src/main.rs` |
 | RD-A16 | Session lifecycle, generation isolation, tab-switch release | Implemented (L1/L2 PASS; L4 BLOCKED) | `crates/shellumi-app/src/actions/terminal.rs` |
@@ -93,3 +93,8 @@ See [remote-desktop-matrix.csv](remote-desktop-matrix.csv) for machine-readable 
 The RDP download handler checks the aggregate actual SIZE responses before creating each file. The `actual_download_sizes_share_one_budget` regression exercises the production callback with understated descriptors. Download failure and advancement also check the captured job ID before mutating the active job, and a flush failure prevents completion.
 
 RDP applies clipboard policy before backend registration and carries runtime clipboard restrictions across reconnects. View-only revokes drive and microphone permissions before releasing held input and removes those permissions from subsequent attempts. The `revoked_redirection_is_absent_from_reconnect_config` test covers configuration propagation. VNC also keeps its runtime clipboard policy across reconnects. Channel negotiation and full lifecycle acceptance remain open.
+
+
+### Native folder picker and redirected drive
+
+On a disposable Windows RDP target with drive redirection allowed: cancel **Choose local folder…** and confirm no share; choose a folder containing a harmless fixture, disconnect and reconnect, then navigate to `\\tsclient\Shellumi` in remote File Explorer. Verify that the fixture can be opened and that writes are rejected. Confirm **Clear folder** after disconnect prevents remount, and that an automatic reconnect does not reopen the folder. Native picker and external Windows host acceptance: **NOT TESTED**.

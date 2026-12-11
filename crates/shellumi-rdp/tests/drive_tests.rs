@@ -7,7 +7,7 @@ use ironrdp_rdpdr::pdu::efs::{
 use ironrdp_rdpdr::RdpdrBackend;
 use ironrdp_svc::SvcProcessor;
 use shellumi_rdp::{
-    create_rdpdr_channel, default_shared_folder, derive_drive_name, DriveControlState,
+    create_rdpdr_channel, derive_drive_name, validate_shared_folder, DriveControlState,
     ShellumiRdpdrBackend, DEFAULT_DRIVE_DEVICE_ID,
 };
 use shellumi_remote_desktop::SessionEvent;
@@ -62,9 +62,18 @@ fn test_derive_drive_name() {
 }
 
 #[test]
-fn test_default_shared_folder_returns_valid_path() {
-    let folder = default_shared_folder();
-    assert!(!folder.as_os_str().is_empty());
+fn shared_folder_validation_never_creates_or_accepts_an_entire_volume() {
+    let existing = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let existing = existing.as_path();
+    let approved = validate_shared_folder(existing).unwrap();
+    let missing = existing.join("__shellumi_missing_drive_test_fixture__");
+    assert_eq!(approved, existing.canonicalize().unwrap());
+    assert!(validate_shared_folder(&missing).is_err());
+    assert!(!missing.exists());
+    assert!(validate_shared_folder(PathBuf::from("relative").as_path()).is_err());
+    assert!(validate_shared_folder(approved.ancestors().last().unwrap()).is_err());
+    let file = existing.join("Cargo.toml");
+    assert!(validate_shared_folder(&file).is_err());
 }
 
 #[test]

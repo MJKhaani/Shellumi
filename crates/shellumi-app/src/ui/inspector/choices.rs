@@ -23,7 +23,7 @@ struct InspectorSegments<T: Copy + PartialEq + 'static> {
     change: Change<T>,
 }
 
-pub(super) fn compact_choices<T: Copy + PartialEq + 'static>(
+pub(in crate::ui) fn compact_choices<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: impl IntoIterator<Item = (T, &'static str)>,
     selected: Option<T>,

@@ -44,6 +44,8 @@ async fn test_local_text_copy_and_format_data_request() {
 
     let mut backend = ShellumiCliprdrBackend::new(proxy, tx, temp_dir);
 
+    backend.on_ready();
+
     // 1. Stage local host text
     let test_text = "Hello from Shellumi host clipboard!";
     backend.set_local_text(test_text.to_string());
@@ -88,6 +90,8 @@ async fn test_remote_text_copy_and_paste_to_host() {
         .to_string();
 
     let mut backend = ShellumiCliprdrBackend::new(proxy, tx, temp_dir);
+
+    backend.on_ready();
 
     // 1. Remote Windows copies text
     let available = vec![ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)];
@@ -137,6 +141,7 @@ async fn test_stage_files_and_file_contents_request_size_and_range() {
         ShellumiCliprdrBackend::new(proxy, tx, temp_dir.to_string_lossy().to_string());
 
     // 1. Stage the file for RDP transfer
+    backend.on_ready();
     let descriptors = backend.stage_files(&[file_path]).expect("Must stage file");
     assert_eq!(descriptors.len(), 1);
     assert_eq!(descriptors[0].name, "payload.dat");
@@ -232,6 +237,8 @@ async fn test_remote_file_list_and_streaming_download() {
 
     let mut backend =
         ShellumiCliprdrBackend::new(proxy, tx, temp_dir.to_string_lossy().to_string());
+
+    backend.on_ready();
 
     // 1. Remote advertises FileGroupDescriptorW format
     let formats = vec![ClipboardFormat {
@@ -369,4 +376,93 @@ fn test_private_staging_fail_closed_and_cancel_transfer() {
     );
     let ev = rx.try_recv().expect("expected TransferFailed");
     assert!(matches!(ev, SessionEvent::TransferFailed { .. }));
+}
+
+#[test]
+fn fresh_cliprdr_negotiates_before_either_side_has_copied() {
+    use ironrdp_cliprdr::pdu::{ClipboardPdu, FormatList, FormatListResponse};
+    use ironrdp_cliprdr::CliprdrClient;
+    use ironrdp_core::encode_vec;
+    use ironrdp_svc::{SvcMessage, SvcProcessor};
+
+    let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();
+    let (ui_tx, ui_rx) = async_channel::bounded(4);
+    let backend =
+        ShellumiCliprdrBackend::new_with_staging(Arc::new(Mutex::new(Some(wire_tx))), ui_tx, None);
+    let mut client = CliprdrClient::new(Box::new(backend.clone()));
+    assert!(client
+        .process(&encode_vec(&ClipboardPdu::MonitorReady).unwrap())
+        .unwrap()
+        .is_empty());
+
+    let RdpInputEvent::Clipboard(ClipboardMessage::SendInitiateCopy(formats)) =
+        wire_rx.try_recv().unwrap()
+    else {
+        panic!("Monitor Ready must always trigger a client format list");
+    };
+    assert!(
+        formats.is_empty(),
+        "initialization must not offer any local clipboard content"
+    );
+    assert_eq!(
+        Vec::<SvcMessage>::from(client.initiate_copy(&formats).unwrap()).len(),
+        3
+    );
+
+    let text_formats = [ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)];
+    let first_remote_offer =
+        ClipboardPdu::FormatList(FormatList::new_unicode(&text_formats, true).unwrap());
+    client
+        .process(&encode_vec(&first_remote_offer).unwrap())
+        .unwrap();
+    assert!(wire_rx.try_recv().is_err(), "no paste request before Ready");
+    client
+        .process(&encode_vec(&ClipboardPdu::FormatListResponse(FormatListResponse::Ok)).unwrap())
+        .unwrap();
+
+    let RdpInputEvent::Clipboard(ClipboardMessage::SendInitiatePaste(format)) =
+        wire_rx.try_recv().unwrap()
+    else {
+        panic!("Ready must release the pre-acknowledgement remote text offer");
+    };
+    assert_eq!(format, ClipboardFormatId::CF_UNICODETEXT);
+    assert!(client.initiate_paste(format).is_ok());
+    let remote_text = "First copy after connecting 🗒";
+    let data =
+        ClipboardPdu::FormatDataResponse(FormatDataResponse::new_unicode_string(remote_text));
+    client.process(&encode_vec(&data).unwrap()).unwrap();
+    assert!(matches!(ui_rx.try_recv(), Ok(SessionEvent::ServerClipboard(s)) if s == remote_text));
+
+    backend.set_local_text("Explicit local paste".into());
+    let RdpInputEvent::Clipboard(ClipboardMessage::SendInitiateCopy(formats)) =
+        wire_rx.try_recv().unwrap()
+    else {
+        panic!("local paste must advertise the text format");
+    };
+    assert_eq!(
+        Vec::<SvcMessage>::from(client.initiate_copy(&formats).unwrap()).len(),
+        1
+    );
+    let request = ClipboardPdu::FormatDataRequest(FormatDataRequest { format });
+    client.process(&encode_vec(&request).unwrap()).unwrap();
+    assert!(matches!(
+        wire_rx.try_recv(),
+        Ok(RdpInputEvent::Clipboard(ClipboardMessage::SendFormatData(response)))
+            if response.to_unicode_string().is_ok_and(|text| text.trim_end_matches('\0') == "Explicit local paste")
+    ));
+}
+
+#[test]
+fn disabling_clipboard_receive_drops_unacknowledged_remote_offer() {
+    let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();
+    let (ui_tx, ui_rx) = async_channel::bounded(4);
+    let mut backend =
+        ShellumiCliprdrBackend::new_with_staging(Arc::new(Mutex::new(Some(wire_tx))), ui_tx, None);
+    backend.on_remote_copy(&[ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)]);
+    backend.set_policy(false, false);
+    backend.on_ready();
+    backend.on_remote_copy(&[ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)]);
+    backend.on_format_data_response(FormatDataResponse::new_unicode_string("must not publish"));
+    assert!(wire_rx.try_recv().is_err());
+    assert!(ui_rx.try_recv().is_err());
 }

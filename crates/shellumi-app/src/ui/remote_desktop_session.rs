@@ -16,7 +16,85 @@ fn format_network_bytes(bytes: u64) -> String {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuKind {
+    Display,
+    Keyboard,
+    More,
+}
+
+pub(crate) struct RemoteDesktopMenu {
+    tab_id: u64,
+    kind: MenuKind,
+    focus: gpui::FocusHandle,
+    _focus_out: gpui::Subscription,
+    _window_activation: gpui::Subscription,
+}
+
+pub(crate) fn remote_menu_backdrop(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
+    div().id(id).absolute().inset_0().occlude()
+}
+
 impl Shellumi {
+    pub(crate) fn rd_menu_blocks_canvas(&self, tab_id: u64) -> bool {
+        self.rd_menu
+            .as_ref()
+            .is_some_and(|menu| menu.tab_id == tab_id)
+    }
+
+    pub(crate) fn close_rd_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.rd_menu.take().is_some() {
+            tracing::trace!("Dismissed remote desktop toolbar menu");
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    fn toggle_rd_menu(
+        &mut self,
+        tab_id: u64,
+        kind: MenuKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .rd_menu
+            .as_ref()
+            .is_some_and(|menu| menu.tab_id == tab_id && menu.kind == kind)
+        {
+            self.close_rd_menu(cx);
+            return;
+        }
+        self.remote_desktop_release_all_for_tab(tab_id);
+        let focus = cx.focus_handle();
+        let menu_focus = focus.clone();
+        let focus_out = cx.on_focus_out(&focus, window, move |app, _, _, cx| {
+            if app
+                .rd_menu
+                .as_ref()
+                .is_some_and(|menu| menu.focus == menu_focus)
+            {
+                app.close_rd_menu(cx);
+            }
+        });
+        let window_activation = cx.observe_window_activation(window, move |app, window, cx| {
+            if !window.is_window_active() {
+                app.close_rd_menu(cx);
+            }
+        });
+        window.focus(&focus);
+        self.rd_menu = Some(RemoteDesktopMenu {
+            tab_id,
+            kind,
+            focus,
+            _focus_out: focus_out,
+            _window_activation: window_activation,
+        });
+        tracing::trace!(?kind, "Opened remote desktop toolbar menu");
+        cx.notify();
+    }
+
     pub(crate) fn render_remote_desktop_session(
         &self,
         tab_idx: usize,
@@ -98,156 +176,103 @@ impl Shellumi {
             .text_color(status_color)
             .child(status_text);
 
-        let cad_btn = div()
-            .id(("rd-cad", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-            .text_xs()
-            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_send_shortcut(
-                    tab_idx,
-                    shellumi_remote_desktop::RemoteShortcut::CtrlAltDel,
-                    cx,
-                );
-            }))
-            .child(crate::ui::icon::Icon::new(crate::ui::icon::IconName::SendCtrlAltDel).size(14.0))
-            .child("Ctrl+Alt+Del");
+        let cad_btn = AppButton::sized(
+            ("rd-cad", tab_idx),
+            "Ctrl+Alt+Del",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.remote_desktop_send_shortcut(
+                tab_idx,
+                shellumi_remote_desktop::RemoteShortcut::CtrlAltDel,
+                cx,
+            );
+        }));
 
-        let win_btn = div()
-            .id(("rd-win", tab_idx))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-            .text_xs()
-            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_send_shortcut(
-                    tab_idx,
-                    shellumi_remote_desktop::RemoteShortcut::WinKey,
-                    cx,
-                );
-            }))
-            .child(crate::ui::icon::Icon::new(crate::ui::icon::IconName::SendWindowsKey).size(14.0))
-            .child("Win");
+        let win_btn = AppButton::sized(
+            ("rd-win", tab_idx),
+            "Windows key",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.remote_desktop_send_shortcut(
+                tab_idx,
+                shellumi_remote_desktop::RemoteShortcut::WinKey,
+                cx,
+            );
+        }));
 
-        let alt_tab_btn = div()
-            .id(("rd-alttab", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-            .text_xs()
-            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_send_shortcut(
-                    tab_idx,
-                    shellumi_remote_desktop::RemoteShortcut::AltTab,
-                    cx,
-                );
-            }))
-            .child("Alt+Tab");
+        let alt_tab_btn = AppButton::sized(
+            ("rd-alttab", tab_idx),
+            "Alt+Tab",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.remote_desktop_send_shortcut(
+                tab_idx,
+                shellumi_remote_desktop::RemoteShortcut::AltTab,
+                cx,
+            );
+        }));
 
-        let clip_btn = div()
-            .id(("rd-clip", tab_idx))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-            .text_xs()
-            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_sync_clipboard(tab_idx, cx);
-            }))
-            .child(
-                crate::ui::icon::Icon::new(crate::ui::icon::IconName::RemoteClipboard).size(14.0),
-            )
-            .child("Sync Clipboard");
+        let clip_btn = AppButton::sized(
+            ("rd-clip", tab_idx),
+            "Sync clipboard",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.remote_desktop_sync_clipboard(tab_idx, cx);
+        }));
 
-        let send_files_btn = div()
-            .id(("rd-send-files", tab_idx))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-            .text_xs()
-            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_choose_and_send_files(tab_idx, cx);
-            }))
-            .child(crate::ui::icon::Icon::new(crate::ui::icon::IconName::SharedDrive).size(14.0))
-            .child("Send Files…");
+        let send_files_btn = AppButton::sized(
+            ("rd-send-files", tab_idx),
+            "Send files…",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.remote_desktop_choose_and_send_files(tab_idx, cx);
+        }));
 
-        let (audio_icon, audio_label, audio_color) = if !state.enable_audio {
-            ("🔇", "Audio Off", rgb(MacTheme::TEXT_TERTIARY))
+        let audio_label = if !state.enable_audio {
+            "Audio Off"
         } else if state.audio_muted {
-            ("🔇", "Muted", rgb(MacTheme::DANGER))
+            "Muted"
         } else if state.audio_active {
-            ("🔊", "Audio (active)", rgb(MacTheme::SUCCESS))
+            "Audio (active)"
         } else {
-            ("🔊", "Audio", rgb(MacTheme::TEXT_PRIMARY))
+            "Audio"
         };
 
-        let mute_btn = div()
-            .id(("rd-audio-mute", tab_idx))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-            .text_xs()
-            .text_color(audio_color)
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_toggle_mute(tab_idx, cx);
-            }))
-            .child(format!("{audio_icon} {audio_label}"));
+        let mute_btn = AppButton::sized(
+            ("rd-audio-mute", tab_idx),
+            audio_label,
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.remote_desktop_toggle_mute(tab_idx, cx);
+        }));
 
-        let vol_down_btn = div()
-            .id(("rd-vol-down", tab_idx))
-            .px_1p5()
-            .py_1()
-            .rounded_l_sm()
-            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-            .text_xs()
-            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                let current = app
-                    .tabs
-                    .get(tab_idx)
-                    .and_then(|t| t.remote_desktop_state.as_ref())
-                    .map(|s| s.audio_volume)
-                    .unwrap_or(100);
-                app.remote_desktop_set_volume(tab_idx, current.saturating_sub(10), cx);
-            }))
-            .child("🔉 -");
+        let vol_down_btn = AppButton::sized(
+            ("rd-vol-down", tab_idx),
+            "−",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            let current = app
+                .tabs
+                .get(tab_idx)
+                .and_then(|t| t.remote_desktop_state.as_ref())
+                .map(|s| s.audio_volume)
+                .unwrap_or(100);
+            app.remote_desktop_set_volume(tab_idx, current.saturating_sub(10), cx);
+        }));
 
         let vol_label = div()
             .px_1p5()
@@ -257,26 +282,21 @@ impl Shellumi {
             .text_color(rgb(MacTheme::TEXT_PRIMARY))
             .child(format!("{}%", state.audio_volume));
 
-        let vol_up_btn = div()
-            .id(("rd-vol-up", tab_idx))
-            .px_1p5()
-            .py_1()
-            .rounded_r_sm()
-            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-            .text_xs()
-            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                let current = app
-                    .tabs
-                    .get(tab_idx)
-                    .and_then(|t| t.remote_desktop_state.as_ref())
-                    .map(|s| s.audio_volume)
-                    .unwrap_or(100);
-                app.remote_desktop_set_volume(tab_idx, (current + 10).min(100), cx);
-            }))
-            .child("+ 🔊");
+        let vol_up_btn = AppButton::sized(
+            ("rd-vol-up", tab_idx),
+            "+",
+            ButtonVariant::Secondary,
+            ButtonSize::Sm,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            let current = app
+                .tabs
+                .get(tab_idx)
+                .and_then(|t| t.remote_desktop_state.as_ref())
+                .map(|s| s.audio_volume)
+                .unwrap_or(100);
+            app.remote_desktop_set_volume(tab_idx, (current + 10).min(100), cx);
+        }));
 
         let volume_ctrl = div()
             .flex()
@@ -285,35 +305,27 @@ impl Shellumi {
             .child(vol_label)
             .child(vol_up_btn);
 
-        let (mic_icon, mic_label, mic_color) = if !state.enable_microphone {
-            ("🎙️", "Mic Off", rgb(MacTheme::TEXT_TERTIARY))
+        let mic_label = if !state.enable_microphone {
+            "Mic Off"
         } else if state.mic_muted {
-            ("🎙️❌", "Mic Muted", rgb(MacTheme::DANGER))
+            "Mic Muted"
         } else if state.mic_active {
-            ("🎙️", "Mic (active)", rgb(MacTheme::SUCCESS))
+            "Mic (active)"
         } else {
-            ("🎙️", "Mic", rgb(MacTheme::TEXT_PRIMARY))
+            "Mic"
         };
 
         let mic_mute_btn = if state.protocol == RemoteDesktopProtocol::Rdp {
             Some(
-                div()
-                    .id(("rd-mic-mute", tab_idx))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                    .text_xs()
-                    .text_color(mic_color)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.remote_desktop_toggle_mic_mute(tab_idx, cx);
-                    }))
-                    .child(format!("{mic_icon} {mic_label}")),
+                AppButton::sized(
+                    ("rd-mic-mute", tab_idx),
+                    mic_label,
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.remote_desktop_toggle_mic_mute(tab_idx, cx);
+                })),
             )
         } else {
             None
@@ -321,26 +333,21 @@ impl Shellumi {
 
         let mic_volume_ctrl =
             if state.protocol == RemoteDesktopProtocol::Rdp && state.enable_microphone {
-                let mic_down_btn = div()
-                    .id(("rd-mic-down", tab_idx))
-                    .px_1p5()
-                    .py_1()
-                    .rounded_l_sm()
-                    .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                    .text_xs()
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        let current = app
-                            .tabs
-                            .get(tab_idx)
-                            .and_then(|t| t.remote_desktop_state.as_ref())
-                            .map(|s| s.mic_volume)
-                            .unwrap_or(100);
-                        app.remote_desktop_set_mic_volume(tab_idx, current.saturating_sub(10), cx);
-                    }))
-                    .child("🎙️ -");
+                let mic_down_btn = AppButton::sized(
+                    ("rd-mic-down", tab_idx),
+                    "−",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    let current = app
+                        .tabs
+                        .get(tab_idx)
+                        .and_then(|t| t.remote_desktop_state.as_ref())
+                        .map(|s| s.mic_volume)
+                        .unwrap_or(100);
+                    app.remote_desktop_set_mic_volume(tab_idx, current.saturating_sub(10), cx);
+                }));
 
                 let mic_vol_label = div()
                     .px_1p5()
@@ -350,26 +357,21 @@ impl Shellumi {
                     .text_color(rgb(MacTheme::TEXT_PRIMARY))
                     .child(format!("{}%", state.mic_volume));
 
-                let mic_up_btn = div()
-                    .id(("rd-mic-up", tab_idx))
-                    .px_1p5()
-                    .py_1()
-                    .rounded_r_sm()
-                    .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                    .text_xs()
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        let current = app
-                            .tabs
-                            .get(tab_idx)
-                            .and_then(|t| t.remote_desktop_state.as_ref())
-                            .map(|s| s.mic_volume)
-                            .unwrap_or(100);
-                        app.remote_desktop_set_mic_volume(tab_idx, (current + 10).min(200), cx);
-                    }))
-                    .child("+ 🎙️");
+                let mic_up_btn = AppButton::sized(
+                    ("rd-mic-up", tab_idx),
+                    "+",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    let current = app
+                        .tabs
+                        .get(tab_idx)
+                        .and_then(|t| t.remote_desktop_state.as_ref())
+                        .map(|s| s.mic_volume)
+                        .unwrap_or(100);
+                    app.remote_desktop_set_mic_volume(tab_idx, (current + 10).min(200), cx);
+                }));
 
                 Some(
                     div()
@@ -383,138 +385,32 @@ impl Shellumi {
                 None
             };
 
-        let scale_fit = div()
-            .id(("rd-scale-fit", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_l_sm()
-            .text_xs()
-            .cursor_pointer()
-            .bg(if state.scale_mode == RemoteDesktopScaleMode::Fit {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE)
-            })
-            .text_color(if state.scale_mode == RemoteDesktopScaleMode::Fit {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_SECONDARY)
-            })
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_set_scale_mode(tab_idx, RemoteDesktopScaleMode::Fit, cx);
-            }))
-            .child("Fit");
+        use super::inspector::choices::compact_choices;
+        let scaling_modes = compact_choices(
+            "rd-scale-modes",
+            [
+                (RemoteDesktopScaleMode::Fit, "Fit"),
+                (RemoteDesktopScaleMode::Original, "Actual Size"),
+                (RemoteDesktopScaleMode::Fill, "Fill"),
+            ],
+            Some(state.scale_mode),
+            cx,
+            move |app, mode, cx| app.remote_desktop_set_scale_mode(tab_idx, mode, cx),
+        );
 
-        let scale_orig = div()
-            .id(("rd-scale-orig", tab_idx))
-            .px_2()
-            .py_1()
-            .text_xs()
-            .cursor_pointer()
-            .bg(if state.scale_mode == RemoteDesktopScaleMode::Original {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE)
-            })
-            .text_color(if state.scale_mode == RemoteDesktopScaleMode::Original {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_SECONDARY)
-            })
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_set_scale_mode(tab_idx, RemoteDesktopScaleMode::Original, cx);
-            }))
-            .child("Actual Size");
-
-        let scale_fill = div()
-            .id(("rd-scale-fill", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_r_sm()
-            .text_xs()
-            .cursor_pointer()
-            .bg(if state.scale_mode == RemoteDesktopScaleMode::Fill {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE)
-            })
-            .text_color(if state.scale_mode == RemoteDesktopScaleMode::Fill {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_SECONDARY)
-            })
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_set_scale_mode(tab_idx, RemoteDesktopScaleMode::Fill, cx);
-            }))
-            .child("Fill (Stretch)");
-
-        let res_1080p = div()
-            .id(("rd-res-1080p", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_l_sm()
-            .text_xs()
-            .cursor_pointer()
-            .bg(if state.width == 1920 && state.height == 1080 {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE)
-            })
-            .text_color(if state.width == 1920 && state.height == 1080 {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_SECONDARY)
-            })
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_request_resize(tab_idx, 1920, 1080, cx);
-            }))
-            .child("1080p");
-
-        let res_1440p = div()
-            .id(("rd-res-1440p", tab_idx))
-            .px_2()
-            .py_1()
-            .text_xs()
-            .cursor_pointer()
-            .bg(if state.width == 2560 && state.height == 1440 {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE)
-            })
-            .text_color(if state.width == 2560 && state.height == 1440 {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_SECONDARY)
-            })
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_request_resize(tab_idx, 2560, 1440, cx);
-            }))
-            .child("1440p");
-
-        let res_4k = div()
-            .id(("rd-res-4k", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_r_sm()
-            .text_xs()
-            .cursor_pointer()
-            .bg(if state.width == 3840 && state.height == 2160 {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE)
-            })
-            .text_color(if state.width == 3840 && state.height == 2160 {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_SECONDARY)
-            })
-            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_request_resize(tab_idx, 3840, 2160, cx);
-            }))
-            .child("4K");
+        let resolutions = compact_choices(
+            "rd-display-resolutions",
+            [
+                ((1920, 1080), "1080p"),
+                ((2560, 1440), "1440p"),
+                ((3840, 2160), "4K"),
+            ],
+            Some((state.width, state.height)),
+            cx,
+            move |app, (width, height), cx| {
+                app.remote_desktop_request_resize(tab_idx, width, height, cx)
+            },
+        );
 
         let has_measured_viewport = self
             .rd_canvas_measurements
@@ -532,72 +428,28 @@ impl Shellumi {
             .and_then(|t| t.remote_desktop_state.as_ref())
             .is_some_and(|rd| rd.display_control_ready);
 
-        let res_match_viewport = div()
-            .id(("rd-res-viewport", tab_id))
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .text_xs()
-            .bg(rgb(MacTheme::SURFACE_ACTIVE))
-            .text_color(if has_measured_viewport {
-                rgb(MacTheme::TEXT_PRIMARY)
-            } else {
-                rgb(MacTheme::TEXT_TERTIARY)
-            })
-            .cursor(if has_measured_viewport {
-                gpui::CursorStyle::PointingHand
-            } else {
-                gpui::CursorStyle::Arrow
-            })
-            .hover(|s| {
-                if has_measured_viewport {
-                    s.bg(rgb(MacTheme::SURFACE_HOVER))
-                } else {
-                    s
-                }
-            })
-            .on_click(cx.listener(move |app, _, _window, cx| {
+        let res_match_viewport = if has_measured_viewport {
+            AppButton::sized(
+                ("rd-res-viewport", tab_id),
+                "Match Viewport",
+                ButtonVariant::Secondary,
+                ButtonSize::Sm,
+            )
+            .on_click(cx.listener(move |app, _, _, cx| {
                 app.remote_desktop_match_viewport(tab_id, cx);
             }))
-            .child(crate::ui::icon::Icon::new(crate::ui::icon::IconName::DynamicResize).size(14.0))
-            .child(if has_measured_viewport {
-                "Match Viewport"
-            } else {
-                "Waiting for layout…"
-            });
+            .into_any_element()
+        } else {
+            AppButton::disabled("Waiting for layout…", ButtonSize::Sm).into_any_element()
+        };
 
-        let res_auto_toggle = div()
-            .id(("rd-auto-resize-toggle", tab_id))
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .text_xs()
-            .bg(if dynamic_resize_enabled {
-                rgb(MacTheme::ACCENT_BLUE)
-            } else {
-                rgb(MacTheme::SURFACE_ACTIVE)
-            })
-            .text_color(if dynamic_resize_enabled {
-                rgb(0xffffff)
-            } else {
-                rgb(MacTheme::TEXT_SECONDARY)
-            })
-            .cursor_pointer()
-            .hover(|s| s.opacity(0.9))
-            .on_click(cx.listener(move |app, _, _window, cx| {
-                app.remote_desktop_toggle_dynamic_resize(tab_id, cx);
-            }))
-            .child(if !display_control_ready {
-                if dynamic_resize_enabled {
-                    "Auto-Resize: On (waiting caps)"
-                } else {
-                    "Auto-Resize: Off (recommended)"
-                }
-            } else if dynamic_resize_enabled {
-                "Auto-Resize: On"
-            } else {
-                "Auto-Resize: Off (recommended)"
-            });
+        let auto_resize = compact_choices(
+            "rd-auto-resize",
+            [(false, "Off"), (true, "On")],
+            Some(dynamic_resize_enabled),
+            cx,
+            move |app, _, cx| app.remote_desktop_toggle_dynamic_resize(tab_id, cx),
+        );
 
         let res_indicator = if state.display_control_ready {
             div()
@@ -625,73 +477,62 @@ impl Shellumi {
                 .child(format!("🖥️ {}×{}", state.width, state.height))
         };
 
-        let drive_btn = if state.protocol == RemoteDesktopProtocol::Rdp {
-            let drive_label = if let Some(name) = &state.drive_name {
-                if state.drive_mounted {
-                    format!("📁 Drive: {name} (Mounted)")
+        let drive_controls = || {
+            (!is_vnc).then(|| {
+                let (choose, clear) = if self.can_change_remote_desktop_share(tab_id) {
+                    (
+                        AppButton::sized(
+                            ("rd-shared-drive", tab_idx),
+                            "Choose local folder…",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.close_rd_menu(cx);
+                            app.remote_desktop_choose_shared_folder(tab_id, cx);
+                        }))
+                        .into_any_element(),
+                        AppButton::sized(
+                            ("rd-clear-shared-drive", tab_idx),
+                            "Clear shared folder",
+                            ButtonVariant::Ghost,
+                            ButtonSize::Sm,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.remote_desktop_clear_shared_folder(tab_id, cx)
+                        }))
+                        .into_any_element(),
+                    )
                 } else {
-                    format!("📁 Drive: {name}")
-                }
-            } else if state.drive_mounted {
-                "📁 Drive: Mounted".to_string()
-            } else {
-                "📁 Shared Drive".to_string()
-            };
-
-            Some(
+                    (
+                        AppButton::disabled("Choose local folder…", ButtonSize::Sm)
+                            .into_any_element(),
+                        AppButton::disabled("Clear shared folder", ButtonSize::Sm)
+                            .into_any_element(),
+                    )
+                };
                 div()
-                    .id(("rd-shared-drive", tab_idx))
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .text_xs()
-                    .cursor_pointer()
-                    .bg(if state.drive_mounted {
-                        rgb(0x133826)
-                    } else {
-                        rgb(MacTheme::SURFACE)
-                    })
-                    .text_color(if state.drive_mounted {
-                        rgb(0x34d399)
-                    } else {
-                        rgb(MacTheme::TEXT_SECONDARY)
-                    })
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        let default_dir = shellumi_rdp::default_shared_folder();
-                        app.remote_desktop_choose_shared_folder(tab_idx, default_dir, cx);
-                    }))
-                    .child(drive_label),
-            )
-        } else {
-            None
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(choose)
+                    .child(clear)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child(self.remote_desktop_shared_folder_status(tab_id)),
+                    )
+            })
         };
 
-        let view_only_btn = div()
-            .id(("rd-viewonly", tab_idx))
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .text_xs()
-            .cursor_pointer()
-            .bg(if state.view_only {
-                rgb(0x4a3200)
-            } else {
-                rgb(MacTheme::SURFACE)
-            })
-            .text_color(if state.view_only {
-                rgb(0xf5a623)
-            } else {
-                rgb(MacTheme::TEXT_SECONDARY)
-            })
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.remote_desktop_toggle_view_only(tab_idx, cx);
-            }))
-            .child(if state.view_only {
-                "👁️ View Only"
-            } else {
-                "🖱️ Interactive"
-            });
+        let interaction_mode = compact_choices(
+            "rd-interaction-mode",
+            [(false, "Interactive"), (true, "View Only")],
+            Some(state.view_only),
+            cx,
+            move |app, _, cx| app.remote_desktop_toggle_view_only(tab_idx, cx),
+        );
 
         let is_fs = window.is_fullscreen();
         let telemetry_open = self
@@ -716,6 +557,7 @@ impl Shellumi {
             is_fs,
         )
         .on_click(cx.listener(move |app, _, window, cx| {
+            app.close_rd_menu(cx);
             window.toggle_fullscreen();
             app.invalidate_layout();
             cx.notify();
@@ -733,6 +575,7 @@ impl Shellumi {
         )
         .on_click(cx.listener(move |app, _, _, cx| {
             if let Some(index) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                app.close_rd_menu(cx);
                 app.toggle_session_inspector(index, cx);
             }
         }));
@@ -757,6 +600,7 @@ impl Shellumi {
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
+                        app.close_rd_menu(cx);
                         app.remote_desktop_disconnect(idx, cx);
                     }
                 }))
@@ -794,192 +638,197 @@ impl Shellumi {
                     .child(note.clone())
             });
 
-        // Dropdown triggers
+        // Use a tab-scoped menu handle to keep focus and input local.
+        let menu = self
+            .rd_menu
+            .as_ref()
+            .filter(|menu| menu.tab_id == tab_id && has_desktop);
+        let display_open = menu.is_some_and(|menu| menu.kind == MenuKind::Display);
         let display_menu_btn = IconButton::styled(
             ("rd-menu-display-btn", tab_idx),
             Icon::new(IconName::DisplayResolution)
-                .size(18.0)
-                .active(self.rd_display_menu_open)
+                .size(16.0)
+                .active(display_open)
                 .into_any_element(),
             "Display settings",
-            ButtonVariant::Secondary,
-            self.rd_display_menu_open,
+            ButtonVariant::Ghost,
+            display_open,
         )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.rd_display_menu_open = !app.rd_display_menu_open;
-            app.rd_keyboard_menu_open = false;
-            app.rd_more_menu_open = false;
-            cx.notify();
+        .on_click(cx.listener(move |app, _, window, cx| {
+            app.toggle_rd_menu(tab_id, MenuKind::Display, window, cx);
         }));
 
+        let keyboard_open = menu.is_some_and(|menu| menu.kind == MenuKind::Keyboard);
         let keyboard_menu_btn = IconButton::styled(
             ("rd-menu-keyboard-btn", tab_idx),
             Icon::new(IconName::RemoteKeyboard)
-                .size(18.0)
-                .active(self.rd_keyboard_menu_open)
+                .size(16.0)
+                .active(keyboard_open)
                 .into_any_element(),
             "Keyboard and shortcuts",
-            ButtonVariant::Secondary,
-            self.rd_keyboard_menu_open,
+            ButtonVariant::Ghost,
+            keyboard_open,
         )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.rd_keyboard_menu_open = !app.rd_keyboard_menu_open;
-            app.rd_display_menu_open = false;
-            app.rd_more_menu_open = false;
-            cx.notify();
+        .on_click(cx.listener(move |app, _, window, cx| {
+            app.toggle_rd_menu(tab_id, MenuKind::Keyboard, window, cx);
         }));
 
+        let more_open = menu.is_some_and(|menu| menu.kind == MenuKind::More);
         let more_menu_btn = IconButton::styled(
             ("rd-menu-more-btn", tab_idx),
             Icon::new(IconName::More)
-                .size(18.0)
-                .active(self.rd_more_menu_open)
+                .size(16.0)
+                .active(more_open)
                 .into_any_element(),
             "More session actions",
-            ButtonVariant::Secondary,
-            self.rd_more_menu_open,
+            ButtonVariant::Ghost,
+            more_open,
         )
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.rd_more_menu_open = !app.rd_more_menu_open;
-            app.rd_display_menu_open = false;
-            app.rd_keyboard_menu_open = false;
-            cx.notify();
+        .on_click(cx.listener(move |app, _, window, cx| {
+            app.toggle_rd_menu(tab_id, MenuKind::More, window, cx);
         }));
 
-        let display_menu_popover = if self.rd_display_menu_open && has_desktop {
-            Some(
-                div()
-                    .id(("rd-display-popover-backdrop", tab_idx))
-                    .absolute()
-                    .inset_0()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.rd_display_menu_open = false;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .id(("rd-display-popover", tab_idx))
-                            .absolute()
-                            .top(px(4.0))
-                            .right(px(8.0))
-                            .w_full()
-                            .max_w(px(280.0))
-                            .rounded_lg()
-                            .bg(rgb(MacTheme::SURFACE))
-                            .border_1()
-                            .border_color(rgb(MacTheme::BORDER))
-                            .p_3()
-                            .shadow_2xl()
-                            .flex()
-                            .flex_col()
-                            .gap_2p5()
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.stop_propagation();
-                            }))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                    .child("SCALING MODE"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .child(scale_fit)
-                                    .child(scale_orig)
-                                    .child(scale_fill),
-                            )
-                            .children(if !is_vnc {
-                                Some(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1p5()
-                                        .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                                .child("DISPLAY RESOLUTION"),
-                                        )
-                                        .child(res_indicator)
-                                        .children(can_resize.then(|| {
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .gap_1()
-                                                .child(div().flex().items_center()
-                                                    .child(res_1080p)
-                                                    .child(res_1440p)
-                                                    .child(res_4k))
-                                                .child(res_match_viewport)
-                                                .child(res_auto_toggle)
-                                        }))
-                                        .children((!can_resize).then(|| {
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                                .child(if state.view_only {
-                                                    "Display resizing is unavailable in view-only mode."
-                                                } else {
-                                                    "Server display resizing is unavailable."
-                                                })
-                                        }))
-                                        .children(self.rd_resize_state.get(&tab_id).and_then(|resize| {
-                                            resize.in_flight.map(|request| format!("Requesting {} × {}…", request.dimensions.0, request.dimensions.1))
-                                                .or_else(|| resize.last_error.clone())
-                                        }).map(|message| div().text_xs().child(message))),
-                                )
-                            } else {
-                                None
-                            })
-                            .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                    .child("INTERACTION MODE"),
-                            )
-                            .child(view_only_btn),
-                    ),
-            )
-        } else {
-            None
+        let backdrop = |id| {
+            remote_menu_backdrop((id, tab_idx))
+                .on_mouse_up(
+                    gpui::MouseButton::Right,
+                    cx.listener(|app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.close_rd_menu(cx);
+                    }),
+                )
+                .on_mouse_up(
+                    gpui::MouseButton::Middle,
+                    cx.listener(|app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.close_rd_menu(cx);
+                    }),
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.close_rd_menu(cx);
+                }))
+                .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        app.close_rd_menu(cx);
+                    }
+                }))
+        };
+        let panel = |id, focus: &gpui::FocusHandle, width: f32| {
+            div()
+                .id((id, tab_idx))
+                .track_focus(focus)
+                .absolute()
+                .top(px(4.0))
+                .right(px(8.0))
+                .w_full()
+                .max_w(px(width))
+                .max_h(gpui::relative(0.98))
+                .overflow_y_scroll()
+                .rounded(px(MacTheme::PANEL_RADIUS))
+                .bg(rgb(MacTheme::SURFACE))
+                .border_1()
+                .border_color(rgb(MacTheme::BORDER))
+                .p_3()
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         };
 
-        let keyboard_menu_popover = if self.rd_keyboard_menu_open && has_desktop {
-            Some(
-                div()
-                    .id(("rd-keyboard-popover-backdrop", tab_idx))
-                    .absolute()
-                    .inset_0()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.rd_keyboard_menu_open = false;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .id(("rd-keyboard-popover", tab_idx))
-                            .absolute()
-                            .top(px(4.0))
-                            .right(px(240.0))
-                            .w(px(220.0))
-                            .rounded_lg()
-                            .bg(rgb(MacTheme::SURFACE))
-                            .border_1()
-                            .border_color(rgb(MacTheme::BORDER))
-                            .p_3()
-                            .shadow_2xl()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.stop_propagation();
-                            }))
+        let display_menu_popover = menu
+            .filter(|menu| menu.kind == MenuKind::Display)
+            .map(|menu| {
+                backdrop("rd-display-popover-backdrop").child(
+                    panel("rd-display-popover", &menu.focus, 280.0)
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child("SCALING MODE"),
+                        )
+                        .child(scaling_modes)
+                        .children(if !is_vnc {
+                            Some(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1p5()
+                                    .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                            .child("DISPLAY RESOLUTION"),
+                                    )
+                                    .child(res_indicator)
+                                    .children(can_resize.then(|| {
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(resolutions)
+                                            .child(res_match_viewport)
+                                            .child(div().text_xs().child(
+                                                if display_control_ready {
+                                                    "Auto-resize"
+                                                } else {
+                                                    "Auto-resize (waiting for server)"
+                                                },
+                                            ))
+                                            .child(auto_resize)
+                                    }))
+                                    .children((!can_resize).then(|| {
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                            .child(if state.view_only {
+                                                "Display resizing is unavailable in view-only mode."
+                                            } else {
+                                                "Server display resizing is unavailable."
+                                            })
+                                    }))
+                                    .children(
+                                        self.rd_resize_state
+                                            .get(&tab_id)
+                                            .and_then(|resize| {
+                                                resize
+                                                    .in_flight
+                                                    .map(|request| {
+                                                        format!(
+                                                            "Requesting {} × {}…",
+                                                            request.dimensions.0,
+                                                            request.dimensions.1
+                                                        )
+                                                    })
+                                                    .or_else(|| resize.last_error.clone())
+                                            })
+                                            .map(|message| div().text_xs().child(message)),
+                                    ),
+                            )
+                        } else {
+                            None
+                        })
+                        .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child("INTERACTION MODE"),
+                        )
+                        .child(interaction_mode),
+                )
+            });
+
+        let keyboard_menu_popover =
+            menu.filter(|menu| menu.kind == MenuKind::Keyboard)
+                .map(|menu| {
+                    backdrop("rd-keyboard-popover-backdrop").child(
+                        panel("rd-keyboard-popover", &menu.focus, 235.0)
                             .child(
                                 div()
                                     .text_xs()
@@ -999,41 +848,12 @@ impl Shellumi {
                                     .child("CLIPBOARD"),
                             )
                             .child(clip_btn),
-                    ),
-            )
-        } else {
-            None
-        };
+                    )
+                });
 
-        let more_menu_popover = if self.rd_more_menu_open && has_desktop {
-            Some(
-                div()
-                    .id(("rd-more-popover-backdrop", tab_idx))
-                    .absolute()
-                    .inset_0()
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.rd_more_menu_open = false;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .id(("rd-more-popover", tab_idx))
-                            .absolute()
-                            .top(px(4.0))
-                            .right(px(160.0))
-                            .w(px(260.0))
-                            .rounded_lg()
-                            .bg(rgb(MacTheme::SURFACE))
-                            .border_1()
-                            .border_color(rgb(MacTheme::BORDER))
-                            .p_3()
-                            .shadow_2xl()
-                            .flex()
-                            .flex_col()
-                            .gap_2p5()
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.stop_propagation();
-                            }))
+        let more_menu_popover = menu.filter(|menu| menu.kind == MenuKind::More).map(|menu| {
+            backdrop("rd-more-popover-backdrop").child(
+                panel("rd-more-popover", &menu.focus, 280.0)
                             .children(if !is_vnc {
                                 Some(
                                     div()
@@ -1048,7 +868,7 @@ impl Shellumi {
                                                 .child("FILE & DRIVE REDIRECTION"),
                                         )
                                         .child(send_files_btn)
-                                        .children(drive_btn)
+                                        .children(drive_controls())
                                         .child(div().h(px(1.0)).bg(rgb(MacTheme::SEPARATOR)))
                                         .child(
                                             div()
@@ -1100,11 +920,8 @@ impl Shellumi {
                             } else {
                                 None
                             }),
-                    ),
             )
-        } else {
-            None
-        };
+        });
 
         let toolbar = div()
             .min_h(px(40.0))
@@ -1349,23 +1166,7 @@ impl Shellumi {
                             ))
                             .child(spec_row(
                                 "Drive Redirection (RDPDR)",
-                                if is_vnc {
-                                    "Not Supported (VNC Protocol)"
-                                } else if state.drive_mounted {
-                                    "Mounted (\\tsclient)"
-                                } else if state.shared_folder.is_some() {
-                                    "Announced (Awaiting Server Mount)"
-                                } else {
-                                    "Ready (Default / On Demand)"
-                                },
-                            ))
-                            .child(spec_row(
-                                "Redirected Folder",
-                                &state
-                                    .shared_folder
-                                    .as_ref()
-                                    .map(|p| p.to_string_lossy().to_string())
-                                    .unwrap_or_else(|| "Not mounted".into()),
+                                &self.remote_desktop_shared_folder_status(tab_id),
                             ))
                             .child(spec_row(
                                 "Drive I/O (Read / Write)",
@@ -1640,6 +1441,7 @@ impl Shellumi {
                                             })),
                                     )
                             ))
+                            .children(if is_connecting { None } else { drive_controls() })
                             .child(
                                 div()
                                     .flex()
@@ -1808,6 +1610,7 @@ impl Shellumi {
                             } else {
                                 None
                             })
+                            .children(drive_controls())
                             .child(
                                 div()
                                     .flex()

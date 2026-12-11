@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased — next-release
+- Complete RDP clipboard negotiation even when the local clipboard has no data.
+- Let RDP users explicitly choose a read-only local folder instead of defaulting to Downloads or a temporary folder.
+- Start the native RDP audio output stream explicitly and report actual playback status.
 - Search host groups by visible name or full path, and use the active vault instead of a separate host credential storage picker.
 - Offer a one-attempt WinRM TLS certificate exception with an interception warning.
 - Block clicks behind Inspector discard and delete dialogs, and render the Command Palette with one rounded surface.

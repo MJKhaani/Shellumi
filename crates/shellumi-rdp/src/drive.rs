@@ -373,17 +373,26 @@ impl RdpdrBackend for ShellumiRdpdrBackend {
     }
 }
 
-/// Returns a standard default local directory for drive redirection.
-pub fn default_shared_folder() -> PathBuf {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    if let Some(home) = std::env::var_os("HOME") {
-        let downloads = PathBuf::from(home).join("Downloads");
-        if downloads.exists() {
-            return downloads;
-        }
-    }
+/// Stable remote name; local folder names are not exposed to the server.
+pub const SHELLUMI_DRIVE_NAME: &str = "Shellumi";
 
-    std::env::temp_dir().join("shellumi-shared")
+/// Accept only the selected existing directory, not a volume, relative path,
+/// or a path the native backend cannot represent. Never create a directory here.
+pub fn validate_shared_folder(path: &Path) -> std::io::Result<PathBuf> {
+    let invalid = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Choose an existing folder, not an entire drive or a relative path.",
+        )
+    };
+    if !path.is_absolute() {
+        return Err(invalid());
+    }
+    let canonical = path.canonicalize()?;
+    if canonical.parent().is_none() || canonical.to_str().is_none() || !canonical.is_dir() {
+        return Err(invalid());
+    }
+    Ok(canonical)
 }
 
 /// Derive a human-friendly drive name from a filesystem path.
@@ -404,11 +413,6 @@ pub fn create_rdpdr_channel(
     let drive_name = state.drive_name();
     let dev_id = state.device_id();
 
-    // Ensure the shared directory exists locally so backend can access it
-    if !local_path.exists() {
-        let _ = std::fs::create_dir_all(&local_path);
-    }
-
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let native_backend: Box<dyn RdpdrBackend> =
         Box::new(ironrdp_rdpdr_native::backend::NixRdpdrBackend::new(
@@ -424,7 +428,6 @@ pub fn create_rdpdr_channel(
     info!(
         device_id = dev_id,
         drive_name = %drive_name,
-        local_path = %local_path.display(),
         "Configured RDPDR drive redirection channel"
     );
 

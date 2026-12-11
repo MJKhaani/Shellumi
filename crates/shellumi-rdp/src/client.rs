@@ -25,6 +25,9 @@ pub enum RdpError {
     #[error("Connection failure: {0}")]
     Connection(String),
 
+    #[error("The selected local folder is unavailable. Choose it again or clear the share before reconnecting.")]
+    DriveUnavailable,
+
     #[error("The remote computer denied RDP access")]
     AccessDenied,
 
@@ -76,7 +79,8 @@ fn requires_manual_reconnect(err: &RdpError) -> bool {
 
     matches!(
         err,
-        RdpError::Config(_)
+        RdpError::DriveUnavailable
+            | RdpError::Config(_)
             | RdpError::Certificate(_)
             | RdpError::ServerEnded(_)
             | RdpError::AlreadyActive
@@ -217,6 +221,8 @@ async fn run_rdp_session_inner(
                     return Err(err);
                 }
 
+                // A replacement transport never silently reopens a selected local folder.
+                config.shared_folder = None;
                 attempt += 1;
                 let delay = policy.compute_delay(attempt);
                 let delay_ms = delay.as_millis() as u64;
@@ -320,14 +326,22 @@ async fn run_rdp_session_attempt(
     let display_control = crate::display::DisplayControlState::new();
     let microphone_control = crate::microphone::MicrophoneControlState::new(false, 100);
     // Explicit authorization only: never implicitly share Downloads or temp directories.
-    let drive_control = rdp_config.shared_folder.as_ref().map(|path| {
-        let drive_name = crate::drive::derive_drive_name(path);
-        crate::drive::DriveControlState::new(
-            crate::drive::DEFAULT_DRIVE_DEVICE_ID,
-            drive_name,
-            path.clone(),
-        )
-    });
+    let drive_control = match rdp_config.shared_folder.as_deref() {
+        Some(path) => match crate::drive::validate_shared_folder(path) {
+            Ok(canonical) if canonical == path => Some(crate::drive::DriveControlState::new(
+                crate::drive::DEFAULT_DRIVE_DEVICE_ID,
+                crate::drive::SHELLUMI_DRIVE_NAME,
+                canonical,
+            )),
+            result => {
+                tracing::warn!(kind = ?result.err().map(|error| error.kind()), "RDP drive selection is no longer available or changed");
+                // Treat a missing or changed local path as a configuration failure,
+                // not as a connection to retry with different permissions.
+                return (Err(RdpError::DriveUnavailable), false);
+            }
+        },
+        None => None,
+    };
     let ironrdp_cfg = match rdp_config.to_ironrdp_config_with_security(
         Some(clipboard_backend.clone()),
         Some(sound_control.clone()),
@@ -742,12 +756,10 @@ async fn run_rdp_session_attempt(
                             if let Some(ref dc) = drive_control {
                                 dc.set_read_only(read_only);
                                 match path {
-                                    Some(target_path) => {
-                                        let d_name = crate::drive::derive_drive_name(&target_path);
-                                        dc.update_folder(d_name.clone(), target_path.clone());
-                                    }
-                                    None => {
+                                    Some(target_path) if target_path == dc.local_path() => {}
+                                    Some(_) | None => {
                                         dc.set_revoked(true);
+                                        config.shared_folder = None;
                                     }
                                 }
                                 let _ = worker

@@ -314,64 +314,88 @@ impl Shellumi {
             viewport_container = viewport_container
                 .on_any_mouse_down(cx.listener(move |app, event, window, cx| {
                     cx.stop_propagation();
-                    app.remote_desktop_handle_mouse_down(tab_id, event, window, cx);
+                    if !app.rd_menu_blocks_canvas(tab_id) {
+                        app.remote_desktop_handle_mouse_down(tab_id, event, window, cx);
+                    }
                 }))
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(move |app, event, _window, cx| {
                         cx.stop_propagation();
-                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        if !app.rd_menu_blocks_canvas(tab_id) {
+                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        }
                     }),
                 )
                 .on_mouse_up(
                     MouseButton::Right,
                     cx.listener(move |app, event, _window, cx| {
                         cx.stop_propagation();
-                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        if !app.rd_menu_blocks_canvas(tab_id) {
+                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        }
                     }),
                 )
                 .on_mouse_up(
                     MouseButton::Middle,
                     cx.listener(move |app, event, _window, cx| {
                         cx.stop_propagation();
-                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        if !app.rd_menu_blocks_canvas(tab_id) {
+                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        }
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Left,
                     cx.listener(move |app, event, _window, cx| {
-                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        if !app.rd_menu_blocks_canvas(tab_id) {
+                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        }
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Right,
                     cx.listener(move |app, event, _window, cx| {
-                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        if !app.rd_menu_blocks_canvas(tab_id) {
+                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        }
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Middle,
                     cx.listener(move |app, event, _window, cx| {
-                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        if !app.rd_menu_blocks_canvas(tab_id) {
+                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
+                        }
                     }),
                 )
                 .on_mouse_move(cx.listener(move |app, event, _window, cx| {
-                    app.remote_desktop_handle_mouse_move(tab_id, event, cx);
+                    if !app.rd_menu_blocks_canvas(tab_id) {
+                        app.remote_desktop_handle_mouse_move(tab_id, event, cx);
+                    }
                 }))
                 .on_scroll_wheel(cx.listener(move |app, event, _window, cx| {
                     cx.stop_propagation();
-                    app.remote_desktop_handle_scroll_wheel(tab_id, event, cx);
+                    if !app.rd_menu_blocks_canvas(tab_id) {
+                        app.remote_desktop_handle_scroll_wheel(tab_id, event, cx);
+                    }
                 }))
                 .on_key_down(cx.listener(move |app, event, window, cx| {
                     cx.stop_propagation();
-                    app.remote_desktop_handle_key_down(tab_id, event, window, cx);
+                    if !app.rd_menu_blocks_canvas(tab_id) {
+                        app.remote_desktop_handle_key_down(tab_id, event, window, cx);
+                    }
                 }))
                 .on_key_up(cx.listener(move |app, event, _window, cx| {
                     cx.stop_propagation();
-                    app.remote_desktop_handle_key_up(tab_id, event, cx);
+                    if !app.rd_menu_blocks_canvas(tab_id) {
+                        app.remote_desktop_handle_key_up(tab_id, event, cx);
+                    }
                 }))
                 .on_modifiers_changed(cx.listener(move |app, event, _window, cx| {
-                    app.remote_desktop_handle_modifiers_changed(tab_id, event, cx);
+                    if !app.rd_menu_blocks_canvas(tab_id) {
+                        app.remote_desktop_handle_modifiers_changed(tab_id, event, cx);
+                    }
                 }))
                 .child(bounds_sensor);
 

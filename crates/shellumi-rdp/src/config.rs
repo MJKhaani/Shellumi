@@ -181,7 +181,7 @@ impl RdpClientConfig {
         if let Some(be) = backend {
             builder = builder.with_clipboard(ironrdp_client::config::ClipboardType::Disable);
             builder = builder.with_static_channel(move |_ps| {
-                Some(ironrdp_cliprdr::Cliprdr::new(Box::new(be.clone())))
+                Some(ironrdp_cliprdr::CliprdrClient::new(Box::new(be.clone())))
             });
         }
 

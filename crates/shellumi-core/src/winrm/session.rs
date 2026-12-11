@@ -338,24 +338,31 @@ mod tests {
     fn winrm_bridge_applies_certificate_exception_only_for_json_true() {
         // Use real Windows PowerShell to build the production options; intercept only
         // the network call so CI can inspect the options without credentials or a listener.
-        let script = format!(
-            r#"
-function New-PSSession($ConnectionUri, $Authentication, $Credential, $SessionOption) {{
-    $observed = @{{
-        https = ($ConnectionUri.Scheme -ceq 'https')
-        path = $ConnectionUri.AbsolutePath
-        auth = $Authentication
-        ca = $SessionOption.SkipCACheck
-        hostname = $SessionOption.SkipCNCheck
-        revocation = $SessionOption.SkipRevocationCheck
-        no_redirection = ($SessionOption.MaximumConnectionRedirectionCount -eq 0)
-        no_proxy = ("$($SessionOption.ProxyAccessType)" -ceq 'NoProxyServer')
-    }}
-    [Console]::WriteLine((@{{kind = 'tested'; value = ($observed | ConvertTo-Json -Compress)}} | ConvertTo-Json -Compress))
-    exit 0
-}}
-{BRIDGE}"#
-        );
+        let remote_call = "$session = New-PSSession -ConnectionUri $uri -Authentication Negotiate -Credential $credential -SessionOption $configuration";
+        assert!(BRIDGE.contains(remote_call));
+        let script = BRIDGE
+            .replacen(
+                remote_call,
+                r#"$observed = @{
+            https = ($uri.Scheme -ceq 'https')
+            path = $uri.AbsolutePath
+            ca = $configuration.SkipCACheck
+            hostname = $configuration.SkipCNCheck
+            revocation = $configuration.SkipRevocationCheck
+            no_redirection = ($configuration.MaximumConnectionRedirectionCount -eq 0)
+            no_proxy = ("$($configuration.ProxyAccessType)" -ceq 'NoProxyServer')
+        }
+        Send-Response 'tested' ($observed | ConvertTo-Json -Compress)
+        exit 0"#,
+                1,
+            )
+            .replacen(
+                "Send-Response 'connect_error' ''",
+                // Synthetic input and no network call: expose error classification,
+                // not the pre-auth text the app intentionally suppresses.
+                r#"Send-Response 'fixture_error' ("{0} ({1}) at line {2}" -f $_.Exception.GetType().Name, $_.FullyQualifiedErrorId, $_.InvocationInfo.ScriptLineNumber)"#,
+                1,
+            );
         for (option, expected_skip) in [
             (serde_json::Value::Null, false),
             (serde_json::Value::Bool(false), false),
@@ -372,7 +379,11 @@ function New-PSSession($ConnectionUri, $Authentication, $Credential, $SessionOpt
                 launch_worker(&script).expect("launch trusted Windows PowerShell"),
                 request.to_string().as_bytes(),
             );
-            assert_eq!(reply.kind, "tested");
+            assert_eq!(
+                reply.kind, "tested",
+                "PowerShell fixture failed for TLS input {option}: {}",
+                reply.value
+            );
             let observed: serde_json::Value =
                 serde_json::from_str(&reply.value).expect("typed bridge options");
             assert_eq!(
@@ -380,7 +391,6 @@ function New-PSSession($ConnectionUri, $Authentication, $Credential, $SessionOpt
                 serde_json::json!({
                     "https": true,
                     "path": "/wsman",
-                    "auth": "Negotiate",
                     "ca": expected_skip,
                     "hostname": expected_skip,
                     "revocation": expected_skip,

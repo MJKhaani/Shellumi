@@ -51,8 +51,8 @@ fn test_sound_control_state_lifecycle() {
             channels,
             bytes_received,
         } => {
-            assert!(active);
-            assert!(!muted);
+            assert!(!active);
+            assert!(muted);
             assert_eq!(volume, 100);
             assert_eq!(format, "PCM");
             assert_eq!(sample_rate, 48000);
@@ -96,7 +96,7 @@ fn test_pcm_16bit_scaling_accuracy() {
 #[test]
 fn test_rdpsnd_handler_formats_and_wave_processing() {
     let (event_tx, event_rx) = bounded(16);
-    let control = ShellumiRdpsndControl::new(false, 100);
+    let control = ShellumiRdpsndControl::new(true, 100);
     let mut handler = ShellumiRdpsndHandler::new(control.clone(), event_tx);
 
     let formats = handler.get_formats();
@@ -108,8 +108,9 @@ fn test_rdpsnd_handler_formats_and_wave_processing() {
 
     assert_eq!(control.packets_received(), 1);
     assert_eq!(control.bytes_received(), 4);
-    assert!(control.is_active());
+    assert!(!control.is_active());
 
+    // Muted input still negotiates/counts bandwidth without opening the host audio device.
     // Check status event dispatched
     let ev = event_rx.try_recv();
     assert!(ev.is_ok());
@@ -128,6 +129,10 @@ fn test_rdpsnd_handler_formats_and_wave_processing() {
         }
         other => panic!("Unexpected event: {other:?}"),
     }
+
+    handler.wave(1, 110, Cow::Borrowed(&pcm_chunk));
+    handler.wave(0, 120, Cow::Borrowed(&pcm_chunk[..3]));
+    assert_eq!(control.packets_received(), 1);
 
     // Remote server volume PDU: 0x8000 (approx 50%)
     handler.set_volume(VolumePdu {

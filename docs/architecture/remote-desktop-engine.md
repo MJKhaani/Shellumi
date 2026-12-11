@@ -26,10 +26,11 @@ flowchart LR
   The coordinator allocates identity-bound recovery tickets and latches them while purging older queued input; the controller installs the returned ticket and remains frozen until a matching acknowledgement. A saturated policy transition or undeliverable current recovery/view-only acknowledgement requests disconnect. Ordinary RDP input is checked under the coordinator lock at admission to IronRDP's nonblocking sender. This is partial protection: downstream queued PDUs, release paths, VNC submission, reliable control delivery, timeout handling, and full transport identity enforcement remain open as described in [remote desktop acceptance](../qa/remote-desktop-acceptance.md).
 - **`shellumi-vnc`:** Pure-Rust RFB 3.3/3.7/3.8 client with VncAuth DES challenge-response, ARD Diffie-Hellman auth, Raw/CopyRect/DesktopSize/Hextile/ZRLE/Tight decoders, decompression-bomb bounds, stateful held-button/wheel-pulse translation, typed shortcuts, Latin-1 `ClientCutText`/`ServerCutText` with bounded echo suppression, and runtime view-only enforcement.
 - **`shellumi-rdp`:** Embedded `IronRDP` client with strict TLS/SHA-256 TOFU pinning, CredSSP/NLA, `MS-RDPEDISP` dynamic display control, `CLIPRDR` clipboard/file streaming with explicit `ExpectedResponseKind` state machine and private `0700` staging directories, `RDPSND` (`cpal`) audio output, `RDPDR` explicit-consent local drive redirection (read-only by default, cross-platform `ShellumiFsRdpdrBackend` on Windows), and `MS-RDPEAI` (`cpal`) microphone input (default off, `OpenReply` reflects actual capture start).
+- RDP playback explicitly starts a native CPAL stream on the default output device. The fixed stereo PCM pipeline bounds incoming buffering, inserts silence on underrun, and reports playback active only after the output stream starts.
 
 ---
 
-RDP applies the effective clipboard policy before registering the clipboard backend. Runtime clipboard policy survives reconnects. Starting in view-only mode or entering it revokes drive and microphone permissions for subsequent attempts within the same session.
+RDP applies the effective clipboard policy before registering the clipboard backend. CLIPRDR answers Monitor Ready with an empty format list and defers a peer’s early text offer until the initial list is acknowledged. Initialization never reads the local clipboard. Only the foreground window’s selected interactive desktop may publish a remote clipboard update to the OS. Runtime clipboard policy survives reconnects. Starting in view-only mode or entering it revokes drive and microphone permissions for subsequent attempts within the same session.
 
 ## Measured Canvas Geometry & Input Mapping
 
@@ -78,3 +79,10 @@ Under the proposed conservative recovery model (`RD-001`), an ambiguous timeout 
 
 
 First-frame deadlines are per transport generation. The protocol has 30 seconds to supply a usable image. A received image in an inactive tab does not exhaust the separate visible-canvas drawing budget; the asynchronous check stops after scene submission, disconnect, terminal error, or a superseding generation. A new visible interval starts a new 30-second drawing budget. This is an application session deadline, not an in-process CI watchdog.
+
+### RDP folder consent
+
+The desktop folder picker records an existing canonical directory for the current tab and vault, not a host setting. The selected directory is opened read-only by a manual RDP connection, revalidated against the selected path, and announced under a fixed share name. Losing the transport drops the share rather than reopening it automatically. Shared-vault RDP and view-only sessions cannot expose a local folder.
+### Toolbar input isolation
+
+A tab-scoped menu releases held remote input when it opens and owns keyboard focus. Its backdrop occludes the canvas, and the canvas callbacks independently reject input while the menu is open. Focus loss, window deactivation, and outside clicks dismiss the menu without forwarding input to the desktop.

@@ -24,7 +24,7 @@ pub(crate) mod managed_discovery;
 mod managed_discovery_cdp;
 mod mobile_modal;
 pub(crate) mod remote_desktop_canvas;
-mod remote_desktop_session;
+pub(crate) mod remote_desktop_session;
 mod session_replay_modal;
 pub(crate) mod setup_wizard_modal;
 pub(crate) mod setup_wizard_window;

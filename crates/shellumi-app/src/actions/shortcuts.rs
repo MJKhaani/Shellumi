@@ -482,6 +482,9 @@ impl Shellumi {
     }
 
     pub(crate) fn dismiss_top_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.close_rd_menu(cx) {
+            return true;
+        }
         if let Some(form) = self.form.as_mut() {
             if form.protocol_picker_open
                 || form.identity_picker_open

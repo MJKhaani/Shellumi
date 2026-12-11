@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 //! Unified Inspector state machine, coordinator, and typed drafts.
 
-mod choices;
+pub(in crate::ui) mod choices;
 pub mod coordinator;
 pub mod drafts;
 pub mod group;

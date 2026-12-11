@@ -32,15 +32,17 @@ Fit, Actual Size and Fill control how the remote image is displayed in the local
   - **Strict TLS:** Enabled by default with SHA-256 TOFU certificate pinning.
   - **View-Only Mode:** Blocks outgoing mouse/keyboard/clipboard/file/microphone input at both UI and worker boundaries (releasing any held inputs on activation).
   - **Peripheral Redirection (RDP-only):** **Audio (`RDPSND`)**, **Microphone (`MS-RDPEAI`, off by default)**, and **Shared Drives (`RDPDR`, disabled unless an explicit folder is authorized; read-only by default)**.
+  - **Remote audio:** Enable audio playback before connecting (reconnect after changing it). Sound goes to the computer running Shellumi, using its default output device. Check the selected output and volume locally and confirm the Windows host permits Remote Desktop audio playback. The audio status does not report active just because packets arrive.
 
 ### RDP Session Toolbar & Controls
-The compact session toolbar provides:
+The compact session toolbar uses the same icon buttons as the rest of Shellumi. Display and interaction settings use segmented controls. While a toolbar menu is open, pointer and keyboard input stays in Shellumi. Click outside the menu or press **Esc** to dismiss it without clicking the remote desktop; the menu also closes when the app loses focus.
+
 - **Interactive Input & Focus:** Click the canvas to focus remote keyboard and pointer capture (hover, left/right/middle clicks, drag, vertical/horizontal scroll). Press `Ctrl+Alt+Escape` at any time to release remote keyboard capture back to Shellumi.
 - **Display Mode:** **Fit** (aspect-preserving scale), **Fill**, or **Actual Size** (1:1 pixel mapping with smooth panning), plus **Fullscreen**.
 - **Resolution & Dynamic Resizing (`MS-RDPEDISP`):** Toggle **Automatic Dynamic Resizing** (debounced on pane/window resize), trigger manual **Match Viewport**, or pick a **Fixed Resolution Preset**.
 - **Special Keys:** Send `Ctrl+Alt+Del` (SAS), `Win/Super`, or `Alt+Tab` atomically from the toolbar.
-- **Clipboard (`CLIPRDR`):** Bidirectional UTF-8 text and streaming file copy/paste (with path-traversal sanitization).
-- **Audio / Mic / Drives:** Mute/volume controls, active microphone indicator, and sandboxed local folder shares (`\\tsclient\<Share>` on Windows, `thinclient_drives` on `xrdp`).
+- **Audio / Mic / Drives:** Mute/volume controls, microphone status, and explicit read-only folder redirection. Use **Choose local folder…** on the connection screen or in the session’s **More** menu to select one folder on the computer running Shellumi. If already connected, disconnect and reconnect. On the remote Windows desktop, enter `\\tsclient\Shellumi` in File Explorer’s address bar, or look for the redirected drive in **This PC**. If it does not appear, check that the server permits drive redirection. No local folder is selected by default. To stop sharing, disconnect and clear the selection; an automatic reconnect does not reopen the share.
+- **Clipboard (`CLIPRDR`):** Bidirectional text and streaming file copy/paste (with path-traversal sanitization). Use **Sync Clipboard** or the paste shortcut in the active desktop to offer local contents. Remote copies update the local clipboard only in the active Shellumi window and selected interactive desktop. The server can disable clipboard redirection.
 - **Diagnostics Inspector:** Live measured FPS, RTT, throughput, and active channel status.
 
 ---

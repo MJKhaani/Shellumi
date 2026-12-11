@@ -131,6 +131,7 @@ pub struct CliprdrInner {
     pub stream_id_counter: u32,
     pub negotiated_capabilities: ClipboardGeneralCapabilityFlags,
     pub is_ready: bool,
+    pending_remote_format: Option<ClipboardFormatId>,
     pub allow_send: bool,
     pub allow_receive: bool,
 }
@@ -150,6 +151,7 @@ impl CliprdrInner {
             stream_id_counter: 1,
             negotiated_capabilities: ClipboardGeneralCapabilityFlags::empty(),
             is_ready: false,
+            pending_remote_format: None,
             allow_send: true,
             allow_receive: true,
         }
@@ -319,6 +321,7 @@ impl ShellumiCliprdrBackend {
                 inner.staged_files.clear();
             }
             if !allow_receive {
+                inner.pending_remote_format = None;
                 Self::abort_download_locked(&mut inner)
             } else {
                 None
@@ -376,19 +379,30 @@ impl ShellumiCliprdrBackend {
     /// Dispatch a clipboard message back to IronRDP runner.
     pub fn send_message(&self, message: ClipboardMessage) {
         if let Some(sender) = self.proxy.lock().unwrap().as_ref() {
-            let _ = sender.send(RdpInputEvent::Clipboard(message));
+            if sender.send(RdpInputEvent::Clipboard(message)).is_err() {
+                tracing::debug!("RDP clipboard transport closed before sending message");
+            }
         }
     }
 
     /// Stage text to copy from host to remote machine (enforces `allow_send` policy).
     pub fn set_local_text(&self, text: String) {
-        {
-            let mut inner = self.inner.lock().unwrap();
-            if !inner.allow_send {
-                return;
-            }
-            inner.local_text = Some(text);
+        if text.len() > MAX_CLIPBOARD_TEXT_BYTES {
+            tracing::warn!("Rejected oversized local RDP clipboard text");
+            return;
         }
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.allow_send {
+            return;
+        }
+        inner.staged_files.clear();
+        inner.local_text = Some(text);
+        if inner.is_ready {
+            self.send_text_format_list();
+        }
+    }
+
+    fn send_text_format_list(&self) {
         self.send_message(ClipboardMessage::SendInitiateCopy(vec![
             ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT),
         ]));
@@ -487,10 +501,12 @@ impl ShellumiCliprdrBackend {
                 let _ = std::fs::remove_dir_all(&offer_dir);
                 return Err("Clipboard send revoked during staging".into());
             }
+            inner.local_text = None;
             inner.staged_files = staged;
+            if inner.is_ready {
+                self.send_message(ClipboardMessage::SendInitiateFileCopy(descriptors.clone()));
+            }
         }
-
-        self.send_message(ClipboardMessage::SendInitiateFileCopy(descriptors.clone()));
         Ok(descriptors)
     }
 
@@ -604,28 +620,34 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
     fn on_ready(&mut self) {
         let mut inner = self.inner.lock().unwrap();
         inner.is_ready = true;
+        if inner.allow_send {
+            if !inner.staged_files.is_empty() {
+                let descriptors = inner
+                    .staged_files
+                    .iter()
+                    .map(|f| f.descriptor.clone())
+                    .collect();
+                self.send_message(ClipboardMessage::SendInitiateFileCopy(descriptors));
+            } else if inner.local_text.is_some() {
+                self.send_text_format_list();
+            }
+        }
+        if let Some(format) = inner
+            .pending_remote_format
+            .take()
+            .filter(|_| inner.allow_receive)
+        {
+            self.send_message(ClipboardMessage::SendInitiatePaste(format));
+        }
         tracing::debug!("CLIPRDR channel is ready for clipboard operations");
     }
 
     fn on_request_format_list(&mut self) {
-        let (has_text, descriptors) = {
-            let inner = self.inner.lock().unwrap();
-            let has_text = inner.local_text.is_some();
-            let descriptors: Vec<FileDescriptor> = inner
-                .staged_files
-                .iter()
-                .map(|f| f.descriptor.clone())
-                .collect();
-            (has_text, descriptors)
-        };
-
-        if !descriptors.is_empty() {
-            self.send_message(ClipboardMessage::SendInitiateFileCopy(descriptors));
-        } else if has_text {
-            self.send_message(ClipboardMessage::SendInitiateCopy(vec![
-                ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT),
-            ]));
-        }
+        // Monitor Ready requires an initial Format List even if the user
+        // hasn't shared anything. IronRDP bundles the client capabilities
+        // with this response and waits for its acknowledgement before Ready.
+        // Never read the native clipboard to initialize the channel.
+        self.send_message(ClipboardMessage::SendInitiateCopy(Vec::new()));
     }
 
     fn on_format_list_response(&mut self, ok: bool) {
@@ -645,24 +667,33 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
     }
 
     fn on_remote_copy(&mut self, available_formats: &[ClipboardFormat]) {
-        for format in available_formats {
-            if let Some(name) = &format.name {
-                if name.value() == ClipboardFormatName::FILE_LIST.value() {
-                    tracing::debug!(format_id = ?format.id, "Remote copied files (FileGroupDescriptorW); requesting descriptor list");
-                    self.send_message(ClipboardMessage::SendInitiatePaste(format.id));
-                    return;
-                }
-            }
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.allow_receive {
+            return;
         }
-
-        for format in available_formats {
-            if format.id == ClipboardFormatId::CF_UNICODETEXT {
-                tracing::debug!("Remote copied text; requesting CF_UNICODETEXT payload");
-                self.send_message(ClipboardMessage::SendInitiatePaste(
-                    ClipboardFormatId::CF_UNICODETEXT,
-                ));
-                return;
+        let file_format = self.staging.as_ref().and_then(|_| {
+            available_formats.iter().find(|format| {
+                format
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.value() == ClipboardFormatName::FILE_LIST.value())
+            })
+        });
+        let selected = file_format
+            .or_else(|| {
+                available_formats
+                    .iter()
+                    .find(|format| format.id == ClipboardFormatId::CF_UNICODETEXT)
+            })
+            .map(|format| format.id);
+        if inner.is_ready {
+            if let Some(format) = selected {
+                self.send_message(ClipboardMessage::SendInitiatePaste(format));
             }
+        } else {
+            // Some servers advertise their clipboard before acknowledging
+            // the client's first list. IronRDP rejects paste until Ready.
+            inner.pending_remote_format = selected;
         }
     }
 
@@ -703,6 +734,10 @@ impl CliprdrBackend for ShellumiCliprdrBackend {
             return;
         }
 
+        if response.data().len() > MAX_CLIPBOARD_TEXT_BYTES.saturating_mul(2).saturating_add(2) {
+            tracing::warn!("Rejected oversized remote RDP clipboard payload");
+            return;
+        }
         if let Ok(text) = response.to_unicode_string() {
             let cleaned = text.trim_matches('\0').to_string();
             if cleaned.len() <= MAX_CLIPBOARD_TEXT_BYTES {

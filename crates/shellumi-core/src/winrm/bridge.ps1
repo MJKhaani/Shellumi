@@ -21,7 +21,10 @@ try {
         # Only an exact JSON boolean can opt this one HTTPS connection out.
         $skipCertificateVerification = ($request.skip_certificate_verification -is [bool]) -and ($request.skip_certificate_verification -eq $true)
         $request = $null
-        $configuration = New-PSSessionOption -OpenTimeout 12000 -OperationTimeout 30000 -ProxyAccessType NoProxyServer -MaximumRedirection 0 -MaximumReceivedDataSizePerCommand 1048576 -MaximumReceivedObjectSize 262144 -SkipCACheck:$skipCertificateVerification -SkipCNCheck:$skipCertificateVerification -SkipRevocationCheck:$skipCertificateVerification
+        $configuration = New-PSSessionOption -OpenTimeout 12000 -OperationTimeout 30000 -ProxyAccessType NoProxyServer -MaximumRedirection 0 -MaximumReceivedDataSizePerCommand 1048576 -MaximumReceivedObjectSize 262144
+        $configuration.SkipCACheck = $skipCertificateVerification
+        $configuration.SkipCNCheck = $skipCertificateVerification
+        $configuration.SkipRevocationCheck = $skipCertificateVerification
         $session = New-PSSession -ConnectionUri $uri -Authentication Negotiate -Credential $credential -SessionOption $configuration
         $credential = $null
         $secret.Dispose()
