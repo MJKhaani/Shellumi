@@ -466,7 +466,14 @@ mod tests {
         // the network call so CI can inspect the options without credentials or a listener.
         let remote_call = "$session = New-PSSession -ConnectionUri $uri -Authentication Negotiate -Credential $credential -SessionOption $configuration";
         assert!(BRIDGE.contains(remote_call));
-        let script = BRIDGE
+        // The options fixture exits before opening a session. Omit the unused
+        // command loop so the added assertions fit in Windows' command line,
+        // including when Git checks out the script with CRLF line endings.
+        let (setup, _) = BRIDGE
+            .split_once("    function Get-RemoteDirectory(")
+            .expect("bridge prompt setup");
+        let (_, cleanup) = BRIDGE.rsplit_once("\n} finally {").expect("bridge cleanup");
+        let script = format!("{setup}}} finally {{{cleanup}")
             .replacen(
                 remote_call,
                 r#"$observed = @{
@@ -537,6 +544,16 @@ mod tests {
 #[cfg(test)]
 mod metrics_tests {
     use super::*;
+    #[test]
+    fn winrm_worker_fits_windows_command_line_with_crlf() {
+        // CreateProcessW allows 32,767 UTF-16 units including the NUL. Leave
+        // room for the executable path and switches in addition to the payload.
+        let crlf = BRIDGE.replace("\r\n", "\n").replace('\n', "\r\n");
+        let payload_bytes = crlf.encode_utf16().count() * 2;
+        let encoded_units = 4 * payload_bytes.div_ceil(3);
+        assert!(encoded_units + 1024 < 32_767);
+    }
+
     #[test]
     fn winrm_prompt_location_must_be_bounded_and_single_line() {
         assert_eq!(
