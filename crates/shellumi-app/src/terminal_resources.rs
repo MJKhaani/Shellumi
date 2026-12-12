@@ -1349,7 +1349,7 @@ fn sparkline(
                     Ok(path) => {
                         window.paint_path(path, color);
                         #[cfg(feature = "monitoring-acceptance")]
-                        graph_acceptance::record_stroke(plot.size.width);
+                        graph_acceptance::record_stroke(plot);
                     }
                     Err(_) => tracing::debug!("Could not draw resource trend line"),
                 }
@@ -1384,6 +1384,7 @@ fn metric(
         .child(
             div()
                 .w(px(58.0))
+                .max_w(gpui::relative(0.64))
                 .flex_none()
                 .overflow_hidden()
                 .whitespace_nowrap()

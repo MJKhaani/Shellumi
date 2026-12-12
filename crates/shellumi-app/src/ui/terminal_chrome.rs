@@ -51,7 +51,7 @@ pub(crate) fn terminal_pane_frame(active: bool) -> Div {
         }))
 }
 
-pub(crate) fn terminal_pane_toolbar() -> Div {
+pub(crate) fn terminal_pane_toolbar(resources: Option<Div>) -> Div {
     div()
         .flex_shrink_0()
         .flex()
@@ -62,4 +62,5 @@ pub(crate) fn terminal_pane_toolbar() -> Div {
         .py_0p5()
         .bg(rgb(MacTheme::SURFACE))
         .rounded_sm()
+        .children(resources.map(|graphs| div().flex_1().min_w_0().child(graphs)))
 }

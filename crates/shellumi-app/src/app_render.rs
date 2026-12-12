@@ -301,6 +301,7 @@ impl Render for Shellumi {
                         .is_some_and(|s| s.mode == SftpTabMode::DualPane);
                 let combine_terminal_actions = !is_sftp_dual_pane && tab.panes.len() == 1;
                 let mut single_pane_actions = None;
+                let mut resources = self.render_terminal_resources();
 
                 let mut body = div()
                     .id("terminal-view")
@@ -550,9 +551,9 @@ impl Render for Shellumi {
                         single_pane_actions = Some(actions_bar);
                     } else {
                         body = body.child(
-                            crate::ui::terminal_chrome::terminal_pane_toolbar()
+                            crate::ui::terminal_chrome::terminal_pane_toolbar(resources.take())
                                 .justify_end()
-                                .child(actions_bar),
+                                .child(actions_bar.flex_shrink_0()),
                         );
                     }
                     if tab.kind == SessionKind::Telnet
@@ -930,10 +931,6 @@ impl Render for Shellumi {
                     );
                 }
 
-                if let Some(resources) = self.render_terminal_resources() {
-                    body = body.child(resources);
-                }
-
                 let use_layout_tree =
                     tab.split != Some(SplitDirection::Grid) && tab.layout_tree.is_some();
                 let mut panes_container = if use_layout_tree {
@@ -986,11 +983,19 @@ impl Render for Shellumi {
                             }));
 
                     // Pane controls header
-                    let mut pane_controls = crate::ui::terminal_chrome::terminal_pane_toolbar();
+                    let inline_resources = if combine_terminal_actions {
+                        resources.take()
+                    } else {
+                        None
+                    };
+                    let monitoring = inline_resources.is_some();
+                    let mut pane_controls =
+                        crate::ui::terminal_chrome::terminal_pane_toolbar(inline_resources);
 
                     let mut pane_info_group = div()
                         .flex()
-                        .flex_1()
+                        .when(!monitoring, |group| group.flex_1())
+                        .when(monitoring, |group| group.max_w(gpui::relative(0.2)))
                         .min_w_0()
                         .overflow_hidden()
                         .items_center()
@@ -1082,6 +1087,7 @@ impl Render for Shellumi {
 
                     let mut pane_btn_group = div()
                         .flex()
+                        .when(monitoring, |group| group.flex_shrink_0().max_w_full())
                         .min_w_0()
                         .flex_wrap()
                         .items_center()

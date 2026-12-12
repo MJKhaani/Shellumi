@@ -811,45 +811,53 @@ impl Render for WinRmSessionView {
             self.certificate_verification == WinRmCertificateVerification::SkipOnce;
         let connected = self.connected;
         let connecting = self.busy && !connected;
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .when(connected, |actions| {
-                actions
-                    .child(
-                        AppButton::compact_toolbar(
-                            "winrm-monitor-toggle",
-                            Icon::new(IconName::Diagnostics).size(14.0),
-                            if self.monitor_enabled {
-                                "Stop monitoring"
-                            } else {
-                                "Monitor resources (Experimental)"
-                            },
-                            ButtonVariant::Secondary,
-                            self.monitor_enabled,
+        let actions =
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_1()
+                .when(connected, |actions| {
+                    actions
+                        .child(
+                            AppButton::compact_toolbar(
+                                "winrm-monitor-toggle",
+                                Icon::new(IconName::Diagnostics).size(14.0),
+                                if self.monitor_enabled {
+                                    "Stop monitoring"
+                                } else {
+                                    "Monitor resources (Experimental)"
+                                },
+                                ButtonVariant::Secondary,
+                                self.monitor_enabled,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| view.toggle_monitoring(cx))),
                         )
-                        .on_click(cx.listener(|view, _, _, cx| view.toggle_monitoring(cx))),
-                    )
-                    .child(
-                        AppButton::compact_toolbar(
-                            "winrm-disconnect",
-                            Icon::new(IconName::Disconnect).size(14.0),
-                            "Disconnect",
-                            ButtonVariant::Secondary,
-                            false,
+                        .child(
+                            AppButton::compact_toolbar(
+                                "winrm-disconnect",
+                                Icon::new(IconName::Disconnect).size(14.0),
+                                "Disconnect",
+                                ButtonVariant::Secondary,
+                                false,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| view.disconnect(cx))),
                         )
-                        .on_click(cx.listener(|view, _, _, cx| view.disconnect(cx))),
-                    )
-            });
+                });
         let body = if connected {
+            let resources = self.monitor_enabled.then(|| {
+                crate::terminal_resources::winrm_resources_bar(&self.samples, self.metrics_status)
+            });
             terminal_pane_frame(true)
                 .id("winrm-console")
                 .child(
-                    terminal_pane_toolbar()
+                    terminal_pane_toolbar(resources)
                         .child(
                             div()
-                                .flex_1()
+                                .when(!self.monitor_enabled, |info| info.flex_1())
+                                .when(self.monitor_enabled, |info| {
+                                    info.max_w(gpui::relative(0.24))
+                                })
                                 .min_w_0()
                                 .truncate()
                                 .text_xs()
@@ -863,12 +871,6 @@ impl Render for WinRmSessionView {
                         NoticeKind::Warning,
                         None,
                         "The WinRM server identity was not verified for this connection.",
-                    ))
-                })
-                .when(self.monitor_enabled, |view| {
-                    view.child(crate::terminal_resources::winrm_resources_bar(
-                        &self.samples,
-                        self.metrics_status,
                     ))
                 })
                 .child({
