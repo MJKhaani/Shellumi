@@ -860,63 +860,197 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     }
     connect?.let { request ->
         var target by remember(request) { mutableStateOf(request.target) }
-        var pin by remember(request) { mutableStateOf("") }
         var password by remember(request) { mutableStateOf("") }
         var error by remember(request) { mutableStateOf("") }
         var connecting by remember(request) { mutableStateOf(false) }
         var useSaved by remember(request) { mutableStateOf(request.hostId != null) }
-        AlertDialog(onDismissRequest = { if (!connecting) { password = ""; connect = null } }, title = { Text(if (request.sftp) "SFTP" else "SSH") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (request.hostId != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = useSaved, enabled = !connecting, onClick = { useSaved = true; target = request.target; pin = ""; password = "" }, label = { Text("Saved identity") })
-                        FilterChip(selected = !useSaved, enabled = !connecting, onClick = { useSaved = false; pin = ""; password = "" }, label = { Text("Manual") })
+        var observed by remember(request) { mutableStateOf("") }
+        var previous by remember(request) { mutableStateOf<String?>(null) }
+        var endpoint by remember(request) { mutableStateOf("") }
+        var keyType by remember(request) { mutableStateOf("") }
+        var confirmForget by remember(request) { mutableStateOf(false) }
+        var probeId by remember(request) { mutableLongStateOf(0L) }
+        DisposableEffect(request) {
+            onDispose { if (probeId > 0L) NativeBridge.stop(probeId) }
+        }
+        fun resetTrust() {
+            observed = ""; previous = null; endpoint = ""; keyType = ""; confirmForget = false; error = ""
+        }
+        fun launchWithPin(pin: String, epoch: Long) {
+            if (!currentForeground || VaultNative.epoch() != epoch || sessions.size >= 6) return
+            if (!useSaved && password.isEmpty()) {
+                error = "Enter the SSH password."
+                return
+            }
+            val bytes = password.toByteArray(Charsets.UTF_8)
+            password = ""
+            connecting = true
+            error = ""
+            scope.launch {
+                var launched = 0L
+                try {
+                    if (useSaved && request.hostId != null) {
+                        val result = withContext(Dispatchers.IO) {
+                            JSONObject(VaultNative.connectSaved(token, request.hostId, pin, request.sftp, bytes))
+                        }
+                        if (!result.optBoolean("ok")) {
+                            error = message(result.optString("error"))
+                            return@launch
+                        }
+                        launched = result.getLong("session_id")
+                    } else {
+                        if (!currentForeground || VaultNative.epoch() != epoch) return@launch
+                        launched = NativeBridge.start(target.trim(), pin, bytes, ByteArray(0), request.sftp, 80, 24)
                     }
-                    OutlinedTextField(target, { target = it; pin = ""; password = "" }, label = { Text("user@host:port *") }, singleLine = true, enabled = !useSaved && !connecting)
-                    OutlinedTextField(pin, { pin = it; password = "" }, label = { Text("Verified SHA256 host fingerprint") }, singleLine = true, enabled = !connecting)
-                    if (pin.isBlank()) Text("Blank fingerprint: discover the server key without authentication. Compare it independently before reconnecting.")
-                    else OutlinedTextField(password, { password = it }, label = { Text(if (useSaved) "SSH key passphrase (if applicable)" else "Password *") }, singleLine = true, enabled = !connecting,
-                        visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                    Text(if (useSaved) "Uses the host or inherited group identity. Verify the fingerprint before authentication." else "Manual password authentication.")
-                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+                    if (launched <= 0L) error = "Could not start the session."
+                    else if (currentForeground && VaultNative.epoch() == epoch) {
+                        sessions = sessions + VaultSession(launched, request.label, request.sftp)
+                        selected = launched
+                        launched = 0L
+                        connect = null
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    error = "Could not start the SSH session."
+                } finally {
+                    if (launched > 0L) NativeBridge.stop(launched)
+                    bytes.fill(0)
+                    connecting = false
+                }
+            }
+        }
+        fun checkServer() {
+            if (!currentForeground || connecting || !validTarget(target.trim())) {
+                error = "Check the SSH destination."
+                return
+            }
+            if (!useSaved && password.isEmpty()) { error = "Enter the SSH password."; return }
+            resetTrust()
+            val address = target.trim()
+            val epoch = VaultNative.epoch()
+            connecting = true
+            scope.launch {
+                try {
+                    val account = trust.endpoint(address)
+                    val saved = withContext(Dispatchers.IO) { trust.read(account) }
+                    if (!currentForeground || VaultNative.epoch() != epoch) return@launch
+                    // Probe the key before supplying credentials. The native
+                    // engine refuses authentication with an empty pin.
+                    val id = NativeBridge.start(address, "", ByteArray(0), ByteArray(0), request.sftp, 80, 24)
+                    if (id <= 0L) { error = "Could not inspect the server key."; return@launch }
+                    probeId = id
+                    var state: SessionStatus? = null
+                    val result = kotlinx.coroutines.withTimeoutOrNull(30_000L) {
+                        while (true) {
+                            if (!currentForeground || VaultNative.epoch() != epoch) return@withTimeoutOrNull null
+                            val snapshot = withContext(Dispatchers.IO) { SessionStatus.read(id, false) }
+                            if (snapshot.fingerprint.isNotEmpty() || !snapshot.running) {
+                                state = snapshot
+                                return@withTimeoutOrNull snapshot
+                            }
+                            delay(150)
+                        }
+                        @Suppress("UNREACHABLE_CODE")
+                        null
+                    }
+                    NativeBridge.stop(id)
+                    probeId = 0L
+                    if (!currentForeground || VaultNative.epoch() != epoch) return@launch
+                    val fingerprint = result?.fingerprint.orEmpty()
+                    if (!KnownHostTrust.validFingerprint(fingerprint)) {
+                        error = state?.message ?: "Server key inspection timed out."
+                        return@launch
+                    }
+                    endpoint = account
+                    observed = fingerprint
+                    keyType = result?.hostKeyType.orEmpty()
+                    previous = saved
+                    if (saved == fingerprint) {
+                        connecting = false
+                        launchWithPin(fingerprint, epoch)
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    error = "Could not read trusted host keys or inspect the server. No authentication was attempted."
+                } finally {
+                    if (probeId > 0L) { NativeBridge.stop(probeId); probeId = 0L }
+                    connecting = false
+                }
+            }
+        }
+        val mismatch = observed.isNotEmpty() && previous != null && previous != observed
+        AlertDialog(onDismissRequest = { if (!connecting) { password = ""; connect = null } },
+            title = { Text(if (mismatch) "Server identity changed" else if (observed.isNotEmpty() && previous == null) "Trust this host?" else if (request.sftp) "Connect with SFTP" else "Connect with SSH") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (observed.isEmpty()) {
+                        if (request.hostId != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = useSaved, enabled = !connecting, onClick = { useSaved = true; target = request.target; password = ""; resetTrust() }, label = { Text("Saved identity") })
+                            FilterChip(selected = !useSaved, enabled = !connecting, onClick = { useSaved = false; password = ""; resetTrust() }, label = { Text("Manual") })
+                        }
+                        OutlinedTextField(target, { target = it; password = ""; resetTrust() }, label = { Text("user@host:port *") }, singleLine = true, enabled = !useSaved && !connecting)
+                        OutlinedTextField(password, { password = it }, label = { Text(if (useSaved) "Key passphrase (if needed)" else "Password *") }, singleLine = true, enabled = !connecting,
+                            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                        Text("Shellumi checks the server identity before sending credentials.")
+                    } else {
+                        Text(target)
+                        if (keyType.isNotBlank()) Text(keyType)
+                        Text("Presented fingerprint", style = MaterialTheme.typography.labelMedium)
+                        Text(observed)
+                        if (mismatch) {
+                            Text("Previously trusted fingerprint", style = MaterialTheme.typography.labelMedium)
+                            Text(previous.orEmpty())
+                            Text("Authentication blocked. This could indicate a server change or interception. Verify the new key through a trusted channel before removing the old key.", color = MaterialTheme.colorScheme.error)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = confirmForget, onCheckedChange = { confirmForget = it }, enabled = !connecting)
+                                Text("I independently verified the server change.")
+                            }
+                        } else {
+                            Text("Compare this fingerprint with the server administrator or another trusted source. Accept it once to remember this server on this device.")
+                            Text("The key is checked again before authentication.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (connecting) CircularProgressIndicator()
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                 }
             },
             confirmButton = {
-                TextButton(enabled = foreground && !connecting && sessions.size < 6, onClick = {
-                    if (!validTarget(target.trim()) || !validPinShape(pin.trim()) || (pin.isNotBlank() && !useSaved && password.isEmpty())) {
-                        error = "Check the destination, fingerprint and password."
-                    } else if (useSaved && request.hostId != null && pin.isNotBlank()) {
+                TextButton(enabled = foreground && !connecting && sessions.size < 6 && (!mismatch || confirmForget), onClick = {
+                    if (observed.isEmpty()) checkServer()
+                    else if (mismatch) {
+                        val old = previous ?: return@TextButton
+                        val epoch = VaultNative.epoch()
                         connecting = true
-                        val bytes = password.toByteArray(Charsets.UTF_8)
-                        password = ""
                         scope.launch {
                             try {
-                                val result = withContext(Dispatchers.IO) {
-                                    try { JSONObject(VaultNative.connectSaved(token, request.hostId, pin.trim(), request.sftp, bytes)) }
-                                    finally { bytes.fill(0) }
+                                withContext(Dispatchers.IO) { trust.forget(endpoint, old) }
+                                if (currentForeground && VaultNative.epoch() == epoch) {
+                                    resetTrust()
+                                    error = "Old key removed. Connect again to verify and trust the new key."
                                 }
-                                if (result.optBoolean("ok")) {
-                                    val id = result.getLong("session_id")
-                                    sessions = sessions + VaultSession(id, request.label, request.sftp)
-                                    selected = id
-                                    connect = null
-                                } else error = message(result.optString("error"))
                             } catch (e: Exception) {
                                 if (e is kotlinx.coroutines.CancellationException) throw e
-                                error = "Could not connect with the saved identity."
-                            } finally { bytes.fill(0); connecting = false }
+                                error = "Could not remove the previous trusted key."
+                            } finally { connecting = false }
                         }
                     } else {
-                        val bytes = if (pin.isBlank()) ByteArray(0) else password.toByteArray()
-                        val id = try { NativeBridge.start(target.trim(), pin.trim(), bytes, ByteArray(0), request.sftp, 80, 24) }
-                        finally { bytes.fill(0); password = "" }
-                        if (id > 0L) {
-                            sessions = sessions + VaultSession(id, request.label, request.sftp)
-                            selected = id
-                            connect = null
-                        } else error = "Could not start the session."
+                        val pin = observed
+                        val epoch = VaultNative.epoch()
+                        connecting = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { trust.accept(endpoint, pin) }
+                                if (currentForeground && VaultNative.epoch() == epoch) {
+                                    connecting = false
+                                    launchWithPin(pin, epoch)
+                                }
+                            } catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                error = "Could not save this trusted host key. No authentication was attempted."
+                            } finally { connecting = false }
+                        }
                     }
-                }) { Text(if (pin.isBlank()) "Discover key" else "Connect") }
+                }) { Text(if (observed.isEmpty()) "Connect" else if (mismatch) "Forget old key" else if (previous == observed) "Retry connection" else "Trust and connect") }
             },
             dismissButton = { TextButton(enabled = !connecting, onClick = { password = ""; connect = null }) { Text("Cancel") } })
     }
