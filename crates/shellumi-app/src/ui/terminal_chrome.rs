@@ -1,7 +1,10 @@
-//! Shared workspace heading and pane frame for terminal-like sessions.
+//! Shared layout for terminal panes and the graphical transfer view.
 
 use crate::theme::{rgb, MacTheme};
 use gpui::{div, prelude::*, Div, SharedString};
+
+pub(crate) const TERMINAL_INSET: f32 = 4.0;
+pub(crate) const TERMINAL_SPLIT_GAP: f32 = 4.0;
 
 pub(crate) fn terminal_header(
     title: impl Into<SharedString>,
@@ -38,8 +41,6 @@ pub(crate) fn terminal_pane_frame(active: bool) -> Div {
         .flex_1()
         .flex()
         .flex_col()
-        .gap_2()
-        .p_2()
         .rounded_md()
         .bg(rgb(MacTheme::SURFACE))
         .border_1()
@@ -56,8 +57,9 @@ pub(crate) fn terminal_pane_toolbar() -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .px_2()
-        .py_1()
+        .gap_1()
+        .px_1()
+        .py_0p5()
         .bg(rgb(MacTheme::SURFACE))
         .rounded_sm()
 }

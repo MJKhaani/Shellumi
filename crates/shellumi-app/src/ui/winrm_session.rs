@@ -5,7 +5,7 @@ use crate::{
     ui::{
         components::{AppButton, ButtonVariant, PasswordField, TextField},
         icon::{Icon, IconName},
-        terminal_chrome::{terminal_header, terminal_pane_frame, terminal_pane_toolbar},
+        terminal_chrome::{terminal_pane_frame, terminal_pane_toolbar, TERMINAL_INSET},
     },
     SavedHost, SessionKind, SessionTab, SessionTabOrigin, Shellumi,
 };
@@ -174,7 +174,6 @@ fn append_winrm_scrollback(transcript: &mut String, text: &str) {
 
 pub(crate) struct WinRmSessionView {
     endpoint: WinRmEndpoint,
-    title: String,
     username: Entity<TextInput>,
     password: Entity<TextInput>,
     vault_credential: Option<WinRmVaultCredential>,
@@ -368,7 +367,6 @@ impl Shellumi {
         let appearance = ConsoleAppearance::from(&self.desktop.preferences);
         let view = cx.new(|cx| WinRmSessionView {
             endpoint,
-            title: title.clone(),
             username: cx.new(|cx| TextInput::new(cx, initial_user, "DOMAIN\\user or user@domain")),
             password: cx.new(|cx| TextInput::new(cx, "", "Windows account password").masked()),
             info: "Enter the Windows account and password.",
@@ -813,18 +811,16 @@ impl Render for WinRmSessionView {
             self.certificate_verification == WinRmCertificateVerification::SkipOnce;
         let connected = self.connected;
         let connecting = self.busy && !connected;
-        let compact = window.viewport_size().width < px(850.0);
         let actions = div()
             .flex()
             .items_center()
-            .gap_2()
-            .flex_wrap()
+            .gap_1()
             .when(connected, |actions| {
                 actions
                     .child(
-                        AppButton::responsive_toolbar(
+                        AppButton::compact_toolbar(
                             "winrm-monitor-toggle",
-                            Icon::new(IconName::Diagnostics).size(18.0),
+                            Icon::new(IconName::Diagnostics).size(14.0),
                             if self.monitor_enabled {
                                 "Stop monitoring"
                             } else {
@@ -832,37 +828,35 @@ impl Render for WinRmSessionView {
                             },
                             ButtonVariant::Secondary,
                             self.monitor_enabled,
-                            compact,
                         )
                         .on_click(cx.listener(|view, _, _, cx| view.toggle_monitoring(cx))),
                     )
                     .child(
-                        AppButton::responsive_toolbar(
+                        AppButton::compact_toolbar(
                             "winrm-disconnect",
-                            Icon::new(IconName::Disconnect).size(18.0),
+                            Icon::new(IconName::Disconnect).size(14.0),
                             "Disconnect",
                             ButtonVariant::Secondary,
                             false,
-                            compact,
                         )
                         .on_click(cx.listener(|view, _, _, cx| view.disconnect(cx))),
                     )
             });
-        let toolbar = terminal_header(
-            format!("WinRM · {}", self.title),
-            "Remote Windows PowerShell",
-        )
-        .child(actions);
         let body = if connected {
             terminal_pane_frame(true)
                 .id("winrm-console")
                 .child(
-                    terminal_pane_toolbar().child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MacTheme::ACCENT_BLUE))
-                            .child(self.info),
-                    ),
+                    terminal_pane_toolbar()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child(self.info),
+                        )
+                        .child(actions),
                 )
                 .when(self.certificate_verification_skipped, |view| {
                     view.child(notice_card(
@@ -929,7 +923,7 @@ impl Render for WinRmSessionView {
                         .flex_col()
                         .track_scroll(&self.scroll)
                         .overflow_y_scroll()
-                        .p_3()
+                        .p(px(TERMINAL_INSET))
                         .bg(rgb(palette.background))
                         .text_color(rgb(palette.foreground))
                         .font_family(terminal_font)
@@ -1004,11 +998,9 @@ impl Render for WinRmSessionView {
             .flex_col()
             .min_w_0()
             .min_h_0()
-            .gap_3()
-            .p_6()
+            .p(px(TERMINAL_INSET))
             .bg(rgb(MacTheme::CONTENT_BG))
             .text_color(rgb(MacTheme::TEXT_PRIMARY))
-            .child(toolbar)
             .child(body)
     }
 }

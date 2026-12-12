@@ -1,6 +1,13 @@
 //! Main application rendering.
 use super::*;
-use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use crate::ui::{
+    icon::{Icon, IconName},
+    terminal_chrome::{TERMINAL_INSET, TERMINAL_SPLIT_GAP},
+};
+use shellumi_ui::components::{
+    action_icon::ActionIcon,
+    button::{AppButton, ButtonSize, ButtonVariant},
+};
 
 impl Render for Shellumi {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -286,76 +293,14 @@ impl Render for Shellumi {
                     }
                     return self.session_overlays(root.child(row.child(workspace)), window, cx);
                 }
-                let available_width = f32::from(window.viewport_size().width)
-                    - if self.sidebar_visible {
-                        if self.sidebar_collapsed {
-                            56.0
-                        } else {
-                            MacTheme::SIDEBAR_WIDTH
-                        }
-                    } else {
-                        0.0
-                    }
-                    - if self.inspector_coordinator.is_open() {
-                        self.active_inspector_width().unwrap_or(0.0)
-                    } else {
-                        0.0
-                    };
-                let compact_toolbar = available_width < 1050.0;
                 let is_sftp = tab.kind == SessionKind::Sftp;
                 let is_sftp_dual_pane = is_sftp
                     && tab
                         .sftp_state
                         .as_ref()
-                        .map(|s| s.mode == SftpTabMode::DualPane)
-                        .unwrap_or(false);
-
-                let header_title = match tab.kind {
-                    SessionKind::Ssh => format!("SSH · {}", tab.name),
-                    SessionKind::Mosh => format!("Mosh · {}", tab.name),
-                    SessionKind::Telnet => format!("⚠️ Telnet · {}", tab.name),
-                    SessionKind::Serial => format!("Serial · {}", tab.name),
-                    SessionKind::Local => format!("Local · {}", tab.name),
-                    SessionKind::Sftp => format!("SFTP · {}", tab.name),
-                    SessionKind::WinRm => format!("WinRM · {}", tab.name),
-                    SessionKind::RemoteDesktop => {
-                        if tab
-                            .remote_desktop_state
-                            .as_ref()
-                            .is_some_and(|r| r.protocol == RemoteDesktopProtocol::Vnc)
-                        {
-                            format!("VNC Remote Desktop · {}", tab.name)
-                        } else {
-                            format!("RDP Remote Desktop · {}", tab.name)
-                        }
-                    }
-                };
-                let header_subtitle = match tab.kind {
-                    SessionKind::Ssh => {
-                        "Verify the server fingerprint before accepting an unknown host key."
-                    }
-                    SessionKind::Mosh => {
-                        "Mobile Shell roaming UDP connection with local echo prediction."
-                    }
-                    SessionKind::Telnet => {
-                        "⚠️ UNENCRYPTED PROTOCOL: Passwords and session data are transmitted in cleartext over the network."
-                    }
-                    SessionKind::Serial => {
-                        "Physical serial line / UART connection."
-                    }
-                    SessionKind::Local => "Local shell session.",
-                    SessionKind::WinRm => "Remote Windows PowerShell over verified HTTPS.",
-                    SessionKind::Sftp => {
-                        if is_sftp_dual_pane {
-                            "Dual-pane graphical SFTP file manager. Select files to transfer or navigate directories."
-                        } else {
-                            "Secure File Transfer session. Use standard SFTP commands (ls, get, put, cd, pwd, help)."
-                        }
-                    }
-                    SessionKind::RemoteDesktop => {
-                        "Interactive graphical remote desktop session (RFB / MS-RDPBCGR)."
-                    }
-                };
+                        .is_some_and(|s| s.mode == SftpTabMode::DualPane);
+                let combine_terminal_actions = !is_sftp_dual_pane && tab.panes.len() == 1;
+                let mut single_pane_actions = None;
 
                 let mut body = div()
                     .id("terminal-view")
@@ -373,245 +318,257 @@ impl Render for Shellumi {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .when(tab.kind != SessionKind::RemoteDesktop, |body| body.p_6());
-                if tab.kind != SessionKind::RemoteDesktop {
-                    body = body.child(
-                        crate::ui::terminal_chrome::terminal_header(header_title, header_subtitle)
-                            .child({
-                                let mut actions_bar =
-                                    div().flex().flex_wrap().items_center().gap_2();
-
-                                if tab.kind == SessionKind::Telnet {
-                                    actions_bar = actions_bar.child(
-                                        div()
-                                            .id("telnet-warning-pill")
-                                            .px_3()
-                                            .py_1p5()
-                                            .rounded_md()
-                                            .bg(rgb(0x4a1818))
-                                            .text_color(rgb(MacTheme::DANGER))
-                                            .text_xs()
-                                            .font_weight(FontWeight::BOLD)
-                                            .child("⚠️ UNENCRYPTED TELNET"),
-                                    );
-                                }
-
-                                if is_sftp {
-                                    let mode_label = if is_sftp_dual_pane {
-                                        "⌨ Terminal Mode"
-                                    } else {
-                                        "📂 Dual-Pane Mode"
-                                    };
-                                    actions_bar = actions_bar.child(
-                                        div()
-                                            .id("sftp-toggle-mode")
-                                            .px_3()
-                                            .py_2()
-                                            .rounded_md()
-                                            .bg(rgb(MacTheme::ACCENT_BLUE))
-                                            .text_sm()
-                                            .text_color(rgb(0xffffff))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                app.sftp_toggle_mode(active_idx, cx);
-                                            }))
-                                            .child(mode_label),
-                                    );
-
-                                    if is_sftp_dual_pane {
-                                        let show_hidden = tab
-                                            .sftp_state
-                                            .as_ref()
-                                            .map(|s| s.show_hidden)
-                                            .unwrap_or(false);
-                                        let hidden_label = if show_hidden {
-                                            "👁 Hide Hidden"
-                                        } else {
-                                            "👁 Show Hidden"
-                                        };
-                                        actions_bar = actions_bar.child(
-                                            div()
-                                                .id("sftp-toggle-hidden")
-                                                .px_3()
-                                                .py_2()
-                                                .rounded_md()
-                                                .bg(if show_hidden {
-                                                    rgb(MacTheme::SURFACE_HOVER)
-                                                } else {
-                                                    rgb(MacTheme::INPUT_BG)
-                                                })
-                                                .text_sm()
-                                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    app.sftp_toggle_hidden(active_idx, cx);
-                                                }))
-                                                .child(hidden_label),
-                                        );
-                                        actions_bar = actions_bar.child(
-                                            div()
-                                                .id("sftp-refresh")
-                                                .px_3()
-                                                .py_2()
-                                                .rounded_md()
-                                                .bg(rgb(MacTheme::INPUT_BG))
-                                                .text_sm()
-                                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    app.sftp_refresh(active_idx, cx);
-                                                }))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap_1p5()
-                                                        .child(
-                                                            crate::ui::icon::Icon::new(
-                                                                crate::ui::icon::IconName::Refresh,
-                                                            )
-                                                            .size(14.0),
-                                                        )
-                                                        .child("Refresh"),
-                                                ),
-                                        );
-                                    }
-                                }
-
-                                if !is_sftp && tab.kind != SessionKind::RemoteDesktop {
-                                    use crate::ui::icon::{Icon, IconName};
-                                    actions_bar = actions_bar
-                                        .child(
-                                            AppButton::responsive_toolbar(
-                                                "split-vertical",
-                                                Icon::new(IconName::SplitView).size(18.0),
-                                                "Split vertical",
-                                                ButtonVariant::Secondary,
-                                                false,
-                                                compact_toolbar,
-                                            )
-                                            .on_click(
-                                                cx.listener(|app, _, window, cx| {
-                                                    app.split_pane(
-                                                        SplitDirection::Vertical,
-                                                        window,
-                                                        cx,
-                                                    )
-                                                }),
-                                            ),
-                                        )
-                                        .child(
-                                            AppButton::responsive_toolbar(
-                                                "split-horizontal",
-                                                Icon::new(IconName::GridView).size(18.0),
-                                                "Split horizontal",
-                                                ButtonVariant::Secondary,
-                                                false,
-                                                compact_toolbar,
-                                            )
-                                            .on_click(
-                                                cx.listener(|app, _, window, cx| {
-                                                    app.split_pane(
-                                                        SplitDirection::Horizontal,
-                                                        window,
-                                                        cx,
-                                                    )
-                                                }),
-                                            ),
-                                        )
-                                        .when(
-                                            tab.panes.get(tab.active_pane_idx).is_some_and(
-                                                |pane| pane.kind == SessionKind::Serial,
-                                            ),
-                                            |toolbar| {
-                                                toolbar.child(
-                                                    AppButton::responsive_toolbar(
-                                                        "reconnect-serial-pane",
-                                                        Icon::new(IconName::Reconnect).size(18.0),
-                                                        "Reconnect serial",
-                                                        ButtonVariant::Secondary,
-                                                        false,
-                                                        compact_toolbar,
-                                                    )
-                                                    .on_click(cx.listener(|app, _, window, cx| {
-                                                        app.reconnect_active_session(window, cx);
-                                                    })),
-                                                )
-                                            },
-                                        )
-                                        .when(tab.panes.len() >= 2, |toolbar| {
-                                            toolbar.child(
-                                                AppButton::responsive_toolbar(
-                                                    "save-terminal-workspace",
-                                                    Icon::new(IconName::NewWorkspace).size(18.0),
-                                                    "Save workspace",
-                                                    ButtonVariant::Secondary,
-                                                    false,
-                                                    compact_toolbar,
-                                                )
-                                                .on_click(cx.listener(|app, _, _, cx| {
-                                                    app.save_current_layout_as_workspace(cx);
-                                                })),
-                                            )
-                                        })
-                                        .child(
-                                            AppButton::responsive_toolbar(
-                                                "toggle-snippets",
-                                                Icon::new(IconName::Snippets).size(18.0),
-                                                "Snippets",
-                                                ButtonVariant::Secondary,
-                                                self.snippets_panel_open,
-                                                compact_toolbar,
-                                            )
-                                            .on_click(
-                                                cx.listener(|app, _, _, cx| {
-                                                    app.snippets_panel_open =
-                                                        !app.snippets_panel_open;
-                                                    cx.notify();
-                                                }),
-                                            ),
-                                        );
-
-                                    if tab.panes.len() > 1 {
-                                        let is_on = self.broadcast_manager.is_enabled();
-                                        let total = tab.panes.len();
-                                        let count = total.saturating_sub(
-                                            tab.panes
-                                                .iter()
-                                                .filter(|pane| {
-                                                    self.broadcast_manager.is_pane_excluded(pane.id)
-                                                })
-                                                .count(),
-                                        );
-                                        actions_bar =
-                                            actions_bar.child(
-                                                AppButton::responsive_toolbar(
-                                                    "toggle-broadcast-input",
-                                                    Icon::new(IconName::RemoteKeyboard).size(18.0),
-                                                    if is_on {
-                                                        format!("Broadcast ON ({count}/{total})")
-                                                    } else {
-                                                        "Broadcast off".to_string()
-                                                    },
-                                                    if is_on {
-                                                        ButtonVariant::Danger
-                                                    } else {
-                                                        ButtonVariant::Secondary
-                                                    },
-                                                    is_on,
-                                                    compact_toolbar,
-                                                )
-                                                .on_click(cx.listener(|app, _, _, cx| {
-                                                    app.toggle_broadcast_mode(cx);
-                                                })),
-                                            );
-                                    }
-                                }
-
-                                actions_bar
-                            }),
+                    .when(is_sftp_dual_pane, |body| body.gap_3().p_6())
+                    .when(
+                        !is_sftp_dual_pane && tab.kind != SessionKind::RemoteDesktop,
+                        |body| body.gap_1().p(px(TERMINAL_INSET)),
                     );
+                if tab.kind != SessionKind::RemoteDesktop {
+                    let mut actions_bar = div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .when(is_sftp_dual_pane, |bar| bar.flex_wrap().gap_2());
+
+                    if is_sftp {
+                        let mode_label = if is_sftp_dual_pane {
+                            "⌨ Terminal Mode"
+                        } else {
+                            "📂 Dual-Pane Mode"
+                        };
+                        actions_bar = actions_bar.child(
+                            div()
+                                .id("sftp-toggle-mode")
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgb(MacTheme::ACCENT_BLUE))
+                                .text_sm()
+                                .text_color(rgb(0xffffff))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.sftp_toggle_mode(active_idx, cx);
+                                }))
+                                .child(mode_label),
+                        );
+
+                        if is_sftp_dual_pane {
+                            let show_hidden = tab
+                                .sftp_state
+                                .as_ref()
+                                .map(|s| s.show_hidden)
+                                .unwrap_or(false);
+                            let hidden_label = if show_hidden {
+                                "👁 Hide Hidden"
+                            } else {
+                                "👁 Show Hidden"
+                            };
+                            actions_bar = actions_bar.child(
+                                div()
+                                    .id("sftp-toggle-hidden")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(if show_hidden {
+                                        rgb(MacTheme::SURFACE_HOVER)
+                                    } else {
+                                        rgb(MacTheme::INPUT_BG)
+                                    })
+                                    .text_sm()
+                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.sftp_toggle_hidden(active_idx, cx);
+                                    }))
+                                    .child(hidden_label),
+                            );
+                            actions_bar = actions_bar.child(
+                                div()
+                                    .id("sftp-refresh")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(MacTheme::INPUT_BG))
+                                    .text_sm()
+                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        app.sftp_refresh(active_idx, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                crate::ui::icon::Icon::new(
+                                                    crate::ui::icon::IconName::Refresh,
+                                                )
+                                                .size(14.0),
+                                            )
+                                            .child("Refresh"),
+                                    ),
+                            );
+                        }
+                    }
+
+                    if !is_sftp && tab.kind != SessionKind::RemoteDesktop {
+                        actions_bar = actions_bar
+                            .child(
+                                AppButton::compact_toolbar(
+                                    "split-vertical",
+                                    Icon::new(IconName::SplitView).size(14.0),
+                                    "Split vertical",
+                                    ButtonVariant::Secondary,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |app, _, window, cx| {
+                                        app.split_pane(SplitDirection::Vertical, window, cx)
+                                    },
+                                )),
+                            )
+                            .child(
+                                AppButton::compact_toolbar(
+                                    "split-horizontal",
+                                    Icon::new(IconName::GridView).size(14.0),
+                                    "Split horizontal",
+                                    ButtonVariant::Secondary,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |app, _, window, cx| {
+                                        app.split_pane(SplitDirection::Horizontal, window, cx)
+                                    },
+                                )),
+                            )
+                            .when(
+                                tab.panes
+                                    .get(tab.active_pane_idx)
+                                    .is_some_and(|pane| pane.kind == SessionKind::Serial),
+                                |toolbar| {
+                                    toolbar.child(
+                                        AppButton::compact_toolbar(
+                                            "reconnect-serial-pane",
+                                            Icon::new(IconName::Reconnect).size(14.0),
+                                            "Reconnect serial",
+                                            ButtonVariant::Secondary,
+                                            false,
+                                        )
+                                        .on_click(
+                                            cx.listener(|app, _, window, cx| {
+                                                app.reconnect_active_session(window, cx);
+                                            }),
+                                        ),
+                                    )
+                                },
+                            )
+                            .when(tab.panes.len() >= 2, |toolbar| {
+                                toolbar.child(
+                                    AppButton::compact_toolbar(
+                                        "save-terminal-workspace",
+                                        Icon::new(IconName::NewWorkspace).size(14.0),
+                                        "Save workspace",
+                                        ButtonVariant::Secondary,
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        |app, _, _, cx| {
+                                            app.save_current_layout_as_workspace(cx);
+                                        },
+                                    )),
+                                )
+                            })
+                            .child(
+                                AppButton::compact_toolbar(
+                                    "toggle-snippets",
+                                    Icon::new(IconName::Snippets).size(14.0),
+                                    "Snippets",
+                                    ButtonVariant::Secondary,
+                                    self.snippets_panel_open,
+                                )
+                                .on_click(cx.listener(
+                                    |app, _, _, cx| {
+                                        app.snippets_panel_open = !app.snippets_panel_open;
+                                        cx.notify();
+                                    },
+                                )),
+                            );
+
+                        if tab.panes.len() > 1 {
+                            let is_on = self.broadcast_manager.is_enabled();
+                            let total = tab.panes.len();
+                            let count = total.saturating_sub(
+                                tab.panes
+                                    .iter()
+                                    .filter(|pane| self.broadcast_manager.is_pane_excluded(pane.id))
+                                    .count(),
+                            );
+                            actions_bar = actions_bar
+                                .when(is_on, |bar| {
+                                    bar.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(MacTheme::DANGER))
+                                            .child(format!("Broadcast ON ({count}/{total})")),
+                                    )
+                                })
+                                .child(
+                                    AppButton::compact_toolbar(
+                                        "toggle-broadcast-input",
+                                        Icon::new(IconName::RemoteKeyboard).size(14.0),
+                                        if is_on {
+                                            format!("Broadcast ON ({count}/{total})")
+                                        } else {
+                                            "Broadcast off".to_string()
+                                        },
+                                        if is_on {
+                                            ButtonVariant::Danger
+                                        } else {
+                                            ButtonVariant::Secondary
+                                        },
+                                        is_on,
+                                    )
+                                    .on_click(cx.listener(
+                                        |app, _, _, cx| {
+                                            app.toggle_broadcast_mode(cx);
+                                        },
+                                    )),
+                                );
+                        }
+                    }
+
+                    if is_sftp_dual_pane {
+                        body = body.child(
+                            crate::ui::terminal_chrome::terminal_header(
+                                format!("SFTP · {}", tab.name),
+                                "Dual-pane graphical SFTP file manager. Select files to transfer or navigate directories.",
+                            )
+                            .child(actions_bar),
+                        );
+                    } else if combine_terminal_actions {
+                        single_pane_actions = Some(actions_bar);
+                    } else {
+                        body = body.child(
+                            crate::ui::terminal_chrome::terminal_pane_toolbar()
+                                .justify_end()
+                                .child(actions_bar),
+                        );
+                    }
+                    if tab.kind == SessionKind::Telnet
+                        || tab
+                            .panes
+                            .iter()
+                            .any(|pane| pane.kind == SessionKind::Telnet)
+                    {
+                        body = body.child(div()
+                            .id("telnet-warning-pill")
+                            .flex_shrink_0()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(MacTheme::WARNING))
+                            .child("Unencrypted Telnet: passwords and session data travel in cleartext."));
+                    }
                 }
 
                 if let Some(multiplayer) = &tab.multiplayer {
@@ -987,16 +944,24 @@ impl Render for Shellumi {
                             .grid()
                             .grid_cols(2)
                             .grid_rows(2)
-                            .gap_3()
+                            .gap(px(TERMINAL_SPLIT_GAP))
                             .flex_1()
                             .min_h_0()
                             .min_w_0(),
-                        Some(SplitDirection::Vertical) => {
-                            div().min_h_0().min_w_0().flex().flex_row().gap_3().flex_1()
-                        }
-                        Some(SplitDirection::Horizontal) => {
-                            div().min_h_0().min_w_0().flex().flex_col().gap_3().flex_1()
-                        }
+                        Some(SplitDirection::Vertical) => div()
+                            .min_h_0()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .gap(px(TERMINAL_SPLIT_GAP))
+                            .flex_1(),
+                        Some(SplitDirection::Horizontal) => div()
+                            .min_h_0()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(TERMINAL_SPLIT_GAP))
+                            .flex_1(),
                         None => div().min_h_0().min_w_0().flex().flex_col().flex_1(),
                     }
                 };
@@ -1023,34 +988,30 @@ impl Render for Shellumi {
                     // Pane controls header
                     let mut pane_controls = crate::ui::terminal_chrome::terminal_pane_toolbar();
 
-                    let mut pane_info_group = div().flex().items_center().gap_2();
-
-                    let pane_info = format!(
-                        "{} · {}x{} · Cursor: row {}, col {}",
-                        pane.name,
-                        grid.cols(),
-                        grid.rows(),
-                        grid.cursor().row + 1,
-                        grid.cursor().col + 1
-                    );
-                    pane_info_group = pane_info_group.child(
-                        div()
-                            .text_xs()
-                            .text_color(if is_active_pane {
-                                rgb(MacTheme::ACCENT_BLUE)
-                            } else {
-                                rgb(MacTheme::TEXT_SECONDARY)
-                            })
-                            .child(pane_info),
-                    );
+                    let mut pane_info_group = div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .items_center()
+                        .gap_1();
+                    if tab.panes.len() > 1 {
+                        pane_info_group = pane_info_group.child(
+                            div()
+                                .min_w_0()
+                                .text_xs()
+                                .truncate()
+                                .text_color(rgb(if is_active_pane {
+                                    MacTheme::ACCENT_BLUE
+                                } else {
+                                    MacTheme::TEXT_SECONDARY
+                                }))
+                                .child(pane.name.clone()),
+                        );
+                    }
 
                     // Semantic CWD badge
                     if let Some(cwd) = pane.terminal.current_working_directory() {
-                        let display_cwd = if cwd.len() > 25 {
-                            format!("…{}", &cwd[cwd.len() - 24..])
-                        } else {
-                            cwd.to_string()
-                        };
                         pane_info_group = pane_info_group.child(
                             div()
                                 .flex()
@@ -1068,7 +1029,7 @@ impl Render for Shellumi {
                                     )
                                     .size(12.0),
                                 )
-                                .child(display_cwd),
+                                .child(div().min_w_0().truncate().child(cwd.to_string())),
                         );
                     }
 
@@ -1119,121 +1080,151 @@ impl Render for Shellumi {
 
                     pane_controls = pane_controls.child(pane_info_group);
 
-                    let mut pane_btn_group = div().flex().items_center().gap_1();
+                    let mut pane_btn_group = div()
+                        .flex()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .gap_1();
+                    if let Some(actions) = single_pane_actions.take() {
+                        pane_btn_group = pane_btn_group.child(actions);
+                    }
                     let is_recording = pane.terminal.is_recording();
                     let is_rec_paused = pane.terminal.is_recording_paused();
                     let is_rec_input = pane.terminal.is_recording_input_enabled();
-                    let record_btn_label = if is_recording {
-                        let dur = pane.terminal.recording_duration();
-                        format!("⏹ Stop ({})", format_duration_hms(dur.as_secs_f64()))
+                    let record_icon = if is_recording {
+                        ActionIcon::Stop.render().into_any_element()
                     } else {
-                        "⏺ Record".to_string()
+                        Icon::new(IconName::SessionRecord)
+                            .size(14.0)
+                            .into_any_element()
                     };
-
                     pane_btn_group = pane_btn_group.child(
-                        AppButton::control(
+                        AppButton::compact_toolbar(
                             ("toggle-pane-recording", pane_id),
+                            record_icon,
+                            if is_recording {
+                                "Stop recording"
+                            } else {
+                                "Record session"
+                            },
                             if is_recording {
                                 ButtonVariant::Danger
                             } else {
-                                ButtonVariant::Secondary
+                                ButtonVariant::Ghost
                             },
-                            ButtonSize::Sm,
                             false,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             app.toggle_pane_recording(pane_id, cx);
                             cx.stop_propagation();
-                        }))
-                        .child(record_btn_label),
+                        })),
                     );
                     if is_recording {
                         pane_btn_group = pane_btn_group
+                            .child(div().text_xs().text_color(rgb(MacTheme::DANGER)).child(
+                                format_duration_hms(
+                                    pane.terminal.recording_duration().as_secs_f64(),
+                                ),
+                            ))
                             .child(
-                                AppButton::control(
+                                AppButton::compact_toolbar(
                                     ("pause-pane-recording", pane_id),
-                                    ButtonVariant::Secondary,
-                                    ButtonSize::Sm,
+                                    if is_rec_paused {
+                                        ActionIcon::Play.render().into_any_element()
+                                    } else {
+                                        div().text_xs().child("Ⅱ").into_any_element()
+                                    },
+                                    if is_rec_paused {
+                                        "Resume recording"
+                                    } else {
+                                        "Pause recording"
+                                    },
+                                    ButtonVariant::Ghost,
                                     is_rec_paused,
                                 )
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.toggle_pause_pane_recording(pane_id, cx);
-                                    cx.stop_propagation();
-                                }))
-                                .child(if is_rec_paused {
-                                    "▶ Resume"
-                                } else {
-                                    "⏸ Pause"
-                                }),
+                                .on_click(cx.listener(
+                                    move |app, _, _, cx| {
+                                        app.toggle_pause_pane_recording(pane_id, cx);
+                                        cx.stop_propagation();
+                                    },
+                                )),
                             )
                             .child(
-                                AppButton::control(
+                                AppButton::compact_toolbar(
                                     ("toggle-rec-input", pane_id),
-                                    ButtonVariant::Secondary,
-                                    ButtonSize::Sm,
+                                    Icon::new(IconName::RemoteKeyboard).size(14.0),
+                                    if is_rec_input {
+                                        "Stop recording keystrokes"
+                                    } else {
+                                        "Record keystrokes"
+                                    },
+                                    ButtonVariant::Ghost,
                                     is_rec_input,
                                 )
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.toggle_pane_recording_input(pane_id, cx);
-                                    cx.stop_propagation();
-                                }))
-                                .child(if is_rec_input {
-                                    "Keys: ON"
-                                } else {
-                                    "Keys: OFF"
-                                }),
+                                .on_click(cx.listener(
+                                    move |app, _, _, cx| {
+                                        app.toggle_pane_recording_input(pane_id, cx);
+                                        cx.stop_propagation();
+                                    },
+                                )),
                             );
                     }
 
                     pane_btn_group = pane_btn_group.child(
-                        AppButton::control(
+                        AppButton::compact_toolbar(
                             ("toggle-search", pane_id),
-                            ButtonVariant::Secondary,
-                            ButtonSize::Sm,
+                            Icon::new(IconName::Search).size(14.0),
+                            "Search scrollback",
+                            ButtonVariant::Ghost,
                             pane.search_open,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
                             app.toggle_search(pane_id, cx);
                             cx.stop_propagation();
-                        }))
-                        .child("Search"),
+                        })),
                     );
 
                     if tab.panes.len() > 1 && self.broadcast_manager.is_enabled() {
                         let is_excluded = self.broadcast_manager.is_pane_excluded(pane_id);
                         pane_btn_group = pane_btn_group.child(
-                            AppButton::control(
+                            AppButton::compact_toolbar(
                                 ("toggle-pane-broadcast", pane_id),
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
+                                Icon::new(IconName::RemoteKeyboard).size(14.0),
+                                if is_excluded {
+                                    "Include pane in broadcast"
+                                } else {
+                                    "Exclude pane from broadcast"
+                                },
+                                ButtonVariant::Ghost,
                                 !is_excluded,
                             )
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.broadcast_manager.toggle_pane_exclusion(pane_id);
-                                cx.notify();
-                                cx.stop_propagation();
-                            }))
-                            .child(if is_excluded {
-                                "🔇 Excluded"
-                            } else {
-                                "📡 Broadcast"
-                            }),
+                            .on_click(cx.listener(
+                                move |app, _, _, cx| {
+                                    app.broadcast_manager.toggle_pane_exclusion(pane_id);
+                                    cx.notify();
+                                    cx.stop_propagation();
+                                },
+                            )),
                         );
                     }
 
                     if tab.panes.len() > 1 {
                         pane_btn_group = pane_btn_group.child(
-                            AppButton::control(
+                            AppButton::compact_toolbar(
                                 ("close-pane", pane_id),
-                                ButtonVariant::Danger,
-                                ButtonSize::Sm,
+                                ActionIcon::Close.render(),
+                                "Close pane",
+                                ButtonVariant::Ghost,
                                 false,
                             )
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                app.close_pane(pane_id, window, cx);
-                                cx.stop_propagation();
-                            }))
-                            .child("✕ Close"),
+                            .on_click(cx.listener(
+                                move |app, _, window, cx| {
+                                    app.close_pane(pane_id, window, cx);
+                                    cx.stop_propagation();
+                                },
+                            )),
                         );
                     }
                     pane_controls = pane_controls.child(pane_btn_group);
@@ -1250,8 +1241,9 @@ impl Render for Shellumi {
                         let search_bar = div()
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .p_2()
+                            .gap_1()
+                            .px_1()
+                            .py_0p5()
                             .bg(rgb(MacTheme::SURFACE))
                             .rounded_sm()
                             .border_1()
@@ -1380,7 +1372,7 @@ impl Render for Shellumi {
                             gpui::rgb(palette.background)
                         })
                         .text_color(gpui::rgb(palette.foreground))
-                        .p_3()
+                        .p(px(TERMINAL_INSET))
                         .flex()
                         .flex_col()
                         .on_mouse_down(
@@ -1651,6 +1643,8 @@ impl Render for Shellumi {
 
                     let view = cx.entity().downgrade();
                     let old_dimensions = (grid.rows(), grid.cols());
+                    #[cfg(feature = "monitoring-acceptance")]
+                    let observed_viewport = self.terminal_viewport_observer.clone();
                     let resize_sensor = gpui::canvas(
                         move |bounds, window, cx| {
                             let font = gpui::font(terminal_font);
@@ -1661,8 +1655,8 @@ impl Render for Shellumi {
                                 .map(|s| f32::from(s.width))
                                 .unwrap_or(font_size * 0.6);
                             let dimensions = desktop::terminal_dimensions(
-                                f32::from(bounds.size.width) - 24.0,
-                                f32::from(bounds.size.height) - 24.0,
+                                f32::from(bounds.size.width) - 2.0 * TERMINAL_INSET,
+                                f32::from(bounds.size.height) - 2.0 * TERMINAL_INSET,
                                 width,
                                 line_height,
                             );
@@ -1671,12 +1665,14 @@ impl Render for Shellumi {
                                 origin_y: f32::from(bounds.origin.y),
                                 width: f32::from(bounds.size.width),
                                 height: f32::from(bounds.size.height),
-                                padding: 12.0,
+                                padding: TERMINAL_INSET,
                                 cell_width: width.max(4.0),
                                 line_height: line_height.max(1.0),
                                 rows: dimensions.0,
                                 cols: dimensions.1,
                             };
+                            #[cfg(feature = "monitoring-acceptance")]
+                            observed_viewport.set(Some(new_geometry));
                             if dimensions != old_dimensions
                                 || old_viewport_geometry != Some(new_geometry)
                             {
@@ -1950,6 +1946,17 @@ impl Shellumi {
         primary: gpui::AnyElement,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let compact_terminal = self.page.is_none()
+            && self
+                .active_tab_idx
+                .and_then(|idx| self.tabs.get(idx))
+                .is_some_and(|tab| {
+                    tab.kind != SessionKind::RemoteDesktop
+                        && !tab
+                            .sftp_state
+                            .as_ref()
+                            .is_some_and(|state| state.mode == SftpTabMode::DualPane)
+                });
         div()
             .flex()
             .flex_col()
@@ -1966,7 +1973,7 @@ impl Shellumi {
                     .child(primary),
             )
             .when(
-                self.page != Some("Integrations")
+                (!compact_terminal && self.page != Some("Integrations"))
                     || self.desktop.message.is_some()
                     || (self.desktop.preferences.animations_enabled
                         && self.desktop.notice_exiting.is_some()),
@@ -2256,7 +2263,6 @@ fn assemble_split_node(
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .gap_2()
                     .child(
                         div()
                             .h(gpui::relative(r))
@@ -2289,7 +2295,6 @@ fn assemble_split_node(
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .gap_2()
                     .child(
                         div()
                             .w(gpui::relative(r))
@@ -2319,6 +2324,84 @@ fn assemble_split_node(
             }
         }
     }
+}
+
+/// Exercise the real local-terminal layout, without reaching any remote host.
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
+    let handle = cx
+        .open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
+                    None,
+                    size(px(800.0), px(560.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+        )
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            app.hosts = HostState::Loaded(Vec::new());
+            app.open_local_terminal(window, cx);
+            app.desktop.message = None;
+            app.desktop.notice_exiting = None;
+            app.desktop.preferences.animations_enabled = false;
+            cx.notify();
+        })
+        .unwrap();
+    let measure = |cx: &mut gpui::App| {
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+        handle
+            .update(cx, |app, window, _| {
+                let geometry = app
+                    .terminal_viewport_observer
+                    .take()
+                    .expect("terminal viewport measured by real renderer");
+                (geometry, f32::from(window.viewport_size().height))
+            })
+            .unwrap()
+    };
+    let (idle, window_height) = measure(cx);
+    assert_eq!(idle.padding, TERMINAL_INSET);
+    assert_eq!(
+        idle.hit_test_live(
+            idle.origin_x + idle.padding + 0.5,
+            idle.origin_y + idle.padding + 0.5
+        ),
+        Some((1, 1)),
+        "viewport padding and mouse coordinates must agree"
+    );
+    assert!(
+        window_height - idle.origin_y - idle.height <= 12.0,
+        "an idle terminal should reach the bottom of the workspace: {idle:?}, window {window_height}"
+    );
+    assert!(
+        idle.height >= window_height * 0.75,
+        "the screen must get most of a normal-height terminal window: {idle:?}, window {window_height}"
+    );
+    handle
+        .update(cx, |app, _, cx| {
+            app.desktop.message = Some("Fixture notice".into());
+            cx.notify();
+        })
+        .unwrap();
+    let (notice, _) = measure(cx);
+    assert!(
+        (idle.height - notice.height - 36.0).abs() < 2.0,
+        "an active notice should get its own footer below the screen"
+    );
+    handle
+        .update(cx, |app, window, cx| {
+            let tab = app.tabs[app.active_tab_idx.unwrap()].id;
+            app.close_tab(tab, window, cx);
+            window.remove_window();
+        })
+        .unwrap();
 }
 
 #[cfg(test)]

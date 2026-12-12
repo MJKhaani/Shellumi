@@ -3,6 +3,8 @@
 mod actions;
 pub use actions::setup_wizard_controller::inspect_onboarding;
 #[cfg(feature = "monitoring-acceptance")]
+pub use app_render::verify_compact_terminal_layout;
+#[cfg(feature = "monitoring-acceptance")]
 pub use host_reachability::acceptance::verify_host_logo_heartbeat;
 #[cfg(feature = "monitoring-acceptance")]
 #[doc(hidden)]
@@ -1066,6 +1068,8 @@ struct Shellumi {
     pub(crate) measured_workspace_width: Option<f32>,
     pub(crate) layout_epoch: u64,
     pub(crate) last_window_geometry: Option<(f32, f32, f32)>,
+    #[cfg(feature = "monitoring-acceptance")]
+    terminal_viewport_observer: std::rc::Rc<std::cell::Cell<Option<TerminalViewportGeometry>>>,
     pub(crate) last_inspector_layout_sig:
         Option<(bool, crate::ui::layout::InspectorPresentation, u32)>,
     pub(crate) vault_load_generation: u64,
@@ -2716,6 +2720,8 @@ impl Shellumi {
             measured_workspace_width: None,
             layout_epoch: 0,
             last_window_geometry: None,
+            #[cfg(feature = "monitoring-acceptance")]
+            terminal_viewport_observer: Default::default(),
             last_inspector_layout_sig: None,
             vault_load_generation: 0,
             tab_overflow_menu_open: false,

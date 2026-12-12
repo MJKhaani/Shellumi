@@ -1207,8 +1207,8 @@ impl Shellumi {
     pub(crate) fn transient_notice_slot(&self, cx: &mut Context<Self>) -> gpui::Div {
         use shellumi_ui::{components::notice, motion};
         let enabled = self.desktop.preferences.animations_enabled;
-        // The notice never borrows rows from the live terminal. Reserve its
-        // small footer lane, even when the previous generation is gone.
+        // Keep notices below the workspace, not over the terminal grid.
+        // Compact terminal views mount this lane only while a notice is visible.
         let slot = div()
             .h(px(36.0))
             .w_full()

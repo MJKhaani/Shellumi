@@ -265,6 +265,22 @@ impl AppButton {
         }
     }
 
+    /// Low-profile, icon-only toolbar action with its full label on hover.
+    pub fn compact_toolbar(
+        id: impl Into<ElementId>,
+        icon: impl IntoElement,
+        label: impl Into<SharedString>,
+        variant: ButtonVariant,
+        selected: bool,
+    ) -> Stateful<Div> {
+        let tooltip = label.into();
+        Self::control(id, variant, ButtonSize::Sm, selected)
+            .w(px(26.0))
+            .px_0()
+            .tooltip(move |_, cx| cx.new(|_| AppTooltip(tooltip.clone())).into())
+            .child(icon)
+    }
+
     pub fn toolbar(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
         Self::control(id, ButtonVariant::Secondary, ButtonSize::Md, selected).px_2()
     }

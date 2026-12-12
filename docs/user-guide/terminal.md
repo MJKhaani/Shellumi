@@ -26,6 +26,8 @@ For a quick session, enter `serial:COM3@9600` or `serial:/dev/ttyUSB0@9600` in Q
 
 ## Multi-Terminal Workflow: Tabs, Splits & Broadcast Input
 
+The session title is in the tab bar. A single terminal uses one compact action row; hover over an icon to see its label. Split layouts keep a small label on each pane so you can tell sessions apart. The region below the terminal is reclaimed when no notification is visible. Telnet warnings and active recording or broadcast indicators remain visible.
+
 - **Session Tabs:** Open multiple hosts or local shells in parallel tabs; rename, switch, or close tabs (closing a dirty/active session respects confirmation guards).
 - **Split Panes:** Split the active terminal vertically or horizontally to view logs alongside interactive commands.
 - **Broadcast Input:** Toggle Broadcast Mode explicitly to send keystrokes to selected panes simultaneously. Active broadcast targets are highlighted visually, individual panes can be excluded, and broadcast can be disabled immediately.
