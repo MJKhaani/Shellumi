@@ -229,7 +229,6 @@ internal class DeviceVaultUnlock(private val activity: FragmentActivity) {
             val key = keyStore().getKey(alias(id), null) as? SecretKey ?: error("Missing key")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, envelope.iv))
-            cipher.updateAAD(associated)
             authenticate(cipher, "Unlock Shellumi vault", onCancel = {},
                 success = { authorized ->
                     var plaintext: ByteArray? = null
