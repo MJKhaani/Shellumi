@@ -408,17 +408,24 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
         sessions = sessions.filterNot { it.id == id }
         if (selected == id) selected = sessions.lastOrNull()?.id
     }
-    BackHandler(selected != null) { selected = null }
+    BackHandler(selected != null || section !in listOf("Hosts", "Identities", "Sessions", "More") || groupFilter != null) {
+        when {
+            selected != null -> { selected = null; section = "Sessions" }
+            section !in listOf("Hosts", "Identities", "Sessions", "More") -> section = "More"
+            section == "Hosts" && groupFilter != null -> groupFilter = records("groups").firstOrNull { it.getString("name") == groupFilter }?.let { if (it.isNull("parent")) null else it.getString("parent") }
+            else -> { section = "Hosts"; groupFilter = null }
+        }
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(8.dp)) {
         val active = sessions.firstOrNull { it.id == selected }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(active?.title ?: vaultName, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
             if (active != null) {
-                TextButton(onClick = { selected = null }) { Text("Hosts") }
+                TextButton(onClick = { selected = null; section = "Hosts" }) { Text("Hosts") }
                 TextButton(onClick = { close(active.id) }) { Text("Close") }
             } else TextButton(onClick = onLock) { Text("Lock") }
         }
-        if (sessions.isNotEmpty() && (active == null || sessions.size > 1)) {
+        if (active != null && sessions.size > 1) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 sessions.forEach { s -> FilterChip(selected = s.id == selected, onClick = { selected = s.id }, label = { Text(s.title.take(24)) }) }
             }
@@ -451,7 +458,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                     }
                 }
             } else if (section == "Hosts") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(enabled = foreground && inventory != null && !saving, onClick = { editingHost = null; dialogError = ""; adding = true }) { Text("+ Host") }
                     TextButton(enabled = foreground && inventory != null && !saving, onClick = { editingGroup = JSONObject(); dialogError = "" }) { Text("+ Group") }
                     OutlinedButton(enabled = foreground && sessions.size < 6, onClick = { connect = ConnectionRequest("", "Quick SSH", false) }) { Text("SSH") }
@@ -665,7 +672,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     editingGroup?.let { record ->
         val original = record.optString("name")
         var name by remember(record) { mutableStateOf(original) }
-        var parent by remember(record) { mutableStateOf(if (record.isNull("parent")) "" else record.optString("parent")) }
+        var parent by remember(record) { mutableStateOf(if (!record.has("name")) groupFilter.orEmpty() else if (record.isNull("parent")) "" else record.optString("parent")) }
         var identity by remember(record) { mutableStateOf(record.optLong("identity_id").takeIf { it > 0 }) }
         AlertDialog(onDismissRequest = { if (!saving) editingGroup = null }, title = { Text(if (original.isEmpty()) "New group" else "Edit group") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -876,47 +883,48 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
         fun resetTrust() {
             observed = ""; previous = null; endpoint = ""; keyType = ""; confirmForget = false; error = ""
         }
-        fun launchWithPin(pin: String, epoch: Long) {
+        suspend fun launchWithPin(pin: String, epoch: Long) {
             if (!currentForeground || VaultNative.epoch() != epoch || sessions.size >= 6) return
             if (!useSaved && password.isEmpty()) {
+                resetTrust()
                 error = "Enter the SSH password."
                 return
             }
             val bytes = password.toByteArray(Charsets.UTF_8)
             password = ""
-            connecting = true
             error = ""
-            scope.launch {
-                var launched = 0L
-                try {
-                    if (useSaved && request.hostId != null) {
-                        val result = withContext(Dispatchers.IO) {
-                            JSONObject(VaultNative.connectSaved(token, request.hostId, pin, request.sftp, bytes))
-                        }
-                        if (!result.optBoolean("ok")) {
-                            error = message(result.optString("error"))
-                            return@launch
-                        }
-                        launched = result.getLong("session_id")
-                    } else {
-                        if (!currentForeground || VaultNative.epoch() != epoch) return@launch
-                        launched = NativeBridge.start(target.trim(), pin, bytes, ByteArray(0), request.sftp, 80, 24)
+            var launched = 0L
+            try {
+                if (useSaved && request.hostId != null) {
+                    val result = withContext(Dispatchers.IO) {
+                        JSONObject(VaultNative.connectSaved(token, request.hostId, pin, request.sftp, bytes))
                     }
-                    if (launched <= 0L) error = "Could not start the session."
-                    else if (currentForeground && VaultNative.epoch() == epoch) {
-                        sessions = sessions + VaultSession(launched, request.label, request.sftp)
-                        selected = launched
-                        launched = 0L
-                        connect = null
+                    if (!result.optBoolean("ok")) {
+                        resetTrust()
+                        error = message(result.optString("error"))
+                        return
                     }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    error = "Could not start the SSH session."
-                } finally {
-                    if (launched > 0L) NativeBridge.stop(launched)
-                    bytes.fill(0)
-                    connecting = false
+                    launched = result.getLong("session_id")
+                } else {
+                    if (!currentForeground || VaultNative.epoch() != epoch) return
+                    launched = NativeBridge.start(target.trim(), pin, bytes, ByteArray(0), request.sftp, 80, 24)
                 }
+                if (launched <= 0L) {
+                    resetTrust()
+                    error = "Could not start the session."
+                } else if (currentForeground && VaultNative.epoch() == epoch) {
+                    sessions = sessions + VaultSession(launched, request.label, request.sftp)
+                    selected = launched
+                    launched = 0L
+                    connect = null
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                resetTrust()
+                error = "Could not start the SSH session."
+            } finally {
+                if (launched > 0L) NativeBridge.stop(launched)
+                bytes.fill(0)
             }
         }
         fun checkServer() {
@@ -965,10 +973,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                     observed = fingerprint
                     keyType = result?.hostKeyType.orEmpty()
                     previous = saved
-                    if (saved == fingerprint) {
-                        connecting = false
-                        launchWithPin(fingerprint, epoch)
-                    }
+                    if (saved == fingerprint) launchWithPin(fingerprint, epoch)
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     error = "Could not read trusted host keys or inspect the server. No authentication was attempted."
@@ -1040,10 +1045,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                         scope.launch {
                             try {
                                 withContext(Dispatchers.IO) { trust.accept(endpoint, pin) }
-                                if (currentForeground && VaultNative.epoch() == epoch) {
-                                    connecting = false
-                                    launchWithPin(pin, epoch)
-                                }
+                                if (currentForeground && VaultNative.epoch() == epoch) launchWithPin(pin, epoch)
                             } catch (e: Exception) {
                                 if (e is kotlinx.coroutines.CancellationException) throw e
                                 error = "Could not save this trusted host key. No authentication was attempted."
