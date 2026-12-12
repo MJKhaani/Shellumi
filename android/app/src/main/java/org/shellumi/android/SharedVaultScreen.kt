@@ -425,15 +425,16 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 TextButton(onClick = { close(active.id) }) { Text("Close") }
             } else TextButton(onClick = onLock) { Text("Lock") }
         }
-        if (active != null && sessions.size > 1) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                sessions.forEach { s -> FilterChip(selected = s.id == selected, onClick = { selected = s.id }, label = { Text(s.title.take(24)) }) }
-            }
-        }
         if (active != null) {
-            key(active.id) {
-                val status = statuses[active.id] ?: SessionStatus("connecting", "Negotiating SSH")
-                if (active.sftp) SftpScreen(active.id, status, onPicking) else TerminalScreen(active.id, status)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                key(active.id) {
+                    val status = statuses[active.id] ?: SessionStatus("connecting", "Negotiating SSH")
+                    if (active.sftp) SftpScreen(active.id, status, onPicking) else TerminalScreen(active.id, status)
+                }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { selected = null; section = "Sessions" }) { Text("Sessions") }
+                sessions.forEach { s -> FilterChip(selected = s.id == selected, onClick = { selected = s.id }, label = { Text(s.title.take(24)) }) }
             }
         } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -575,6 +576,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                 if (!isDefault) {
                     Text("Vault directory is stored in the default vault. Switching locks the current vault and closes sessions.")
                     Button(enabled = foreground && !saving, onClick = onLock) { Text("Return to default vault") }
+                    Spacer(Modifier.weight(1f))
                 } else {
                     Button(enabled = foreground && !saving, onClick = {
                         dialogError = ""
@@ -646,7 +648,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
         val existing = editingHost
         var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
         var target by remember(existing) { mutableStateOf(existing?.target.orEmpty()) }
-        var group by remember(existing) { mutableStateOf(existing?.group ?: groupFilter.orEmpty()) }
+        var group by remember(existing) { mutableStateOf(if (existing == null) groupFilter.orEmpty() else existing.group.orEmpty()) }
         var identity by remember(existing) { mutableStateOf(existing?.identityId) }
         AlertDialog(onDismissRequest = { if (!saving) adding = false }, title = { Text(if (existing == null) "Add SSH host" else "Edit SSH host") },
             text = {
