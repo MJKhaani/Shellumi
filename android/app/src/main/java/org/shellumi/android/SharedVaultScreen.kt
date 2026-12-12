@@ -4,6 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -71,7 +77,9 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
-    var enrollDevice by remember { mutableStateOf(false) }
+    var enrollDevice by remember { mutableStateOf(true) }
+    var automaticPrompted by remember(selectedVaultId) { mutableStateOf(false) }
+    var cloudChoice by remember { mutableStateOf("local") }
     var deviceEnabled by remember { mutableStateOf(false) }
     var deviceAvailable by remember { mutableStateOf(false) }
     var deviceNotice by remember { mutableStateOf("") }
@@ -166,10 +174,17 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
         }
     }
 
+    LaunchedEffect(foreground, diskState, deviceEnabled, deviceAvailable, selectedVaultId, token) {
+        if (foreground && token == 0L && diskState == "ready" && deviceEnabled && deviceAvailable && !automaticPrompted && !busy) {
+            automaticPrompted = true
+            unlockWithDevice()
+        }
+    }
+
     if (token > 0L) {
         key(token) {
             VaultWorkspace(token, foreground, onPicking, onLock, selectedVaultName, selectedVaultId.isEmpty(),
-                deviceEnabled, deviceAvailable, onDeviceSettings = {
+                deviceEnabled, deviceAvailable, KnownHostTrust(backend, selectedVaultId), cloudChoice == "drive", onDeviceSettings = {
                     if (deviceEnabled) {
                         deviceNotice = if (deviceUnlock.disable(selectedVaultId)) "Device unlock disabled. Your vault password is unchanged." else "Could not remove device unlock. Try again."
                         deviceEnabled = deviceUnlock.enabled(selectedVaultId)
@@ -214,12 +229,12 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
         when (diskState) {
             "checking" -> CircularProgressIndicator()
             "missing" -> {
-                Text("Setup wizard · Step ${page + 1} of 3", style = MaterialTheme.typography.labelMedium)
+                Text("Setup wizard · Step ${page + 1} of 4", style = MaterialTheme.typography.labelMedium)
                 when (page) {
                     0 -> {
                         Text("Create your default vault", style = MaterialTheme.typography.titleLarge)
                         Text("This preview uses the desktop encrypted database and password-wrapped key. No account is required.")
-                        Text("Google Drive restore and server enrollment are not yet available. This preview installs separately and does not import the earlier Android inventory.")
+                        Text("Set up locally or restore an encrypted backup. No Shellumi account is required.")
                         Button(enabled = foreground && !busy, onClick = { page = 1 }, modifier = Modifier.fillMaxWidth()) { Text("Create local vault") }
                         OutlinedButton(enabled = foreground && !busy, onClick = { restoringBackup = true }, modifier = Modifier.fillMaxWidth()) { Text("Restore encrypted backup file") }
                     }
@@ -235,17 +250,32 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
                         Text("Use at least 12 characters with uppercase, lowercase, a number and a symbol. The shared engine verifies the actual policy.")
                         DeviceUnlockOption(enrollDevice, deviceAvailable && !busy, deviceUnlock.methodsLabel()) { enrollDevice = it }
                         Button(enabled = foreground && !busy && name.isNotBlank() && password.length >= 12 && password == confirm,
-                            onClick = { page = 2 }, modifier = Modifier.fillMaxWidth()) { Text("Review") }
+                            onClick = { page = 2 }, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
                         TextButton(onClick = { password = ""; confirm = ""; page = 0 }, enabled = !busy) { Text("Back") }
+                    }
+                    2 -> {
+                        Text("Backup & synchronization", style = MaterialTheme.typography.titleLarge)
+                        Text("Choose how to protect your vault across devices.")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = cloudChoice == "local", onClick = { cloudChoice = "local" })
+                            Text("Local only")
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = cloudChoice == "drive", onClick = { cloudChoice = "drive" })
+                            Text("Google Drive backup")
+                        }
+                        Text(if (cloudChoice == "drive") "Save an encrypted backup to Google Drive through Android’s file picker after setup. Live automatic Google Drive sync is not connected in this build." else "You can change backup options later.", style = MaterialTheme.typography.bodySmall)
+                        Button(enabled = foreground && !busy, onClick = { page = 3 }, modifier = Modifier.fillMaxWidth()) { Text("Review") }
+                        TextButton(enabled = !busy, onClick = { page = 1 }) { Text("Back") }
                     }
                     else -> {
                         Text("Review and finish", style = MaterialTheme.typography.titleLarge)
                         Text("Vault: $name")
-                        Text("Mode: local encrypted vault. Cloud providers are not configured.")
+                        Text(if (cloudChoice == "drive") "Mode: local vault with optional Google Drive file backup" else "Mode: local encrypted vault")
                         Text("Device unlock: " + if (enrollDevice) "Enable after setup (system authentication required)" else "Off")
                         Text("The vault will lock when the app leaves the foreground. Keep your password safe. You can generate a recovery code from the Vaults section after setup.")
                         Button(enabled = foreground && !busy, onClick = { open(true) }, modifier = Modifier.fillMaxWidth()) { Text("Initialize vault") }
-                        TextButton(enabled = !busy, onClick = { page = 1 }) { Text("Back") }
+                        TextButton(enabled = !busy, onClick = { page = 2 }) { Text("Back") }
                     }
                 }
             }
@@ -291,13 +321,13 @@ private data class ConnectionRequest(val target: String, val label: String, val 
 
 @Composable
 private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean) -> Unit, onLock: () -> Unit, vaultName: String, isDefault: Boolean,
-    deviceEnabled: Boolean, deviceAvailable: Boolean, onDeviceSettings: () -> Unit, onSwitch: (String, String) -> Unit) {
+    deviceEnabled: Boolean, deviceAvailable: Boolean, trust: KnownHostTrust, showBackupAfterSetup: Boolean, onDeviceSettings: () -> Unit, onSwitch: (String, String) -> Unit) {
     val scope = rememberCoroutineScope()
     var inventory by remember { mutableStateOf<JSONObject?>(null) }
     var directory by remember { mutableStateOf(emptyList<JSONObject>()) }
     var creatingVault by remember { mutableStateOf(false) }
     var recoveryDialog by remember { mutableStateOf(false) }
-    var exportingBackup by remember { mutableStateOf(false) }
+    var exportingBackup by remember { mutableStateOf(showBackupAfterSetup && isDefault) }
     var directoryError by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
@@ -313,6 +343,8 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
     var deleting by remember { mutableStateOf<JSONObject?>(null) }
     var dialogError by remember { mutableStateOf("") }
     var section by remember { mutableStateOf("Hosts") }
+    var groupFilter by remember { mutableStateOf<String?>(null) }
+    val currentForeground by rememberUpdatedState(foreground)
     var search by remember { mutableStateOf("") }
     var connect by remember { mutableStateOf<ConnectionRequest?>(null) }
     var sessions by remember { mutableStateOf(emptyList<VaultSession>()) }
@@ -398,17 +430,30 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             }
         } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("Hosts", "Groups", "Identities", "Snippets", "Workspaces", "Tunnels", "Vaults", "Sync").forEach { item ->
-                    FilterChip(selected = section == item, onClick = { section = item; search = "" }, label = { Text(item) })
-                }
+                Text(when (section) { "Identities" -> "Keychain"; "Vaults", "Sync" -> "Settings"; else -> section }, style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.weight(1f))
             }
             if (notice.isNotEmpty()) {
                 Text(notice, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = { revision++ }) { Text("Retry") }
             }
-            if (section == "Hosts") {
+            if (section == "More") {
+                LazyColumn(Modifier.weight(1f)) {
+                    items(listOf("Snippets", "Workspaces", "Tunnels", "Vaults", "Sync")) { destination ->
+                        ListItem(headlineContent = { Text(when (destination) { "Vaults" -> "Vaults & security"; "Sync" -> "Backup & synchronization"; else -> destination }) }, trailingContent = { Text("›") }, modifier = Modifier.clickable { section = destination })
+                    }
+                }
+            } else if (section == "Sessions") {
+                LazyColumn(Modifier.weight(1f)) {
+                    if (sessions.isEmpty()) item { Text("No active connections.", Modifier.padding(16.dp)) }
+                    items(sessions, key = { it.id }) { session ->
+                        ListItem(headlineContent = { Text(session.title) }, supportingContent = { Text(statuses[session.id]?.state ?: "connecting") }, modifier = Modifier.clickable { selected = session.id }, trailingContent = { TextButton(onClick = { close(session.id) }) { Text("Close") } })
+                    }
+                }
+            } else if (section == "Hosts") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(enabled = foreground && inventory != null && !saving, onClick = { editingHost = null; dialogError = ""; adding = true }) { Text("+ Host") }
+                    TextButton(enabled = foreground && inventory != null && !saving, onClick = { editingGroup = JSONObject(); dialogError = "" }) { Text("+ Group") }
                     OutlinedButton(enabled = foreground && sessions.size < 6, onClick = { connect = ConnectionRequest("", "Quick SSH", false) }) { Text("SSH") }
                     OutlinedButton(enabled = foreground && sessions.size < 6, onClick = { connect = ConnectionRequest("", "Quick SFTP", true) }) { Text("SFTP") }
                 }
@@ -419,13 +464,22 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                     VaultHost(h.getLong("id"), h.getString("name"), h.getString("target"), h.getString("protocol"),
                         h.optString("group").takeUnless { h.isNull("group") }, h.optBoolean("direct"), h.optBoolean("editable"), h.optLong("identity_id").takeIf { it > 0 })
                 }
-                val visible = hosts.filter { it.name.contains(search, true) || it.target.contains(search, true) }
+                val visible = hosts.filter { (if (search.isNotBlank()) true else it.group == groupFilter) && (it.name.contains(search, true) || it.target.contains(search, true)) }
+                val groups = records("groups").filter { g -> if (search.isNotBlank()) g.getString("name").contains(search, true) else (if (g.isNull("parent")) null else g.getString("parent")) == groupFilter }
+                if (groupFilter != null) TextButton(onClick = {
+                    groupFilter = records("groups").firstOrNull { it.getString("name") == groupFilter }?.let { if (it.isNull("parent")) null else it.getString("parent") }
+                }) { Text("‹  " + groupFilter) }
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (visible.isEmpty()) item { Text("No matching hosts in the shared vault.", Modifier.padding(12.dp)) }
+                    items(groups, key = { "group-" + it.getString("name") }) { group ->
+                        ListItem(headlineContent = { Text(group.getString("name")) }, leadingContent = { Text("▣") }, modifier = Modifier.clickable { groupFilter = group.getString("name"); search = "" }, trailingContent = {
+                            Row { TextButton(onClick = { editingGroup = group; dialogError = "" }) { Text("Edit") }; TextButton(onClick = { deleting = JSONObject().put("op", "delete_group").put("name", group.getString("name")).put("label", group.getString("name")); dialogError = "" }) { Text("Delete") } }
+                        })
+                    }
+                    if (visible.isEmpty() && groups.isEmpty()) item { Text("No hosts or groups here.", Modifier.padding(12.dp)) }
                     items(visible, key = { it.id }) { host ->
                         ElevatedCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp)) {
-                                Text(host.name, style = MaterialTheme.typography.titleMedium)
+                                Text(host.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.clickable(enabled = host.editable && foreground && sessions.size < 6) { connect = ConnectionRequest(host.target, host.name, false, if (host.direct) null else host.id) })
                                 Text(host.target)
                                 Text(host.protocol.uppercase() + (host.group?.let { " · $it" } ?: ""))
                                 if (host.editable) Row {
@@ -554,7 +608,8 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             } else if (section == "Sync") {
                 Text("Google Drive and Shellumi Server", style = MaterialTheme.typography.titleLarge)
                 Text("Live cloud synchronization is not yet available. Local encrypted credential backup is independent from Drive synchronization.")
-                if (isDefault) OutlinedButton(enabled = foreground && !saving, onClick = { exportingBackup = true }) { Text("Export encrypted credential backup") }
+                if (isDefault) OutlinedButton(enabled = foreground && !saving, onClick = { exportingBackup = true }) { Text("Save encrypted backup (Google Drive or local)") }
+                Spacer(Modifier.weight(1f))
             } else {
                 Text("Read-only shared vault records", style = MaterialTheme.typography.labelMedium)
                 val array = inventory?.optJSONArray(section.lowercase(java.util.Locale.ROOT))
@@ -564,6 +619,19 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
                     items(names) { name -> ListItem(headlineContent = { Text(name) }) }
                 }
             }
+            NavigationBar {
+                listOf("Hosts", "Identities", "Sessions", "More").forEach { destination ->
+                    val selectedDestination = if (section in listOf("Hosts", "Identities", "Sessions")) section else "More"
+                    NavigationBarItem(selected = destination == selectedDestination, onClick = { section = destination; search = "" },
+                        icon = { Icon(when (destination) {
+                            "Hosts" -> Icons.Default.Home
+                            "Identities" -> Icons.Default.Lock
+                            "Sessions" -> Icons.Default.List
+                            else -> Icons.Default.Settings
+                        }, contentDescription = null) },
+                        label = { Text(when (destination) { "Identities" -> "Keychain"; else -> destination }) })
+                }
+            }
         }
     }
 
@@ -571,7 +639,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
         val existing = editingHost
         var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
         var target by remember(existing) { mutableStateOf(existing?.target.orEmpty()) }
-        var group by remember(existing) { mutableStateOf(existing?.group.orEmpty()) }
+        var group by remember(existing) { mutableStateOf(existing?.group ?: groupFilter.orEmpty()) }
         var identity by remember(existing) { mutableStateOf(existing?.identityId) }
         AlertDialog(onDismissRequest = { if (!saving) adding = false }, title = { Text(if (existing == null) "Add SSH host" else "Edit SSH host") },
             text = {
