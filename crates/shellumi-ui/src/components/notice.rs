@@ -1,6 +1,9 @@
 //! Semantic inline notices with bounded summaries and explicit diagnostic copying.
 
-use crate::components::button::{AppButton, ButtonSize, ButtonVariant};
+use crate::components::{
+    action_icon::ActionIcon,
+    button::{AppButton, AppTooltip, ButtonSize, ButtonVariant},
+};
 use crate::theme::{accent_blue, danger, rgb, success, text_primary, warning, ShellumiTheme};
 use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Div, SharedString};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -159,6 +162,61 @@ pub fn notice_card(
         ));
     }
     card
+}
+
+/// Compact error feedback for a form or pinned toolbar. The full safe
+/// diagnostic remains available from the copy action and on hover.
+pub fn dismissible_inline_error(
+    message: impl Into<SharedString>,
+    on_dismiss: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
+    let message = message.into();
+    let details = safe_diagnostic(message.as_ref());
+    let tooltip: SharedString = details.clone().into();
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .rounded(px(ShellumiTheme::CONTROL_RADIUS))
+        .bg(rgb(ShellumiTheme::INPUT_BG))
+        .border_1()
+        .border_color(danger())
+        .child(
+            div()
+                .id("inline-error-message")
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(danger())
+                .child(preview(&details))
+                .tooltip(move |_, cx| cx.new(|_| AppTooltip(tooltip.clone())).into()),
+        )
+        .child(
+            AppButton::sized(
+                "inline-error-copy",
+                "Copy error",
+                ButtonVariant::Ghost,
+                ButtonSize::Sm,
+            )
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(details.clone()));
+            }),
+        )
+        .child(
+            AppButton::compact_toolbar(
+                "inline-error-dismiss",
+                ActionIcon::Close.render(),
+                "Dismiss error",
+                ButtonVariant::Ghost,
+                false,
+            )
+            .on_click(on_dismiss),
+        )
 }
 
 /// Transient feedback belongs in normal layout flow, never over primary actions.

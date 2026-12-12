@@ -59,3 +59,7 @@ These regression checks require native acceptance; source changes alone are not 
 - RDP/VNC: verify only the session tab identifies the host, the duplicate title/subtitle is gone, connection status remains visible, and each toolbar icon shows the correct tooltip and executes its original action. Verify fullscreen, menus, reconnect, cancellation and explicitly opened telemetry.
 - Host editor: verify red required markers, conditional credential fields, and unmarked optional/inherited fields. Open the Connection Type and Identity combo boxes; verify floating options do not move form fields or Save/Cancel, selection closes the menu, and Escape dismisses it without losing the draft. Test incompatible identities and small windows.
 - Collapse the sidebar: expand control remains at the top and Settings stays at the bottom.
+
+## Discovery inline credentials
+
+- With ordinary Google Drive sync enabled for a disposable personal vault, open a reviewed ESXi inventory and create an identity from Import settings. Check that Save and Cancel remain visible in a short window, and dismiss a validation error without losing the draft or moving the import controls off-screen. Confirm that the password is available only to this device, no consent changes, and import explains that the destination needs a non-synced personal vault.

@@ -122,7 +122,18 @@ guest type; Proxmox can use available QEMU guest-agent OS metadata. If the OS
 is unknown, the app uses its generic icon. A manual host-logo choice always
 takes priority over the discovered hint.
 
-Import requires an unlocked vault without active cloud synchronization.
+You can create and select a password identity inline in an unlocked personal
+vault even when ordinary Google Drive sync is on. Its password stays in the
+device credential store; ordinary Drive sync does not copy it. The separate
+[encrypted credential backup](hosts-and-groups.md#back-up-host-credentials-to-google-drive)
+can include eligible password identities from the default personal vault.
+Errors appear next to the relevant controls; close them without losing your
+draft or copy the error for troubleshooting.
+
+Import still requires an unlocked personal vault without ordinary Google Drive
+sync. Ordinary Drive cannot preserve all imported group links, and managed
+import does not write to shared Server vaults. Discovery explains this before
+importing; reviewing results and choosing credentials do not change sync settings.
 Existing profiles are not overwritten or silently moved. This flow does not
 change the vault schema. Live-provider and native Windows acceptance are
 still pending.

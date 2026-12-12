@@ -8,14 +8,30 @@ use crate::ui::components::{
 use gpui::Div;
 use shellumi_core::infrastructure::managed_discovery::{https_origin_key, ImportRow, VmCandidate};
 use shellumi_core::infrastructure::vmware_discovery::DiscoveryTarget;
-use shellumi_core::{ConnectionProtocol, ProtocolCapabilities, SecretString, VaultScope};
+use shellumi_core::{
+    ConnectionProtocol, CredentialStore, ProtocolCapabilities, SecretString, VaultScope,
+};
 use shellumi_ui::components::{
     button::AppTooltip,
     form::{combo_box, combo_box_option, combo_box_trigger, toggle_switch},
+    notice::dismissible_inline_error,
     segmented_control::{segment, segment_navigation, segmented_group, SegmentSize},
 };
 use std::collections::BTreeSet;
 use std::net::IpAddr;
+
+const SERVER_DISCOVERY_IDENTITY_LIMIT: &str =
+    "Discovery can create password identities only in a personal vault. Use the shared vault’s identity editor for team credentials.";
+
+fn discovery_import_limitation(remote: bool, drive: bool) -> Option<&'static str> {
+    if remote {
+        Some("Import needs an unlocked personal vault. Discovery import is not supported in shared Server vaults.")
+    } else if drive {
+        Some("Import needs a personal vault without ordinary Google Drive sync, which cannot preserve all discovered group links.")
+    } else {
+        None
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Provider {
@@ -186,6 +202,8 @@ pub(crate) struct DiscoveryPanel {
     #[cfg(feature = "monitoring-acceptance")]
     import_footer_bounds: gpui::ScrollHandle,
     #[cfg(feature = "monitoring-acceptance")]
+    identity_actions_bounds: gpui::ScrollHandle,
+    #[cfg(feature = "monitoring-acceptance")]
     rendered_result_rows: std::cell::Cell<usize>,
     recursive: bool,
     visited: BTreeSet<IpAddr>,
@@ -293,6 +311,8 @@ impl DiscoveryPanel {
             imported_group: None,
             #[cfg(feature = "monitoring-acceptance")]
             import_footer_bounds: gpui::ScrollHandle::new(),
+            #[cfg(feature = "monitoring-acceptance")]
+            identity_actions_bounds: gpui::ScrollHandle::new(),
             #[cfg(feature = "monitoring-acceptance")]
             rendered_result_rows: std::cell::Cell::new(0),
             recursive: false,
@@ -807,6 +827,33 @@ impl Shellumi {
         ))
     }
 
+    fn managed_discovery_drive_enabled(&self) -> bool {
+        self.drive_consent
+            .as_ref()
+            .is_some_and(|(id, enabled)| id == &self.active_vault_id && *enabled)
+    }
+
+    fn managed_discovery_import_limitation(&self) -> Option<&'static str> {
+        discovery_import_limitation(
+            self.is_active_vault_remote(),
+            self.managed_discovery_drive_enabled(),
+        )
+    }
+
+    fn dismiss_discovery_error(&mut self, cx: &mut Context<Self>) {
+        if let Some(panel) = self.discovery_mut() {
+            panel.issue = None;
+            cx.notify();
+        }
+    }
+
+    fn discovery_error_label(&self, error: String, cx: &mut Context<Self>) -> Div {
+        dismissible_inline_error(
+            error,
+            cx.listener(|app, _, _, cx| app.dismiss_discovery_error(cx)),
+        )
+    }
+
     fn import_managed_preview(&mut self, cx: &mut Context<Self>) {
         let Some(panel) = self.discovery_mut() else {
             return;
@@ -847,11 +894,8 @@ impl Shellumi {
             self.discovery_error("Name the group and select at least one profile.", cx);
             return;
         }
-        if !self.allows_local_group_links() {
-            self.discovery_error(
-                "Discovery import is not available in a vault with active cloud synchronization.",
-                cx,
-            );
+        if let Some(limitation) = self.managed_discovery_import_limitation() {
+            self.discovery_error(limitation, cx);
             return;
         }
         let (Some(path), Some(key)) = (
@@ -1017,11 +1061,10 @@ impl Shellumi {
             );
             return;
         }
-        if !self.allows_local_group_links() {
-            self.discovery_error(
-                "Inline discovery identity creation is unavailable with active cloud synchronization.",
-                cx,
-            );
+        // Ordinary Drive sync cannot restore this device-local password, but
+        // it need not prevent saving a personal identity on this device.
+        if self.is_active_vault_remote() {
+            self.discovery_error(SERVER_DISCOVERY_IDENTITY_LIMIT, cx);
             return;
         }
         let (Some(path), Some(key)) = (
@@ -1046,8 +1089,15 @@ impl Shellumi {
                 .enable_all()
                 .build()
                 .map_err(|_| "Could not start identity creation.".to_owned())?;
+            let backend = shellumi_core::default_credential_store();
             runtime.block_on(create_discovery_identity(
-                &path, &scope, &key, name, user, password,
+                &path,
+                &scope,
+                &key,
+                backend.as_ref(),
+                name,
+                user,
+                password,
             ))
         });
         cx.spawn(async move |app, cx| {
@@ -1163,6 +1213,7 @@ impl Shellumi {
                 panel.identity_trigger_focus[usize::from(windows)].focus(window);
             }
             IdentityChoice::Create => {
+                panel.issue = None;
                 let name = input(cx, "Identity name");
                 name.focus_handle(cx).focus(window);
                 panel.identity_draft = Some(IdentityDraft {
@@ -1601,52 +1652,65 @@ impl Shellumi {
             }
         }
         let identity_editor = panel.identity_draft.as_ref().map(|draft| {
+            let fields = div()
+                .id("discovery-identity-fields")
+                .flex()
+                .flex_wrap()
+                .min_h_0()
+                .max_h(px(128.0))
+                .overflow_y_scroll()
+                .gap_2()
+                .child(div().flex_1().min_w(px(152.0)).child(
+                    TextField::new("New identity name", draft.name.clone()).required(true),
+                ))
+                .child(div().flex_1().min_w(px(152.0)).child(
+                    TextField::new("Login username", draft.username.clone()).required(true),
+                ))
+                .child(div().flex_1().min_w(px(152.0)).child(
+                    PasswordField::new("Login password", draft.password.clone()).required(true),
+                ));
+            let actions = div()
+                .id("discovery-identity-actions")
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .flex_wrap()
+                .gap_1()
+                .when(!panel.busy, |actions| {
+                    actions.child(
+                        AppButton::sized("discovery-save-identity", "Create and select", ButtonVariant::Primary, ButtonSize::Sm)
+                            .on_click(cx.listener(|app, _, _, cx| app.save_discovery_identity(cx))),
+                    ).child(
+                        AppButton::sized("discovery-cancel-identity", "Cancel", ButtonVariant::Ghost, ButtonSize::Sm)
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy) {
+                                    if let Some(draft) = panel.identity_draft.take() {
+                                        panel.issue = None;
+                                        panel.identity_trigger_focus[usize::from(draft.windows)].focus(window);
+                                    }
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                });
+            #[cfg(feature = "monitoring-acceptance")]
+            let actions = actions.track_scroll(&panel.identity_actions_bounds);
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap_1()
                 .rounded_md()
-                .p_3()
+                .p_2()
                 .border_1()
                 .border_color(rgb(MacTheme::SEPARATOR))
                 .bg(rgb(MacTheme::SURFACE))
-                .child(TextField::new("New identity name", draft.name.clone()).required(true))
-                .child(TextField::new("Login username", draft.username.clone()).required(true))
-                .child(PasswordField::new("Login password", draft.password.clone()).required(true))
-                .when(!panel.busy, |body| {
-                    body.child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                AppButton::new(
-                                    "discovery-save-identity",
-                                    "Create and select",
-                                    ButtonVariant::Primary,
-                                )
-                                .on_click(
-                                    cx.listener(|app, _, _, cx| app.save_discovery_identity(cx)),
-                                ),
-                            )
-                            .child(
-                                AppButton::new(
-                                    "discovery-cancel-identity",
-                                    "Cancel",
-                                    ButtonVariant::Ghost,
-                                )
-                                .on_click(cx.listener(
-                                    |app, _, _, cx| {
-                                        if let Some(panel) =
-                                            app.discovery_mut().filter(|panel| !panel.busy)
-                                        {
-                                            panel.identity_draft = None;
-                                            cx.notify();
-                                        }
-                                    },
-                                )),
-                            ),
-                    )
+                .when(self.managed_discovery_drive_enabled() && !self.is_active_vault_remote(), |editor| {
+                    editor.child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .child("The password stays on this device. Ordinary Google Drive sync does not copy it."))
                 })
+                .child(fields)
+                .children(panel.issue.as_ref().map(|error| self.discovery_error_label(error.clone(), cx)))
+                .child(actions)
         });
         if panel.busy {
             body = body.child(notice_card(NoticeKind::Info, None, "Working…"));
@@ -1706,19 +1770,20 @@ impl Shellumi {
             settings = settings.child(review);
         }
         if let Some(editor) = identity_editor {
-            settings = settings.child(editor);
-        }
-        if has_preview
-            && (panel.source_expanded
-                || panel.import_settings_expanded
-                || panel.identity_draft.is_some())
-        {
+            // Keep Save/Cancel outside the clipped source settings and next
+            // to the draft; opening an identity must not hide its own actions.
+            body = body.child(editor);
+        } else if has_preview && (panel.source_expanded || panel.import_settings_expanded) {
             body = body.child(settings.max_h(px(220.0)).overflow_y_scroll());
         } else if !has_preview {
             body = body.child(settings);
         }
-        if let Some(error) = panel.issue.as_ref().filter(|_| panel.rows.is_empty()) {
-            body = body.child(notice_card(NoticeKind::Error, None, error.clone()));
+        if let Some(error) = panel
+            .issue
+            .as_ref()
+            .filter(|_| panel.rows.is_empty() && panel.identity_draft.is_none())
+        {
+            body = body.child(self.discovery_error_label(error.clone(), cx));
         }
         if let Some(result) = panel.result.as_ref().filter(|_| panel.rows.is_empty()) {
             body = body.child(notice_card(NoticeKind::Info, None, result.clone()));
@@ -1867,8 +1932,21 @@ impl Shellumi {
         {
             footer = footer.track_scroll(&panel.import_footer_bounds);
         }
-        if let Some(error) = &panel.issue {
-            footer = footer.child(notice_card(NoticeKind::Error, None, error.clone()));
+        if let Some(error) = panel
+            .issue
+            .as_ref()
+            .filter(|_| panel.identity_draft.is_none())
+        {
+            footer = footer.child(self.discovery_error_label(error.clone(), cx));
+        }
+        let import_limitation = self.managed_discovery_import_limitation();
+        if let Some(limitation) = import_limitation {
+            footer = footer.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child(limitation),
+            );
         }
         let mut actions = div()
             .flex()
@@ -1923,7 +2001,7 @@ impl Shellumi {
                 ),
             );
         }
-        if interactive && selected > 0 {
+        if interactive && selected > 0 && import_limitation.is_none() {
             actions = actions.child(
                 AppButton::new(
                     "discovery-import",
@@ -2374,6 +2452,7 @@ async fn create_discovery_identity(
     path: &str,
     scope: &VaultScope,
     key: &shellumi_core::VaultKey,
+    backend: &dyn CredentialStore,
     name: String,
     username: String,
     password: SecretString,
@@ -2385,8 +2464,21 @@ async fn create_discovery_identity(
         .await
         .map_err(|_| "Could not open the vault.")?;
     store.set_vault_id(vid.clone());
-    let backend = shellumi_core::default_credential_store();
-    let access = shellumi_core::VaultCredentialStore::new(backend.as_ref(), &vid);
+    if store
+        .get_vault_context(vid.as_str())
+        .await
+        .map_err(|_| "Could not verify the active vault type.")?
+        .is_some_and(|context| {
+            matches!(
+                context.location(),
+                shellumi_core::VaultLocation::Remote { .. }
+            )
+        })
+    {
+        tracing::warn!("Rejected device-local Discovery identity in remote vault");
+        return Err(SERVER_DISCOVERY_IDENTITY_LIMIT.into());
+    }
+    let access = shellumi_core::VaultCredentialStore::new(backend, &vid);
     let operation = shellumi_core::VaultCredentialStore::generate_credential_id()
         .map_err(|_| "Could not prepare identity creation.")?;
     let reference = access
@@ -2713,6 +2805,62 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
         })
         .unwrap();
     handle
+        .update(cx, |app, window, cx| {
+            app.drive_consent = Some((app.active_vault_id.clone(), true));
+            let panel = app.discovery_mut().unwrap();
+            let id = panel.id;
+            panel.identity_picker = Some((false, None));
+            app.apply_discovery_identity_choice(id, false, IdentityChoice::Create, window, cx);
+            let draft = app
+                .discovery_mut()
+                .unwrap()
+                .identity_draft
+                .as_ref()
+                .unwrap();
+            draft
+                .name
+                .update(cx, |field, cx| field.set_value("Preview identity", cx));
+            draft
+                .username
+                .update(cx, |field, cx| field.set_value("fixture", cx));
+            draft
+                .password
+                .update(cx, |field, cx| field.set_value("fixture-only", cx));
+            app.save_discovery_identity(cx);
+            assert_eq!(
+                app.discovery_mut().unwrap().issue.as_deref(),
+                Some("Unlock the active vault before creating an identity."),
+                "ordinary Drive consent must not veto a personal identity"
+            );
+            app.discovery_mut().unwrap().issue = Some("A long fixture error ".repeat(40));
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            let panel = app.discovery_mut().unwrap();
+            let actions = panel.identity_actions_bounds.bounds();
+            let footer = panel.import_footer_bounds.bounds();
+            assert!(
+                actions.size.height >= px(22.0) && actions.bottom() < footer.top(),
+                "identity Save and Cancel must be above the import footer even with an error"
+            );
+            assert!(footer.bottom() <= window.viewport_size().height);
+            app.dismiss_discovery_error(cx);
+            let panel = app.discovery_mut().unwrap();
+            assert!(panel.issue.is_none());
+            assert!(
+                panel.identity_draft.is_some(),
+                "dismiss must not discard the credential form"
+            );
+            panel.identity_draft = None;
+            app.drive_consent = None;
+            cx.notify();
+        })
+        .unwrap();
+    handle
         .update(cx, |app, _, cx| {
             let panel = app.discovery_mut().unwrap();
             panel.provider = Provider::Vcenter;
@@ -2847,7 +2995,56 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{reviewed_ip, vmware_target, DiscoveryTarget, Provider};
+    use super::{
+        create_discovery_identity, discovery_import_limitation, reviewed_ip, vmware_target,
+        DiscoveryTarget, HostStore, Provider, SecretString, VaultScope,
+    };
+
+    #[tokio::test]
+    async fn personal_discovery_identity_persists_without_changing_drive_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("discovery-identity.db");
+        let path = db.to_str().unwrap();
+        let key = shellumi_core::VaultKey::generate().unwrap();
+        let backend = shellumi_core::EphemeralCredentialStore::new();
+        let scope = VaultScope::new(shellumi_storage::LEGACY_LOCAL_VAULT_ID, 1);
+        let mut store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        assert!(store
+            .set_vault_sync_enabled(&scope.vault_id, true)
+            .await
+            .unwrap());
+        drop(store);
+        let id = create_discovery_identity(
+            path,
+            &scope,
+            &key,
+            &backend,
+            "VM login".into(),
+            "fixture".into(),
+            SecretString::new("fixture-only".into()),
+        )
+        .await
+        .unwrap();
+        let store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        assert!(store.is_vault_sync_enabled(&scope.vault_id).await.unwrap());
+        let identity = store.get_identity(id).await.unwrap().unwrap();
+        assert_eq!(identity.username, "fixture");
+        let vault = shellumi_core::VaultId::new(&scope.vault_id).unwrap();
+        let secrets = shellumi_core::VaultCredentialStore::new(&backend, &vault);
+        let reference = identity.password_secret_ref.as_deref().unwrap();
+        assert_ne!(reference, "fixture-only");
+        assert_eq!(
+            secrets.resolve(reference).unwrap().unwrap().expose_secret(),
+            "fixture-only"
+        );
+        assert!(discovery_import_limitation(false, true)
+            .unwrap()
+            .contains("Google Drive"));
+        assert!(discovery_import_limitation(true, false)
+            .unwrap()
+            .contains("Server"));
+        assert_eq!(discovery_import_limitation(false, false), None);
+    }
 
     #[test]
     fn vmware_tls_exception_applies_only_to_reviewed_endpoint_and_provider() {
