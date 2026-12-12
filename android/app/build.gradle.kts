@@ -10,8 +10,8 @@ android {
         applicationId = "org.shellumi.android.vaultpreview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.0.10-vault-alpha"
+        versionCode = 11
+        versionName = "0.0.11-vault-alpha"
         ndk { abiFilters.addAll(listOf("arm64-v8a", "x86_64")) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -30,6 +30,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     testImplementation("junit:junit:4.13.2")
