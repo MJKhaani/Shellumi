@@ -10,6 +10,30 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class SharedVaultTest {
+    @Test fun knownHostTrustPersistsAndRejectsSilentReplacement() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val backend = AndroidCredentialBackend(context)
+        val vault = java.util.UUID.randomUUID().toString()
+        val trust = KnownHostTrust(backend, vault)
+        val other = KnownHostTrust(backend, java.util.UUID.randomUUID().toString())
+        val endpoint = KnownHostTrust.endpointKey("example.invalid", 22)
+        val first = "SHA256:" + "A".repeat(43)
+        val second = "SHA256:" + "B".repeat(42) + "A"
+        try {
+            assertNull(trust.read(endpoint))
+            trust.accept(endpoint, first)
+            assertEquals(first, KnownHostTrust(backend, vault).read(endpoint))
+            assertNull(other.read(endpoint))
+            assertTrue(runCatching { trust.accept(endpoint, second) }.isFailure)
+            assertEquals(first, trust.read(endpoint))
+            trust.forget(endpoint, first)
+            trust.accept(endpoint, second)
+            assertEquals(second, trust.read(endpoint))
+        } finally {
+            trust.read(endpoint)?.let { trust.forget(endpoint, it) }
+        }
+    }
+
     @Test fun keystoreBackendRoundTripAndIsolation() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val backend = AndroidCredentialBackend(context)
