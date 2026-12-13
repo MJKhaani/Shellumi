@@ -52,27 +52,25 @@ pub(crate) fn binding(
 
 impl HostStore {
     pub async fn supports_vault_host_passwords(&self) -> Result<bool, StorageError> {
-        // The default vault shares its database with the authoritative Drive
-        // consent row; checking and committing can be atomic in one transaction.
-        if self.database_key_fingerprint.is_none()
-            || self.vault_id().as_str() != crate::LEGACY_LOCAL_VAULT_ID
-        {
+        if self.database_key_fingerprint.is_none() {
             return Ok(false);
         }
-        let local = self
-            .connection
-            .query(
-                "SELECT 1 FROM vault_contexts WHERE id = ?1 AND server_connection_id IS NULL AND server_vault_id IS NULL AND (sync_enabled = 0 OR EXISTS (
-                    SELECT 1 FROM vault_directories
-                    WHERE id = 'drive_password_format_accepted:' || ?1 AND encrypted_data = 'v4'
-                ))",
-                (self.vault_id().as_str(),),
-            )
+        let remote = self
+            .get_vault_context(self.vault_id().as_str())
             .await?
-            .next()
-            .await?
-            .is_some();
-        Ok(local)
+            .is_some_and(|context| {
+                matches!(
+                    context.location(),
+                    shellumi_core::VaultLocation::Remote { .. }
+                )
+            });
+        if remote {
+            return Ok(false);
+        }
+        // Shared inventory uses separate epoch-bound credentials. Secondary
+        // local databases keep their registry metadata in the default database.
+        crate::server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
+        Ok(true)
     }
 
     /// Move a single canonical host-specific password into the encrypted vault
@@ -687,30 +685,6 @@ mod tests {
             .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
             .await
             .unwrap());
-        let disabled = store
-            .save_host_with_vault_password_and_journal_tx(
-                None,
-                "desktop",
-                &destination,
-                None,
-                &[],
-                None,
-                None,
-                "rdp",
-                Some(config),
-                None,
-                None,
-                None,
-                false,
-                VaultHostPasswordEdit::Replace(&key, &password),
-            )
-            .await;
-        assert!(disabled.is_err());
-        assert!(store.list().await.unwrap().is_empty());
-        assert!(store
-            .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, false)
-            .await
-            .unwrap());
         let (id, _) = store
             .save_host_with_vault_password_and_journal_tx(
                 None,
@@ -797,11 +771,11 @@ mod tests {
             destination
         );
         assert!(store
-            .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
-            .await
-            .is_err());
-        assert!(!store
             .is_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID)
+            .await
+            .unwrap());
+        assert!(store
+            .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, false)
             .await
             .unwrap());
 
@@ -823,9 +797,7 @@ mod tests {
         assert!(store
             .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
             .await
-            .unwrap_err()
-            .to_string()
-            .contains("Google Drive cannot carry"));
+            .unwrap());
         assert!(store
             .register_vault_context("Remote draft", &remote)
             .await

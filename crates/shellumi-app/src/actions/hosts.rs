@@ -936,10 +936,7 @@ impl Shellumi {
                 | ConnectionProtocol::Rdp
                 | ConnectionProtocol::Vnc
                 | ConnectionProtocol::WinRm
-        ) && self.active_vault_id == shellumi_storage::LEGACY_LOCAL_VAULT_ID
-            && !self.is_active_vault_remote()
-            && (self.drive_password_format_accepted
-                || !matches!(&self.drive_consent, Some((id, true)) if id == &self.active_vault_id))
+        ) && !self.is_active_vault_remote()
     }
 
     pub(crate) fn save_host(&mut self, cx: &mut Context<Self>) {
@@ -1488,7 +1485,7 @@ impl Shellumi {
                         .await
                         .map_err(|e| e.to_string())?;
                 if wants_vault_password && !vault_password_allowed {
-                    return Err("Saving this password requires the encrypted personal vault. If Google Drive sync is enabled, upgrade password sync in Settings first.".into());
+                    return Err("Unlock this personal vault before saving its password. For a team vault, use the shared inventory editor.".into());
                 }
                 if wants_host_secret && secret_update_action != shellumi_core::SecretUpdateAction::Remove
                     && raw_password.is_empty() && (existing_vault_password != wants_vault_password)

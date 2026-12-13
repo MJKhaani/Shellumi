@@ -12,6 +12,8 @@ Every host, group, identity, snippet, tunnel, workspace, and session recording i
 - **Additional Local Vaults:** Separate offline databases (e.g., `homelab`, `client-a`) with optional opt-in Google Drive personal E2EE sync.
 - **Remote Vaults:** Bound to a specific self-hosted **Shellumi Server** deployment (`server_instance_id`, `server_vault_id`), keeping an independently encrypted local offline cache.
 
+Saved host and identity passwords belong to the selected vault, not the default registry or Keychain. Remembering an unlock in Keychain is separate from saving a host login. To sync a personal vault, turn on Google Drive for that vault in **Settings → Synchronization**. Its saved passwords travel encrypted with the supported inventory. There is no separate password sync setting. Shellumi Server vaults use their own server connection.
+
 ## Multi-Window Vault Binding
 
 - Open any vault in an independent window using `Cmd+Shift+N` (macOS), the **Vault Switcher** dropdown (`🗗`), or the **Command Palette** (`vault:open-new-window`).

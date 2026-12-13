@@ -126,6 +126,7 @@ shellumi-cli <database-path> vault cloud-sync --token <oauth-token> --passphrase
 shellumi-cli <database-path> vault oauth-url [--client-id <id>] [--redirect-uri <uri>]
 ```
 
+- Desktop normal Drive sync uses a single encrypted snapshot format including supported saved passwords. CLI snapshot/export paths do not yet have equivalent credential-bearing publication coverage.
 - `--resolve` accepts `keep-local` or `accept-remote` when resolving sync conflicts. An unsupported vault snapshot version or a group payload with a parent or Windows identity is refused before Drive publication. Choosing a conflict policy does not bypass this check.
 
 ## 10. Team Vaults, Members & Collaboration Sessions

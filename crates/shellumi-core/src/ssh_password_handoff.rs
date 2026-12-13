@@ -88,6 +88,12 @@ impl SshPasswordHandoff {
             while !worker_cancelled.load(Ordering::Acquire) && Instant::now() < deadline {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // BSD-derived systems can inherit O_NONBLOCK from the
+                        // listener. Use the bounded socket timeouts in answer().
+                        if let Err(error) = stream.set_nonblocking(false) {
+                            tracing::debug!(kind = ?error.kind(), "Could not configure SSH password handoff socket");
+                            continue;
+                        }
                         match answer(&mut stream, &key, &password, &worker_cancelled, deadline) {
                             Ok(()) => break,
                             Err(error) => {

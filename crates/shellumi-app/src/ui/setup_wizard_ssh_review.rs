@@ -86,7 +86,7 @@ impl SetupWizardView {
                     .await
                     .map_err(|_| "Could not read identities. No keys were changed.")?;
                 let import_supported = store
-                    .supports_vault_host_passwords()
+                    .supports_imported_ssh_key_storage()
                     .await
                     .map_err(|_| "Could not check the vault's credential settings.")?;
                 Ok::<_, &'static str>((identities, import_supported))

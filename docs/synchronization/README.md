@@ -6,6 +6,8 @@ Shellumi supports three distinct operating modes. Standalone local use never req
 
 ---
 
+The default vault records the other vaults. A personal vault can opt in to Google Drive for its own encrypted inventory and saved passwords. A server-bound vault keeps a separate encrypted local replica and syncs only with its server.
+
 ## Operating Mode Comparison
 
 | Capability | Standalone (Local) | <img src="../../resources/icon_pack/icons/32/regular/google_drive.png" width="16" height="16" alt="Google Drive"> Google Drive | <img src="../../resources/icon_pack/icons/32/regular/server_sync.png" width="16" height="16" alt="Shellumi Server"> Shellumi Server |

@@ -2327,7 +2327,7 @@ fn supports_keychain_status_cli() {
 }
 
 #[test]
-fn supports_keychain_crud_and_identity_binding_cli() {
+fn supports_keychain_crud_but_never_accepts_host_passwords_in_argv() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("id_keychain.db");
     let svc = "org.shellumi.test";
@@ -2374,7 +2374,7 @@ fn supports_keychain_crud_and_identity_binding_cli() {
         .unwrap();
     assert!(del_out.status.success());
 
-    // 4. Add identity with password via CLI
+    // 4. Reject an old inline password before creating or storing any identity.
     let id_add = Command::new(env!("CARGO_BIN_EXE_shellumi-cli"))
         .env(
             "SHELLUMI_CREDENTIAL_VAULT_PASSPHRASE",
@@ -2397,37 +2397,8 @@ fn supports_keychain_crud_and_identity_binding_cli() {
         ])
         .output()
         .unwrap();
-    assert!(id_add.status.success());
-    let id_str = String::from_utf8(id_add.stdout).unwrap();
-    let id: i64 = id_str.trim().parse().expect("parsed identity ID");
-
-    // 5. Show identity and verify secret ref is present without plaintext password
-    let id_show = Command::new(env!("CARGO_BIN_EXE_shellumi-cli"))
-        .env(
-            "SHELLUMI_CREDENTIAL_VAULT_PASSPHRASE",
-            "isolated-cli-test-vault-passphrase",
-        )
-        .env("SHELLUMI_VAULT_PATH", dir.path().join("credentials.enc"))
-        .arg(&db)
-        .args(["identity", "show", &id.to_string()])
-        .output()
-        .unwrap();
-    assert!(id_show.status.success());
-    let show_text = String::from_utf8(id_show.stdout).unwrap();
-    assert!(show_text.contains("Password Ref:"));
-    assert!(show_text.contains("keychain://"));
-    assert!(!show_text.contains("bastion-pass-123"));
-
-    // 6. Delete identity via CLI
-    let id_del = Command::new(env!("CARGO_BIN_EXE_shellumi-cli"))
-        .env(
-            "SHELLUMI_CREDENTIAL_VAULT_PASSPHRASE",
-            "isolated-cli-test-vault-passphrase",
-        )
-        .env("SHELLUMI_VAULT_PATH", dir.path().join("credentials.enc"))
-        .arg(&db)
-        .args(["identity", "delete", &id.to_string()])
-        .output()
-        .unwrap();
-    assert!(id_del.status.success());
+    assert!(!id_add.status.success());
+    let error = String::from_utf8(id_add.stderr).unwrap();
+    assert!(error.contains("--password-stdin"));
+    assert!(!error.contains("bastion-pass-123"));
 }

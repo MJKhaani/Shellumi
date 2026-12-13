@@ -12,7 +12,7 @@ Technical architecture of Shellumi's 8-crate Rust workspace, storage, connection
 | [**Terminal Engine ADR**](terminal-engine-adr.md) | `TERM-ARCH-01` evaluation of `alacritty_terminal` vs hardening `shellumi-terminal` |
 | [**Application Lifecycle**](application-lifecycle.md) | Startup sequence, vault unlock, multi-window isolation, and background tasks |
 | [**Connection Engine**](connection-engine.md) | `ConnectionOpRegistry`, `resolve_protocol_auth`, OpenSSH, Askpass, SFTP, and Mosh |
-| [**Storage & Database**](storage-and-database.md) | Encrypted Turso SQLite, Schema 32 tables, migrations, and transaction safety |
+| [**Storage & Database**](storage-and-database.md) | Encrypted Turso SQLite, Schema 38 tables, migrations, and transaction safety |
 | [**Credential Management**](credential-management.md) | `VaultCredentialStore`, OS backends, encrypted fallback, and credential journal |
 | [**Vault Architecture**](vault-architecture.md) | Physical vault partitioning, `VaultManifest`, DEK wrapping, and rotation |
 | [**Synchronization Engine**](synchronization-engine.md) | Local outbox, Google Drive DAG transport, and Shellumi Server CAS/WS engine |

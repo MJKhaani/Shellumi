@@ -18,7 +18,7 @@
 
 ## Vault Ownership & Credential Journal
 
-- Every stored secret uses a canonical vault-scoped URI (`keychain://...`) generated with cryptographically secure randomness (`VaultCredentialStore::generate_credential_id`) and validated by `VaultCredentialStore::validate_reference()`.
+- Every OS credential reference uses a canonical vault-scoped URI (`keychain://...`) generated with cryptographically secure randomness (`VaultCredentialStore::generate_credential_id`) and validated by `VaultCredentialStore::validate_reference()`.
 - Updates and deletions run through `credential_operations` (Schema 31):
   ```mermaid
   stateDiagram-v2
@@ -33,3 +33,5 @@
 ### Host Inspector save scope
 
 The window’s active vault is the only scope for a host draft and its optional reusable identity. The editor selects the eligible direct password format from the protocol and active vault; the storage transaction independently rechecks the encrypted vault and sync state. Legacy device references are kept when unchanged. A new direct password is never written to the device store as a fallback.
+
+New host and reusable login passwords are encrypted in their owning vault. The app does not retrieve or migrate retired OS login passwords. Ordinary Drive sync carries vault-bound password envelopes, not device-store references.

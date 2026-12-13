@@ -141,7 +141,6 @@ fn verifies_conflict_modal_state_and_resolution_flow() {
     ];
 
     let mut modal = ConflictModalState {
-        upgrade_password_format: false,
         vault_id: "test-vault".into(),
         items,
         selected_index: 0,

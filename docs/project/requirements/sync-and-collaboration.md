@@ -8,12 +8,14 @@ Recovered from §1, §4, §5, and §6 of [`master-project-specification.md`](../
 
 | ID | Requirement | Status | Verification Level | Source Evidence | Acceptance Criterion |
 | --- | --- | --- | --- | --- | --- |
-| `REQ-SYNC-001` | Per-vault operating mode selection (local vs. remote) coexisting in one instance with isolated DBs (`default.db`, `<vault-id>.db`) and DEKs. | **Implemented** | Unit + Integration tested | `separate_databases.rs`, `VaultContext` | Split DB & raw-disk zero-plaintext tests pass. |
+| `REQ-SYNC-001` | Per-vault operating mode selection (local vs. remote) coexisting in one instance with isolated DBs (`default.db`, `<vault-id>.db`) and DEKs. Only metadata about other vaults is kept in the default registry. Each vault owns its inventory and credentials. | **Implemented** | Unit + Integration tested | `separate_databases.rs`, `VaultContext` | Split DB & raw-disk zero-plaintext tests pass. |
 | `REQ-SYNC-002` | Default local vault holds encrypted discovery directory of other vaults without copying other vaults' contents or device-bound secrets. | **Implemented** | Integration tested | `SyncVault.encrypted_directory` | Directory isolation tests pass. |
 | `REQ-SYNC-003` | Concurrent windows bound to independent vaults (`Cmd+Shift+N`, badges, scoped queries/sessions/background tasks). | **Implemented** | Integration + GPUI tested (`multi_window.rs`) | `multi_window.rs`, `open_vault_in_new_window` | Multi-window vault isolation & lifecycle tests pass (`INS-010`). |
 | `REQ-SYNC-004` | Cross-vault copy/move/credential reuse requires explicit user confirmation and never mixes silently. | **Implemented** | Integration + GPUI tested | Vault-scoped `HostStore` & `VaultCredentialStore` | Cross-vault stale save rejection tests pass. |
 
 ## Google Drive Personal Sync (`REQ-SYNC-005`..`008`)
+
+One opt-in per personal vault includes its encrypted saved passwords with its supported inventory. No password-specific upgrade is required.
 
 | ID | Requirement | Status | Verification Level | Source Evidence | Acceptance Criterion |
 | --- | --- | --- | --- | --- | --- |

@@ -1394,7 +1394,7 @@ impl Shellumi {
                 let creating_identity = form.persistence_choice == Storage::SaveAsIdentity;
                 if password_entered && !creating_identity {
                     section = section.child(caption(if can_save_host_password {
-                        "The password will be saved in the active encrypted vault. It syncs through Google Drive only after password sync has been upgraded."
+                        "The password will be saved in the active encrypted vault. If Drive sync is enabled for this vault, the encrypted password syncs with its other records."
                     } else {
                         "This protocol or vault can’t save a password directly. Create a reusable identity or choose Ask when connecting."
                     }));

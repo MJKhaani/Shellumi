@@ -17,7 +17,7 @@ flowchart LR
 
 ## Connection, Trust Boundary & Authentication
 
-- **Configuration:** Server base URL, account credentials, and verified `server_instance_id` stored in `vault_server_connections` (`default.db`). Auth tokens, refresh tokens, and device private keys are stored in the OS credential store (`keychain://org.shellumi.server/...`).
+- **Configuration:** The default vault registry records the server address, verified `server_instance_id`, and vault bindings. Server account tokens and enrolled-device keys are separate from host login passwords. The server-bound vault owns its inventory and supported encrypted shared credentials in a separate local replica, and never publishes them to personal Drive.
 - **Trust Boundary:** Vault record payloads are encrypted client-side (`aes256gcm_dek_v1`) before upload; the server stores ciphertext envelopes, signed CAS mutation metadata, and public device keys.
 - **Portable Auth Boundary:** `SyncHostPayload` uses allowlisted `PortableProtocolSettings` and strips device-local secret references (`host_secret_ref`, `host_passphrase_ref`, `host_key_path`) and local identity key paths. Receiving devices retain valid local credentials and fail closed when `local_credentials_required` is set without local credentials.
 

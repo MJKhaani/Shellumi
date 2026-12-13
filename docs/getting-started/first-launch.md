@@ -18,7 +18,11 @@ On smaller windows, scroll the center of **Appearance** or **Connection Options*
 - Shellumi generates an independent random 256-bit Data Encryption Key (DEK) for your vault and wraps it using **Argon2id** (`m=64 MiB, t=3, p=1`) + **AES-256-GCM**.
 - Save your **Recovery Code** in a secure offline location. Because Shellumi is zero-knowledge, lost passwords cannot be reset by any server or support team.
 
+Setup creates the default encrypted vault for local inventory and the registry of other vaults. Adding or connecting another vault creates a separate encrypted database.
+
 ## 3. Optional OS Keychain Integration
+
+Remembering your vault unlock in Keychain does not put host login passwords there. Legacy OS-only login passwords are not migrated or reused; enter them again to save them in the selected vault.
 
 You can optionally store vault unlock material or server credentials in your operating system's native secret store:
 - **macOS:** Keychain (`MacOsKeychainStore`)

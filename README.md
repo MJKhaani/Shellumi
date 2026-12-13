@@ -86,7 +86,7 @@ See [Protocol Capabilities](docs/reference/protocol-capabilities.md) for the com
 | :--- | :--- | :--- | :--- |
 | **Local encrypted vault** | Yes (`vaults/*.db`) | Yes (`vaults/*.db`) | Yes (`vaults/*.db`) |
 | **Offline operation** | Full | Full (queues local changes) | Full (reconciles on reconnect) |
-| **Cloud synchronization** | None | Personal E2EE (`drive.appdata`) | E2EE server sync & delta feed |
+| **Cloud synchronization** | None | Per-personal-vault E2EE (`drive.appdata`), including supported saved passwords | E2EE server sync & delta feed |
 | **Server enrollment** | Not required | Not required | Ed25519 + X25519 device enrollment |
 | **Team sharing & collab** | Local-only | No | Shared vaults, roles, E2EE terminal relay |
 | **Backup & restore** | Encrypted local export/import | Encrypted Drive snapshots + local | Server snapshots + local export |
@@ -125,6 +125,8 @@ cargo build --locked --release -p shellumi-app -p shellumi-cli
 See [Build and Run](docs/development/build-and-run.md) for platform system dependencies.
 
 ---
+
+The default vault also registers other vaults. Each vault owns its inventory and host login credentials. A server-bound vault keeps its own encrypted local replica and syncs with its bound Shellumi Server, not Google Drive. See [Vaults](docs/user-guide/vaults.md).
 
 ## Documentation Map
 

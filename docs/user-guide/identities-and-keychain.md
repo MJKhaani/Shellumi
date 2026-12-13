@@ -4,7 +4,7 @@
 
 ---
 
-Shellumi separates **reusable identities** from **host-specific credentials** and **Ask on Connect** prompts, storing secrets in your operating system's credential store or an encrypted fallback vault—never in plaintext config files or logs.
+The Shellumi **Keychain** view lists reusable identities in the active vault. It is not your OS Keychain. Login passwords belong in the encrypted vault; **Ask on Connect** does not save a password.
 
 ## Credential Modes & Semantics
 
@@ -13,7 +13,7 @@ Shellumi separates **reusable identities** from **host-specific credentials** an
    - For a host password, explicit **Save as Identity** checks compatible password identities for that username in the active vault and reuses an exact match, including password whitespace. It never reads other vaults or checks credentials while you type.
    - Reference the same identity across multiple hosts and groups without duplicating secrets.
 2. **Save for This Host (Host-Specific):**
-   - Stores a vault-scoped credential reference (`keychain://...`) bound to that single host without cluttering the reusable identity list.
+   - Saves a host-bound password in the same encrypted vault, without creating a reusable identity. Standard Drive sync includes it when enabled.
 3. **Ask on Connect / Session Only:**
    - Prompts interactively when connecting and keeps no secret persisted on disk.
 4. **Group Inheritance:**
@@ -23,7 +23,7 @@ Shellumi separates **reusable identities** from **host-specific credentials** an
 
 ## Supported Authentication & Key Management
 
-- **Password Authentication:** Username + password stored in OS credential store (`Redacted<T>` in memory/logs).
+- **Password Authentication:** Username and encrypted password in the selected vault.
 - **Private Keys & Passphrases:** OpenSSH-compatible Ed25519, ECDSA, and RSA-SHA2 keys, with optional encrypted key passphrase.
 - **SSH Certificates:** Associate OpenSSH certificates (`--cert-path`) with an identity (`OpenSshCertificate`).
 - **SSH Agent Integration:** Uses Unix `ssh-agent` (`SSH_AUTH_SOCK`) or compatible Windows SSH agents. Agent forwarding is **never** enabled silently and displays a security warning.
@@ -70,7 +70,7 @@ When editing a host or identity that already has a stored secret:
 
 ## Cross-Device Availability & Native Credential Stores
 
-- **Important:** `keychain://` credential references point to secrets stored in the **local machine's** OS credential store:
+- Device-local OS credentials are separate from vault login passwords. Use the OS credential store to remember vault unlock material; legacy OS login passwords are not reused or migrated:
   - **macOS:** Keychain (`MacOsKeychainStore`) — verified on macOS.
   - **Windows:** Credential Manager (`PasswordVault`) — `NOT TESTED` interactively (`PLAT-001`).
   - **Linux:** Secret Service (`secret-tool` / D-Bus) — `NOT TESTED` interactively (`PLAT-002`).

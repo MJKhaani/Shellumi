@@ -468,7 +468,6 @@ enum HostState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ConflictModalState {
-    upgrade_password_format: bool,
     vault_id: String,
     items: Vec<ConflictItemView>,
     selected_index: usize,
@@ -1040,7 +1039,6 @@ struct Shellumi {
     sync_status: AppSyncStatus,
     drive_sync_in_progress: bool,
     drive_consent: Option<(String, bool)>,
-    drive_password_format_accepted: bool,
     conflict_modal: Option<ConflictModalState>,
     snippet_modal: Option<SnippetModalState>,
     batch_modal: Option<BatchModalState>,
@@ -2695,7 +2693,6 @@ impl Shellumi {
             sync_status: AppSyncStatus::LocalOnly,
             drive_sync_in_progress: false,
             drive_consent: None,
-            drive_password_format_accepted: false,
             conflict_modal: None,
             snippet_modal: None,
             batch_modal: None,

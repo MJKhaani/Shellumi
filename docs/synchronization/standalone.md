@@ -9,7 +9,7 @@ In **Standalone Mode**, Shellumi operates 100% locally with zero cloud accounts,
 ```mermaid
 flowchart LR
     App["Shellumi Desktop / CLI"] --> Manifest["vault_manifests/{vault_id}.manifest.json"]
-    App --> Keychain["OS Credential Store (optional DEK + host secrets)"]
+    App --> Keychain["OS Credential Store (optional vault unlock material)"]
     App --> DB["vaults/default.db & vaults/{vault_id}.db (AES-256-GCM)"]
 ```
 

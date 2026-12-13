@@ -8,16 +8,16 @@ Shellumi's optional Google Drive integration synchronizes personal vaults end-to
 
 > [!IMPORTANT]
 > **Encryption vs. Device-Local Metadata (`SYNC-004`, `SYNC-005`):**
-> End-to-end encryption protects payload confidentiality against Google, but **does not mean device-local metadata has been stripped from every encrypted payload**. Specifically, the current full-vault export path (`export_vault`) serializes `protocol_config` inside the encrypted payload, which can include device-local `keychain://` credential references. See [Known Issues](../project/known-issues.md) for `SYNC-004`, `SYNC-005`, and `SYNC-006`.
+> Each personal vault has one Drive sync setting. It includes saved host and reusable identity passwords with that vault’s supported encrypted records. There is no separate password-sync switch. The default vault carries only registry metadata about other vaults. Server-bound vaults sync exclusively with their bound server.
 
 ## Payload & Data Classification
 
 | Artifact / Mechanism | Plaintext Secrets | Encrypted Secret Material | Device-Local Credential Refs (`keychain://`) | Portable Auth Metadata |
 | --- | --- | --- | --- | --- |
-| **Google Drive Incremental / Snapshot Sync** | Never | Encrypted under vault DEK (`AES-256-GCM`) | May appear in serialized `protocol_config` if exported via full-vault path (`SYNC-004`) | Auth method, username, key/cert metadata |
+| **Google Drive Incremental / Snapshot Sync** | Never | Vault-bound AES-256-GCM record envelopes, including saved passwords | OS login credential references are not exported | Stable identity associations, nested groups, and supported host settings |
 | **Shellumi Server Incremental Sync** | Never | Encrypted under vault DEK (`aes256gcm_dek_v1`) | Filtered/reconciled on `merge_synced_protocol_config` (`SYNC-005` cleanup pending) | `sync_id`, `identity_sync_id`, auth method |
-| **Full-Vault Export / Encrypted Backup** | Never | Encrypted with Argon2id + AES-256-GCM | Currently included inside encrypted `protocol_config` (`SYNC-004`) | Host/group/identity records |
-| **Google Drive Restoration** | Never | Decrypted locally with vault passphrase/DEK | Device-local refs from another machine will not resolve locally | Restores portable records; local keychain refs require re-binding |
+| **Full-Vault Export / Encrypted Backup** | Never | Authenticated backup format; CLI legacy format has separate limitations | No new OS host password references | Coverage varies by export path; see [Known Issues](../project/known-issues.md) |
+| **Google Drive Restoration** | Never in storage or transit | Decrypted locally using the recovered vault key | OS host password references are not restored | Supported records and encrypted password envelopes; external key paths are device-local |
 
 ```mermaid
 sequenceDiagram
@@ -52,6 +52,8 @@ sequenceDiagram
 
 For a personal vault, open **Settings → Synchronization**, connect Google Drive, explicitly enable consent for the active vault, and select **Sync with Google Drive now**. Both the vault and the default registry must be unlocked. Authentication alone does not enable uploads. Manual sync is experimental until the applicable data-integrity and live acceptance gates pass.
 
+Sync exchanges encrypted records, not a copy of a live SQLite database. Recordings, device-local settings, and imported SSH keys are not covered by this Drive path. CLI coverage and real two-device Drive acceptance are tracked separately.
+
 Automatic synchronization is not currently enabled. The core debounce/periodic scheduler is not integrated into a safe per-vault production coordinator. See [Known Issues](../project/known-issues.md) and [Release Candidate Checklist](../qa/release-candidate-checklist.md).
 
 ## Authenticated Revision Protocol & Cryptography
@@ -59,7 +61,7 @@ Automatic synchronization is not currently enabled. The core debounce/periodic s
 - **AEAD Envelopes:** Published records are encrypted with `AES-256-GCM` under the vault DEK, with AAD bound to vault, entity type, and object ID.
 - **Authenticated `cloud_state` DAG (v1):** Independent `key` and `metadata` histories bind protocol version, vault ID, component name, generation, sorted parent IDs, and SHA-256 content hash with `HMAC-SHA-256` under the vault DEK.
 - **Create-Only Optimistic Concurrency:** Every update creates a brand-new immutable file via `files.generateIds`; existing cloud objects are never patched or overwritten. Lost acknowledgments are accepted only after exact read-back.
-- **Default Vault Isolation:** The default vault (`legacy-local`) synchronizes only encrypted directory discovery metadata (`SyncVault.encrypted_directory`), never secondary vault DEKs.
+- **Default Vault Isolation:** The default vault publishes its own inventory and encrypted registry metadata. A secondary vault publishes its own inventory independently; its unwrapped DEK and contents do not belong in the default snapshot.
 
 ---
 
@@ -67,7 +69,7 @@ Automatic synchronization is not currently enabled. The core debounce/periodic s
 
 - **Password Rotation:** Re-wraps the DEK in `VaultManifest` and appends a signed node to `key` history; historical cloud snapshots remain readable by the DEK they were sealed under, so password rotation does not revoke previously disclosed DEKs or historic backups.
 - **No Automatic Cloud Pruning:** Immutable snapshots accumulate on Drive; no automatic pruning is implemented.
-- **Device ID Fallback (`SYNC-006`):** When `SHELLUMI_DEVICE_ID` is unset, desktop Drive sync currently falls back to `"desktop-app"`.
+- **Installation identity:** Normal desktop sync uses a persistent installation ID unless explicitly overridden.
 - **Verification Scope:** Automated tests verify create-only concurrency, HTTP 409 read-back, tampered DAG rejection, and second-device restoration against a controlled HTTP fixture; live Google Drive account acceptance remains separate (`NOT TESTED`).
 
 ---

@@ -606,20 +606,6 @@ impl Shellumi {
                             }))
                             .into_any_element(),
                     ))
-                    .when(
-                        !is_remote
-                            && self.active_vault_id == shellumi_storage::LEGACY_LOCAL_VAULT_ID
-                            && drive_enabled == Some(true)
-                            && !self.drive_password_format_accepted
-                            && !self.drive_sync_in_progress,
-                        |content| content.child(row(
-                            "Sync saved passwords",
-                            "Upgrade Shellumi on all devices first. Older versions will no longer be able to sync this vault.".into(),
-                            button("enable-drive-password-format", "Upgrade password sync")
-                                .on_click(cx.listener(|app, _, _, cx| app.upgrade_drive_password_format(cx)))
-                                .into_any_element(),
-                        )),
-                    )
                     .when(is_remote, |content| content
                         .child(heading("Shellumi Server"))
                         .child(muted("Synchronize encrypted team vaults with a self-hosted server.")))

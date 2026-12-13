@@ -59,6 +59,13 @@ impl HostStore {
         Ok(())
     }
 
+    /// Imported private-key envelopes still lack a normal Drive transport.
+    pub async fn supports_imported_ssh_key_storage(&self) -> Result<bool, StorageError> {
+        Ok(self.vault_id().as_str() == crate::LEGACY_LOCAL_VAULT_ID
+            && self.supports_vault_host_passwords().await?
+            && !self.is_vault_sync_enabled(self.vault_id().as_str()).await?)
+    }
+
     /// Explicitly import a reviewed, passphrase-encrypted key into a personal vault.
     /// No source path or passphrase is saved. The identity and key commit together.
     pub async fn import_encrypted_ssh_identity(
@@ -71,6 +78,9 @@ impl HostStore {
     ) -> Result<i64, StorageError> {
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result = async {
+            if !self.supports_imported_ssh_key_storage().await? {
+                return Err(rejected());
+            }
             self.ensure_credential_backup_key(key).await?;
             let mut identity = NewIdentity::new(
                 name,

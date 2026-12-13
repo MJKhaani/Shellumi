@@ -20,7 +20,7 @@ New direct SSH, Mosh, RDP, VNC, and WinRM passwords and reusable Password identi
 
 Prior OS-stored host passwords are not read or migrated on connection. Re-enter a password and save it to the vault or choose **Ask on Connect**. Legacy OS entries are not automatically deleted. Vault unlock and SSH key passphrases are separate from login credentials.
 
-For an existing Google Drive-enabled default personal vault, **Settings → Synchronization → Upgrade password sync** explicitly enables the new authenticated format. Update all your devices before upgrading; older versions cannot synchronize a vault once the new format is published. A local export does not qualify as a published revision. Portable recovery requires the existing vault recovery password. This does not change Shellumi Server credential support.
+Google Drive sync is enabled per personal vault. The normal sync now sends the encrypted password records with the rest of the supported vault inventory, without a separate password setting. Unlock the vault to sync it. Older clients that cannot read the current encrypted snapshot format fail closed rather than overwriting it. Shellumi Server uses its separate authorized shared-vault format and does not publish those vaults through Google Drive.
 
 ## Experimental credential recovery format (backend only)
 

@@ -47,8 +47,8 @@ Materializes valid legacy host-only group names as root groups in their own vaul
 - **Recovery:** Leave the original OS credential in place. The schema-37 checkpoint can be opened with the original unlock material; no old credential is deleted during staging. The separate activation transaction retains a retired reference without deleting it. The encrypted credential backup extension carries active identity passwords separately, so old readers reject it instead of restoring it to Keychain. A conflicting populated password table under a pre-38 schema aborts the upgrade.
 - **Regression:** `encrypted_schema_37_upgrade_preserves_identities_and_creates_password_tables`, `staged_identity_password_survives_reopen_without_changing_legacy_credential`, `activated_password_reads_from_vault_and_preserves_old_secret`, and `migration_does_not_read_another_vaults_credential`.
 
-### Drive password snapshot format (work in progress)
+### Encrypted Drive vault snapshot format
 
 - Live vault-password snapshots use a separate authenticated snapshot schema so older clients refuse the revision rather than silently dropping passwords.
 - A password envelope is bound to the stable host or identity ID, effective account, and owning vault. Cloud revisions copy the stored ciphertext unchanged. An older metadata record with no password field cannot clear or move a saved password.
-- Writing a password-capable local snapshot is not proof the Drive sync format has been accepted. A validated published revision establishes the upgrade fence. Repository work in this format does not enable it automatically in the application.
+- Standard Drive sync selects the encrypted format automatically for each opted-in personal vault. Once an authenticated revision in that format has been accepted, older formats cannot overwrite it. No extra user-facing password upgrade is required.

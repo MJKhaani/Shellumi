@@ -36,11 +36,10 @@ impl PasswordUpdate {
 impl HostStore {
     pub(crate) fn verify_drive_password_key(&self, key: &VaultKey) -> Result<(), StorageError> {
         let proposed = ring::digest::digest(&ring::digest::SHA256, key.expose_bytes());
-        if self.vault_id().as_str() != crate::LEGACY_LOCAL_VAULT_ID
-            || !self
-                .database_key_fingerprint
-                .as_ref()
-                .is_some_and(|actual| actual.as_ref() == proposed.as_ref())
+        if !self
+            .database_key_fingerprint
+            .as_ref()
+            .is_some_and(|actual| actual.as_ref() == proposed.as_ref())
         {
             return Err(reject(
                 "The authenticated snapshot must use the original encrypted personal vault key.",
@@ -49,16 +48,10 @@ impl HostStore {
         Ok(())
     }
 
-    pub(crate) async fn ensure_personal_drive_password_scope(&self) -> Result<(), StorageError> {
-        if self
-            .get_vault_context(self.vault_id().as_str())
-            .await?
-            .is_some_and(|context| {
-                !matches!(context.location(), shellumi_core::VaultLocation::Local)
-            })
-        {
+    pub async fn ensure_personal_drive_sync_scope(&self) -> Result<(), StorageError> {
+        if !self.supports_vault_host_passwords().await? {
             return Err(reject(
-                "Team vault passwords cannot be published through personal Drive sync.",
+                "Encrypted personal vault storage is required for Drive synchronization.",
             ));
         }
         Ok(())
@@ -257,7 +250,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_an_authenticated_published_upgrade_enables_drive_password_writes() {
+    async fn automatic_drive_revision_keeps_password_writes_available_and_fences_older_snapshots() {
         let key = VaultKey::generate().unwrap();
         let pass = hex::encode(key.expose_bytes());
         let mut target = HostStore::open_with_key(":memory:", Some(&key))
@@ -267,7 +260,7 @@ mod tests {
             .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
             .await
             .unwrap();
-        assert!(!target.supports_vault_host_passwords().await.unwrap());
+        assert!(target.supports_vault_host_passwords().await.unwrap());
         let source = HostStore::open_with_key(":memory:", Some(&key))
             .await
             .unwrap();
@@ -286,7 +279,7 @@ mod tests {
         snapshot.prepare_cloud_revision(&key).unwrap();
         snapshot.sign_local_snapshot(&key, vec![]).unwrap();
         target.import_vault(&pass, &snapshot).await.unwrap();
-        assert!(!target.supports_vault_host_passwords().await.unwrap());
+        assert!(!target.drive_password_format_accepted().await.unwrap());
         snapshot.sign_publication(&key, vec![]).unwrap();
         target.import_vault(&pass, &snapshot).await.unwrap();
         assert!(target.supports_vault_host_passwords().await.unwrap());
@@ -300,6 +293,74 @@ mod tests {
         assert_eq!(
             target
                 .resolve_active_identity_password(id, "operator", Some(&key))
+                .await
+                .unwrap(),
+            secret
+        );
+    }
+
+    #[tokio::test]
+    async fn secondary_personal_vault_passwords_restore_without_the_default_vault() {
+        let key = VaultKey::generate().unwrap();
+        let pass = hex::encode(key.expose_bytes());
+        let scope = shellumi_core::VaultId::new("local-lab").unwrap();
+        let mut source = HostStore::open_with_key(":memory:", Some(&key))
+            .await
+            .unwrap();
+        source.set_vault_id(scope.clone());
+        let identity = NewIdentity::new("Lab account", "operator", AuthMethod::Password).unwrap();
+        let secret = SecretString::new("synthetic-secondary-secret".into());
+        let account = source
+            .save_password_identity_in_vault(None, &identity, &key, Some(&secret))
+            .await
+            .unwrap();
+        let parent = shellumi_core::HostGroup::new("Parent", None, None, &[])
+            .unwrap()
+            .with_windows_identity_id(Some(account));
+        let child = shellumi_core::HostGroup::new("Child", None, None, &[])
+            .unwrap()
+            .with_parent_group(Some("Parent".into()));
+        source.add_group(&parent).await.unwrap();
+        source.add_group(&child).await.unwrap();
+        source
+            .save_vault_recovery_envelope(
+                scope.as_str(),
+                &serde_json::to_string(
+                    &key.wrap_with_password(&scope, "Synthetic+Vault84").unwrap(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let mut snapshot = source
+            .export_vault_inner(&pass, "test-a", 100, Some(&key))
+            .await
+            .unwrap();
+        assert!(snapshot.encrypted_directory.is_none());
+        snapshot.sign_publication(&key, vec![]).unwrap();
+        let mut target = HostStore::open_with_key(":memory:", Some(&key))
+            .await
+            .unwrap();
+        assert!(target.import_vault(&pass, &snapshot).await.is_err());
+        target.set_vault_id(scope);
+        target
+            .create_identity(&NewIdentity::new("Unrelated", "other", AuthMethod::Agent).unwrap())
+            .await
+            .unwrap();
+        target.import_vault(&pass, &snapshot).await.unwrap();
+        let child = target.get_group("Child").await.unwrap().unwrap();
+        assert_eq!(child.parent_group.as_deref(), Some("Parent"));
+        let inherited = target.effective_group("Child").await.unwrap().unwrap();
+        let loaded = target
+            .get_identity_by_name("Lab account")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(loaded.id, account);
+        assert_eq!(inherited.windows_identity_id, Some(loaded.id));
+        assert_eq!(
+            target
+                .resolve_active_identity_password(loaded.id, "operator", Some(&key))
                 .await
                 .unwrap(),
             secret

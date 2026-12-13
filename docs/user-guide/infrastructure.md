@@ -126,7 +126,7 @@ You can create and select a password identity inline in an unlocked personal
 vault even when ordinary Google Drive sync is on. Its password stays in the
 device credential store; ordinary Drive sync does not copy it. The separate
 [encrypted credential backup](hosts-and-groups.md#back-up-host-credentials-to-google-drive)
-can include eligible password identities from the default personal vault.
+can include eligible password identities from the selected encrypted personal vault.
 Errors appear next to the relevant controls; close them without losing your
 draft or copy the error for troubleshooting.
 

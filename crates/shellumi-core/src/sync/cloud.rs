@@ -133,15 +133,16 @@ fn authenticate(
     Ok((snapshots, heads))
 }
 
-/// The deployed portable group format cannot resolve a parent or Windows
-/// identity. Detect an extended payload before it can be merged or uploaded,
-/// even when the enclosing snapshot advertises an older supported schema.
-fn validate_flat_groups(
+/// Reject unsupported legacy links and validate the complete parent graph
+/// in current snapshots before publishing or restoring them.
+fn validate_snapshot_groups(
     vault: &SyncVault,
     key: &crate::VaultKey,
     pass: &str,
 ) -> Result<(), SyncError> {
     let dek_pass = BASE64_STANDARD.encode(key.expose_bytes());
+    let extended = vault.schema_version == super::VAULT_PASSWORD_SNAPSHOT_SCHEMA;
+    let mut parents = std::collections::BTreeMap::new();
     for group in vault
         .records
         .iter()
@@ -157,20 +158,37 @@ fn validate_flat_groups(
             pass
         };
         let payload: serde_json::Value = decrypt_entity(record_pass, envelope)?;
-        if [
-            "parent_group",
-            "parent_id",
-            "windows_identity_id",
-            "windows_identity_sync_id",
-        ]
-        .iter()
-        .any(|field| payload.get(*field).is_some_and(|value| !value.is_null()))
+        let has = |field| payload.get(field).is_some_and(|value| !value.is_null());
+        if has("parent_id")
+            || has("windows_identity_id")
+            || (!extended && (has("parent_group") || has("windows_identity_sync_id")))
         {
             return Err(protocol_error(
-                "This snapshot contains nested groups or Windows group identities that this client cannot synchronize. No cloud data was replaced.",
+                "This snapshot contains unsupported group links. No cloud data was replaced.",
             ));
         }
+        if extended {
+            let name = payload
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .filter(|name| !name.is_empty() && *name == group.object_id)
+                .ok_or_else(|| protocol_error("Invalid synchronized group name"))?;
+            let parent = payload
+                .get("parent_group")
+                .filter(|v| !v.is_null())
+                .map(|v| {
+                    v.as_str()
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned)
+                        .ok_or_else(|| protocol_error("Invalid synchronized group parent"))
+                })
+                .transpose()?;
+            if parents.insert(name.to_owned(), parent).is_some() {
+                return Err(protocol_error("Duplicate synchronized group"));
+            }
+        }
     }
+    crate::group_sync::order_group_links(&parents).map_err(|reason| protocol_error(&reason))?;
     Ok(())
 }
 
@@ -435,7 +453,7 @@ pub(super) fn execute_bound_checked<T: HttpTransport>(
                 pass,
             )?;
         }
-        validate_flat_groups(&snapshots[id].vault, &key, pass)?;
+        validate_snapshot_groups(&snapshots[id].vault, &key, pass)?;
     }
     let bootstrap = original.cloud_state.is_none()
         && original.records.is_empty()
@@ -449,7 +467,7 @@ pub(super) fn execute_bound_checked<T: HttpTransport>(
     };
     local.prepare_cloud_revision(&key)?;
     revisions::normalize_records(&mut local, &key, pass)?;
-    validate_flat_groups(&local, &key, pass)?;
+    validate_snapshot_groups(&local, &key, pass)?;
     let record_pass = BASE64_STANDARD.encode(key.expose_bytes());
     for base in &local
         .cloud_state
@@ -550,7 +568,7 @@ pub(super) fn execute_bound_checked<T: HttpTransport>(
     // readback, when we know which authenticated revision was accepted.
     merged.vault.validate_drive_format()?;
     merged.vault.validate_cloud_revision(&key, true)?;
-    validate_flat_groups(&merged.vault, &key, pass)?;
+    validate_snapshot_groups(&merged.vault, &key, pass)?;
     validate_candidate(&merged.vault)?;
 
     // Validation can take time. A client that appended while we checked the
@@ -851,7 +869,7 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
                     password,
                 )?;
             }
-            validate_flat_groups(&snapshots[id].vault, &key, password)?;
+            validate_snapshot_groups(&snapshots[id].vault, &key, password)?;
         }
         let mut base = snapshots[&heads[0]].vault.clone();
         base.prepare_cloud_revision(&key)?;
@@ -901,7 +919,7 @@ pub fn execute_snapshot_sync(
         }
         vault.prepare_cloud_revision(&key)?;
         revisions::normalize_records(vault, &key, pass)?;
-        validate_flat_groups(vault, &key, pass)?;
+        validate_snapshot_groups(vault, &key, pass)?;
     }
     let id = remote.publication_id()?;
     let mut snapshots = BTreeMap::new();

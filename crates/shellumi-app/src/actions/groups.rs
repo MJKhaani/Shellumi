@@ -7,12 +7,7 @@ impl Shellumi {
     }
 
     pub(crate) fn extended_group_sync_limitation(&self) -> Option<&'static str> {
-        group_sync_limitation(
-            self.is_active_vault_remote(),
-            self.drive_consent
-                .as_ref()
-                .is_some_and(|(id, enabled)| id == &self.active_vault_id && *enabled),
-        )
+        group_sync_limitation(self.is_active_vault_remote())
     }
 
     pub(crate) fn open_group_inspector(&mut self, group_name: &str, cx: &mut Context<Self>) {
@@ -376,11 +371,9 @@ impl Shellumi {
 
 /// An empty field means inheritance. Malformed or out-of-range input is never
 /// silently converted into an unset port.
-fn group_sync_limitation(server: bool, drive: bool) -> Option<&'static str> {
+fn group_sync_limitation(server: bool) -> Option<&'static str> {
     if server {
         Some("Shellumi Server cannot yet sync nested groups or Windows group identities. You can still save a flat group with an SSH identity.")
-    } else if drive {
-        Some("Google Drive cannot yet sync nested groups or Windows group identities. Use a flat group, or turn off Google Drive sync for this vault before adding these settings.")
     } else {
         None
     }
@@ -403,13 +396,10 @@ mod tests {
 
     #[test]
     fn extended_group_guidance_names_the_backend_that_blocks_the_save() {
-        assert!(group_sync_limitation(false, false).is_none());
-        assert!(group_sync_limitation(true, true)
+        assert!(group_sync_limitation(false).is_none());
+        assert!(group_sync_limitation(true)
             .unwrap()
             .contains("Shellumi Server"));
-        assert!(group_sync_limitation(false, true)
-            .unwrap()
-            .contains("Google Drive"));
     }
 
     #[test]

@@ -793,7 +793,7 @@ mod tests {
         assert!(store
             .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
             .await
-            .is_err());
+            .unwrap());
         assert_eq!(
             scoped.resolve(&reference).unwrap().unwrap().expose_secret(),
             password

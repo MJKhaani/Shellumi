@@ -50,8 +50,8 @@ To invite someone to a server-backed team vault, use **Team and profile options 
 5. Under **Sign in with**, choose how Shellumi should sign in:
    - **Use group sign-in:** New hosts default to this when a compatible group identity is available. For SSH/Mosh or RDP, leave **Username** blank to use that identity’s username. Explicit authentication choices are preserved.
    - **Use a saved identity:** Select a protocol-compatible reusable identity from the current vault.
-   - **Enter credentials:** The vault selected at the top of this window owns the host and any identity you create. For RDP, VNC, and WinRM, entered host passwords save directly in the encrypted unsynced default personal vault. That storage is not supported in all vaults or protocols; if it is unavailable, Shellumi does not silently switch vaults or save a new host password in the system credential store.
-   - **Save as reusable identity:** Where supported, choose this inline action to reuse a matching identity or save a new one in the active vault. Its password or key passphrase still uses this device’s credential store. Existing device-backed host credentials remain usable.
+   - **Enter credentials:** SSH, Mosh, RDP, VNC, and WinRM can save a host-specific password in the selected encrypted personal vault. Standard Drive sync includes it when enabled for that vault. Shared Server credentials use the separate shared inventory editor.
+   - **Save as reusable identity:** Save or reuse an identity in the active vault. Its login password is encrypted in that vault. Linked SSH key files and their passphrases are separate from host login passwords.
    - **Ask when connecting:** Prompt at connection time without storing secrets.
 6. Click **Save** in the Inspector footer.
 
@@ -67,7 +67,7 @@ To invite someone to a server-backed team vault, use **Team and profile options 
 
 ## Groups, Inheritance, Tags & Organization
 
-- **Creating & Selecting Groups:** Click **New group** in the Hosts toolbar. Select a saved identity or use **Create SSH identity** or **Create Windows identity** to enter a new one without leaving the Inspector. **Create and select** stores the reusable identity immediately. Click **Save** on the group to apply it. An identity created this way remains available in Keychain even if you discard the group draft. Empty groups do not require a placeholder host. Click a group card to open its Inspector. Use **Open group** in the Inspector to show its own hosts and hosts in every nested subgroup. Use the Inspector for editing, removal, connection and collaboration actions. Existing tags are preserved on editing; the group editor supports choosing a parent and separate protocol identities.
+- **Creating & Selecting Groups:** Click **New group** in the Hosts toolbar. Select a saved identity or use **Create SSH identity** or **Create Windows identity** to enter a new one without leaving the Inspector. **Create and select** stores the reusable identity immediately. Click **Save** on the group to apply it. An identity created this way remains available in the active vault’s Keychain view even if you discard the group draft. Empty groups do not require a placeholder host. Click a group card to open its Inspector. Use **Open group** in the Inspector to show its own hosts and hosts in every nested subgroup. Use the Inspector for editing, removal, connection and collaboration actions. Existing tags are preserved on editing; the group editor supports choosing a parent and separate protocol identities.
 - **Configuration Inheritance:** The nearest compatible group identity supplies inherited credentials, unless the host has an explicit identity, its own credentials, or an explicit Ask on Connect choice. See [vault compatibility below](#nested-groups-and-group-identities-schema-34).
 - **Tags, Search & Sorting:** Filter hosts by group, tag, or search query in the Hosts toolbar.
 - **Moving Hosts:** Reassign a host’s **Group** in the Inspector. Moving or copying hosts across *different* vaults requires an explicit cross-vault action so credentials never leak silently.
@@ -112,7 +112,7 @@ Select the protocol and fill the essential connection fields. Group comes before
 
 Select a group to open its inspector. The Inspector displays the parent, the number of direct subgroups, the total host count including nested groups, and separate Linux/SSH and Windows/RDP identities. It offers up to five host shortcuts ranked by how often you opened them in the current window, with more recent opens breaking ties. These shortcuts start empty, stay in memory, and do not sync. Click a shortcut name to inspect it, or its connection icon to connect. Use **New child group** or select a parent in the group editor, and use **Open group** to browse the group’s direct child groups and all hosts in its subtree. Host counts on group cards and rows include nested hosts; search and tag filters still apply to the host list. The footer keeps **Edit** and **Open group** together, with the remove button on the left. Invite members from the Hosts toolbar’s team and profile menu. Group names remain unique per vault; rename updates child and host associations transactionally. Move or delete children before deleting a parent. The nearest applicable group identity is inherited after explicit host authentication, and the two identity types are never substituted for each other. Existing identities are preserved in the SSH/Linux slot; existing RDP groups require explicit Windows identity selection. VNC uses explicit compatible credentials rather than either group slot.
 
-**Vault compatibility:** The regular group editor supports these fields in compatible local vaults. It blocks nested groups and Windows group identities when ordinary Google Drive sync or a legacy Server vault cannot represent them, rather than losing the links. The [new experimental shared team vault](vaults.md#new-shared-team-vault-experimental) has its own editor for nested groups and Windows Password identities; existing Server vaults are not automatically converted. Ordinary Drive sync does not transfer these fields or backfill older backups, but the separate [encrypted Google Drive credential backup](#back-up-host-credentials-to-google-drive) can include them. Local encrypted inventory backup supports hosts, groups, identity metadata, and snippets in an empty matching local vault; it does not move device-local secrets, key paths, or certificates. Remove or replace a group’s assigned identity before deleting that identity. Native multi-device acceptance remains pending.
+**Vault compatibility:** In personal vaults, Google Drive carries nested groups and Windows identity links in the same encrypted snapshot as the rest of the supported inventory. The experimental shared Server editor has separate nested-group and Windows Password identity support; legacy Server vaults are not automatically converted. Remove or replace a group’s selected identity before deleting it. Live two-device acceptance remains pending.
 
 ### Local OpenSSH key discovery
 
@@ -132,7 +132,7 @@ In the shared RDP draft, the preview offers **Connect RDP** on a verified RDP pr
 
 In the default personal vault, open **Settings → Synchronization**, connect Google Drive, and choose **Create credential backup**. Enter a backup password and save it with the returned backup code. This is an explicit encrypted backup, separate from ordinary Drive sync. It does not enable sync or replace your normal backup. The backup contains supported host metadata, nested groups, snippets and saved SSH/RDP/VNC passwords and Password identities, but it does not copy external SSH key files or certificates. The app refuses unsupported or inaccessible credentials rather than silently leaving them out.
 
-On a fresh installation, sign into the same Google account, then choose **Restore credential backup** in the Google Drive restore page and enter the saved code and backup password. Shellumi will not overwrite a local vault. The backup password unlocks the restored vault; setup supplies a new emergency recovery code. Backup restore does not enable ordinary sync or remember the vault key in the OS credential store. SSH and Password identities receive fresh device-local credential references after restore.
+On a fresh installation, sign into the same Google account, choose **Restore credential backup**, and enter the code and backup password. Shellumi will not overwrite an existing vault. Restored login passwords go into encrypted records in the restored vault, not into the OS credential store. This separate recovery flow does not enable ordinary Drive sync.
 
 
 ## WinRM PowerShell (experimental)
@@ -142,7 +142,7 @@ Select **HTTPS** (default port **5986**) or **HTTP** (default port **5985**) to
 match the server’s listener and enter the host and Windows account. The server
 must expose `/wsman` and authorize that account for PowerShell remoting.
 **Ask when connecting** prompts each time; **Enter credentials** can save the
-password in the encrypted default personal vault. Shellumi does not reuse an
+password in the selected encrypted personal vault. Shellumi does not reuse an
 SSH or RDP identity.
 
 HTTPS is the default and recommended option. For a known HTTPS server you

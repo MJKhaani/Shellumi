@@ -13,7 +13,7 @@ Shellumi is a free, open-source (MIT), local-first desktop SSH client and remote
 3. **Strict Component Decoupling (`REQ-ARCH-003`):** Protocol and storage crates never depend on GPUI; `shellumi-app` never embeds raw SQL migrations or protocol internals.
 4. **Security by Default (`REQ-SEC-001`):** Encrypted per-vault Turso databases (`Argon2id` + `AES-256-GCM`), TOFU host-key verification (never silently disabled), zero plaintext secrets in logs or config files, and strict input validation.
 5. **Authentic State & Verification Honesty (`REQ-QA-001`):** Never fabricate protocol states, FPS/latency metrics, or simulated desktops. Never claim `NOT TESTED` Windows/Linux interactive GUI or live server acceptance as verified.
-6. **Multi-Vault & Multi-Window Isolation (`REQ-SYNC-001`):** Local vaults (with optional Google Drive E2EE sync) and remote vaults (with optional self-hosted Shellumi Server E2EE sync) coexist in one instance with isolated physical databases, DEKs, credentials, and concurrent windows.
+6. **Multi-Vault & Multi-Window Isolation (`REQ-SYNC-001`):** Local vaults (with optional Google Drive E2EE sync) and remote vaults (with optional self-hosted Shellumi Server E2EE sync) coexist with isolated physical databases, DEKs, credentials, and concurrent windows. The default vault stores its own data and other vaults’ registry metadata. Save host and identity passwords with the vault that owns them. One Drive consent encompasses that vault’s encrypted data and passwords. A Server-bound local replica syncs only with its server.
 
 ## Requirement Domains
 

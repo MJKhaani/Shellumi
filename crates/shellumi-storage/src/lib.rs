@@ -4388,11 +4388,6 @@ impl HostStore {
         vault_id: &str,
         enabled: bool,
     ) -> Result<bool, StorageError> {
-        // The default registry also holds the default vault's group rows. Never
-        // persist consent for a format that cannot preserve those associations.
-        if enabled && vault_id == self.host_vault_id.as_str() {
-            self.ensure_portable_groups_supported().await?;
-        }
         // A snapshot import already owns a transaction on this connection.
         // In that case leave commit and rollback to the import.
         let tx = if self.connection.is_autocommit()? {
@@ -4416,27 +4411,9 @@ impl HostStore {
                 "Standard Google Drive sync cannot carry imported SSH keys. Use an encrypted credential backup instead.".into(),
             ));
         }
-        let password_format_accepted = enabled
-            && vault_id == LEGACY_LOCAL_VAULT_ID
-            && self.drive_password_format_accepted().await?;
-        if enabled
-            && !password_format_accepted
-            && (host_password::contains_vault_host_passwords(connection, vault_id).await?
-                || identity_password_migration::contains_active_identity_passwords(
-                    connection, vault_id,
-                )
-                .await?)
-        {
-            if let Some(tx) = tx {
-                tx.rollback().await?;
-            }
-            return Err(StorageError::Serialization(
-                "Google Drive password sync has not been enabled for this vault. No sync changes were made.".into(),
-            ));
-        }
         let rows = connection
             .execute(
-                "UPDATE vault_contexts SET sync_enabled = ?1 WHERE id = ?2",
+                 "UPDATE vault_contexts SET sync_enabled = ?1 WHERE id = ?2 AND (?1 = 0 OR (server_connection_id IS NULL AND server_vault_id IS NULL))",
                 (if enabled { 1 } else { 0 }, vault_id),
             )
             .await?;
@@ -9390,12 +9367,12 @@ impl HostStore {
     ) -> Result<shellumi_core::SyncVault, StorageError> {
         if let Some(key) = password_key {
             self.verify_drive_password_key(key)?;
-            self.ensure_personal_drive_password_scope().await?;
+            self.ensure_personal_drive_sync_scope().await?;
             self.ensure_legacy_ssh_key_format_allowed().await?;
         } else {
             self.ensure_vault_host_password_export_allowed().await?;
+            self.ensure_portable_groups_supported().await?;
         }
-        self.ensure_portable_groups_supported().await?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -9538,11 +9515,18 @@ impl HostStore {
                 identity_sync_id: identity_reference(group.identity_id)?,
                 identity_name: None,
             };
+            let mut raw = serde_json::to_value(&payload)
+                .map_err(|e| StorageError::Serialization(e.to_string()))?;
+            if password_key.is_some() {
+                raw["parent_group"] = serde_json::json!(group.parent_group);
+                raw["windows_identity_sync_id"] =
+                    serde_json::json!(identity_reference(group.windows_identity_id)?);
+            }
             let envelope = shellumi_core::encrypt_entity_with_iterations(
                 passphrase,
                 "group",
                 &group.name,
-                &payload,
+                &raw,
                 iterations,
             )?;
             vault.records.push(shellumi_core::SyncRecord::new(
@@ -9842,12 +9826,14 @@ impl HostStore {
         passphrase: &str,
         vault: &shellumi_core::SyncVault,
     ) -> Result<ImportVaultSummary, StorageError> {
-        self.ensure_portable_groups_supported().await?;
         vault.validate_snapshot_version()?;
+        if vault.schema_version != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA {
+            self.ensure_portable_groups_supported().await?;
+        }
         let revision_key = self.validate_drive_import(vault, passphrase).await?;
         let schema = vault.schema_version;
         if schema == shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA {
-            self.ensure_personal_drive_password_scope().await?;
+            self.ensure_personal_drive_sync_scope().await?;
             self.verify_drive_password_key(revision_key.as_ref().ok_or_else(|| {
                 StorageError::Serialization(
                     "Password snapshots require authenticated revisions.".into(),
@@ -9877,19 +9863,17 @@ impl HostStore {
             };
             let raw =
                 shellumi_core::decrypt_entity::<serde_json::Value>(payload_password, envelope)?;
-            if record.entity_type == shellumi_core::SyncEntityType::Group
-                && [
-                    "parent_group",
-                    "parent_id",
-                    "windows_identity_id",
-                    "windows_identity_sync_id",
-                ]
-                .iter()
-                .any(|field| raw.get(*field).is_some_and(|value| !value.is_null()))
-            {
-                return Err(StorageError::Serialization(
-                    "Extended cloud group format is not supported.".into(),
-                ));
+            if record.entity_type == shellumi_core::SyncEntityType::Group {
+                let has = |field| raw.get(field).is_some_and(|value| !value.is_null());
+                if has("parent_id")
+                    || has("windows_identity_id")
+                    || (schema != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+                        && (has("parent_group") || has("windows_identity_sync_id")))
+                {
+                    return Err(StorageError::Serialization(
+                        "Unsupported cloud group links; no vault changes applied.".into(),
+                    ));
+                }
             }
             if matches!(
                 record.entity_type,
@@ -9919,6 +9903,7 @@ impl HostStore {
             _ => 4,
         });
 
+        let mut group_links = Vec::new();
         for record in records {
             if record.deleted {
                 continue;
@@ -9934,7 +9919,9 @@ impl HostStore {
             };
             match record.entity_type {
                 shellumi_core::SyncEntityType::Group => {
-                    match shellumi_core::decrypt_entity::<SyncGroupPayload>(passphrase, envelope) {
+                    let raw: serde_json::Value =
+                        shellumi_core::decrypt_entity(passphrase, envelope)?;
+                    match serde_json::from_value::<SyncGroupPayload>(raw.clone()) {
                         Ok(payload) => {
                             let group = HostGroup::new(
                                 &payload.name,
@@ -9947,6 +9934,33 @@ impl HostStore {
                             // The desktop restore already owns a transaction.
                             // Avoid nested transactions and never bind a foreign
                             // numeric credential reference to a local row.
+                            if schema == shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+                                && (raw.get("parent_group").is_some()
+                                    || raw.get("windows_identity_sync_id").is_some())
+                            {
+                                let read_link = |field| -> Result<Option<&str>, StorageError> {
+                                    match raw.get(field) {
+                                        None | Some(serde_json::Value::Null) => Ok(None),
+                                        Some(value) => value.as_str().map(Some).ok_or_else(|| {
+                                            StorageError::Serialization(
+                                                "Invalid group link in snapshot.".into(),
+                                            )
+                                        }),
+                                    }
+                                };
+                                let parent = validated_group(read_link("parent_group")?)?;
+                                let windows_ref = read_link("windows_identity_sync_id")?;
+                                let windows = self
+                                    .resolve_inventory_identity(
+                                        windows_ref,
+                                        shellumi_core::ConnectionProtocol::Rdp,
+                                    )
+                                    .await?;
+                                if windows_ref.is_some() && windows.is_none() {
+                                    return Err(StorageError::InvalidIdentityReference);
+                                }
+                                group_links.push((group.name.clone(), parent, windows));
+                            }
                             let tags = validated_tags(&group.tags)?;
                             let identity_id = self
                                 .resolve_inventory_identity(
@@ -10184,6 +10198,22 @@ impl HostStore {
                 "Sync import rejected {} invalid record payloads",
                 summary.errors.len()
             )));
+        }
+        if !group_links.is_empty() {
+            for (name, parent, windows) in group_links {
+                self.connection.execute(
+                    "UPDATE groups SET parent_group = ?1, windows_identity_id = ?2 WHERE name = ?3 AND vault_id = ?4",
+                    (parent.as_deref(), windows, name.as_str(), self.vault_id().as_str()),
+                ).await?;
+            }
+            let groups: std::collections::BTreeMap<_, _> = self
+                .list_groups()
+                .await?
+                .into_iter()
+                .map(|g| (g.name, g.parent_group))
+                .collect();
+            shellumi_core::group_sync::order_group_links(&groups)
+                .map_err(StorageError::Serialization)?;
         }
         // Restore encrypted vault directory envelope if present in sync payload
         if let Some(enc_dir) = &vault.encrypted_directory {
@@ -17316,7 +17346,7 @@ mod nested_group_tests {
     }
 
     #[tokio::test]
-    async fn group_identity_deletion_and_sync_consent_fail_closed() {
+    async fn group_identity_references_block_deletion_but_not_drive_consent() {
         let mut store = HostStore::open(":memory:").await.unwrap();
         let identity = shellumi_core::NewIdentity::new(
             "Windows login",
@@ -17352,7 +17382,7 @@ mod nested_group_tests {
         assert!(store
             .set_vault_sync_enabled(LEGACY_LOCAL_VAULT_ID, true)
             .await
-            .is_err());
+            .unwrap());
         assert!(store.ensure_portable_groups_supported().await.is_err());
 
         let root = root.with_windows_identity_id(None);
