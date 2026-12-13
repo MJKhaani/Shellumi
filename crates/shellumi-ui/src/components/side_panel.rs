@@ -3,6 +3,9 @@ use super::button::{AppButton, ButtonVariant};
 use crate::theme::{rgb, sidebar_bg, text_primary, ShellumiTheme};
 use gpui::{div, prelude::*, px, Div, ElementId, Hsla, IntoElement, Stateful};
 
+// Fade only the surface; child controls and input occlusion stay unchanged.
+const OVERLAY_BACKGROUND_OPACITY: f32 = 0.60;
+
 /// Mount after the content in a positioned container. Only the panel's own
 /// bounds occlude input; visible content beside it remains interactive.
 pub fn overlay(id: impl Into<ElementId>, viewport_width: f32) -> Stateful<Div> {
@@ -23,7 +26,7 @@ pub fn overlay(id: impl Into<ElementId>, viewport_width: f32) -> Stateful<Div> {
         .rounded_md()
         .border_1()
         .border_color(rgb(ShellumiTheme::SEPARATOR))
-        .bg(Hsla::from(sidebar_bg()).opacity(0.90))
+        .bg(Hsla::from(sidebar_bg()).opacity(OVERLAY_BACKGROUND_OPACITY))
         .text_color(text_primary())
         .shadow_lg()
 }

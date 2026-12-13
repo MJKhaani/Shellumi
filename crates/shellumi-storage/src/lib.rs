@@ -830,6 +830,28 @@ fn portable_winrm_transport_does_not_export_or_create_tls_exceptions() {
     assert_eq!(invalid, r#"{"auth_mode":"ask"}"#);
 }
 
+#[cfg(test)]
+#[test]
+fn synced_host_config_does_not_enable_separate_monitoring() {
+    let incoming = Some(r#"{"auth_mode":"ask","separate_ssh_monitor":true}"#);
+    let merged = merge_synced_protocol_config(None, None, incoming).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&merged).unwrap();
+    assert!(value
+        .get(shellumi_core::host_logo::SEPARATE_SSH_MONITOR_KEY)
+        .is_none());
+    for enabled in [true, false] {
+        let local =
+            serde_json::json!({(shellumi_core::host_logo::SEPARATE_SSH_MONITOR_KEY): enabled})
+                .to_string();
+        let merged = merge_synced_protocol_config(Some(&local), None, incoming).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(
+            value[shellumi_core::host_logo::SEPARATE_SSH_MONITOR_KEY],
+            enabled
+        );
+    }
+}
+
 /// Merge an incoming portable host configuration with the receiving device's
 /// local credential references, preserving valid local credentials and
 /// invalidating incompatible ones.
@@ -906,6 +928,14 @@ pub fn merge_synced_protocol_config(
         == Some(true)
     {
         out_map.insert("legacy_rsa_host_key".into(), serde_json::Value::Bool(true));
+    }
+
+    // A sync payload may not enable an additional background login. Keep the
+    // receiving device's explicit override, including a false Cisco override.
+    let monitor_key = shellumi_core::host_logo::SEPARATE_SSH_MONITOR_KEY;
+    out_map.remove(monitor_key);
+    if let Some(enabled) = local_map.get(monitor_key).and_then(|value| value.as_bool()) {
+        out_map.insert(monitor_key.into(), serde_json::Value::Bool(enabled));
     }
 
     if out_map.is_empty() {

@@ -28,6 +28,11 @@ fn generate_key(path: &Path) {
 
 fn scoped_fixture_args(plan: &ConnectionPlan, known_hosts: &Path) -> Vec<String> {
     let mut args = probe_arguments(plan).expect("test connection plan should allow a probe");
+    add_fixture_trust(&mut args, known_hosts);
+    args
+}
+
+fn add_fixture_trust(args: &mut Vec<String>, known_hosts: &Path) {
     let delimiter = args.iter().position(|arg| arg == "--").unwrap();
     args.splice(
         delimiter..delimiter,
@@ -40,7 +45,6 @@ fn scoped_fixture_args(plan: &ConnectionPlan, known_hosts: &Path) -> Vec<String>
             "IdentityAgent=none".into(),
         ],
     );
-    args
 }
 
 #[test]
@@ -263,6 +267,32 @@ fn monitor_acceptance_loopback() {
         )),
         Err::<(), _>(CollectError::AdjunctRefused)
     );
+    // A dedicated login gets an independent session limit, but still
+    // requires the trusted host key and the saved identity.
+    let mut dedicated_plan = plan.clone();
+    add_fixture_trust(&mut dedicated_plan.ssh_arguments, &known_hosts);
+    let dedicated = background_probe(&dedicated_plan).unwrap();
+    let read_dedicated = || {
+        collect_from(|command| {
+            probe_output_with_env(
+                &dedicated.args,
+                command,
+                MAX_OUTPUT,
+                PROBE_TIMEOUT,
+                &running,
+                Some(&dedicated.environment),
+            )
+        })
+    };
+    let (_, sampled) = read_dedicated().expect("dedicated SSH while foreground channel is full");
+    assert!(sampled.total_memory > 0);
+    fs::write(&known_hosts, &wrong_trust).unwrap();
+    assert!(matches!(
+        read_dedicated(),
+        Err(CollectError::BackgroundAuthentication)
+    ));
+    assert_eq!(fs::read_to_string(&known_hosts).unwrap(), wrong_trust);
+    fs::write(&known_hosts, &good_trust).unwrap();
     drop(occupied);
     drop(master);
     // A socket path can survive a disconnect. Verify the passenger does

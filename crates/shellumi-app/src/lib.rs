@@ -2038,6 +2038,7 @@ pub(crate) enum HostEditEvent {
     SetPassphraseUpdateAction(shellumi_core::SecretUpdateAction),
     SetRdColorDepth(u8),
     ToggleLegacyRsaHostKey,
+    SetSeparateSshMonitor(bool),
     ToggleRdViewOnly,
     ToggleRdTlsStrict,
     ToggleRdAudio,

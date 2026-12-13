@@ -680,6 +680,23 @@ impl Shellumi {
                     serde_json::to_string(&config).ok()
                 };
             }
+            HostEditEvent::SetSeparateSshMonitor(enabled) => {
+                if form.protocol != ConnectionProtocol::Ssh {
+                    return;
+                }
+                let mut config = form
+                    .protocol_config
+                    .as_deref()
+                    .and_then(|raw| {
+                        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok()
+                    })
+                    .unwrap_or_default();
+                config.insert(
+                    shellumi_core::host_logo::SEPARATE_SSH_MONITOR_KEY.into(),
+                    serde_json::Value::Bool(enabled),
+                );
+                form.protocol_config = serde_json::to_string(&config).ok();
+            }
             HostEditEvent::ToggleRdViewOnly => {
                 form.rd_view_only = !form.rd_view_only;
             }
@@ -1595,6 +1612,9 @@ impl Shellumi {
                         .unwrap_or_default();
                     if proto != ConnectionProtocol::WinRm {
                         WinRmHostOptions::strip(&mut map);
+                    }
+                    if proto != ConnectionProtocol::Ssh {
+                        map.remove(shellumi_core::host_logo::SEPARATE_SSH_MONITOR_KEY);
                     }
                     for stale_key in [
                         "host_secret_ref",

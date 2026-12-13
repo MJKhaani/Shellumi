@@ -26,7 +26,7 @@ For a quick session, enter `serial:COM3@9600` or `serial:/dev/ttyUSB0@9600` in Q
 
 ## Multi-Terminal Workflow: Tabs, Splits & Broadcast Input
 
-The session title is in the tab bar. The inventory sidebar stays hidden in live sessions, leaving space for the session itself. Use **Show terminal tools** in the upper-right corner to open the floating right-side panel. It covers the right edge without resizing the terminal or changing its rows and columns. The lightly translucent panel closes with **×** or **Esc** when it has focus. Split layouts keep a small label and, when enabled, independent resource graphs in each supported SSH pane. The region below the terminal is reclaimed when no notification is visible. Telnet warnings and active recording or broadcast indicators remain visible.
+The session title is in the tab bar. The inventory sidebar stays hidden in live sessions, leaving space for the session itself. Use **Show terminal tools** in the upper-right corner to open the floating right-side panel. It covers the right edge without resizing the terminal or changing its rows and columns. The translucent panel closes with **×** or **Esc** when it has focus. Split layouts keep a small label and, when enabled, independent resource graphs in each supported SSH pane. The region below the terminal is reclaimed when no notification is visible. Telnet warnings and active recording or broadcast indicators remain visible.
 
 **Terminal tools** has four tabs:
 
@@ -41,6 +41,12 @@ The session title is in the tab bar. The inventory sidebar stays hidden in live 
 - **Scrollback & Search:** Search terminal scrollback with case-sensitive or regex matching and jump between next/previous matches.
 
 ---
+
+### Separate SSH connections for monitoring
+
+In the saved SSH host’s **Advanced Settings**, enable **Use separate SSH connection for terminal monitoring**, save, and reconnect. This applies only when experimental terminal resource monitoring is enabled. Shellumi then opens a bounded, noninteractive SSH connection for each sample while the pane is visible instead of opening a command channel on the main connection. It never types into your terminal. The host must already be trusted and support noninteractive sign-in. If connection sharing is unavailable and the switch is off, Shellumi does not open a monitoring connection. Jump hosts and vault-imported SSH keys are not supported by the separate path.
+
+Recognized Cisco devices, including CDP imports, default to the switch being on. You can override it. This does not enable Cisco resource collection: the sampler still supports Linux and macOS only.
 
 ## Appearance & Keyboard Shortcuts
 

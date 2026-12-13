@@ -3,6 +3,34 @@
 /// Existing protocol metadata key for a non-secret, advisory discovery hint.
 pub const DISCOVERED_HOST_LOGO_KEY: &str = "discovered_host_logo";
 
+/// Device-local override; absence follows the recognized platform default.
+pub const SEPARATE_SSH_MONITOR_KEY: &str = "separate_ssh_monitor";
+
+pub fn is_cisco(icon: Option<&str>) -> bool {
+    matches!(
+        icon,
+        Some("os_cisco_switch" | "os_cisco_ios" | "os_cisco_nxos")
+    )
+}
+
+pub fn separate_ssh_monitor(config: Option<&str>, recognized_icon: Option<&str>) -> bool {
+    let config = config.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+    let fallback = || {
+        is_cisco(recognized_icon)
+            || config.as_ref().is_some_and(|value| {
+                is_cisco(
+                    value
+                        .get(DISCOVERED_HOST_LOGO_KEY)
+                        .and_then(|entry| entry.as_str()),
+                )
+            })
+    };
+    config
+        .as_ref()
+        .and_then(|value| value.get(SEPARATE_SSH_MONITOR_KEY)?.as_bool())
+        .unwrap_or_else(fallback)
+}
+
 pub const HOST_LOGOS: &[(&str, &str)] = &[
     ("server", "Generic server"),
     ("os_linux", "Linux"),
@@ -49,6 +77,27 @@ pub fn label(icon: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cisco_default_respects_an_explicit_off_and_non_cisco_defaults_off() {
+        assert!(separate_ssh_monitor(None, Some("os_cisco_ios")));
+        assert!(separate_ssh_monitor(
+            Some(r#"{"discovered_host_logo":"os_cisco_nxos"}"#),
+            None
+        ));
+        assert!(!separate_ssh_monitor(
+            Some(r#"{"separate_ssh_monitor":false}"#),
+            Some("os_cisco_ios")
+        ));
+        assert!(!separate_ssh_monitor(
+            Some(r#"{"separate_ssh_monitor":"yes"}"#),
+            Some("os_ubuntu")
+        ));
+        assert!(separate_ssh_monitor(
+            Some(r#"{"separate_ssh_monitor":true}"#),
+            None
+        ));
+    }
 
     #[test]
     fn accepts_only_icon_pack_identifiers() {

@@ -659,6 +659,46 @@ impl Shellumi {
         {
             let mut advanced = div().w_full().min_w_0().flex().flex_col().gap_3();
             if proto == ConnectionProtocol::Ssh {
+                let detected = match &self.hosts {
+                    crate::HostState::Loaded(hosts) => hosts
+                        .iter()
+                        .find(|host| Some(host.id) == form.id)
+                        .and_then(|host| self.detected_host_logo(host)),
+                    _ => None,
+                };
+                let config = form.protocol_config.as_deref();
+                let cisco = [
+                    form.host_logo,
+                    detected,
+                    crate::host_logo::discovered_logo(config),
+                ]
+                .into_iter()
+                .any(shellumi_core::host_logo::is_cisco);
+                let separate = shellumi_core::host_logo::separate_ssh_monitor(
+                    config,
+                    cisco.then_some("os_cisco_switch"),
+                );
+                advanced = advanced
+                    .child(
+                        crate::ui::components::toggle_switch(
+                            "ssh-separate-terminal-monitor",
+                            separate,
+                            "Use separate SSH connection for terminal monitoring",
+                        )
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.apply_host_edit(draft_gen, crate::HostEditEvent::SetSeparateSshMonitor(!separate), cx);
+                        })),
+                    )
+                    .child(inline_notice(
+                        None,
+                        if cisco {
+                            "Defaults on for Cisco devices. Cisco resource collection is still unavailable."
+                        } else {
+                            "Uses a separate sign-in rather than a channel on this session. Requires trusted SSH and noninteractive credentials. Save and reconnect to apply."
+                        },
+                        true,
+                    ));
                 let enabled = shellumi_core::connection::legacy_rsa_host_key_enabled(
                     form.protocol_config.as_deref(),
                 );

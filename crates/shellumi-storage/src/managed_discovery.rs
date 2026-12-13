@@ -370,6 +370,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn imported_discovered_cisco_ssh_defaults_to_separate_monitoring() {
+        let mut store = HostStore::open(":memory:").await.unwrap();
+        let identity = identity(&mut store, "Switch login").await;
+        let mut switch = row("cdp/seed/switch1", "192.0.2.15");
+        switch.host = None;
+        switch.os_icon = Some("os_cisco_ios".into());
+        switch.rdp = false;
+        assert_eq!(
+            store
+                .import_managed_discovery("Switches", Some(identity), None, &[switch])
+                .await
+                .unwrap(),
+            1
+        );
+        let hosts = store.list().await.unwrap();
+        assert!(shellumi_core::host_logo::separate_ssh_monitor(
+            hosts[0].protocol_config.as_deref(),
+            None,
+        ));
+    }
+
+    #[tokio::test]
     async fn discovery_import_is_idempotent_and_refuses_silent_vm_moves() {
         let mut store = HostStore::open(":memory:").await.unwrap();
         let ssh_identity = identity(&mut store, "SSH").await;

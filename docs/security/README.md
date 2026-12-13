@@ -50,6 +50,17 @@ saved host before using it. Monitoring uses a fixed read-only command on
 the authenticated session only after opt-in. Commands entered in the window run in the authenticated remote session, not
 in the local helper; output is bounded and not added to recordings.
 
+## Separate SSH resource monitoring
+
+This device-local host setting permits a fresh SSH login per sample for a
+supported direct SSH target. Unknown or changed host keys fail closed. The
+process cannot forward the agent, modify host trust, prompt in the terminal, or
+reuse user SSH routing configuration. It may use the existing targeted
+credential helper for an eligible saved credential, but never sends those
+secrets to the terminal or logs. Imported/synchronized host settings cannot
+turn on this override. Cisco classification chooses only the UI default;
+Cisco metrics remain disabled.
+
 ## Reading saved SSH shell history
 
 **Load host history** is explicit and display-only. The reader checks the

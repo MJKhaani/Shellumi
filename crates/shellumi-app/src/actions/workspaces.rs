@@ -6,7 +6,7 @@ use shellumi_core::{connection::ConnectionPlan, workspace::WorkspaceSplitTree};
 
 struct WorkspaceLaunch {
     launch: TerminalLaunch,
-    adjunct: Option<(ConnectionPlan, MonitorSocket)>,
+    adjunct: Option<(ConnectionPlan, Option<MonitorSocket>)>,
 }
 
 enum PreparedWorkspacePane {
@@ -472,7 +472,7 @@ impl Shellumi {
                                         let launch = askpass::command("ssh", args, &plan)?.into();
                                         Ok::<_, String>(WorkspaceLaunch {
                                             launch,
-                                            adjunct: socket.map(|socket| (plan, socket)),
+                                            adjunct: Some((plan, socket)),
                                         })
                                     })
                                     .await?;
@@ -817,7 +817,7 @@ impl Shellumi {
                     _ => None,
                 };
                 if let Some(saved) = saved {
-                    self.register_terminal_resource_plan(pane_id, &plan, &saved, Some(socket));
+                    self.register_terminal_resource_plan(pane_id, &plan, &saved, socket);
                 }
             }
             panes.push(pane);

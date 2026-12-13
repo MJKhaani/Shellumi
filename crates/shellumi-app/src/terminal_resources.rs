@@ -183,10 +183,25 @@ impl AdjunctGate {
 struct TerminalPlan {
     adjunct: AdjunctGate,
     args: Result<Arc<[String]>, CollectError>,
+    background: Option<Result<BackgroundProbe, CollectError>>,
     saved_destination: SshDestination,
     host_revision: u64,
     socket: Option<MonitorSocket>,
     vault: String,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct BackgroundProbe {
+    args: Arc<[String]>,
+    environment: Arc<[(String, String)]>,
+}
+
+impl std::fmt::Debug for BackgroundProbe {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BackgroundProbe")
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -229,6 +244,7 @@ struct Scope {
     host_revision: u64,
     interval: Duration,
     args: Result<Arc<[String]>, CollectError>,
+    background: Option<Result<BackgroundProbe, CollectError>>,
 }
 
 #[derive(Default)]
@@ -347,6 +363,10 @@ enum CollectError {
     AdjunctBusy,
     AwaitingSsh,
     UnsupportedPlatform,
+    CiscoUnavailable,
+    BackgroundAuthentication,
+    BackgroundRouteUnsupported,
+    SharedChannelUnavailable,
     Timeout,
     Cancelled,
 }
@@ -366,6 +386,10 @@ impl CollectError {
             Self::AdjunctBusy => "Waiting for the other SSH probe.",
             Self::AwaitingSsh => "Waiting for the terminal to finish SSH authentication.",
             Self::UnsupportedPlatform => "Resource monitoring is available only for Linux and macOS SSH hosts.",
+            Self::CiscoUnavailable => "Resource monitoring is not available for Cisco devices yet.",
+            Self::SharedChannelUnavailable => "This SSH client cannot reuse the session. Enable separate SSH monitoring in the host’s Advanced Settings and reconnect.",
+            Self::BackgroundRouteUnsupported => "Separate SSH monitoring requires a direct saved SSH host, without a jump host.",
+            Self::BackgroundAuthentication => "Background SSH sign-in failed. Check the host’s saved sign-in method and trust.",
             Self::Timeout => "Metrics request timed out.",
             Self::Cancelled => "Metrics request stopped.",
         }
@@ -634,6 +658,73 @@ fn probe_arguments(plan: &ConnectionPlan) -> Result<Vec<String>, CollectError> {
     Ok(args)
 }
 
+/// A separate noninteractive session must not discover a route, change
+/// host trust, reuse user SSH config, or attach to any control master.
+fn background_probe(plan: &ConnectionPlan) -> Result<BackgroundProbe, CollectError> {
+    if plan.jump_host.is_some() {
+        return Err(CollectError::BackgroundRouteUnsupported);
+    }
+    let credentials = plan.uses_askpass();
+    let environment =
+        crate::askpass::environment(plan).map_err(|_| CollectError::BackgroundAuthentication)?;
+    let mut args: Vec<String> = [
+        "-F",
+        "none",
+        "-T",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "NoHostAuthenticationForLocalhost=no",
+        "-o",
+        "ControlMaster=no",
+        "-o",
+        "ControlPath=none",
+        "-o",
+        "ControlPersist=no",
+        "-o",
+        "ProxyCommand=none",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "ForwardAgent=no",
+        "-o",
+        "ForwardX11=no",
+        "-o",
+        "UpdateHostKeys=no",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+        "KbdInteractiveAuthentication=no",
+        "-o",
+        "ConnectTimeout=4",
+        "-o",
+        "ConnectionAttempts=1",
+        "-o",
+        "NumberOfPasswordPrompts=1",
+        "-o",
+        if credentials {
+            "BatchMode=no"
+        } else {
+            "BatchMode=yes"
+        },
+        "-o",
+        if plan.password_ref.is_some() {
+            "PasswordAuthentication=yes"
+        } else {
+            "PasswordAuthentication=no"
+        },
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    // Preserve the saved identity and any foreground-approved compatibility.
+    args.extend(plan.ssh_arguments.iter().cloned());
+    Ok(BackgroundProbe {
+        args: args.into(),
+        environment: environment.into(),
+    })
+}
+
 fn multiplex_socket_ready(args: &[String]) -> bool {
     let socket = args
         .windows(2)
@@ -668,6 +759,17 @@ fn probe_output_with_deadline(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, CollectError> {
+    probe_output_with_env(args, command, limit, timeout, cancel, None)
+}
+
+fn probe_output_with_env(
+    args: &[String],
+    command: &'static str,
+    limit: usize,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    environment: Option<&[(String, String)]>,
+) -> Result<Vec<u8>, CollectError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(CollectError::Cancelled);
     }
@@ -679,6 +781,12 @@ fn probe_output_with_deadline(
         .arg(command)
         .env("SSH_ASKPASS_REQUIRE", "never")
         .env_remove("SSH_ASKPASS")
+        .envs(
+            environment
+                .unwrap_or_default()
+                .iter()
+                .map(|(key, value)| (key, value)),
+        )
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -724,6 +832,14 @@ fn probe_output_with_deadline(
         // command channel. Recognize only explicit channel rejection phrases.
         let diagnostic = diagnostic.map_err(|_| CollectError::Connection)?;
         let detail = String::from_utf8_lossy(&diagnostic);
+        if environment.is_some()
+            && (detail.contains("Permission denied")
+                || detail.contains("Host key verification failed")
+                || detail.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+                || detail.contains("SSH credential helper"))
+        {
+            return Err(CollectError::BackgroundAuthentication);
+        }
         return Err(probe_failure(status.code(), &detail));
     }
     let output = output.map_err(|_| CollectError::Connection)?;
@@ -836,6 +952,8 @@ fn parse_host_logo(output: &[u8]) -> Option<&'static str> {
     }
     match lines.next()? {
         "Darwin" => Some("os_macos"),
+        "NX-OS" => Some("os_cisco_nxos"),
+        "Cisco IOS" | "Cisco IOS XE" => Some("os_cisco_ios"),
         "FreeBSD" => Some("os_freebsd"),
         "OpenBSD" => Some("os_openbsd"),
         "NetBSD" => Some("os_netbsd"),
@@ -881,7 +999,32 @@ impl Shellumi {
         if !self.terminal_resources_enabled() {
             return None;
         }
-        self.ssh_adjunct_scope(pane_id)
+        let mut scope = self.ssh_adjunct_scope(pane_id)?;
+        let HostState::Loaded(hosts) = &self.hosts else {
+            return None;
+        };
+        let host = hosts.iter().find(|host| host.id == scope.host)?;
+        let plan = self.terminal_resources.plans.get(&pane_id)?;
+        if self.monitor_host_is_cisco(host) {
+            scope.args = Err(CollectError::CiscoUnavailable);
+        } else if plan.background.is_some() {
+            scope.background = plan.background.clone();
+        } else if plan.socket.is_none() {
+            // Off means no extra login, even when OpenSSH cannot multiplex.
+            scope.args = Err(CollectError::SharedChannelUnavailable);
+        }
+        Some(scope)
+    }
+
+    fn monitor_host_is_cisco(&self, host: &SavedHost) -> bool {
+        let config = host.protocol_config.as_deref();
+        [
+            crate::host_logo::manual_logo(config),
+            crate::host_logo::discovered_logo(config),
+            self.detected_host_logo(host),
+        ]
+        .into_iter()
+        .any(shellumi_core::host_logo::is_cisco)
     }
 
     fn ssh_adjunct_scope(&self, pane_id: u64) -> Option<Scope> {
@@ -930,6 +1073,7 @@ impl Shellumi {
                 .terminal_resources_interval()
                 .clamp(Duration::from_secs(5), Duration::from_secs(300)),
             args: plan.args.clone(),
+            background: None,
         })
     }
 
@@ -946,11 +1090,18 @@ impl Shellumi {
             Some(socket) => Ok(socket.probe_args(&plan.destination)),
             None => probe_arguments(plan).map(Arc::from),
         };
+        let background = shellumi_core::host_logo::separate_ssh_monitor(
+            host.protocol_config.as_deref(),
+            self.monitor_host_is_cisco(host)
+                .then_some("os_cisco_switch"),
+        )
+        .then(|| background_probe(plan));
         self.terminal_resources.plans.insert(
             pane_id,
             TerminalPlan {
                 adjunct: AdjunctGate::default(),
                 args,
+                background,
                 saved_destination: host.destination.clone(),
                 host_revision: self
                     .connection_ops
@@ -1000,6 +1151,9 @@ impl Shellumi {
         let host = hosts.iter().find(|host| Some(host.id) == pane.host_id)?;
         if host.protocol() != shellumi_core::ConnectionProtocol::Ssh
             || crate::host_logo::manual_logo(host.protocol_config.as_deref()).is_some()
+            || shellumi_core::host_logo::is_cisco(crate::host_logo::discovered_logo(
+                host.protocol_config.as_deref(),
+            ))
         {
             return None;
         }
@@ -1158,16 +1312,21 @@ impl Shellumi {
 
     fn start_pane_monitor(&mut self, pane_id: u64, scope: Scope, cx: &mut Context<Self>) {
         let mut monitor = PaneMonitor::new(scope.clone());
-        if scope.adjunct.refusal_latched() {
-            monitor.status = Some(CollectError::AdjunctRefused.message());
+        let setup_error = match &scope.background {
+            Some(Ok(_)) => None,
+            Some(Err(reason)) => Some(*reason),
+            None => scope.args.as_ref().err().copied().or_else(|| {
+                scope
+                    .adjunct
+                    .refusal_latched()
+                    .then_some(CollectError::AdjunctRefused)
+            }),
+        };
+        if let Some(reason) = setup_error {
+            monitor.status = Some(reason.message());
             self.terminal_resources.panes.insert(pane_id, monitor);
             return;
         }
-        let Ok(args) = scope.args.clone() else {
-            monitor.status = Some(CollectError::Unsupported.message());
-            self.terminal_resources.panes.insert(pane_id, monitor);
-            return;
-        };
         let cancel = Arc::new(AtomicBool::new(false));
         monitor.cancel = Some(cancel.clone());
         self.terminal_resources.panes.insert(pane_id, monitor);
@@ -1175,14 +1334,38 @@ impl Shellumi {
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
-            let args = args.clone();
+            let args = scope.args.clone();
+            let background = scope.background.clone();
             let adjunct = scope.adjunct.clone();
             let request_cancel = cancel.clone();
             let result = cx
                 .background_executor()
-                .spawn(
-                    async move { adjunct.run(&request_cancel, || collect(&args, &request_cancel)) },
-                )
+                .spawn(async move {
+                    if let Some(background) = background {
+                        let background = background?;
+                        // If the foreground has a private control socket, wait until
+                        // the interactive SSH connection has authenticated first.
+                        if args
+                            .as_ref()
+                            .is_ok_and(|args| !multiplex_socket_ready(args))
+                        {
+                            return Err(CollectError::AwaitingSsh);
+                        }
+                        collect_from(|command| {
+                            probe_output_with_env(
+                                &background.args,
+                                command,
+                                MAX_OUTPUT,
+                                PROBE_TIMEOUT,
+                                &request_cancel,
+                                Some(&background.environment),
+                            )
+                        })
+                    } else {
+                        let args = args?;
+                        adjunct.run(&request_cancel, || collect(&args, &request_cancel))
+                    }
+                })
                 .await;
             let delay = weak.update(cx, |app, cx| {
                 let current = app.terminal_resources_scope(pane_id);
@@ -1221,6 +1404,9 @@ impl Shellumi {
                                 | CollectError::RemoteCommand
                                 | CollectError::AdjunctRefused
                                 | CollectError::UnsupportedPlatform
+                                | CollectError::CiscoUnavailable
+                                | CollectError::BackgroundAuthentication
+                                | CollectError::BackgroundRouteUnsupported
                         ) {
                             cx.notify();
                             return None;
@@ -1596,6 +1782,7 @@ mod resource_bar_tests {
             host_revision: 0,
             interval: Duration::from_secs(5),
             args: Err(CollectError::Unsupported),
+            background: None,
         };
         let mut resources = TerminalResources::default();
         let mut desired = BTreeMap::new();
@@ -1668,6 +1855,35 @@ mod tests {
     use super::*;
 
     const FIXTURE: &str = "shellumi-linux-v1\ncpu 100 0 20 800 5 1 2 3 10 5\ncpu0 100 0 20 800\n\n--memory--\nMemTotal: 4096 kB\nMemAvailable: 2048 kB\n\n--network--\n lo: 500 0 0 0 0 0 0 0 800\n eth0: 100 0 0 0 0 0 0 0 200\n";
+
+    #[test]
+    fn separate_monitor_never_uses_mux_or_allows_unknown_host_keys() {
+        let destination = SshDestination::new("test.example", "tester", 2222).unwrap();
+        let plan = ConnectionPlan::new(destination.clone(), None, None).unwrap();
+        let probe = background_probe(&plan).unwrap();
+        for expected in [
+            "StrictHostKeyChecking=yes",
+            "NoHostAuthenticationForLocalhost=no",
+            "ControlPath=none",
+            "ControlMaster=no",
+            "ForwardAgent=no",
+            "BatchMode=yes",
+            "PasswordAuthentication=no",
+            "KbdInteractiveAuthentication=no",
+        ] {
+            assert!(probe.args.iter().any(|arg| arg == expected));
+        }
+        assert!(!probe.args.iter().any(|arg| arg == "-S"));
+        assert!(probe.environment.is_empty());
+        assert!(background_probe(
+            &ConnectionPlan::new(destination, None, Some("jumphost")).unwrap()
+        )
+        .is_err());
+        assert_eq!(
+            parse_host_logo(b"shellumi-os-v1\nNX-OS\n"),
+            Some("os_cisco_nxos")
+        );
+    }
 
     #[test]
     fn darwin_uses_second_cpu_sample_and_link_layer_interface_totals() {

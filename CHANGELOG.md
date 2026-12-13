@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Make floating session tools more translucent and add a per-host separate SSH route for terminal resource monitoring.
 - Use consistent terminal command buttons and let supported SSH sessions read saved Bash or Zsh history on demand.
 - Generate hardware-backed FIDO2 SSH keys from Keychain using local OpenSSH prompts and device-local key handles.
 - Reclaim the inventory sidebar in live sessions; center the empty Snippets and History states in floating tools.
