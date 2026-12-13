@@ -9,7 +9,7 @@ impl Shellumi {
         };
         let list_mode = self.desktop.snippets_list;
         use crate::ui::icon::{Icon, IconName};
-        use shellumi_ui::components::button::{AppButton, ButtonVariant};
+        use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 
         let action_bar = inventory_toolbar(
             "snippets-action-bar",
@@ -345,7 +345,30 @@ impl Shellumi {
                             ),
                     );
         }
-        let content = if self.snippets.is_empty() {
+        let content = if self.can_import_starter_snippets() {
+            let importing =
+                self.desktop.starter_snippets_import_generation == Some(self.vault_load_generation);
+            self.vault_inventory_empty(
+                IconName::Snippets,
+                "No snippets yet",
+                "Start with 12 read-only commands for PowerShell, CMD, Bash, and Zsh. Importing won't run them.",
+            ).child(
+                if importing {
+                    AppButton::disabled("Importing…", ButtonSize::Md).into_any_element()
+                } else {
+                    AppButton::responsive_toolbar(
+                        "import-starter-snippets",
+                        Icon::new(IconName::Snippets).size(16.0),
+                        "Import starter snippets",
+                        ButtonVariant::Secondary,
+                        false,
+                        false,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| app.import_starter_snippets(cx)))
+                    .into_any_element()
+                },
+            )
+        } else if self.snippets.is_empty() {
             self.vault_inventory_empty(
                 IconName::Snippets,
                 "No snippets yet",

@@ -12,7 +12,7 @@ Shellumi uses local async **Turso** (`turso`) SQLite databases with experimental
 | :--- | :--- |
 | `hosts`, `groups`, `identities` | Vault-scoped inventory; Schema 32 adds `sync_id` and `unresolved_identity_sync_id` / `unresolved_identity_name` / `auth_dependency_unresolved` |
 | `vault_host_passwords` (Schema 36) | Encrypted password envelopes bound to the vault and host, not plaintext or OS credential references |
-| `snippets`, `tunnels`, `workspaces` | Reusable scripts, SSH port-forwarding rules, and saved multi-session layouts |
+| `snippets`, `tunnels`, `workspaces` | Vault-scoped reusable scripts, SSH port-forwarding rules, and saved multi-session layouts. Starter snippet import checks for an empty library and inserts the set in one transaction |
 | `sftp_transfers`, `session_recordings` | Transfer history and opt-in Asciicast v2 recording metadata |
 | `cloud_providers`, `discovered_hosts` | Local infrastructure provider records and merged discovery inventory |
 | `credential_operations` (Schema 31) | Crash-safe journal (`Planned` → `Staged` → `Committed` → `Completed`/`RolledBack`) for OS credential mutations |

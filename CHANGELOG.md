@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Offer 12 optional read-only starter snippets for PowerShell, CMD, Bash, and Zsh in an empty personal vault.
 - Keep only Open group, Edit, and Remove in the Group Inspector footer.
 - Replace long group Inspector lists with counts and up to five frequently opened hosts.
 - Add experimental IOS, IOS XE, and NX-OS resource monitoring through an isolated, trusted SSH CLI.

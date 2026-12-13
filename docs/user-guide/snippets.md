@@ -13,6 +13,12 @@ Snippets are reusable, parameterized command templates stored inside your encryp
 
 ---
 
+## Import the starter collection
+
+When an unlocked personal vault has no snippets, open **Snippets → Import starter snippets**. The optional collection adds three read-only commands each for **PowerShell**, **CMD**, **Bash**, and **Zsh**. None run on import. Choose the entry for the shell you are actually using; the pack is not filtered by operating system.
+
+Imported commands are ordinary editable snippets in the active vault, tagged **Starter** and by shell. The button hides when the vault has snippets (even if a search finds none). Import does not overwrite existing snippets and is not offered in Shellumi Server vaults.
+
 ## Step-by-Step: Creating & Parameterizing Snippets
 
 1. Click **New Snippet** in **Snippets**.

@@ -2,6 +2,85 @@
 use super::*;
 
 impl Shellumi {
+    pub(crate) fn can_import_starter_snippets(&self) -> bool {
+        self.snippets.is_empty()
+            && self.unlock_vault_modal.is_none()
+            && matches!(self.hosts, HostState::Loaded(_))
+            && !self.is_active_vault_remote()
+    }
+
+    pub(crate) fn import_starter_snippets(&mut self, cx: &mut Context<Self>) {
+        let generation = self.vault_load_generation;
+        if !self.can_import_starter_snippets()
+            || self.desktop.starter_snippets_import_generation == Some(generation)
+        {
+            return;
+        }
+        let Some(path) = self.active_vault_db_path() else {
+            return;
+        };
+        let Ok(vault) = shellumi_core::VaultId::new(&self.active_vault_id) else {
+            return;
+        };
+        let vault_id = self.active_vault_id.clone();
+        let key = self.active_vault_key();
+        self.desktop.starter_snippets_import_generation = Some(generation);
+        cx.notify();
+        let import = cx.background_executor().spawn(async move {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .map_err(|error| error.to_string())?;
+            runtime.block_on(async move {
+                let mut store = HostStore::open_existing_with_key(&path, key.as_ref())
+                    .await
+                    .map_err(|error| error.to_string())?;
+                store.set_vault_id(vault);
+                let count = store
+                    .import_starter_snippets()
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok::<_, String>((count, store.list_snippets().await))
+            })
+        });
+        cx.spawn(async move |app, cx| {
+            let result = import.await;
+            let _ = app.update(cx, |app, cx| {
+                if app.active_vault_id != vault_id || app.vault_load_generation != generation {
+                    tracing::debug!("Ignoring starter snippet result after vault change");
+                    return;
+                }
+                app.desktop.starter_snippets_import_generation = None;
+                match result {
+                    Ok((count, Ok(snippets))) => {
+                        app.snippets = snippets;
+                        app.desktop.message = Some(if count == 0 {
+                            "Starter snippets weren’t imported because this vault already has snippets.".into()
+                        } else {
+                            app.desktop.snippet_tag = None;
+                            if app.page == Some("Snippets") {
+                                app.desktop.search.update(cx, |input, cx| input.set_value("", cx));
+                            }
+                            format!("Imported {count} starter snippets.")
+                        });
+                    }
+                    Ok((count, Err(_))) => {
+                        tracing::warn!(count, "Could not reload snippets after checking starter import");
+                        app.desktop.message = Some(if count == 0 {
+                            "This vault already has snippets. Reopen the vault to refresh the list.".into()
+                        } else {
+                            format!("Imported {count} starter snippets. Reopen the vault to refresh the list.")
+                        });
+                    }
+                    Err(error) => {
+                        tracing::warn!("Could not import starter snippets");
+                        app.desktop.message = Some(format!("Could not import starter snippets: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     pub(crate) fn insert_snippet(
         &mut self,
         snippet_id: i64,

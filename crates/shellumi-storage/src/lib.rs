@@ -12,6 +12,7 @@ mod group_portability;
 pub mod migration;
 mod schema_upgrade;
 pub mod server_sync;
+mod starter_snippets;
 use base64::Engine;
 pub use discard::{
     DiscardBackupReport, DiscardConfirmation, DiscardJournal, DiscardPhase, DiscardReport,
