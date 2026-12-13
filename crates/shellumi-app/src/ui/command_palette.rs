@@ -181,7 +181,7 @@ impl Shellumi {
                     PaletteAction::ExportAnsibleInventory => "export",
                     PaletteAction::RunDiagnostics | PaletteAction::RunBenchmarks => "diagnostics",
                     PaletteAction::OpenMobileSimulator => "mobile",
-                    PaletteAction::OpenShellIntegrationModal => "terminal",
+                    PaletteAction::OpenShellIntegrationSettings => "terminal",
                     PaletteAction::OpenSessionRecordings => "log",
                     PaletteAction::OpenVaultInNewWindow { .. }
                     | PaletteAction::LockActiveVault

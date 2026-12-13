@@ -17,6 +17,7 @@ impl Shellumi {
             ("Keyboard Shortcuts", "remote_keyboard", ""),
             ("Connections", "connect", "CONNECTIONS"),
             ("Terminal", "terminal", ""),
+            (SHELL_INTEGRATION_SETTINGS, "terminal", ""),
             ("Files", "sftp", ""),
             ("Security", "security_audit", "DATA & SECURITY"),
             ("Session Recording", "session_record", ""),
@@ -97,9 +98,11 @@ impl Shellumi {
                         },
                     ),
             )
-            .child(muted(
-                "Application preferences are device-local. Security, recording consent and synchronization policy remain vault-specific.",
-            ));
+            .child(muted(if self.desktop.settings_section == SHELL_INTEGRATION_SETTINGS {
+                "Set up shell hooks and explore how Shellumi understands terminal prompts."
+            } else {
+                "Application preferences are device-local. Security, recording consent and synchronization policy remain vault-specific."
+            }));
         // Give both columns a definite width. Intrinsic-width flex-wrap rows
         // can collapse read-only text controls and overlap neighboring rows.
         let row = |title: &'static str, description: String, control: gpui::AnyElement| {
@@ -411,16 +414,10 @@ impl Shellumi {
                             app.change_preference("font_ligatures", 0, cx)
                         }))
                         .into_any_element(),
-                    ))
-                    .child(
-                        button(
-                            "open-integration-settings",
-                            "Shell integration and autocomplete",
-                        )
-                        .on_click(
-                            cx.listener(|app, _, _, cx| app.open_shell_integration_modal(cx)),
-                        ),
-                    );
+                    ));
+            }
+            SHELL_INTEGRATION_SETTINGS => {
+                content = content.child(self.render_shell_integration_settings(cx));
             }
             "Files" => {
                 content = content.child(row(
@@ -1313,7 +1310,8 @@ fn settings_keywords(section: &str) -> &'static str {
         "Notifications" => "notifications native os test alerts permissions",
         "General" => "general startup overview hosts local data setup wizard tray icon background keep running",
         "Appearance" => "appearance interface ui font size color scheme theme animations reduce motion",
-        "Terminal" => "terminal theme dracula nord solarized font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection autocomplete shell integration",
+        "Terminal" => "terminal theme dracula nord solarized font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection",
+        SHELL_INTEGRATION_SETTINGS => "shell integration autocomplete hooks bash zsh fish osc 133 osc133 prompt directory cwd password",
         "Connections" => "connections ssh sshv1 plink legacy algorithms cisco rdp vnc mosh telnet serial open ssh agent forwarding protocol",
         "Files" => "files sftp hidden files browser",
         "Security" => "security privacy host key verification osc 52 clipboard",

@@ -67,7 +67,7 @@ Recognized Cisco devices, including CDP imports, default to the switch being on.
 ## Shell Integration, Autocomplete & Session Recording (Implemented vs. Planned)
 
 - **Implemented:**
-  - Reversible shell hooks via `shellumi-cli shell-hook <bash|zsh|fish|powershell>`.
+  - In **Settings → Shell Integration**, preview Bash, Zsh, and Fish hooks or copy the setup line for the machine running that shell. The app does not modify local or remote shell configuration. To see live prompt markers from a pane, open **Open Shell Integration Settings** from the Command Palette while the terminal is active. The CLI also offers `shellumi-cli shell-hook powershell`.
   - `AutocompleteEngine` (`shellumi-cli complete`) and `PasswordPromptDetector` (`shellumi-cli prompt-detect`).
   - Session recording/playback/redaction (`.cast` format) in [Session Recording](session-recording.md).
 - **Planned:** Full inline GUI autocomplete popup integration and optional AI command assistant (`REQ-AI-001`..`003`).

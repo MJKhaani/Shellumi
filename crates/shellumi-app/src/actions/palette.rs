@@ -51,7 +51,7 @@ impl PaletteContext {
             | PaletteAction::RunDiagnostics
             | PaletteAction::RunBenchmarks
             | PaletteAction::OpenMobileSimulator
-            | PaletteAction::OpenShellIntegrationModal
+            | PaletteAction::OpenShellIntegrationSettings
             | PaletteAction::OpenSessionRecordings
             | PaletteAction::OpenVaultInNewWindow { .. } => true,
         }
@@ -460,8 +460,8 @@ impl Shellumi {
             PaletteAction::OpenMobileSimulator => {
                 self.open_mobile_modal(cx);
             }
-            PaletteAction::OpenShellIntegrationModal => {
-                self.open_shell_integration_modal(cx);
+            PaletteAction::OpenShellIntegrationSettings => {
+                self.navigate_page(SHELL_INTEGRATION_SETTINGS, Some(window), cx);
             }
             PaletteAction::OpenSessionRecordings => {
                 self.navigate_page("Session Logs", Some(window), cx);

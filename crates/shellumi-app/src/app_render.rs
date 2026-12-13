@@ -1805,9 +1805,6 @@ impl Shellumi {
         if let Some(modal) = &self.mobile_modal {
             result = result.child(self.render_mobile_modal(modal, cx));
         }
-        if let Some(modal) = &self.shell_integration_modal {
-            result = result.child(self.render_shell_integration_modal(modal, cx));
-        }
         if let Some(modal) = &self.create_vault_modal {
             result = result.child(self.render_create_vault_modal(modal, cx));
         }

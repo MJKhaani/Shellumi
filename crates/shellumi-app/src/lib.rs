@@ -105,7 +105,7 @@ use shellumi_core::{
     BatchExecutionPlan, BatchExecutionSummary, BatchHostStatus, BatchHostTarget, BatchPolicy,
     BatchRunner, BenchmarkReport, BenchmarkRunner, BenchmarkStatus, BroadcastManager,
     BroadcastSafetyCheck, CastPlaybackEngine, CloudProviderConfig, CloudProviderKind,
-    CompletionItem, CompletionKind, ConflictItemView, ConflictResolutionChoice, ConnectionProtocol,
+    CompletionItem, ConflictItemView, ConflictResolutionChoice, ConnectionProtocol,
     DiagnosticStatus, DiagnosticsReport, DiagnosticsRunner, FileEntry, FileKind, ForwardingType,
     GoogleDriveSyncClient, HostExportItem, MobileLifecycleEvent, MobileLifecycleManager,
     MobilePlatform, MobileSessionState, MoshConfig, MultiplayerSession, PaletteAction,
@@ -743,6 +743,8 @@ struct MobileSimulatorModalState {
     input_history: Vec<String>,
 }
 
+const SHELL_INTEGRATION_SETTINGS: &str = "Shell Integration";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ShellIntegrationTab {
     Hooks,
@@ -752,7 +754,8 @@ enum ShellIntegrationTab {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct ShellIntegrationModalState {
+struct ShellIntegrationSettingsState {
+    source_pane: Option<(u64, u64, u64)>,
     active_tab: ShellIntegrationTab,
     selected_shell: String,
     test_prompt_input: String,
@@ -1021,7 +1024,7 @@ struct Shellumi {
     infra_modal: Option<InfraModalState>,
     diagnostics_modal: Option<DiagnosticsModalState>,
     mobile_modal: Option<MobileSimulatorModalState>,
-    shell_integration_modal: Option<ShellIntegrationModalState>,
+    shell_integration_settings: ShellIntegrationSettingsState,
     session_replay_modal: Option<SessionReplayModalState>,
     tunnel_modal: Option<TunnelModalState>,
     create_vault_modal: Option<CreateVaultModalState>,
@@ -2670,7 +2673,7 @@ impl Shellumi {
             infra_modal: None,
             diagnostics_modal: None,
             mobile_modal: None,
-            shell_integration_modal: None,
+            shell_integration_settings: ShellIntegrationSettingsState::default(),
             session_replay_modal: None,
             tunnel_modal: None,
             create_vault_modal: None,

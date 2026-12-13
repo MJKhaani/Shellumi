@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Move shell hook setup, prompt diagnostics, and autocomplete examples into the Shell Integration category in Settings.
 - Dismiss session tools on canvas clicks, start new terminals with tools closed, and simplify remote desktop telemetry. Place Quick Connect beside Hosts view options with a compact popup.
 - Make floating session tools more translucent and add a per-host separate SSH route for terminal resource monitoring.
 - Use consistent terminal command buttons and let supported SSH sessions read saved Bash or Zsh history on demand.

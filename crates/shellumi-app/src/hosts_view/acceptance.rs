@@ -380,7 +380,61 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
         })
         .unwrap();
     handle
-        .update(cx, |_, window, _| window.remove_window())
+        .update(cx, |app, window, cx| {
+            app.open_command_palette(window, cx);
+            app.command_palette
+                .as_ref()
+                .unwrap()
+                .input
+                .update(cx, |input, cx| {
+                    input.set_value("Open Shell Integration Settings", cx);
+                });
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        assert!(window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx));
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, _, cx| {
+            assert_eq!(app.page, Some("Settings"));
+            assert_eq!(
+                app.desktop.settings_section,
+                crate::SHELL_INTEGRATION_SETTINGS
+            );
+            assert!(app.command_palette.is_none());
+            assert_eq!(
+                app.shell_integration_settings.active_tab,
+                crate::ShellIntegrationTab::Hooks
+            );
+            app.set_shell_integration_shell("fish", cx);
+            app.set_shell_integration_tab(crate::ShellIntegrationTab::PasswordDetection, cx);
+            app.update_test_prompt_input("ready for input", cx);
+            assert!(app
+                .shell_integration_settings
+                .detected_prompt_kind
+                .is_none());
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, window, _| {
+            assert_eq!(app.page, Some("Settings"));
+            assert_eq!(app.shell_integration_settings.selected_shell, "fish");
+            assert_eq!(
+                app.shell_integration_settings.active_tab,
+                crate::ShellIntegrationTab::PasswordDetection
+            );
+            println!("SHELL_INTEGRATION_RENDERED_IN_SETTINGS");
+            window.remove_window();
+        })
         .unwrap();
 }
 

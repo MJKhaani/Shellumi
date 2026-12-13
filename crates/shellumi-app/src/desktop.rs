@@ -564,6 +564,30 @@ impl Shellumi {
             return;
         }
 
+        let shell_integration_source = if page == SHELL_INTEGRATION_SETTINGS {
+            self.active_tab_idx
+                .and_then(|index| self.tabs.get(index))
+                .and_then(|tab| {
+                    let pane = tab.panes.get(tab.active_pane_idx)?;
+                    (!pane.security_key_enrollment).then_some((
+                        tab.id,
+                        pane.id,
+                        self.vault_load_generation,
+                    ))
+                })
+        } else {
+            None
+        };
+        let page = if page == SHELL_INTEGRATION_SETTINGS {
+            self.desktop.settings_section = SHELL_INTEGRATION_SETTINGS;
+            self.desktop
+                .settings_search
+                .update(cx, |input, cx| input.set_value("", cx));
+            "Settings"
+        } else {
+            page
+        };
+
         if page != "Settings" {
             self.clear_shared_inventory_editor(cx);
         }
@@ -583,7 +607,10 @@ impl Shellumi {
         self.infra_modal = None;
         self.session_replay_modal = None;
         self.tunnel_modal = None;
-        self.shell_integration_modal = None;
+        self.shell_integration_settings = ShellIntegrationSettingsState {
+            source_pane: shell_integration_source,
+            ..Default::default()
+        };
         self.snippet_modal = None;
         self.batch_modal = None;
         self.diagnostics_modal = None;
@@ -1892,9 +1919,6 @@ impl Shellumi {
         }
         if let Some(modal) = &self.diagnostics_modal {
             root = root.child(self.render_diagnostics_modal(modal, cx));
-        }
-        if let Some(modal) = &self.shell_integration_modal {
-            root = root.child(self.render_shell_integration_modal(modal, cx));
         }
         if let Some(modal) = &self.tunnel_modal {
             if self.page != Some("Port Forwarding") {

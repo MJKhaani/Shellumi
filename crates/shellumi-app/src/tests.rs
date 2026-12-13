@@ -1497,7 +1497,7 @@ fn verifies_mobile_simulator_modal_and_palette_integration() {
 }
 
 #[test]
-fn verifies_shell_integration_modal_and_autocomplete_integration() {
+fn verifies_shell_integration_settings_and_autocomplete_integration() {
     use super::*;
     use shellumi_terminal::Terminal;
 
@@ -1506,32 +1506,19 @@ fn verifies_shell_integration_modal_and_autocomplete_integration() {
     let cmd = registry
         .commands()
         .iter()
-        .find(|c| c.action == PaletteAction::OpenShellIntegrationModal)
+        .find(|c| c.action == PaletteAction::OpenShellIntegrationSettings)
         .expect("should register shell integration command");
 
     assert_eq!(cmd.category, PaletteCategory::Terminal);
-    assert_eq!(cmd.title, "Shell Integration & Autocomplete Setup");
+    assert_eq!(cmd.title, "Open Shell Integration Settings");
     assert!(cmd.keywords.contains(&"osc133".to_string()));
     assert!(cmd.keywords.contains(&"autocomplete".to_string()));
 
-    // 2. Verify modal state and tab transitions
-    let mut modal = ShellIntegrationModalState {
-        active_tab: ShellIntegrationTab::Hooks,
-        selected_shell: "zsh".to_string(),
-        test_prompt_input: "[sudo] password for root:".to_string(),
-        detected_prompt_kind: Some(PasswordPromptKind::Sudo),
-        test_query_input: "git ".to_string(),
-        autocomplete_results: Vec::new(),
-    };
+    // 2. Verify settings defaults
+    let settings = ShellIntegrationSettingsState::default();
 
-    assert_eq!(modal.active_tab, ShellIntegrationTab::Hooks);
-    assert_eq!(modal.selected_shell, "zsh");
-
-    modal.active_tab = ShellIntegrationTab::OscMarkers;
-    assert_eq!(modal.active_tab, ShellIntegrationTab::OscMarkers);
-
-    modal.active_tab = ShellIntegrationTab::PasswordDetection;
-    assert_eq!(modal.active_tab, ShellIntegrationTab::PasswordDetection);
+    assert_eq!(settings.active_tab, ShellIntegrationTab::Hooks);
+    assert_eq!(settings.selected_shell, "zsh");
 
     // 3. Verify hook generation for all supported shells
     let zsh_hook = generate_zsh_hook();
@@ -1548,7 +1535,7 @@ fn verifies_shell_integration_modal_and_autocomplete_integration() {
     assert!(fish_hook.contains("fish_prompt"));
 
     // 4. Verify password prompt classification in app context
-    let sudo_match = PasswordPromptDetector::detect(&modal.test_prompt_input);
+    let sudo_match = PasswordPromptDetector::detect(&settings.test_prompt_input);
     assert!(sudo_match.is_some());
     assert_eq!(sudo_match.unwrap().kind, PasswordPromptKind::Sudo);
 

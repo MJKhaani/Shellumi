@@ -104,7 +104,7 @@ pub enum PaletteAction {
     RunDiagnostics,
     RunBenchmarks,
     OpenMobileSimulator,
-    OpenShellIntegrationModal,
+    OpenShellIntegrationSettings,
     OpenSessionRecordings,
     OpenVaultInNewWindow {
         vault_id: String,
@@ -466,12 +466,11 @@ impl PaletteRegistry {
         self.register(
             PaletteCommand::new(
                 "action:shell_integration",
-                "Shell Integration & Autocomplete Setup",
+                "Open Shell Integration Settings",
                 "View shell hooks for Bash, Zsh, Fish, OSC 133 prompt markers, and CWD detection",
                 PaletteCategory::Terminal,
-                PaletteAction::OpenShellIntegrationModal,
+                PaletteAction::OpenShellIntegrationSettings,
             )
-            .with_shortcut("Cmd+Shift+I")
             .with_keywords([
                 "shell",
                 "integration",
