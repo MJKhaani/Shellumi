@@ -764,8 +764,9 @@ async fn staged_drive_recovers_nested_groups_and_passwords_on_a_fresh_device() {
     let new_reference = restored_login.password_secret_ref.as_deref().unwrap();
     assert_ne!(new_reference, reference);
     assert_eq!(
-        VaultCredentialStore::new(&target_credentials, &vault)
-            .resolve(new_reference)
+        target
+            .resolve_identity_password(restored_login.id, &target_credentials)
+            .await
             .unwrap()
             .unwrap()
             .expose_secret(),
