@@ -79,8 +79,7 @@ for path in (UI / "src").rglob("*.rs"):
 
 toolbar = (APP / "ui/remote_desktop_session.rs").read_text(encoding="utf-8")
 for name in (
-    "rd-fullscreen", "rd-diagnostics", "rd-menu-display-btn",
-    "rd-menu-keyboard-btn", "rd-menu-more-btn", "rd-disconnect", "rd-reconnect",
+    "rd-fullscreen", "rd-disconnect", "rd-reconnect",
 ):
     require(
         bool(re.search(r'IconButton::styled\(\s*\("' + name + r'"\s*,', toolbar)),
@@ -90,6 +89,10 @@ for name in (
         not re.search(r'\.id\(\s*\("' + name + r'"\s*,', toolbar),
         f"{name}: duplicate raw control implementation",
     )
+
+require("side_panel::overlay(" in toolbar, "Remote desktop must use the shared floating side panel")
+terminal_tools = (APP / "ui/terminal_tools.rs").read_text(encoding="utf-8")
+require("side_panel::overlay(" in terminal_tools, "Terminal must use the shared floating side panel")
 
 infra = (APP / "ui/infra_modal.rs").read_text(encoding="utf-8")
 for name in (

@@ -3,7 +3,7 @@ use crate::{
     theme::{rgb, MacTheme},
     SessionKind, SessionTab, Shellumi, TerminalPane, MONOSPACE_FONT,
 };
-use gpui::{div, prelude::*, px, Context, Div, ElementId, FontWeight, SharedString, Stateful};
+use gpui::{div, prelude::*, Context, Div, ElementId, FontWeight, SharedString, Stateful};
 use shellumi_storage::desktop::{TerminalFont, TerminalTheme};
 use shellumi_ui::components::{
     action_icon::ActionIcon,
@@ -72,6 +72,32 @@ impl Shellumi {
                 })
     }
 
+    pub(crate) fn toggle_terminal_tools(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.terminal_tools_open {
+            self.close_terminal_tools(window, cx);
+        } else {
+            self.terminal_tools_open = true;
+            window.focus(&self.side_panel_focus);
+            cx.notify();
+        }
+    }
+
+    fn close_terminal_tools(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.terminal_tools_open = false;
+        if let Some(pane) = self
+            .active_tab_idx
+            .and_then(|i| self.tabs.get(i))
+            .and_then(|tab| tab.panes.get(tab.active_pane_idx))
+        {
+            window.focus(&pane.focus_handle);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn toggle_terminal_snippets(&mut self, cx: &mut Context<Self>) {
         if self.active_terminal_tools_available() {
             self.terminal_tools_open =
@@ -120,20 +146,21 @@ impl Shellumi {
             TerminalTool::Visual => ("Visual", self.terminal_visual_tools(cx)),
         };
         Some(
-            div()
-                .id("terminal-tools-panel")
-                .w(px((viewport_width * 0.31).clamp(180.0, 284.0)))
-                .min_h_0()
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .p_2()
-                .gap_2()
-                .border_1()
-                .border_color(rgb(MacTheme::BORDER))
-                .rounded_md()
-                .bg(rgb(MacTheme::SURFACE))
-                .text_color(rgb(MacTheme::TEXT_PRIMARY))
+            shellumi_ui::components::side_panel::overlay("terminal-tools-panel", viewport_width)
+                .track_focus(&self.side_panel_focus)
+                .key_context("TerminalTools")
+                .on_any_mouse_down(cx.listener(|app, _, window, cx| {
+                    if !app.side_panel_focus.contains_focused(window, cx) {
+                        window.focus(&app.side_panel_focus);
+                    }
+                    cx.stop_propagation();
+                }))
+                .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        app.close_terminal_tools(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
                 .child(
                     tabs.child(div().flex_1()).child(
                         AppButton::compact_toolbar(
@@ -144,30 +171,15 @@ impl Shellumi {
                             false,
                         )
                         .on_click(cx.listener(|app, _, window, cx| {
-                            app.terminal_tools_open = false;
-                            if let Some(pane) = app
-                                .active_tab_idx
-                                .and_then(|i| app.tabs.get(i))
-                                .and_then(|tab| tab.panes.get(tab.active_pane_idx))
-                            {
-                                window.focus(&pane.focus_handle);
-                            }
-                            cx.notify();
+                            app.close_terminal_tools(window, cx);
                         })),
                     ),
                 )
                 .child(label(title))
-                .child(
-                    div()
-                        .id(("terminal-tool-content", self.terminal_tool as usize))
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(content),
-                ),
+                .child(shellumi_ui::components::side_panel::scroll_body(
+                    ("terminal-tool-content", self.terminal_tool as usize),
+                    content,
+                )),
         )
     }
 

@@ -1082,7 +1082,7 @@ struct Shellumi {
     pub(crate) replay_list_request_id: u64,
     replay_timeline_focus: gpui::FocusHandle,
     replay_screen_scroll: gpui::ScrollHandle,
-    pub(crate) rd_menu: Option<ui::remote_desktop_session::RemoteDesktopMenu>,
+    pub(crate) side_panel_focus: FocusHandle,
     pub(crate) snippet_form: Option<SnippetFormState>,
     pub(crate) tunnel_form: Option<TunnelFormState>,
     pub(crate) workspace_form: Option<WorkspaceFormState>,
@@ -1545,7 +1545,7 @@ struct RemoteDesktopState {
     password: Option<String>,
     domain: Option<String>,
     tls_strict: bool,
-    show_diagnostics: bool,
+    tools_tab: Option<ui::remote_desktop_session::RemoteDesktopTool>,
     username_input: Option<Entity<TextInput>>,
     domain_input: Option<Entity<TextInput>>,
     password_input: Option<Entity<TextInput>>,
@@ -2755,7 +2755,7 @@ impl Shellumi {
             tab_overflow_trigger_bounds: None,
             pending_rotation_recoveries: Vec::new(),
             startup_ready_tx: None,
-            rd_menu: None,
+            side_panel_focus: cx.focus_handle(),
             failed_recordings: Vec::new(),
             bell_audio: bell_audio::BellAudioService::new(),
             next_replay_modal_id: 0,
@@ -4047,12 +4047,15 @@ impl Shellumi {
                                 shellumi_ui::components::button::ButtonVariant::Ghost,
                                 self.terminal_tools_open,
                             )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.terminal_tools_open = !app.terminal_tools_open;
-                                cx.notify();
-                            })),
+                            .tab_index(0)
+                            .on_click(cx.listener(
+                                |app, _, window, cx| {
+                                    app.toggle_terminal_tools(window, cx);
+                                },
+                            )),
                         )
                     })
+                    .children(self.render_remote_desktop_tools_toggle(cx))
                     .children(client_controls),
             )
     }

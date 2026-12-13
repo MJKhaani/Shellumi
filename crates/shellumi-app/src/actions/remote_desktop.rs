@@ -420,7 +420,7 @@ impl Shellumi {
             password: None,
             domain,
             tls_strict,
-            show_diagnostics: false,
+            tools_tab: None,
             username_input: shared.is_none().then_some(username_input),
             domain_input: shared.is_none().then_some(domain_input),
             password_input: shared.is_none().then_some(password_input),
@@ -802,7 +802,7 @@ impl Shellumi {
             password: None,
             domain: None,
             tls_strict: true,
-            show_diagnostics: false,
+            tools_tab: None,
             username_input: Some(username_input),
             domain_input: Some(domain_input),
             password_input: Some(password_input),
@@ -1039,19 +1039,6 @@ impl Shellumi {
                 } else {
                     rd.last_action_note = Some("Requesting interactive control…".into());
                 }
-                cx.notify();
-            }
-        }
-    }
-
-    pub(crate) fn remote_desktop_toggle_diagnostics(
-        &mut self,
-        tab_idx: usize,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(tab) = self.tabs.get_mut(tab_idx) {
-            if let Some(rd) = &mut tab.remote_desktop_state {
-                rd.show_diagnostics = !rd.show_diagnostics;
                 cx.notify();
             }
         }
@@ -3111,7 +3098,6 @@ impl Shellumi {
                 tab_id,
                 "Reopening RDP session with the explicitly selected folder"
             );
-            self.close_rd_menu(cx);
             self.remote_desktop_disconnect(tab_idx, cx);
             self.remote_desktop_reconnect(tab_idx, window, cx);
         }

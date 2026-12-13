@@ -37,3 +37,8 @@ Wizard previews are deterministic UI samples and never invoke a collector. The t
 ## Local vault-backed host passwords
 
 A default personal vault with Drive consent disabled can store an RDP/VNC host password in its own authenticated envelope. Storage commits the host metadata marker and password in the same transaction and binds the secret to the authorized destination. The Remote Desktop worker resolves it only after obtaining the unlocked DEK. Existing Keychain references, SSH AskPass, and shared-vault paths do not use this local-only format.
+
+
+### Floating session tools
+
+Terminal and remote desktop use the same GPUI `shellumi-ui` side-panel surface. The panel is positioned over its viewport, not inserted into the flex layout, so opening it does not change PTY dimensions, framebuffer mapping, the layout epoch, or RDP dynamic resize. The panel occludes only its own bounds; focus transfers from remote capture to local controls on open. Remote desktop tools are scoped to the current tab, and live telemetry reads existing protocol measurements without creating a new sampler or duplicating the Session Inspector.

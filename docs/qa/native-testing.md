@@ -56,7 +56,7 @@ These regression checks require native acceptance; source changes alone are not 
 
 ### Compact workspace controls
 
-- RDP/VNC: verify only the session tab identifies the host, the duplicate title/subtitle is gone, connection status remains visible, and each toolbar icon shows the correct tooltip and executes its original action. Verify fullscreen, menus, reconnect, cancellation and explicitly opened telemetry.
+- RDP/VNC: open each tools tab on the right, verify telemetry and all available actions, and confirm that no fixed toolbar or transfer strip takes canvas space. Open and close the overlay in Fit and Actual Size without resizing the window. Verify unchanged framebuffer scale, PTY rows and columns in terminal tabs, and no RDP dynamic resize request. Click inside the panel to confirm the covered desktop receives no input, and click the exposed canvas to regain remote input. Check Escape, fullscreen, reconnect and cancellation.
 - Host editor: verify red required markers, conditional credential fields, and unmarked optional/inherited fields. Open the Connection Type and Identity combo boxes; verify floating options do not move form fields or Save/Cancel, selection closes the menu, and Escape dismisses it without losing the draft. Test incompatible identities and small windows.
 - Collapse the sidebar: expand control remains at the top and Settings stays at the bottom.
 

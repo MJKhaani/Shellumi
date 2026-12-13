@@ -850,7 +850,7 @@ impl<E: gpui::Element<PrepaintState = Option<gpui::Hitbox>>> gpui::Element for A
 enum BlockingOverlay {
     Unsaved,
     Delete,
-    RemoteMenu,
+    SidePanel,
 }
 
 struct AlertHitboxFixture {
@@ -865,9 +865,9 @@ impl Render for AlertHitboxFixture {
             .size_full()
             .child(div().id("underlying-input-target").size_full());
         let hitbox = self.hitbox.clone();
-        if matches!(self.overlay, BlockingOverlay::RemoteMenu) {
+        if matches!(self.overlay, BlockingOverlay::SidePanel) {
             return root.child(AlertHitboxProbe {
-                dialog: crate::ui::remote_desktop_session::remote_menu_backdrop("rd-menu-fixture"),
+                dialog: shellumi_ui::components::side_panel::overlay("side-panel-hit-test", 740.0),
                 hitbox,
             });
         }
@@ -901,7 +901,7 @@ pub fn verify_alert_blocks_underlying_clicks(cx: &mut App) {
     for overlay in [
         BlockingOverlay::Unsaved,
         BlockingOverlay::Delete,
-        BlockingOverlay::RemoteMenu,
+        BlockingOverlay::SidePanel,
     ] {
         let handle = cx
             .open_window(
@@ -930,8 +930,14 @@ pub fn verify_alert_blocks_underlying_clicks(cx: &mut App) {
                     .as_ref()
                     .expect("overlay backdrop must participate in hit testing");
                 assert_eq!(hitbox.behavior, gpui::HitboxBehavior::BlockMouse);
-                assert_eq!(hitbox.bounds.origin, gpui::point(px(0.0), px(0.0)));
-                assert_eq!(hitbox.bounds.size, window.viewport_size());
+                if matches!(overlay, BlockingOverlay::SidePanel) {
+                    assert!(hitbox.bounds.left() > window.viewport_size().width * 0.5);
+                    assert!(hitbox.bounds.right() <= window.viewport_size().width);
+                    assert!(hitbox.bounds.size.height > window.viewport_size().height * 0.8);
+                } else {
+                    assert_eq!(hitbox.bounds.origin, gpui::point(px(0.0), px(0.0)));
+                    assert_eq!(hitbox.bounds.size, window.viewport_size());
+                }
                 window.remove_window();
             })
             .unwrap();

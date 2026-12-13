@@ -15,3 +15,4 @@ pub mod status;
 pub mod timeline;
 
 pub mod path_bar;
+pub mod side_panel;

@@ -695,7 +695,7 @@ impl Shellumi {
                     password: None,
                     domain,
                     tls_strict,
-                    show_diagnostics: false,
+                    tools_tab: None,
                     username_input: Some(username_input),
                     domain_input: Some(domain_input),
                     password_input: Some(password_input),

@@ -241,32 +241,6 @@ impl Default for TeamMemberDraft {
     }
 }
 
-/// Typed draft model for remote desktop session preferences.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SessionDraft {
-    pub session_id: String,
-    pub display_mode: String, // "Fit", "Original", "Fill"
-    pub sound_enabled: bool,
-    pub microphone_enabled: bool,
-    pub clipboard_sync_enabled: bool,
-    pub shared_drive_path: Option<String>,
-    pub is_dirty: bool,
-}
-
-impl Default for SessionDraft {
-    fn default() -> Self {
-        Self {
-            session_id: String::new(),
-            display_mode: "Fit".into(),
-            sound_enabled: true,
-            microphone_enabled: false,
-            clipboard_sync_enabled: true,
-            shared_drive_path: None,
-            is_dirty: false,
-        }
-    }
-}
-
 /// Composite enum holding any active draft in the Inspector.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InspectorDraft {
@@ -279,7 +253,6 @@ pub enum InspectorDraft {
     Vault(VaultDraft),
     Provider(ProviderDraft),
     TeamMember(TeamMemberDraft),
-    Session(SessionDraft),
 }
 
 impl InspectorDraft {
@@ -294,7 +267,6 @@ impl InspectorDraft {
             Self::Vault(d) => d.is_dirty,
             Self::Provider(d) => d.is_dirty,
             Self::TeamMember(d) => d.is_dirty,
-            Self::Session(d) => d.is_dirty,
         }
     }
 
@@ -309,7 +281,6 @@ impl InspectorDraft {
             Self::Vault(d) => d.is_dirty = dirty,
             Self::Provider(d) => d.is_dirty = dirty,
             Self::TeamMember(d) => d.is_dirty = dirty,
-            Self::Session(d) => d.is_dirty = dirty,
         }
     }
 }

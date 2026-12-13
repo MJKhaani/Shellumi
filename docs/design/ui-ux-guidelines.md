@@ -32,7 +32,7 @@
    Every visible UI element must either function, display an explicit disabled state with explanation, or be omitted. Unsupported protocol actions (e.g. RDP audio redirection on VNC sessions) are hidden or clearly marked unavailable.
 
 7. **Compact Protocol-Aware Remote Toolbar:**
-   Remote desktop (RDP/VNC) sessions utilize a compact single-row toolbar (40–48 logical px high). Telemetry (FPS, latency, throughput), diagnostic details, and peripheral redirection settings (audio, microphone, drives, clipboard) are organized into categorized dropdown menus and a unified Session Inspector.
+   Remote desktop (RDP/VNC) uses the same floating right-side tools surface as terminals. Display, input, supported devices, transfer status, and live telemetry are grouped in the panel, not in a permanent session toolbar. The panel must not resize the viewport and must block pointer input within its own bounds.
 
 8. **Mathematical Canvas Bounds & Pointer Translation:**
    Remote canvas interaction uses measured display bounds to map window pointer events to framebuffer coordinates, properly handling letterboxing, centering, clipping, panning in 100% zoom, and stretch modes.

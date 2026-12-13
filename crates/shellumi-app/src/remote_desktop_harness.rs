@@ -49,12 +49,15 @@ pub fn verify_vnc_scene(port: u16) -> Result<(), String> {
                             Ok(()) => wait_for_fixture_scene(window, cx).await,
                             Err(error) => Err(error),
                         };
+                        let result = match result {
+                            Ok(()) => verify_overlay_viewport(window, cx).await,
+                            Err(error) => Err(error),
+                        };
                         result.and_then(|()| {
                             window
                                 .update(cx, |app, window, cx| {
                                     let id = app.tabs.first().ok_or("Missing VNC fixture tab")?.id;
-                                    app.toggle_session_inspector(0, cx);
-                                    // The toolbar's Disconnect uses the production tab-close path.
+                                    // The side panel's Disconnect uses the production tab-close path.
                                     app.close_tab(id, window, cx);
                                     if app.tabs.iter().any(|tab| tab.id == id)
                                         || app.active_tab_idx.is_some()
@@ -217,4 +220,66 @@ async fn wait_for_fixture_scene(
             .timer(Duration::from_millis(25))
             .await;
     }
+}
+
+/// Exercise the production floating tools on a genuine VNC frame.
+async fn verify_overlay_viewport(
+    window: gpui::WindowHandle<Shellumi>,
+    cx: &mut gpui::AsyncApp,
+) -> Result<(), String> {
+    use crate::ui::remote_desktop_session::RemoteDesktopTool;
+    let capture = |app: &Shellumi| {
+        let tab = app.tabs.get(app.active_tab_idx?)?;
+        let rd = tab.remote_desktop_state.as_ref()?;
+        let measurement = *app.rd_canvas_measurements.get(&tab.id)?;
+        Some((
+            measurement,
+            rd.width,
+            rd.height,
+            rd.connection_generation,
+            app.layout_epoch,
+        ))
+    };
+    let before = window
+        .update(cx, |app, _, _| capture(app))
+        .map_err(|error| error.to_string())?
+        .ok_or("Missing VNC geometry prior to opening side panel")?;
+    for next in [
+        Some(RemoteDesktopTool::Display),
+        Some(RemoteDesktopTool::Input),
+        Some(RemoteDesktopTool::Telemetry),
+        None,
+    ] {
+        window
+            .update(cx, |app, window, cx| {
+                app.set_remote_desktop_tools(before.0.tab_id, next, window, cx)
+            })
+            .map_err(|error| error.to_string())?;
+        gpui::AnyWindowHandle::from(window)
+            .update(cx, |_, window, cx| window.draw(cx).clear())
+            .map_err(|error| error.to_string())?;
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+        let (after, selected) = window
+            .update(cx, |app, _, _| {
+                let selected = app
+                    .active_tab_idx
+                    .and_then(|idx| app.tabs.get(idx))
+                    .and_then(|tab| tab.remote_desktop_state.as_ref())
+                    .and_then(|rd| rd.tools_tab);
+                (capture(app), selected)
+            })
+            .map_err(|error| error.to_string())?;
+        if selected != next {
+            return Err("Remote desktop tools did not select the requested section".into());
+        }
+        if after != Some(before) {
+            return Err(format!(
+                "Remote desktop tools {next:?} changed the live viewport or session geometry"
+            ));
+        }
+    }
+    eprintln!("REMOTE_DESKTOP_OVERLAY_VIEWPORT_UNCHANGED");
+    Ok(())
 }

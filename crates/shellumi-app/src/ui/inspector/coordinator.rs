@@ -21,7 +21,6 @@ pub enum InspectorTarget {
     Vault(Option<String>),
     Provider(Option<String>),
     TeamMember(Option<String>),
-    Session(Option<u64>),
 }
 
 /// Operation mode for the Inspector.

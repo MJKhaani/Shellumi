@@ -1720,28 +1720,9 @@ impl Render for Shellumi {
                     }
                     let session_view =
                         self.render_remote_desktop_session(active_idx, rd_state, window, cx);
-                    let telemetry_for_session =
-                        self.inspector_coordinator
-                            .active()
-                            .is_some_and(|inspector| {
-                                inspector.target
-                                    == ui::inspector::InspectorTarget::Session(Some(tab.id))
-                            });
-                    let session_body = body.child(session_view);
-                    if telemetry_for_session {
-                        let workspace = self.compose_workspace_with_inspector(
-                            session_body.into_any_element(),
-                            window,
-                            cx,
-                        );
-                        root.child(row.child(workspace))
-                    } else {
-                        root.child(
-                            row.child(
-                                self.workspace_with_notice(session_body.into_any_element(), cx),
-                            ),
-                        )
-                    }
+                    root.child(row.child(
+                        self.workspace_with_notice(body.child(session_view).into_any_element(), cx),
+                    ))
                 } else {
                     let mut row = div().flex().flex_1().min_h_0();
                     if self.sidebar_visible {
@@ -1754,14 +1735,13 @@ impl Render for Shellumi {
                         cx,
                     );
                     let terminal_body = div()
+                        .relative()
                         .flex()
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
-                        .gap_1()
                         .child(body.child(panes_container))
                         .children(tools);
-
                     if self.inspector_coordinator.is_open() {
                         let workspace = self.compose_workspace_with_inspector(
                             terminal_body.into_any_element(),
@@ -1892,16 +1872,14 @@ impl Shellumi {
         primary: gpui::AnyElement,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let compact_terminal = self.page.is_none()
+        let compact_session = self.page.is_none()
             && self
                 .active_tab_idx
                 .and_then(|idx| self.tabs.get(idx))
                 .is_some_and(|tab| {
-                    tab.kind != SessionKind::RemoteDesktop
-                        && !tab
-                            .sftp_state
-                            .as_ref()
-                            .is_some_and(|state| state.mode == SftpTabMode::DualPane)
+                    !tab.sftp_state
+                        .as_ref()
+                        .is_some_and(|state| state.mode == SftpTabMode::DualPane)
                 });
         div()
             .flex()
@@ -1919,7 +1897,7 @@ impl Shellumi {
                     .child(primary),
             )
             .when(
-                (!compact_terminal && self.page != Some("Integrations"))
+                (!compact_session && self.page != Some("Integrations"))
                     || self.desktop.message.is_some()
                     || (self.desktop.preferences.animations_enabled
                         && self.desktop.notice_exiting.is_some()),
@@ -2308,11 +2286,18 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
                     .terminal_viewport_observer
                     .take()
                     .expect("terminal viewport measured by real renderer");
-                (geometry, f32::from(window.viewport_size().height))
+                let grid = app.tabs[app.active_tab_idx.unwrap()].panes[0]
+                    .terminal
+                    .grid();
+                (
+                    geometry,
+                    f32::from(window.viewport_size().height),
+                    (grid.cols(), grid.rows()),
+                )
             })
             .unwrap()
     };
-    let (idle, window_height) = measure(cx);
+    let (idle, window_height, idle_grid) = measure(cx);
     assert_eq!(idle.padding, TERMINAL_INSET);
     assert_eq!(
         idle.hit_test_live(
@@ -2351,14 +2336,18 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
                 cx.notify();
             })
             .unwrap();
-        let (open, _) = measure(cx);
-        assert!(
-            idle.width - open.width >= 180.0,
-            "the tools should use their own sidebar width"
+        let (open, _, open_grid) = measure(cx);
+        assert_eq!(
+            idle_grid, open_grid,
+            "terminal tools must not resize the PTY grid"
         );
-        assert!(
-            (idle.height - open.height).abs() <= 1.0,
-            "tools should not steal terminal height"
+        assert_eq!(
+            idle.width, open.width,
+            "terminal tools must not change viewport width"
+        );
+        assert_eq!(
+            idle.height, open.height,
+            "terminal tools must not change viewport height"
         );
     }
     handle
@@ -2367,10 +2356,14 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
             cx.notify();
         })
         .unwrap();
-    let (closed, _) = measure(cx);
+    let (closed, _, closed_grid) = measure(cx);
+    assert_eq!(
+        idle_grid, closed_grid,
+        "closing tools must not resize the PTY grid"
+    );
     assert!(
         (idle.width - closed.width).abs() <= 1.0,
-        "closing tools restores the terminal width"
+        "closing tools must leave the terminal width unchanged"
     );
     handle
         .update(cx, |app, _, cx| {
@@ -2378,7 +2371,7 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
             cx.notify();
         })
         .unwrap();
-    let (notice, _) = measure(cx);
+    let (notice, _, _) = measure(cx);
     assert!(
         (idle.height - notice.height - 36.0).abs() < 2.0,
         "an active notice should get its own footer below the screen"

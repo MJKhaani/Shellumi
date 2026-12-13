@@ -2,7 +2,7 @@
 
 use super::*;
 use gpui::{MouseButton, RenderImage};
-use shellumi_remote_desktop::{CanvasTransform, FramebufferSnapshot, PanState, ScaleMode};
+use shellumi_remote_desktop::{CanvasTransform, FramebufferSnapshot, ScaleMode};
 use std::sync::Arc;
 
 /// Convert a thread-safe `FramebufferSnapshot` into a GPUI `RenderImage`.
@@ -117,27 +117,6 @@ impl Shellumi {
             };
             let pan = self.rd_pan_state.get(&tab_id).copied().unwrap_or_default();
 
-            let measurement = self
-                .rd_canvas_measurements
-                .get(&tab_id)
-                .filter(|m| m.tab_id == tab_id && m.layout_epoch == layout_epoch);
-
-            let transform = measurement.and_then(|m| {
-                CanvasTransform::new(
-                    (
-                        f64::from(f32::from(m.viewport.origin.x)),
-                        f64::from(f32::from(m.viewport.origin.y)),
-                    ),
-                    (
-                        f64::from(f32::from(m.viewport.size.width)),
-                        f64::from(f32::from(m.viewport.size.height)),
-                    ),
-                    (fb_width, fb_height),
-                    scale_mode,
-                    (pan.x, pan.y),
-                )
-            });
-
             let reconnect_overlay = if let RemoteDesktopStatus::Reconnecting {
                 attempt,
                 max_attempts,
@@ -171,132 +150,6 @@ impl Shellumi {
                 None
             };
 
-            // Pan controls in Original mode when frame exceeds viewport on either axis
-            let pan_overlay = if scale_mode == ScaleMode::Original {
-                if let Some(tx) = transform {
-                    let overflow_x = (fb_width as f64 - tx.viewport_size.0).max(0.0);
-                    let overflow_y = (fb_height as f64 - tx.viewport_size.1).max(0.0);
-                    if overflow_x > 1.0 || overflow_y > 1.0 {
-                        let vp_size = tx.viewport_size;
-                        Some(
-                            div()
-                                .id(("rd-pan-bar", tab_id))
-                                .absolute()
-                                .bottom(px(12.0))
-                                .right(px(12.0))
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(rgba(0x18181add))
-                                .border_1()
-                                .border_color(rgb(MacTheme::BORDER))
-                                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-                                .child(
-                                    div()
-                                        .id(("rd-pan-left", tab_id))
-                                        .px_1p5()
-                                        .py_0p5()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            let cur = app
-                                                .rd_pan_state
-                                                .get(&tab_id)
-                                                .copied()
-                                                .unwrap_or_default();
-                                            let next = PanState {
-                                                x: cur.x - 120.0,
-                                                y: cur.y,
-                                            }
-                                            .clamped(vp_size, (fb_width, fb_height));
-                                            app.rd_pan_state.insert(tab_id, next);
-                                            cx.notify();
-                                        }))
-                                        .child("←"),
-                                )
-                                .child(
-                                    div()
-                                        .id(("rd-pan-up", tab_id))
-                                        .px_1p5()
-                                        .py_0p5()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            let cur = app
-                                                .rd_pan_state
-                                                .get(&tab_id)
-                                                .copied()
-                                                .unwrap_or_default();
-                                            let next = PanState {
-                                                x: cur.x,
-                                                y: cur.y - 120.0,
-                                            }
-                                            .clamped(vp_size, (fb_width, fb_height));
-                                            app.rd_pan_state.insert(tab_id, next);
-                                            cx.notify();
-                                        }))
-                                        .child("↑"),
-                                )
-                                .child(
-                                    div()
-                                        .id(("rd-pan-down", tab_id))
-                                        .px_1p5()
-                                        .py_0p5()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            let cur = app
-                                                .rd_pan_state
-                                                .get(&tab_id)
-                                                .copied()
-                                                .unwrap_or_default();
-                                            let next = PanState {
-                                                x: cur.x,
-                                                y: cur.y + 120.0,
-                                            }
-                                            .clamped(vp_size, (fb_width, fb_height));
-                                            app.rd_pan_state.insert(tab_id, next);
-                                            cx.notify();
-                                        }))
-                                        .child("↓"),
-                                )
-                                .child(
-                                    div()
-                                        .id(("rd-pan-right", tab_id))
-                                        .px_1p5()
-                                        .py_0p5()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            let cur = app
-                                                .rd_pan_state
-                                                .get(&tab_id)
-                                                .copied()
-                                                .unwrap_or_default();
-                                            let next = PanState {
-                                                x: cur.x + 120.0,
-                                                y: cur.y,
-                                            }
-                                            .clamped(vp_size, (fb_width, fb_height));
-                                            app.rd_pan_state.insert(tab_id, next);
-                                            cx.notify();
-                                        }))
-                                        .child("→"),
-                                ),
-                        )
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
             let mut viewport_container = div()
                 .id(("rd-canvas-viewport", tab_id))
                 .relative()
@@ -314,88 +167,64 @@ impl Shellumi {
             viewport_container = viewport_container
                 .on_any_mouse_down(cx.listener(move |app, event, window, cx| {
                     cx.stop_propagation();
-                    if !app.rd_menu_blocks_canvas(tab_id) {
-                        app.remote_desktop_handle_mouse_down(tab_id, event, window, cx);
-                    }
+                    app.remote_desktop_handle_mouse_down(tab_id, event, window, cx);
                 }))
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(move |app, event, _window, cx| {
                         cx.stop_propagation();
-                        if !app.rd_menu_blocks_canvas(tab_id) {
-                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
-                        }
+                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
                     }),
                 )
                 .on_mouse_up(
                     MouseButton::Right,
                     cx.listener(move |app, event, _window, cx| {
                         cx.stop_propagation();
-                        if !app.rd_menu_blocks_canvas(tab_id) {
-                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
-                        }
+                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
                     }),
                 )
                 .on_mouse_up(
                     MouseButton::Middle,
                     cx.listener(move |app, event, _window, cx| {
                         cx.stop_propagation();
-                        if !app.rd_menu_blocks_canvas(tab_id) {
-                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
-                        }
+                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Left,
                     cx.listener(move |app, event, _window, cx| {
-                        if !app.rd_menu_blocks_canvas(tab_id) {
-                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
-                        }
+                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Right,
                     cx.listener(move |app, event, _window, cx| {
-                        if !app.rd_menu_blocks_canvas(tab_id) {
-                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
-                        }
+                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Middle,
                     cx.listener(move |app, event, _window, cx| {
-                        if !app.rd_menu_blocks_canvas(tab_id) {
-                            app.remote_desktop_handle_mouse_up(tab_id, event, cx);
-                        }
+                        app.remote_desktop_handle_mouse_up(tab_id, event, cx);
                     }),
                 )
                 .on_mouse_move(cx.listener(move |app, event, _window, cx| {
-                    if !app.rd_menu_blocks_canvas(tab_id) {
-                        app.remote_desktop_handle_mouse_move(tab_id, event, cx);
-                    }
+                    app.remote_desktop_handle_mouse_move(tab_id, event, cx);
                 }))
                 .on_scroll_wheel(cx.listener(move |app, event, _window, cx| {
                     cx.stop_propagation();
-                    if !app.rd_menu_blocks_canvas(tab_id) {
-                        app.remote_desktop_handle_scroll_wheel(tab_id, event, cx);
-                    }
+                    app.remote_desktop_handle_scroll_wheel(tab_id, event, cx);
                 }))
                 .on_key_down(cx.listener(move |app, event, window, cx| {
                     cx.stop_propagation();
-                    if !app.rd_menu_blocks_canvas(tab_id) {
-                        app.remote_desktop_handle_key_down(tab_id, event, window, cx);
-                    }
+                    app.remote_desktop_handle_key_down(tab_id, event, window, cx);
                 }))
                 .on_key_up(cx.listener(move |app, event, _window, cx| {
                     cx.stop_propagation();
-                    if !app.rd_menu_blocks_canvas(tab_id) {
-                        app.remote_desktop_handle_key_up(tab_id, event, cx);
-                    }
+                    app.remote_desktop_handle_key_up(tab_id, event, cx);
                 }))
                 .on_modifiers_changed(cx.listener(move |app, event, _window, cx| {
-                    if !app.rd_menu_blocks_canvas(tab_id) {
-                        app.remote_desktop_handle_modifiers_changed(tab_id, event, cx);
-                    }
+                    app.remote_desktop_handle_modifiers_changed(tab_id, event, cx);
                 }))
                 .child(bounds_sensor);
 
@@ -465,9 +294,7 @@ impl Shellumi {
                 .inset_0(),
             );
 
-            viewport_container = viewport_container
-                .children(reconnect_overlay)
-                .children(pan_overlay);
+            viewport_container = viewport_container.children(reconnect_overlay);
 
             div()
                 .flex_1()

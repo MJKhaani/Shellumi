@@ -566,7 +566,13 @@ impl Shellumi {
         self.vault_dropdown_open = false;
         self.tab_overflow_menu_open = false;
         self.sftp_context_menu = None;
-        self.rd_menu = None;
+        for desktop in self
+            .tabs
+            .iter_mut()
+            .filter_map(|tab| tab.remote_desktop_state.as_mut())
+        {
+            desktop.tools_tab = None;
+        }
         self.clear_inspector_forms();
         self.selected_host_id = None;
         self.team_modal = None;

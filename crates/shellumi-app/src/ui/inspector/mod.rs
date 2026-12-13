@@ -8,7 +8,6 @@ pub mod group;
 pub mod host;
 pub mod identity;
 pub mod provider;
-pub mod session;
 pub mod snippet;
 pub mod team;
 pub mod tunnel;
@@ -374,9 +373,6 @@ impl Shellumi {
             InspectorTarget::TeamMember(member_id) => {
                 self.render_team_inspector(member_id, mode, cx)
             }
-            InspectorTarget::Session(session_id) => {
-                self.render_session_inspector(session_id, window, cx)
-            }
         });
         shellumi_ui::components::inspector_shell::InspectorShell::dock(
             self.current_inspector_width,
@@ -538,7 +534,6 @@ impl Shellumi {
                 InspectorTarget::Vault(_) => self.save_vault_inspector(cx),
                 InspectorTarget::Provider(_) => self.save_provider_inspector(cx),
                 InspectorTarget::TeamMember(_) => self.save_team_inspector(cx),
-                _ => {}
             }
         }
     }
@@ -571,11 +566,6 @@ impl Shellumi {
                         self.open_provider_inspector_mode(id, mode, cx)
                     }
                     InspectorTarget::TeamMember(id) => self.open_team_inspector_mode(id, mode, cx),
-                    InspectorTarget::Session(id) => {
-                        if let Some(index) = self.tabs.iter().position(|tab| Some(tab.id) == id) {
-                            self.toggle_session_inspector(index, cx);
-                        }
-                    }
                 }
                 self.invalidate_layout();
             }

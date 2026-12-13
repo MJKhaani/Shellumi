@@ -74,7 +74,7 @@ Note: Native Windows/Linux window-chrome and live RDP/VNC server visual checks (
 | ID | Layers | Test scenario | Required result | Status | Automated Test / Verification Evidence |
 | --- | --- | --- | --- | --- | --- |
 | RD-001 | G,V | Remote toolbar at 940×650 | Host/status and essential actions or overflow reachable, never clipped | **PASS** | Compact 36px toolbar with Display, Keyboard, and More dropdown popovers; primary actions fit comfortably in 940px viewport |
-| RD-002 | G,V | Remote toolbar at 3440×1440 and 3840×2160 | Compact single row; no wasted permanent telemetry controls | **PASS** | Telemetry moved into Unified Session Inspector; compact 36px row with Display, Keyboard, and More dropdowns |
+| RD-002 | G,V | Remote tools at 3440×1440 and 3840×2160 | No permanent toolbar or telemetry strip; tools fit and scroll within the overlay | **NOT TESTED** | Recheck native large-window layouts after the shared side-panel change |
 | RD-003 | G,U | RDP protocol selected | Correct keyboard, file/drive/audio/mic menu groups and state | **PASS** | Protocol-sensitive dropdown menus in `remote_desktop_session.rs` showing RDP drive redirection, mic, and dynamic resolution |
 | RD-004 | G,U | VNC protocol selected | Unsupported RDP features hidden or explicitly disabled, never misleading | **PASS** | VNC mode hides mic, shared drive, and MS-RDPEDISP dynamic resolution options from dropdown menus |
 | RD-005 | G,N | Fit / 100% / optional Fill | Correct displayed active mode and usable switching | **PASS** | Segmented display mode selector with active indicator |
@@ -88,7 +88,7 @@ Note: Native Windows/Linux window-chrome and live RDP/VNC server visual checks (
 | RD-013 | U,E | Resize burst / unsupported display-control | Debounced/coalesced, no resize loop, errors safely presented | **PASS** | Single `RdAutoResizeState` coordinator (`actions::remote_desktop::tests`: 6/6) + `display_tests.rs`; `auto_cancel_generation` & `layout_generation` enforced; `SessionEvent::{ResizeFailed, DisplayControlUnavailable}` wired |
 | RD-014 | E,N | Reconnect and cancel reconnect | Correct status, preserved canvas if available, no unreachable controls | **PASS** | `test_vnc_session_reconnect_cancellation_by_user`, `test_rdp_session_reconnect_user_cancellation` |
 | RD-015 | E,N | Clipboard/file/drive/audio/mic/fullscreen actions | All old functionality remains reachable and correct where supported | **PASS** | Verified across RDP/VNC test suites (clipboard, drive, sound, mic) |
-| RD-016 | G,N | Remote session inspector opened/closed | Same global InspectorShell; viewport resizes without input misalignment | **PASS** | `InspectorTarget::Session` integrated into single coordinator |
+| RD-016 | G,N | Remote tools opened/closed | No change to viewport, resolution, or input mapping; clicks over the panel never reach the canvas | **NOT TESTED** | VNC fixture checks viewport invariance; native RDP acceptance remains required |
 
 ## Persistence, correctness, security, complex workflows
 

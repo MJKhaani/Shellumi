@@ -786,7 +786,7 @@ fn verifies_remote_desktop_state_and_scaling_transitions() {
         password: None,
         domain: None,
         tls_strict: true,
-        show_diagnostics: false,
+        tools_tab: None,
         username_input: None,
         domain_input: None,
         password_input: None,
@@ -924,7 +924,7 @@ fn verifies_remote_desktop_never_claims_fake_connected_state_on_launch() {
         password: None,
         domain: None,
         tls_strict: true,
-        show_diagnostics: false,
+        tools_tab: None,
         username_input: None,
         domain_input: None,
         password_input: None,
@@ -1028,7 +1028,7 @@ fn verifies_framebuffer_snapshot_application_and_canvas_binding() {
         password: None,
         domain: None,
         tls_strict: true,
-        show_diagnostics: false,
+        tools_tab: None,
         username_input: None,
         domain_input: None,
         password_input: None,
@@ -1247,7 +1247,7 @@ fn verifies_phase5_graphical_quick_connect_and_ephemeral_credentials() {
         password: None,
         domain: Some("CORP".into()),
         tls_strict: true,
-        show_diagnostics: false,
+        tools_tab: None,
         username_input: None,
         domain_input: None,
         password_input: None,
@@ -1287,10 +1287,10 @@ fn verifies_phase5_graphical_quick_connect_and_ephemeral_credentials() {
     rd.password = Some("EphemeralSecret123!".into());
     assert_eq!(rd.password.as_deref(), Some("EphemeralSecret123!"));
 
-    // Diagnostics toggle
-    assert!(!rd.show_diagnostics);
-    rd.show_diagnostics = true;
-    assert!(rd.show_diagnostics);
+    assert!(
+        rd.tools_tab.is_none(),
+        "new remote desktop sessions start unobstructed"
+    );
 }
 
 #[test]
@@ -1964,7 +1964,7 @@ fn verifies_remote_desktop_display_control_state_and_resizing() {
         password: None,
         domain: None,
         tls_strict: true,
-        show_diagnostics: false,
+        tools_tab: None,
         username_input: None,
         domain_input: None,
         password_input: None,
@@ -2081,7 +2081,7 @@ fn test_remote_desktop_drive_redirection_state_and_events() {
         password: None,
         domain: None,
         tls_strict: true,
-        show_diagnostics: false,
+        tools_tab: None,
         username_input: None,
         domain_input: None,
         password_input: None,
@@ -2219,7 +2219,7 @@ fn test_remote_desktop_microphone_redirection_state_and_events() {
         password: None,
         domain: Some("CORP".into()),
         tls_strict: true,
-        show_diagnostics: true,
+        tools_tab: Some(crate::ui::remote_desktop_session::RemoteDesktopTool::Telemetry),
         username_input: None,
         domain_input: None,
         password_input: None,
