@@ -555,7 +555,9 @@ fn refuses_authenticated_extended_groups_disguised_as_flat_drive_snapshots() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("contains nested groups or Windows group identities"),
+        error.contains(
+            "This snapshot contains unsupported group links. No cloud data was replaced."
+        ),
         "{error}"
     );
     assert!(client.download_current_vault("token", id, &pass).is_err());
