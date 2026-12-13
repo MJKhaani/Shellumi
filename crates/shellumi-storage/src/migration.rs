@@ -2109,6 +2109,7 @@ impl MigrationEngine {
             .await?;
         let mut has_vault_host_password_table = false;
         let mut has_portable_ssh_key_table = false;
+        let mut new_password_tables = Vec::new();
         while let Some(row) = catalog.next().await? {
             let name: String = row.get(0)?;
             let kind: String = row.get(1)?;
@@ -2125,6 +2126,15 @@ impl MigrationEngine {
                 has_portable_ssh_key_table = true;
                 continue;
             }
+            if matches!(
+                name.as_str(),
+                "vault_staged_identity_passwords"
+                    | "vault_identity_passwords"
+                    | "vault_retired_host_passwords"
+            ) {
+                new_password_tables.push(name);
+                continue;
+            }
             let internal_sequence = name
                 .strip_prefix("__turso_internal_seq___turso_internal_autoincrement_")
                 .is_some_and(|table| TABLES.contains(&table));
@@ -2135,6 +2145,17 @@ impl MigrationEngine {
             }
         }
         drop(catalog);
+        for table in new_password_tables {
+            // The names above are a closed allowlist. The source stays intact
+            // if it contains envelopes that require its original encryption key.
+            let mut rows = source
+                .connection
+                .query(&format!("SELECT 1 FROM {table} LIMIT 1"), ())
+                .await?;
+            if rows.next().await?.is_some() {
+                return Err(failure("Legacy source contains vault password records; recover its original encrypted vault instead."));
+            }
+        }
         if has_vault_host_password_table {
             // Opening a legacy source may expose the new schema with an empty
             // table. Its credential format is not portable through migration.

@@ -4,7 +4,7 @@
 
 ---
 
-Shellumi uses local Turso SQLite databases at **`SCHEMA_VERSION = 37`** (`crates/shellumi-storage/src/lib.rs`).
+Shellumi uses local Turso SQLite databases at **`SCHEMA_VERSION = 38`** (`crates/shellumi-storage/src/lib.rs`).
 
 ## Required In-App Upgrade Plan
 
@@ -45,7 +45,7 @@ Materializes valid legacy host-only group names as root groups in their own vaul
 - **From:** Schema 37 directly; earlier migrations run in the same transaction.
 - **Changes:** Add separate staging and active tables for encrypted Password identity secrets, and a journal of retired device references for migrated direct host passwords. DDL does not access Keychain or change a saved credential reference. Staging later requires the correct owner-vault key, compares the identity under the write lock, then checks the encrypted copy before commit.
 - **Recovery:** Leave the original OS credential in place. The schema-37 checkpoint can be opened with the original unlock material; no old credential is deleted during staging. The separate activation transaction retains a retired reference without deleting it. The encrypted credential backup extension carries active identity passwords separately, so old readers reject it instead of restoring it to Keychain. A conflicting populated password table under a pre-38 schema aborts the upgrade.
-- **Regression:** `staged_identity_password_survives_reopen_without_changing_legacy_credential`, `activated_password_reads_from_vault_and_preserves_old_secret`, and `migration_does_not_read_another_vaults_credential`.
+- **Regression:** `encrypted_schema_37_upgrade_preserves_identities_and_creates_password_tables`, `staged_identity_password_survives_reopen_without_changing_legacy_credential`, `activated_password_reads_from_vault_and_preserves_old_secret`, and `migration_does_not_read_another_vaults_credential`.
 
 ### Drive password snapshot format (work in progress)
 

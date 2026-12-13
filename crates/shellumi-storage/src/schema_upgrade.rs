@@ -409,6 +409,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn encrypted_schema_37_upgrade_preserves_identities_and_creates_password_tables() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("vault.db");
+        let path = db_path.to_str().unwrap();
+        let key = VaultKey::generate().unwrap();
+        let mut old = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        let identity = shellumi_core::NewIdentity::new(
+            "Existing",
+            "operator",
+            shellumi_core::AuthMethod::Agent,
+        )
+        .unwrap();
+        let id = old.create_identity(&identity).await.unwrap();
+        for table in [
+            "vault_identity_passwords",
+            "vault_staged_identity_passwords",
+            "vault_retired_host_passwords",
+        ] {
+            old.connection
+                .execute(&format!("DROP TABLE {table}"), ())
+                .await
+                .unwrap();
+        }
+        old.connection
+            .execute("PRAGMA user_version = 37", ())
+            .await
+            .unwrap();
+        drop(old);
+
+        let new = HostStore::open_existing_with_key(path, Some(&key))
+            .await
+            .unwrap();
+        assert_eq!(version(&new.connection).await.unwrap(), SCHEMA_VERSION);
+        assert_eq!(
+            new.get_identity(id).await.unwrap().unwrap().name,
+            "Existing"
+        );
+        {
+            let mut rows = new
+                .connection
+                .query("SELECT identity_id FROM vault_identity_passwords", ())
+                .await
+                .unwrap();
+            assert!(rows.next().await.unwrap().is_none());
+        }
+
+        let backup_path = fs::read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.is_dir())
+            .unwrap()
+            .join("vault.db");
+        let old_backup = open_database(backup_path.to_str().unwrap(), Some(&key))
+            .await
+            .unwrap();
+        let old_connection = old_backup.connect().unwrap();
+        assert_eq!(version(&old_connection).await.unwrap(), 37);
+        assert!(old_connection
+            .query("SELECT identity_id FROM vault_identity_passwords", ())
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
     async fn encrypted_unversioned_database_is_preserved_instead_of_initialized() {
         let temp = tempfile::tempdir().unwrap();
         let db_path = temp.path().join("unversioned.db");

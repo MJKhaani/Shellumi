@@ -134,6 +134,7 @@ fn saved_identity_sftp_roundtrip_reconnect_and_host_trust() {
             .unwrap()
     });
     let mut options = SftpConnectOptions {
+        credential_provider: None,
         ssh_config_file: Some(PathBuf::from("/dev/null")),
         port: Some(port),
         identity_file: plan.identity_file.clone(),
