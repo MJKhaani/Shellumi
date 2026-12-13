@@ -3,6 +3,7 @@ use super::*;
 use crate::ui::{
     icon::{Icon, IconName},
     terminal_chrome::{TERMINAL_INSET, TERMINAL_SPLIT_GAP},
+    terminal_tools::{command_button, TerminalTool},
 };
 use shellumi_ui::components::{
     action_icon::ActionIcon,
@@ -127,8 +128,7 @@ impl Render for Shellumi {
                 app.toggle_broadcast_mode(cx);
             }))
             .on_action(cx.listener(|app, _: &ToggleSnippets, _, cx| {
-                app.snippets_panel_open = !app.snippets_panel_open;
-                cx.notify();
+                app.toggle_terminal_snippets(cx);
             }))
             .on_action(cx.listener(|app, _: &FindInTerminal, _, cx| {
                 app.trigger_find_in_terminal(cx);
@@ -299,9 +299,10 @@ impl Render for Shellumi {
                         .sftp_state
                         .as_ref()
                         .is_some_and(|s| s.mode == SftpTabMode::DualPane);
-                let combine_terminal_actions = !is_sftp_dual_pane && tab.panes.len() == 1;
-                let mut single_pane_actions = None;
-                let mut resources = self.render_terminal_resources();
+                let show_commands = self.active_terminal_tools_available()
+                    && self.terminal_tools_open
+                    && self.terminal_tool == TerminalTool::Commands;
+                let mut sidebar_commands = None;
 
                 let mut body = div()
                     .id("terminal-view")
@@ -413,10 +414,10 @@ impl Render for Shellumi {
                         }
                     }
 
-                    if !is_sftp && tab.kind != SessionKind::RemoteDesktop {
+                    if show_commands {
                         actions_bar = actions_bar
                             .child(
-                                AppButton::compact_toolbar(
+                                command_button(
                                     "split-vertical",
                                     Icon::new(IconName::SplitView).size(14.0),
                                     "Split vertical",
@@ -430,7 +431,7 @@ impl Render for Shellumi {
                                 )),
                             )
                             .child(
-                                AppButton::compact_toolbar(
+                                command_button(
                                     "split-horizontal",
                                     Icon::new(IconName::GridView).size(14.0),
                                     "Split horizontal",
@@ -449,7 +450,7 @@ impl Render for Shellumi {
                                     .is_some_and(|pane| pane.kind == SessionKind::Serial),
                                 |toolbar| {
                                     toolbar.child(
-                                        AppButton::compact_toolbar(
+                                        command_button(
                                             "reconnect-serial-pane",
                                             Icon::new(IconName::Reconnect).size(14.0),
                                             "Reconnect serial",
@@ -466,7 +467,7 @@ impl Render for Shellumi {
                             )
                             .when(tab.panes.len() >= 2, |toolbar| {
                                 toolbar.child(
-                                    AppButton::compact_toolbar(
+                                    command_button(
                                         "save-terminal-workspace",
                                         Icon::new(IconName::NewWorkspace).size(14.0),
                                         "Save workspace",
@@ -479,22 +480,7 @@ impl Render for Shellumi {
                                         },
                                     )),
                                 )
-                            })
-                            .child(
-                                AppButton::compact_toolbar(
-                                    "toggle-snippets",
-                                    Icon::new(IconName::Snippets).size(14.0),
-                                    "Snippets",
-                                    ButtonVariant::Secondary,
-                                    self.snippets_panel_open,
-                                )
-                                .on_click(cx.listener(
-                                    |app, _, _, cx| {
-                                        app.snippets_panel_open = !app.snippets_panel_open;
-                                        cx.notify();
-                                    },
-                                )),
-                            );
+                            });
 
                         if tab.panes.len() > 1 {
                             let is_on = self.broadcast_manager.is_enabled();
@@ -515,7 +501,7 @@ impl Render for Shellumi {
                                     )
                                 })
                                 .child(
-                                    AppButton::compact_toolbar(
+                                    command_button(
                                         "toggle-broadcast-input",
                                         Icon::new(IconName::RemoteKeyboard).size(14.0),
                                         if is_on {
@@ -547,14 +533,10 @@ impl Render for Shellumi {
                             )
                             .child(actions_bar),
                         );
-                    } else if combine_terminal_actions {
-                        single_pane_actions = Some(actions_bar);
-                    } else {
-                        body = body.child(
-                            crate::ui::terminal_chrome::terminal_pane_toolbar(resources.take())
-                                .justify_end()
-                                .child(actions_bar.flex_shrink_0()),
-                        );
+                    } else if is_sftp {
+                        body = body.child(actions_bar);
+                    } else if show_commands {
+                        sidebar_commands = Some(actions_bar.flex_col().items_start());
                     }
                     if tab.kind == SessionKind::Telnet
                         || tab
@@ -786,116 +768,6 @@ impl Render for Shellumi {
                     body = body.child(mp_strip);
                 }
 
-                if !is_sftp_dual_pane && self.snippets_panel_open {
-                    let mut snippets_bar = div()
-                        .id("snippets-drawer")
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .p_3()
-                        .bg(rgb(MacTheme::SURFACE))
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(MacTheme::SEPARATOR));
-
-                    if self.snippets.is_empty() {
-                        snippets_bar = snippets_bar.child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                                .child(
-                                "No saved snippets found. Add snippets via `shellumi snippet add`.",
-                            ),
-                        );
-                    } else {
-                        for snippet in &self.snippets {
-                            let snip_id = snippet.id;
-                            let snip_name = snippet.name.clone();
-                            let snip_cmd = snippet.command.clone();
-                            let item = div()
-                                .id(("snippet-item", snip_id as usize))
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_2()
-                                .py_1()
-                                .bg(rgb(MacTheme::INPUT_BG))
-                                .rounded_sm()
-                                .border_1()
-                                .border_color(rgb(MacTheme::SEPARATOR))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                        .child(snip_name),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                        .font_family(MONOSPACE_FONT)
-                                        .child(if snip_cmd.len() > 30 {
-                                            format!("{}…", &snip_cmd[..30])
-                                        } else {
-                                            snip_cmd
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .id(("snippet-paste", snip_id as usize))
-                                        .px_2()
-                                        .py_0p5()
-                                        .bg(rgb(MacTheme::SURFACE_HOVER))
-                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                        .rounded_sm()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.insert_snippet(snip_id, false, cx);
-                                            cx.stop_propagation();
-                                        }))
-                                        .child("Paste"),
-                                )
-                                .child(
-                                    div()
-                                        .id(("snippet-run", snip_id as usize))
-                                        .px_2()
-                                        .py_0p5()
-                                        .bg(rgb(MacTheme::SUCCESS))
-                                        .text_color(rgb(0xffffff))
-                                        .rounded_sm()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.insert_snippet(snip_id, true, cx);
-                                            cx.stop_propagation();
-                                        }))
-                                        .child("Run"),
-                                )
-                                .child(
-                                    div()
-                                        .id(("snippet-batch", snip_id as usize))
-                                        .px_2()
-                                        .py_0p5()
-                                        .bg(rgb(MacTheme::ACCENT_BLUE))
-                                        .text_color(rgb(0xffffff))
-                                        .rounded_sm()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            app.open_batch_modal(snip_id, cx);
-                                            cx.stop_propagation();
-                                        }))
-                                        .child("⚡ Multi-Host"),
-                                );
-                            snippets_bar = snippets_bar.child(item);
-                        }
-                    }
-                    body = body.child(snippets_bar);
-                }
-
                 if let Some(warning) = &self.broadcast_warning {
                     let warning_msg = warning.clone();
                     body = body.child(
@@ -982,20 +854,14 @@ impl Render for Shellumi {
                                 }
                             }));
 
-                    // Pane controls header
-                    let inline_resources = if combine_terminal_actions {
-                        resources.take()
-                    } else {
-                        None
-                    };
-                    let monitoring = inline_resources.is_some();
-                    let mut pane_controls =
-                        crate::ui::terminal_chrome::terminal_pane_toolbar(inline_resources);
-
+                    let resources = self.render_terminal_resources(pane_id);
+                    let has_pane_status = tab.panes.len() > 1
+                        || pane.terminal.current_working_directory().is_some()
+                        || pane.terminal.last_exit_code().is_some()
+                        || pane.terminal.is_recording();
                     let mut pane_info_group = div()
                         .flex()
-                        .when(!monitoring, |group| group.flex_1())
-                        .when(monitoring, |group| group.max_w(gpui::relative(0.2)))
+                        .flex_1()
                         .min_w_0()
                         .overflow_hidden()
                         .items_center()
@@ -1059,182 +925,242 @@ impl Render for Shellumi {
 
                     // Passive password prompt detection
                     let cursor_row = grid.cursor().row;
-                    if let Some(current_line) = pane.terminal.row_text(cursor_row) {
-                        if let Some(prompt_match) = PasswordPromptDetector::detect(&current_line) {
-                            pane_info_group = pane_info_group.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .px_1p5()
-                                    .py_0p5()
-                                    .rounded_sm()
-                                    .bg(rgb(0x3a2817))
-                                    .text_color(rgb(MacTheme::WARNING))
-                                    .text_xs()
-                                    .child(
-                                        crate::ui::icon::Icon::new(
-                                            crate::ui::icon::IconName::Password,
-                                        )
+                    let prompt = pane
+                        .terminal
+                        .row_text(cursor_row)
+                        .and_then(|line| PasswordPromptDetector::detect(&line));
+                    if let Some(prompt_match) = &prompt {
+                        pane_info_group = pane_info_group.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(rgb(0x3a2817))
+                                .text_color(rgb(MacTheme::WARNING))
+                                .text_xs()
+                                .child(
+                                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Password)
                                         .size(12.0),
-                                    )
-                                    .child(format!("Prompt: {:?}", prompt_match.kind)),
-                            );
-                        }
-                    }
-
-                    pane_controls = pane_controls.child(pane_info_group);
-
-                    let mut pane_btn_group = div()
-                        .flex()
-                        .when(monitoring, |group| group.flex_shrink_0().max_w_full())
-                        .min_w_0()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_end()
-                        .gap_1();
-                    if let Some(actions) = single_pane_actions.take() {
-                        pane_btn_group = pane_btn_group.child(actions);
-                    }
-                    let is_recording = pane.terminal.is_recording();
-                    let is_rec_paused = pane.terminal.is_recording_paused();
-                    let is_rec_input = pane.terminal.is_recording_input_enabled();
-                    let record_icon = if is_recording {
-                        ActionIcon::Stop.render().into_any_element()
-                    } else {
-                        Icon::new(IconName::SessionRecord)
-                            .size(14.0)
-                            .into_any_element()
-                    };
-                    pane_btn_group = pane_btn_group.child(
-                        AppButton::compact_toolbar(
-                            ("toggle-pane-recording", pane_id),
-                            record_icon,
-                            if is_recording {
-                                "Stop recording"
-                            } else {
-                                "Record session"
-                            },
-                            if is_recording {
-                                ButtonVariant::Danger
-                            } else {
-                                ButtonVariant::Ghost
-                            },
-                            false,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.toggle_pane_recording(pane_id, cx);
-                            cx.stop_propagation();
-                        })),
-                    );
-                    if is_recording {
-                        pane_btn_group = pane_btn_group
-                            .child(div().text_xs().text_color(rgb(MacTheme::DANGER)).child(
-                                format_duration_hms(
-                                    pane.terminal.recording_duration().as_secs_f64(),
-                                ),
-                            ))
-                            .child(
-                                AppButton::compact_toolbar(
-                                    ("pause-pane-recording", pane_id),
-                                    if is_rec_paused {
-                                        ActionIcon::Play.render().into_any_element()
-                                    } else {
-                                        div().text_xs().child("Ⅱ").into_any_element()
-                                    },
-                                    if is_rec_paused {
-                                        "Resume recording"
-                                    } else {
-                                        "Pause recording"
-                                    },
-                                    ButtonVariant::Ghost,
-                                    is_rec_paused,
                                 )
-                                .on_click(cx.listener(
-                                    move |app, _, _, cx| {
-                                        app.toggle_pause_pane_recording(pane_id, cx);
-                                        cx.stop_propagation();
-                                    },
-                                )),
-                            )
-                            .child(
-                                AppButton::compact_toolbar(
-                                    ("toggle-rec-input", pane_id),
-                                    Icon::new(IconName::RemoteKeyboard).size(14.0),
-                                    if is_rec_input {
-                                        "Stop recording keystrokes"
-                                    } else {
-                                        "Record keystrokes"
-                                    },
-                                    ButtonVariant::Ghost,
-                                    is_rec_input,
-                                )
-                                .on_click(cx.listener(
-                                    move |app, _, _, cx| {
-                                        app.toggle_pane_recording_input(pane_id, cx);
-                                        cx.stop_propagation();
-                                    },
-                                )),
-                            );
-                    }
-
-                    pane_btn_group = pane_btn_group.child(
-                        AppButton::compact_toolbar(
-                            ("toggle-search", pane_id),
-                            Icon::new(IconName::Search).size(14.0),
-                            "Search scrollback",
-                            ButtonVariant::Ghost,
-                            pane.search_open,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.toggle_search(pane_id, cx);
-                            cx.stop_propagation();
-                        })),
-                    );
-
-                    if tab.panes.len() > 1 && self.broadcast_manager.is_enabled() {
-                        let is_excluded = self.broadcast_manager.is_pane_excluded(pane_id);
-                        pane_btn_group = pane_btn_group.child(
-                            AppButton::compact_toolbar(
-                                ("toggle-pane-broadcast", pane_id),
-                                Icon::new(IconName::RemoteKeyboard).size(14.0),
-                                if is_excluded {
-                                    "Include pane in broadcast"
-                                } else {
-                                    "Exclude pane from broadcast"
-                                },
-                                ButtonVariant::Ghost,
-                                !is_excluded,
-                            )
-                            .on_click(cx.listener(
-                                move |app, _, _, cx| {
-                                    app.broadcast_manager.toggle_pane_exclusion(pane_id);
-                                    cx.notify();
-                                    cx.stop_propagation();
-                                },
-                            )),
+                                .child(format!("Prompt: {:?}", prompt_match.kind)),
                         );
                     }
 
-                    if tab.panes.len() > 1 {
+                    if has_pane_status || prompt.is_some() || resources.is_some() {
+                        let palette =
+                            terminal_theme::Palette::from(self.desktop.preferences.terminal_theme);
+                        let monitored = resources.is_some();
+                        // Keep pane identity/status and the transparent monitor in one slim lane.
+                        pane_el = pane_el.child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .min_w_0()
+                                .gap_1()
+                                .px_1()
+                                .when(monitored, |row| row.bg(gpui::rgb(palette.background)))
+                                .when(has_pane_status || prompt.is_some(), |row| {
+                                    row.child(pane_info_group.when(monitored, |info| {
+                                        info.flex_none().max_w(gpui::relative(0.26))
+                                    }))
+                                })
+                                .children(
+                                    resources.map(|graphs| div().flex_1().min_w_0().child(graphs)),
+                                )
+                                .when(pane.terminal.is_recording(), |row| {
+                                    let state = if pane.terminal.is_recording_paused() {
+                                        "Paused"
+                                    } else {
+                                        "REC"
+                                    };
+                                    row.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_xs()
+                                            .text_color(rgb(MacTheme::DANGER))
+                                            .child(format!(
+                                                "{state} {}",
+                                                format_duration_hms(
+                                                    pane.terminal
+                                                        .recording_duration()
+                                                        .as_secs_f64(),
+                                                )
+                                            )),
+                                    )
+                                }),
+                        );
+                    }
+
+                    if (show_commands && is_active_pane) || is_sftp {
+                        let mut pane_btn_group = div()
+                            .flex()
+                            .gap_1()
+                            .when(!is_sftp, |group| group.flex_col().w_full());
+                        let pane_action = |id: gpui::ElementId,
+                                           icon: gpui::AnyElement,
+                                           title,
+                                           variant,
+                                           selected| {
+                            if is_sftp {
+                                AppButton::compact_toolbar(id, icon, title, variant, selected)
+                            } else {
+                                command_button(id, icon, title, variant, selected)
+                            }
+                        };
+                        let is_recording = pane.terminal.is_recording();
+                        let is_rec_paused = pane.terminal.is_recording_paused();
+                        let is_rec_input = pane.terminal.is_recording_input_enabled();
+                        let record_icon = if is_recording {
+                            ActionIcon::Stop.render().into_any_element()
+                        } else {
+                            Icon::new(IconName::SessionRecord)
+                                .size(14.0)
+                                .into_any_element()
+                        };
                         pane_btn_group = pane_btn_group.child(
-                            AppButton::compact_toolbar(
-                                ("close-pane", pane_id),
-                                ActionIcon::Close.render(),
-                                "Close pane",
-                                ButtonVariant::Ghost,
+                            pane_action(
+                                ("toggle-pane-recording", pane_id).into(),
+                                record_icon,
+                                if is_recording {
+                                    "Stop recording"
+                                } else {
+                                    "Record session"
+                                },
+                                if is_recording {
+                                    ButtonVariant::Danger
+                                } else {
+                                    ButtonVariant::Ghost
+                                },
                                 false,
                             )
                             .on_click(cx.listener(
-                                move |app, _, window, cx| {
-                                    app.close_pane(pane_id, window, cx);
+                                move |app, _, _, cx| {
+                                    app.toggle_pane_recording(pane_id, cx);
                                     cx.stop_propagation();
                                 },
                             )),
                         );
+                        if is_recording {
+                            pane_btn_group = pane_btn_group
+                                .child(
+                                    pane_action(
+                                        ("pause-pane-recording", pane_id).into(),
+                                        if is_rec_paused {
+                                            ActionIcon::Play.render().into_any_element()
+                                        } else {
+                                            div().text_xs().child("Ⅱ").into_any_element()
+                                        },
+                                        if is_rec_paused {
+                                            "Resume recording"
+                                        } else {
+                                            "Pause recording"
+                                        },
+                                        ButtonVariant::Ghost,
+                                        is_rec_paused,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |app, _, _, cx| {
+                                            app.toggle_pause_pane_recording(pane_id, cx);
+                                            cx.stop_propagation();
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    pane_action(
+                                        ("toggle-rec-input", pane_id).into(),
+                                        Icon::new(IconName::RemoteKeyboard)
+                                            .size(14.0)
+                                            .into_any_element(),
+                                        if is_rec_input {
+                                            "Stop recording keystrokes"
+                                        } else {
+                                            "Record keystrokes"
+                                        },
+                                        ButtonVariant::Ghost,
+                                        is_rec_input,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |app, _, _, cx| {
+                                            app.toggle_pane_recording_input(pane_id, cx);
+                                            cx.stop_propagation();
+                                        },
+                                    )),
+                                );
+                        }
+
+                        pane_btn_group = pane_btn_group.child(
+                            pane_action(
+                                ("toggle-search", pane_id).into(),
+                                Icon::new(IconName::Search).size(14.0).into_any_element(),
+                                "Search scrollback",
+                                ButtonVariant::Ghost,
+                                pane.search_open,
+                            )
+                            .on_click(cx.listener(
+                                move |app, _, _, cx| {
+                                    app.toggle_search(pane_id, cx);
+                                    cx.stop_propagation();
+                                },
+                            )),
+                        );
+
+                        if tab.panes.len() > 1 && self.broadcast_manager.is_enabled() {
+                            let is_excluded = self.broadcast_manager.is_pane_excluded(pane_id);
+                            pane_btn_group = pane_btn_group.child(
+                                pane_action(
+                                    ("toggle-pane-broadcast", pane_id).into(),
+                                    Icon::new(IconName::RemoteKeyboard)
+                                        .size(14.0)
+                                        .into_any_element(),
+                                    if is_excluded {
+                                        "Include pane in broadcast"
+                                    } else {
+                                        "Exclude pane from broadcast"
+                                    },
+                                    ButtonVariant::Ghost,
+                                    !is_excluded,
+                                )
+                                .on_click(cx.listener(
+                                    move |app, _, _, cx| {
+                                        app.broadcast_manager.toggle_pane_exclusion(pane_id);
+                                        cx.notify();
+                                        cx.stop_propagation();
+                                    },
+                                )),
+                            );
+                        }
+
+                        if tab.panes.len() > 1 {
+                            pane_btn_group = pane_btn_group.child(
+                                pane_action(
+                                    ("close-pane", pane_id).into(),
+                                    ActionIcon::Close.render().into_any_element(),
+                                    "Close pane",
+                                    ButtonVariant::Ghost,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    move |app, _, window, cx| {
+                                        app.close_pane(pane_id, window, cx);
+                                        cx.stop_propagation();
+                                    },
+                                )),
+                            );
+                        }
+                        if is_sftp {
+                            pane_el = pane_el.child(
+                                crate::ui::terminal_chrome::terminal_pane_toolbar(None)
+                                    .justify_end()
+                                    .child(pane_btn_group),
+                            );
+                        } else if let Some(commands) = sidebar_commands.take() {
+                            sidebar_commands = Some(commands.child(pane_btn_group));
+                        }
                     }
-                    pane_controls = pane_controls.child(pane_btn_group);
-                    pane_el = pane_el.child(pane_controls);
 
                     // Search toolbar (if open)
                     if pane.search_open {
@@ -1821,7 +1747,21 @@ impl Render for Shellumi {
                     if self.sidebar_visible {
                         row = row.child(self.workspace_sidebar("Terminal", cx));
                     }
-                    let terminal_body = body.child(panes_container);
+                    let tools = self.render_terminal_tools(
+                        tab,
+                        sidebar_commands,
+                        f32::from(viewport.width),
+                        cx,
+                    );
+                    let terminal_body = div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .gap_1()
+                        .child(body.child(panes_container))
+                        .children(tools);
+
                     if self.inspector_coordinator.is_open() {
                         let workspace = self.compose_workspace_with_inspector(
                             terminal_body.into_any_element(),
@@ -2389,6 +2329,48 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
     assert!(
         idle.height >= window_height * 0.75,
         "the screen must get most of a normal-height terminal window: {idle:?}, window {window_height}"
+    );
+    for (index, tool) in [
+        TerminalTool::Commands,
+        TerminalTool::Snippets,
+        TerminalTool::History,
+        TerminalTool::Visual,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        handle
+            .update(cx, |app, _, cx| {
+                if index == 0 {
+                    app.tabs[app.active_tab_idx.unwrap()].panes[0]
+                        .terminal
+                        .process_str("\x1b]133;P;cl=printf fixture\x07\x1b]133;C\x07");
+                }
+                app.terminal_tool = tool;
+                app.terminal_tools_open = true;
+                cx.notify();
+            })
+            .unwrap();
+        let (open, _) = measure(cx);
+        assert!(
+            idle.width - open.width >= 180.0,
+            "the tools should use their own sidebar width"
+        );
+        assert!(
+            (idle.height - open.height).abs() <= 1.0,
+            "tools should not steal terminal height"
+        );
+    }
+    handle
+        .update(cx, |app, _, cx| {
+            app.terminal_tools_open = false;
+            cx.notify();
+        })
+        .unwrap();
+    let (closed, _) = measure(cx);
+    assert!(
+        (idle.width - closed.width).abs() <= 1.0,
+        "closing tools restores the terminal width"
     );
     handle
         .update(cx, |app, _, cx| {

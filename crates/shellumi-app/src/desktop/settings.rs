@@ -506,6 +506,12 @@ impl Shellumi {
                             .into_any_element(),
                     ))
                     .child(row(
+                        "Resource graph opacity",
+                        "Dim the graphs when idle. Hover over a pane’s graphs to see them at full opacity.".into(),
+                        self.preference_stepper("monitor_terminal_opacity", format!("{}%", prefs.terminal_resources_opacity_percent), 5, cx)
+                            .into_any_element(),
+                    ))
+                    .child(row(
                         "Resource sample interval",
                         "Time between samples, from 5 seconds to 5 minutes.".into(),
                         self.preference_stepper("monitor_terminal_seconds", format!("{} s", prefs.terminal_resources_seconds), 1, cx)

@@ -43,6 +43,6 @@ The app color scheme is saved as a non-secret device preference in the base data
 
 ### Device-local monitoring preferences
 
-The base device preferences file stores `terminal_resources_enabled`, `terminal_resources_seconds`, `host_reachability_enabled` and `host_reachability_seconds`. Existing files default to both features off. Settings validates the intervals and the wizard merges only explicitly changed toggles; neither intervals nor samples are synchronized through vaults.
+The base device preferences file stores `terminal_resources_enabled`, `terminal_resources_seconds`, `terminal_resources_opacity_percent`, `host_reachability_enabled` and `host_reachability_seconds`. Missing enable flags default to off. The opacity is device-local, accepts 0–100, and defaults to 65; hovering a graph always restores full opacity. Settings validates the intervals and the wizard merges only explicitly changed toggles; neither intervals nor samples are synchronized through vaults.
 
 The device-wide `host_logo_detection_enabled` toggle defaults to false. Automatic findings are held in memory; they are not exported or synchronized. An explicit logo is saved as the allowlisted `host_logo` identifier in a host’s protocol metadata and is carried by the portable settings encoder. No file paths, URLs, or credential fields are accepted as logos.

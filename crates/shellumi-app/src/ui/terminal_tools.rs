@@ -1,0 +1,385 @@
+//! Device-local terminal tools. Only the selected pane supplies history and actions.
+use crate::{
+    theme::{rgb, MacTheme},
+    SessionKind, SessionTab, Shellumi, TerminalPane, MONOSPACE_FONT,
+};
+use gpui::{div, prelude::*, px, Context, Div, ElementId, FontWeight, SharedString, Stateful};
+use shellumi_storage::desktop::{TerminalFont, TerminalTheme};
+use shellumi_ui::components::{
+    action_icon::ActionIcon,
+    button::{AppButton, ButtonSize, ButtonVariant},
+};
+
+use super::icon::{Icon, IconName};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum TerminalTool {
+    #[default]
+    Commands,
+    Snippets,
+    History,
+    Visual,
+}
+
+impl TerminalTool {
+    const ALL: [(Self, &'static str, IconName); 4] = [
+        (Self::Commands, "Commands", IconName::Terminal),
+        (Self::Snippets, "Snippets", IconName::Snippets),
+        (Self::History, "History", IconName::History),
+        (Self::Visual, "Visual", IconName::Settings),
+    ];
+}
+
+pub(crate) fn command_button(
+    id: impl Into<ElementId>,
+    icon: impl gpui::IntoElement,
+    label: impl Into<SharedString>,
+    variant: ButtonVariant,
+    selected: bool,
+) -> Stateful<Div> {
+    AppButton::control(id, variant, ButtonSize::Sm, selected)
+        .w_full()
+        .justify_start()
+        .child(icon)
+        .child(div().min_w_0().truncate().child(label.into()))
+}
+
+fn label(value: impl Into<SharedString>) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(value.into())
+}
+
+fn hint(value: &'static str) -> Div {
+    div()
+        .text_xs()
+        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+        .child(value)
+}
+
+impl Shellumi {
+    pub(crate) fn active_terminal_tools_available(&self) -> bool {
+        self.page.is_none()
+            && self
+                .active_tab_idx
+                .and_then(|i| self.tabs.get(i))
+                .is_some_and(|tab| {
+                    !tab.panes.is_empty()
+                        && !matches!(tab.kind, SessionKind::RemoteDesktop | SessionKind::Sftp)
+                })
+    }
+
+    pub(crate) fn toggle_terminal_snippets(&mut self, cx: &mut Context<Self>) {
+        if self.active_terminal_tools_available() {
+            self.terminal_tools_open =
+                !(self.terminal_tools_open && self.terminal_tool == TerminalTool::Snippets);
+            self.terminal_tool = TerminalTool::Snippets;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn render_terminal_tools(
+        &self,
+        tab: &SessionTab,
+        commands: Option<Div>,
+        viewport_width: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if !self.terminal_tools_open || !self.active_terminal_tools_available() {
+            return None;
+        }
+        let pane = tab.panes.get(tab.active_pane_idx)?;
+        let mut tabs = div()
+            .flex()
+            .min_w_0()
+            .gap_1()
+            .items_center()
+            .flex_shrink_0();
+        for (i, (tool, title, icon)) in TerminalTool::ALL.into_iter().enumerate() {
+            tabs = tabs.child(
+                AppButton::compact_toolbar(
+                    ("terminal-tool-tab", i),
+                    Icon::new(icon).size(14.0),
+                    title,
+                    ButtonVariant::Ghost,
+                    self.terminal_tool == tool,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.terminal_tool = tool;
+                    cx.notify();
+                })),
+            );
+        }
+        let (title, content) = match self.terminal_tool {
+            TerminalTool::Commands => ("Commands", commands.unwrap_or_else(div)),
+            TerminalTool::Snippets => ("Snippets", self.terminal_snippets(pane, cx)),
+            TerminalTool::History => ("History", terminal_history(pane)),
+            TerminalTool::Visual => ("Visual", self.terminal_visual_tools(cx)),
+        };
+        Some(
+            div()
+                .id("terminal-tools-panel")
+                .w(px((viewport_width * 0.31).clamp(180.0, 284.0)))
+                .min_h_0()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .p_2()
+                .gap_2()
+                .border_1()
+                .border_color(rgb(MacTheme::BORDER))
+                .rounded_md()
+                .bg(rgb(MacTheme::SURFACE))
+                .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                .child(
+                    tabs.child(div().flex_1()).child(
+                        AppButton::compact_toolbar(
+                            "close-terminal-tools",
+                            ActionIcon::Close.render(),
+                            "Hide terminal tools",
+                            ButtonVariant::Ghost,
+                            false,
+                        )
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.terminal_tools_open = false;
+                            if let Some(pane) = app
+                                .active_tab_idx
+                                .and_then(|i| app.tabs.get(i))
+                                .and_then(|tab| tab.panes.get(tab.active_pane_idx))
+                            {
+                                window.focus(&pane.focus_handle);
+                            }
+                            cx.notify();
+                        })),
+                    ),
+                )
+                .child(label(title))
+                .child(
+                    div()
+                        .id(("terminal-tool-content", self.terminal_tool as usize))
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(content),
+                ),
+        )
+    }
+
+    fn terminal_snippet_target_is_current(&self, pane_id: u64) -> bool {
+        self.active_terminal_tools_available()
+            && self
+                .active_tab_idx
+                .and_then(|i| self.tabs.get(i))
+                .and_then(|tab| tab.panes.get(tab.active_pane_idx))
+                .is_some_and(|pane| pane.id == pane_id && pane.vault_id == self.active_vault_id)
+            && self.active_vault_keys.contains_key(&self.active_vault_id)
+    }
+
+    fn terminal_snippets(&self, pane: &TerminalPane, cx: &mut Context<Self>) -> Div {
+        if pane.vault_id != self.active_vault_id
+            || !self.active_vault_keys.contains_key(&self.active_vault_id)
+        {
+            return div().child(hint("Unlock this session’s vault to see saved snippets."));
+        }
+        let can_run = pane.session.is_some()
+            && pane.imported_ssh_key.is_none()
+            && !matches!(pane.kind, SessionKind::Telnet);
+        let pane_id = pane.id;
+        let mut list = div().flex().flex_col().gap_2().child(
+            command_button(
+                "terminal-new-snippet",
+                Icon::new(IconName::Snippets).size(14.0),
+                "New snippet",
+                ButtonVariant::Secondary,
+                false,
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.open_snippet_inspector_mode(
+                    None,
+                    crate::ui::inspector::InspectorMode::Create,
+                    cx,
+                );
+            })),
+        );
+        if self.snippets.is_empty() {
+            return list.child(hint("No saved snippets in this vault."));
+        }
+        for snippet in &self.snippets {
+            let id = snippet.id;
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().flex_1().min_w_0().child(label(snippet.name.clone())));
+            row = row.child(
+                AppButton::compact_toolbar(
+                    ("terminal-snippet-copy", id as usize),
+                    ActionIcon::Paste.render(),
+                    "Copy snippet text",
+                    ButtonVariant::Ghost,
+                    false,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if app.terminal_snippet_target_is_current(pane_id) {
+                        if let Some(snippet) = app.snippets.iter().find(|snippet| snippet.id == id)
+                        {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                snippet.command.clone(),
+                            ));
+                        }
+                    }
+                })),
+            );
+            if can_run {
+                row = row.child(
+                    AppButton::compact_toolbar(
+                        ("terminal-snippet-run", id as usize),
+                        ActionIcon::Play.render(),
+                        "Run in the selected pane",
+                        ButtonVariant::Ghost,
+                        false,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if app.terminal_snippet_target_is_current(pane_id) {
+                            app.insert_snippet(id, true, cx);
+                        }
+                    })),
+                );
+            }
+            list = list.child(row);
+        }
+        list
+    }
+
+    fn terminal_visual_tools(&self, cx: &mut Context<Self>) -> Div {
+        let prefs = &self.desktop.preferences;
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(hint("Applies to terminals on this device."))
+            .child(label("Font"));
+        for (i, font) in TerminalFont::ALL.into_iter().enumerate() {
+            if crate::terminal_fonts::available(font) {
+                panel = panel.child(
+                    AppButton::control(
+                        ("terminal-tool-font", i),
+                        ButtonVariant::Ghost,
+                        ButtonSize::Sm,
+                        prefs.terminal_font == font,
+                    )
+                    .w_full()
+                    .justify_start()
+                    .child(div().truncate().child(font.label()))
+                    .on_click(cx.listener(move |app, _, _, cx| app.set_terminal_font(font, cx))),
+                );
+            }
+        }
+        panel = panel
+            .child(self.terminal_visual_stepper(
+                "font",
+                format!("Font size · {} px", prefs.terminal_font_size),
+                1,
+                cx,
+            ))
+            .child(label("Theme"));
+        for (i, theme) in TerminalTheme::ALL.into_iter().enumerate() {
+            let palette = crate::terminal_theme::Palette::from(theme);
+            panel = panel.child(
+                AppButton::control(
+                    ("terminal-tool-theme", i),
+                    ButtonVariant::Ghost,
+                    ButtonSize::Sm,
+                    prefs.terminal_theme == theme,
+                )
+                .w_full()
+                .justify_start()
+                .child(
+                    div()
+                        .px_1()
+                        .rounded_sm()
+                        .bg(gpui::rgb(palette.background))
+                        .text_color(gpui::rgb(palette.foreground))
+                        .font_family(MONOSPACE_FONT)
+                        .child(">_"),
+                )
+                .child(theme.label())
+                .on_click(cx.listener(move |app, _, _, cx| app.set_terminal_theme(theme, cx))),
+            );
+        }
+        panel
+            .child(label("Monitoring"))
+            .child(self.terminal_visual_stepper(
+                "monitor_terminal_opacity",
+                format!(
+                    "Idle opacity · {}%",
+                    prefs.terminal_resources_opacity_percent
+                ),
+                5,
+                cx,
+            ))
+            .child(hint("Hover over graphs to see them at full opacity."))
+    }
+
+    fn terminal_visual_stepper(
+        &self,
+        key: &'static str,
+        text: String,
+        step: i32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let step_button = |id, symbol, delta| {
+            AppButton::sized((key, id), symbol, ButtonVariant::Secondary, ButtonSize::Sm)
+                .on_click(cx.listener(move |app, _, _, cx| app.change_preference(key, delta, cx)))
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(step_button(0_usize, "−", -step))
+            .child(div().flex_1().min_w_0().truncate().text_xs().child(text))
+            .child(step_button(1_usize, "+", step))
+    }
+}
+
+fn terminal_history(pane: &TerminalPane) -> Div {
+    let mut list = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(label(pane.name.clone()));
+    let commands = pane.terminal.command_history();
+    if commands.is_empty() {
+        return list.child(hint(
+            "No commands reported by shell integration in this pane yet.",
+        ));
+    }
+    list = list.child(hint(
+        "This session only. Commands are not saved by this panel.",
+    ));
+    for command in commands.iter().rev().take(100) {
+        // Render as plain, bounded text. Nothing here writes to the terminal.
+        let preview: String = command
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(256)
+            .collect();
+        list = list.child(
+            div()
+                .p_1()
+                .rounded_sm()
+                .bg(rgb(MacTheme::INPUT_BG))
+                .font_family(MONOSPACE_FONT)
+                .text_xs()
+                .truncate()
+                .child(preview),
+        );
+    }
+    list
+}

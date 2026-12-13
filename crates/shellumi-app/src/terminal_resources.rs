@@ -233,7 +233,18 @@ struct Scope {
 pub(crate) struct TerminalResources {
     plans: BTreeMap<u64, TerminalPlan>,
     logos: LogoDetection,
-    scope: Option<Scope>,
+    panes: BTreeMap<u64, PaneMonitor>,
+}
+
+impl TerminalResources {
+    fn retain_visible_scopes(&mut self, desired: &BTreeMap<u64, Scope>) {
+        self.panes
+            .retain(|id, monitor| desired.get(id) == Some(&monitor.scope));
+    }
+}
+
+struct PaneMonitor {
+    scope: Scope,
     cancel: Option<Arc<AtomicBool>>,
     previous: Option<(Instant, Counters)>,
     history: VecDeque<Reading>,
@@ -242,17 +253,21 @@ pub(crate) struct TerminalResources {
     failures: u32,
 }
 
-impl TerminalResources {
-    fn reset(&mut self) {
-        let plans = std::mem::take(&mut self.plans);
-        let logos = std::mem::take(&mut self.logos);
-        *self = Self::default();
-        self.plans = plans;
-        self.logos = logos;
+impl PaneMonitor {
+    fn new(scope: Scope) -> Self {
+        Self {
+            scope,
+            cancel: None,
+            previous: None,
+            history: VecDeque::new(),
+            last_sample: None,
+            status: None,
+            failures: 0,
+        }
     }
 }
 
-impl Drop for TerminalResources {
+impl Drop for PaneMonitor {
     fn drop(&mut self) {
         if let Some(cancel) = &self.cancel {
             cancel.store(true, Ordering::Relaxed);
@@ -859,7 +874,7 @@ fn request_current<T: PartialEq>(
 }
 
 impl Shellumi {
-    fn terminal_resources_scope(&self) -> Option<Scope> {
+    fn terminal_resources_scope(&self, pane_id: u64) -> Option<Scope> {
         if !self.terminal_resources_enabled()
             || self.page.is_some()
             || self.unlock_vault_modal.is_some()
@@ -869,7 +884,7 @@ impl Shellumi {
             return None;
         }
         let tab = self.active_tab_idx.and_then(|index| self.tabs.get(index))?;
-        let pane = tab.panes.get(tab.active_pane_idx)?;
+        let pane = tab.panes.iter().find(|pane| pane.id == pane_id)?;
         if pane.kind != SessionKind::Ssh
             || pane.session.is_none()
             || pane.vault_id != self.active_vault_id
@@ -944,14 +959,9 @@ impl Shellumi {
         self.terminal_resources
             .plans
             .retain(|_, plan| plan.vault != vault);
-        if self
-            .terminal_resources
-            .scope
-            .as_ref()
-            .is_some_and(|scope| scope.vault == vault)
-        {
-            self.terminal_resources.reset();
-        }
+        self.terminal_resources
+            .panes
+            .retain(|_, monitor| monitor.scope.vault != vault);
         if self.terminal_resources.logos.vault.as_deref() == Some(vault) {
             self.terminal_resources.logos = LogoDetection::default();
         }
@@ -1120,23 +1130,36 @@ impl Shellumi {
             .plans
             .retain(|pane, _| current_panes.contains(pane));
         self.sync_host_logo_detection(cx);
-        let desired = self.terminal_resources_scope();
-        if self.terminal_resources.scope == desired {
-            return;
+        let desired: BTreeMap<_, _> = self
+            .active_tab_idx
+            .and_then(|index| self.tabs.get(index))
+            .into_iter()
+            .flat_map(|tab| &tab.panes)
+            .filter_map(|pane| Some((pane.id, self.terminal_resources_scope(pane.id)?)))
+            .collect();
+        self.terminal_resources.retain_visible_scopes(&desired);
+        for (pane_id, scope) in desired {
+            if !self.terminal_resources.panes.contains_key(&pane_id) {
+                self.start_pane_monitor(pane_id, scope, cx);
+            }
         }
-        self.terminal_resources.reset();
-        let Some(scope) = desired else { return };
-        self.terminal_resources.scope = Some(scope.clone());
+    }
+
+    fn start_pane_monitor(&mut self, pane_id: u64, scope: Scope, cx: &mut Context<Self>) {
+        let mut monitor = PaneMonitor::new(scope.clone());
         if scope.adjunct.refusal_latched() {
-            self.terminal_resources.status = Some(CollectError::AdjunctRefused.message());
+            monitor.status = Some(CollectError::AdjunctRefused.message());
+            self.terminal_resources.panes.insert(pane_id, monitor);
             return;
         }
         let Ok(args) = scope.args.clone() else {
-            self.terminal_resources.status = Some(CollectError::Unsupported.message());
+            monitor.status = Some(CollectError::Unsupported.message());
+            self.terminal_resources.panes.insert(pane_id, monitor);
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
-        self.terminal_resources.cancel = Some(cancel.clone());
+        monitor.cancel = Some(cancel.clone());
+        self.terminal_resources.panes.insert(pane_id, monitor);
         cx.spawn(async move |weak, cx| loop {
             if cancel.load(Ordering::Relaxed) {
                 return;
@@ -1151,15 +1174,11 @@ impl Shellumi {
                 )
                 .await;
             let delay = weak.update(cx, |app, cx| {
-                if !request_current(
-                    &scope,
-                    app.terminal_resources_scope().as_ref(),
-                    &cancel,
-                    app.terminal_resources.cancel.as_ref(),
-                ) {
+                let current = app.terminal_resources_scope(pane_id);
+                let monitor = app.terminal_resources.panes.get_mut(&pane_id)?;
+                if !request_current(&scope, current.as_ref(), &cancel, monitor.cancel.as_ref()) {
                     return None;
                 }
-                let monitor = &mut app.terminal_resources;
                 match result {
                     Ok((now, counters)) => {
                         let reading = Reading::between(monitor.previous.as_ref(), now, &counters);
@@ -1206,17 +1225,32 @@ impl Shellumi {
         .detach();
     }
 
-    pub(crate) fn render_terminal_resources(&self) -> Option<Div> {
-        let monitor = &self.terminal_resources;
-        monitor.scope.as_ref()?;
+    pub(crate) fn render_terminal_resources(&self, pane_id: u64) -> Option<Div> {
+        use gpui::prelude::*;
+        let monitor = self.terminal_resources.panes.get(&pane_id)?;
         let status = monitor.status.map(|error| match monitor.last_sample {
             Some(at) => format!("Stale · {}s ago · {error}", at.elapsed().as_secs()),
             None => error.to_owned(),
         });
-        Some(match monitor.history.back() {
+        let graphs = match monitor.history.back() {
             Some(reading) => resources_bar(&monitor.history, reading, status),
             None => empty_bar(status.unwrap_or_else(|| "Waiting for host resources…".into())),
-        })
+        };
+        let opacity = f32::from(
+            self.desktop
+                .preferences
+                .terminal_resources_opacity_percent
+                .min(100),
+        ) / 100.0;
+        Some(
+            div().child(
+                div()
+                    .id(("pane-resource-graphs", pane_id))
+                    .opacity(opacity)
+                    .hover(|style| style.opacity(1.0))
+                    .child(graphs),
+            ),
+        )
     }
 }
 
@@ -1229,7 +1263,6 @@ fn bar() -> Div {
         .overflow_hidden()
         .rounded_md()
         .px_1()
-        .bg(theme::rgb(theme::ShellumiTheme::SURFACE))
         .text_xs()
         .text_color(theme::text_secondary())
 }
@@ -1541,6 +1574,51 @@ pub(crate) fn terminal_resources_preview() -> Div {
 #[cfg(test)]
 mod resource_bar_tests {
     use super::*;
+
+    #[test]
+    fn split_monitors_keep_separate_histories_and_cancel_only_removed_panes() {
+        let scope = |host| Scope {
+            adjunct: AdjunctGate::default(),
+            vault: "fixture".into(),
+            vault_generation: 1,
+            host,
+            host_revision: 0,
+            interval: Duration::from_secs(5),
+            args: Err(CollectError::Unsupported),
+        };
+        let mut resources = TerminalResources::default();
+        let mut desired = BTreeMap::new();
+        let mut owners = Vec::new();
+        for (pane, host, cpu) in [(1, 42, 30.0), (2, 42, 60.0)] {
+            let scope = scope(host);
+            let mut monitor = PaneMonitor::new(scope.clone());
+            let owner = Arc::new(AtomicBool::new(false));
+            monitor.cancel = Some(owner.clone());
+            monitor.history.push_back(Reading {
+                cpu: Some(cpu),
+                cores: 1,
+                memory_used: 1,
+                memory_total: 2,
+                network: None,
+                interfaces: 0,
+            });
+            resources.panes.insert(pane, monitor);
+            desired.insert(pane, scope);
+            owners.push(owner);
+        }
+        resources.retain_visible_scopes(&desired);
+        assert_eq!(resources.panes[&1].history[0].cpu, Some(30.0));
+        assert_eq!(resources.panes[&2].history[0].cpu, Some(60.0));
+        desired.remove(&1);
+        resources.retain_visible_scopes(&desired);
+        assert!(owners[0].load(Ordering::Relaxed));
+        assert!(!owners[1].load(Ordering::Relaxed));
+        assert_eq!(resources.panes[&2].history[0].cpu, Some(60.0));
+        desired.get_mut(&2).unwrap().vault_generation += 1;
+        resources.retain_visible_scopes(&desired);
+        assert!(owners[1].load(Ordering::Relaxed));
+        assert!(resources.panes.is_empty());
+    }
 
     #[test]
     fn sparkline_right_aligns_samples_and_never_connects_across_a_gap() {

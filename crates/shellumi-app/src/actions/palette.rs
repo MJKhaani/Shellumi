@@ -404,8 +404,11 @@ impl Shellumi {
                 self.load_workspace(workspace_id, window, cx);
             }
             PaletteAction::OpenSnippetsDrawer => {
-                self.snippets_panel_open = true;
-                cx.notify();
+                if self.active_terminal_tools_available() {
+                    self.terminal_tools_open = true;
+                    self.terminal_tool = crate::ui::terminal_tools::TerminalTool::Snippets;
+                    cx.notify();
+                }
             }
             PaletteAction::AddNewHost => {
                 self.navigate_page("Hosts", Some(window), cx);

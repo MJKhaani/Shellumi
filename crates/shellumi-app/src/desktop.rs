@@ -935,6 +935,11 @@ impl Shellumi {
             "monitor_hosts" => {
                 preferences.host_reachability_enabled = !preferences.host_reachability_enabled;
             }
+            "monitor_terminal_opacity" => {
+                preferences.terminal_resources_opacity_percent =
+                    (i32::from(preferences.terminal_resources_opacity_percent) + delta)
+                        .clamp(0, 100) as u8;
+            }
             "monitor_terminal_seconds" => {
                 let range = shellumi_storage::desktop::TERMINAL_RESOURCES_INTERVAL;
                 preferences.terminal_resources_seconds =
@@ -1084,7 +1089,7 @@ impl Shellumi {
         cx.notify();
     }
 
-    pub(super) fn set_terminal_font(&mut self, font: TerminalFont, cx: &mut Context<Self>) {
+    pub(crate) fn set_terminal_font(&mut self, font: TerminalFont, cx: &mut Context<Self>) {
         self.desktop.settings_font_menu = false;
         if self.desktop.busy || !crate::terminal_fonts::available(font) {
             cx.notify();
@@ -1096,7 +1101,7 @@ impl Shellumi {
         cx.notify();
     }
 
-    pub(super) fn set_terminal_theme(&mut self, theme: TerminalTheme, cx: &mut Context<Self>) {
+    pub(crate) fn set_terminal_theme(&mut self, theme: TerminalTheme, cx: &mut Context<Self>) {
         self.desktop.settings_theme_menu = false;
         if self.desktop.busy {
             cx.notify();

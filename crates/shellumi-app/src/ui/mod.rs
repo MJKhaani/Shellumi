@@ -32,6 +32,7 @@ mod shell_integration_modal;
 mod snippet_modal;
 mod team_modal;
 pub(crate) mod terminal_chrome;
+pub(crate) mod terminal_tools;
 mod tunnel_modal;
 mod unlock_vault_modal;
 

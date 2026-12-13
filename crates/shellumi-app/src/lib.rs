@@ -986,7 +986,8 @@ struct Shellumi {
     quick_connect_popover_open: bool,
     quick_connect_error: Option<String>,
     snippets: Vec<SavedSnippet>,
-    snippets_panel_open: bool,
+    terminal_tools_open: bool,
+    terminal_tool: ui::terminal_tools::TerminalTool,
     pub(crate) workspaces: Vec<SavedWorkspace>,
     pub(crate) identities: Vec<SavedIdentity>,
     pub(crate) tunnels: Vec<SavedTunnel>,
@@ -2622,7 +2623,8 @@ impl Shellumi {
             quick_connect_popover_open: false,
             quick_connect_error: None,
             snippets: Vec::new(),
-            snippets_panel_open: false,
+            terminal_tools_open: false,
+            terminal_tool: ui::terminal_tools::TerminalTool::default(),
             workspaces: Vec::new(),
             identities: Vec::new(),
             tunnels: Vec::new(),
@@ -4032,6 +4034,25 @@ impl Shellumi {
                     .flex_shrink_0()
                     .children(quick_connect_box)
                     .child(right_actions)
+                    .when(self.active_terminal_tools_available(), |row| {
+                        row.child(
+                            shellumi_ui::components::button::AppButton::compact_toolbar(
+                                "toggle-terminal-tools",
+                                ui::icon::Icon::new(ui::icon::IconName::SplitView).size(14.0),
+                                if self.terminal_tools_open {
+                                    "Hide terminal tools"
+                                } else {
+                                    "Show terminal tools"
+                                },
+                                shellumi_ui::components::button::ButtonVariant::Ghost,
+                                self.terminal_tools_open,
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.terminal_tools_open = !app.terminal_tools_open;
+                                cx.notify();
+                            })),
+                        )
+                    })
                     .children(client_controls),
             )
     }

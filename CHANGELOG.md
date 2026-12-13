@@ -2,7 +2,8 @@
 
 ## Unreleased — next-release
 - Keep Discovery errors dismissible and identity actions visible. Allow local password identities in personal vaults with ordinary Drive sync enabled.
-- Put CPU, RAM, and network graphs beside terminal controls instead of reserving a separate row.
+- Show transparent CPU, RAM, and network graphs independently in each monitored SSH pane, with adjustable idle opacity and full visibility on hover.
+- Move PTY actions, snippets, command history, and appearance into a collapsible terminal sidebar.
 - Give live terminals more room with no repeated session title, compact action icons, smaller margins, and no empty notification footer.
 - Open WinRM at a terminal-themed PowerShell prompt with remote location, scrollback, and session-only history. Keep the prompt visible and share SSH’s pane and toolbar layout.
 - Keep the encrypted WinRM password when switching the same host and account between the default HTTP and HTTPS ports.

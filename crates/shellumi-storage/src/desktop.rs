@@ -92,6 +92,7 @@ pub struct Preferences {
     pub allow_ssh_v1: bool,
     pub terminal_resources_enabled: bool,
     pub terminal_resources_seconds: u16,
+    pub terminal_resources_opacity_percent: u8,
     pub host_reachability_enabled: bool,
     pub host_logo_detection_enabled: bool,
     pub host_reachability_seconds: u16,
@@ -123,6 +124,7 @@ impl Default for Preferences {
             allow_ssh_v1: false,
             terminal_resources_enabled: false,
             terminal_resources_seconds: 5,
+            terminal_resources_opacity_percent: 65,
             host_reachability_enabled: false,
             host_logo_detection_enabled: false,
             host_reachability_seconds: 30,
@@ -168,6 +170,9 @@ impl Preferences {
         if !matches!(self.cursor_shape.as_str(), "block" | "underline" | "beam") {
             return Err("Unsupported cursor shape.".into());
         }
+        if self.terminal_resources_opacity_percent > 100 {
+            return Err("Resource graph opacity must be between 0 and 100.".into());
+        }
         if !TERMINAL_RESOURCES_INTERVAL.contains(&self.terminal_resources_seconds)
             || !HOST_REACHABILITY_INTERVAL.contains(&self.host_reachability_seconds)
         {
@@ -212,6 +217,8 @@ impl Preferences {
             "Monitoring" => {
                 self.terminal_resources_enabled = defaults.terminal_resources_enabled;
                 self.terminal_resources_seconds = defaults.terminal_resources_seconds;
+                self.terminal_resources_opacity_percent =
+                    defaults.terminal_resources_opacity_percent;
                 self.host_reachability_enabled = defaults.host_reachability_enabled;
                 self.host_logo_detection_enabled = defaults.host_logo_detection_enabled;
                 self.host_reachability_seconds = defaults.host_reachability_seconds;
@@ -2061,5 +2068,29 @@ mod interface_motion_tests {
         assert!(!reopened.animations_enabled);
         assert!(reopened.reset_category("Appearance"));
         assert!(reopened.animations_enabled);
+    }
+}
+
+#[cfg(test)]
+mod resource_opacity_tests {
+    use super::Preferences;
+
+    #[test]
+    fn monitor_opacity_defaults_for_older_settings_and_validates() {
+        let mut prefs: Preferences =
+            serde_json::from_str(r#"{"terminal_resources_enabled":true}"#).unwrap();
+        assert_eq!(prefs.terminal_resources_opacity_percent, 65);
+        assert!(prefs.terminal_resources_enabled);
+        for opacity in [0, 75, 100] {
+            prefs.terminal_resources_opacity_percent = opacity;
+            assert!(prefs.validate().is_ok());
+            let json = serde_json::to_string(&prefs).unwrap();
+            let restored: Preferences = serde_json::from_str(&json).unwrap();
+            assert_eq!(restored.terminal_resources_opacity_percent, opacity);
+        }
+        prefs.terminal_resources_opacity_percent = 101;
+        assert!(prefs.validate().is_err());
+        assert!(prefs.reset_category("Monitoring"));
+        assert_eq!(prefs.terminal_resources_opacity_percent, 65);
     }
 }

@@ -374,8 +374,7 @@ impl Shellumi {
 
         // 14. Toggle Snippets: Cmd+. / Ctrl+.
         if is_primary && !shift && !alt && k == "." {
-            self.snippets_panel_open = !self.snippets_panel_open;
-            cx.notify();
+            self.toggle_terminal_snippets(cx);
             return true;
         }
 
