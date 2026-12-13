@@ -93,3 +93,8 @@ The SSH fixture requires system OpenSSH tools and a usable `/run/sshd`. ICMP req
 The editor discard fixture uses separate GPUI updates for editing and navigation so field notifications are delivered between those actions, as in the app. A separate graphical fixture verifies that the actual discard and delete backdrops create a viewport-sized blocking hitbox in GPUI. In a native pass, click both the dimmed area and the Discard button with a host card underneath; the underlying host should not become selected. Check the same behavior when canceling a delete confirmation.
 
 For Windows visual acceptance, open the Command Palette in light and dark themes at 100% and 125% scaling. Check that the top and bottom corners have one continuous rounded outline and that the header and footer dividers stay inside it.
+
+### Drive-first setup
+
+- **NOT TESTED on live Drive:** Starting on a clean device, confirm that **Check Google Drive** lists backups without creating `default.db` or a new Keychain vault entry. Check a wrong password, a supported older backup, and an unsupported backup. Verify the supported backup opens under the current schema with credentials and data intact before the upgraded revision appears.
+- **NOT TESTED on live Drive:** Interrupt the upgrade upload and verify that the restored local vault and original Drive revision remain usable. Start fresh from the failure screen, enable sync, and confirm an independent backup history appears without changing the old one.

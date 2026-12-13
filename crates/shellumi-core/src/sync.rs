@@ -2857,6 +2857,7 @@ pub fn execute_sync_cycle(
 
 /// High-level client for managing synchronization with Google Drive Application Data folder.
 pub struct GoogleDriveSyncClient<T: HttpTransport> {
+    default_lineage: Option<uuid::Uuid>,
     transport: T,
     client_id: String,
     client_secret: Option<String>,
@@ -2866,6 +2867,7 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
     pub fn new(transport: T, client_id: impl Into<String>) -> Self {
         Self {
             transport,
+            default_lineage: None,
             client_id: client_id.into(),
             client_secret: None,
         }
@@ -2874,6 +2876,20 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
     pub fn with_client_secret(mut self, secret: Option<String>) -> Self {
         self.client_secret = secret.filter(|s| !s.trim().is_empty());
         self
+    }
+
+    /// Route a default vault to its own cloud history without changing the
+    /// vault ID used for encryption or the local registry.
+    pub fn with_default_lineage(mut self, lineage: Option<uuid::Uuid>) -> Self {
+        self.default_lineage = lineage;
+        self
+    }
+
+    fn scoped_drive_filename(&self, vault: &str) -> String {
+        match (vault, self.default_lineage) {
+            ("legacy-local", Some(id)) => format!("shellumi_default_{id}.json"),
+            _ => drive_vault_filename(vault),
+        }
     }
 
     pub fn transport(&self) -> &T {
@@ -3052,52 +3068,69 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
         let mut summaries = Vec::new();
         let mut seen_vaults = std::collections::BTreeSet::new();
 
+        // Files are list metadata only; never use it to authorize restore.
+        // Keep separate entries for separate default-vault histories.
+        let mut files = files;
+        files.sort_by_key(|file| std::cmp::Reverse(file.modified_time.clone()));
         for file in &files {
-            let is_default_file = file.name == DRIVE_LEGACY_APPDATA_FILENAME
-                || file.name == DRIVE_APPDATA_FILENAME
+            let lineage = file
+                .name
+                .strip_prefix("shellumi_default_")
+                .and_then(|value| value.strip_suffix(".json"))
+                .and_then(|value| uuid::Uuid::parse_str(value).ok())
+                .filter(|id| format!("shellumi_default_{id}.json") == file.name);
+            let (vault_id, is_default) = if lineage.is_some()
+                || file.name == DRIVE_LEGACY_APPDATA_FILENAME
                 || file.name == "shellumi_vault_legacy-local.json"
-                || file.name == "shellumi_vault_default.json";
-
-            let (vault_id, is_default) = if is_default_file {
+            {
                 ("legacy-local".to_string(), true)
             } else if let Some(stripped) = file
                 .name
                 .strip_prefix("shellumi_vault_")
-                .and_then(|s| s.strip_suffix(".json"))
+                .and_then(|name| name.strip_suffix(".json"))
+                .filter(|name| {
+                    !name.is_empty()
+                        && name.len() <= 160
+                        && name
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                })
             {
-                (
-                    stripped.to_string(),
-                    stripped == "legacy-local" || stripped == "default",
-                )
+                (stripped.to_string(), false)
             } else {
                 continue;
             };
 
-            if !seen_vaults.insert(vault_id.clone()) {
+            if !seen_vaults.insert((vault_id.clone(), lineage)) {
                 continue;
             }
-
-            // Download snapshot to inspect public metadata (vault_id, record count, envelope presence)
-            match self.download_vault(access_token, &file.id) {
-                Ok(snapshot) => {
-                    let name = if is_default {
-                        "Default Vault".to_string()
-                    } else {
-                        format!("Vault {}", snapshot.vault_id)
-                    };
-                    summaries.push(crate::setup::CloudVaultSummary {
-                        id: snapshot.vault_id,
-                        name,
-                        updated_at: snapshot.updated_at,
-                        record_count: snapshot.records.len(),
-                        has_key_envelope: snapshot.key_envelope.is_some(),
-                        is_default,
-                    });
+            // Retain a visible entry for an unreadable backup. An unreadable
+            // file is not evidence that the account has no backups.
+            let metadata = match self.download_vault(access_token, &file.id) {
+                Ok(snapshot) if snapshot.vault_id == vault_id => Some(snapshot),
+                Ok(_) => None,
+                Err(error) => {
+                    tracing::debug!(vault_id = %vault_id, reason = ?std::mem::discriminant(&error), "Could not inspect Drive backup metadata");
+                    None
                 }
-                Err(e) => {
-                    tracing::warn!(vault_id = %vault_id, error = %e, "Failed to inspect cloud vault snapshot metadata");
-                }
-            }
+            };
+            summaries.push(crate::setup::CloudVaultSummary {
+                id: vault_id.clone(),
+                name: if is_default {
+                    "Default Vault".into()
+                } else {
+                    format!("Vault {vault_id}")
+                },
+                default_lineage: lineage,
+                updated_at: metadata.as_ref().map_or(0, |snapshot| snapshot.updated_at),
+                record_count: metadata
+                    .as_ref()
+                    .map_or(0, |snapshot| snapshot.records.len()),
+                has_key_envelope: metadata
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.key_envelope.is_some()),
+                is_default,
+            });
         }
 
         // Sort so that the default vault appears first, followed by others alphabetically

@@ -1779,9 +1779,17 @@ impl HostStore {
 
     /// Checkpoints any pending WAL frames into the main database file before publication.
     pub async fn checkpoint_wal(&self) -> Result<(), StorageError> {
-        self.connection
+        let mut rows = self
+            .connection
             .query("PRAGMA wal_checkpoint(TRUNCATE)", ())
             .await?;
+        while let Some(row) = rows.next().await? {
+            if row.get::<i64>(0)? != 0 {
+                return Err(StorageError::Serialization(
+                    "Could not checkpoint all vault changes.".into(),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -10812,16 +10820,13 @@ impl HostStore {
             if options.vault_id.as_str() == LEGACY_LOCAL_VAULT_ID
                 || options.vault_id.as_str() == "default"
             {
-                if let Err(e) = store
+                store
                     .import_encrypted_vault_directory(
                         options.vault_id,
                         Some(&recovered_dek),
                         enc_dir_json,
                     )
-                    .await
-                {
-                    tracing::warn!(error = %e, "Failed to import encrypted vault directory during restore");
-                }
+                    .await?;
             }
         }
 

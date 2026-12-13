@@ -31,6 +31,92 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use uuid::Uuid;
 
+fn cloud_restore_error(error: shellumi_core::sync::SyncError) -> String {
+    use shellumi_core::sync::SyncError;
+    match error {
+        SyncError::DecryptionFailed => "Could not unlock this backup. Check the vault password and try again.".into(),
+        SyncError::UnsupportedEnvelopeFormat(_) | SyncError::Deserialization(_) => {
+            "This backup format cannot be restored by this version of Shellumi. You can keep it and start fresh.".into()
+        }
+        SyncError::Http(_, _) | SyncError::Network(_) => "Could not read the backup from Google Drive. Check your connection or sign in again.".into(),
+        other => format!("Could not restore this Drive backup: {other}"),
+    }
+}
+
+async fn publish_restored_drive_upgrade<T: shellumi_core::sync::HttpTransport>(
+    client: &GoogleDriveSyncClient<T>,
+    access_token: &str,
+    db_path: &Path,
+    password: &str,
+    vault: &VaultId,
+    key: &VaultKey,
+    original: &shellumi_core::SyncVault,
+) -> Result<(), String> {
+    use shellumi_core::{sync::SyncError, SyncCycleResult};
+    let accepted_heads = original
+        .cloud_state
+        .as_ref()
+        .map(|state| {
+            match state
+                .publication
+                .as_ref()
+                .filter(|publication| publication.cloud)
+            {
+                Some(publication) => vec![publication.id.clone()],
+                None => state.base_publications.clone(),
+            }
+        })
+        .filter(|heads| !heads.is_empty())
+        .ok_or("Could not verify the restored backup's Drive revision.")?;
+    let path = db_path.to_str().ok_or("Invalid restored database path.")?;
+    let mut store = HostStore::open_existing_with_key(path, Some(key))
+        .await
+        .map_err(|e| e.to_string())?;
+    store.set_vault_id(vault.clone());
+    let pass = shellumi_core::SecretString::new(hex::encode(key.expose_bytes()));
+    let device = crate::data_path::drive_device_id(&crate::data_path::resolve_root_dir(db_path))?;
+    let local = store
+        .export_vault_with_passwords(pass.expose_secret(), &device, key)
+        .await
+        .map_err(|error| error.to_string())?;
+    let result = shellumi_core::execute_cloud_vault_sync_checked(
+        client,
+        access_token,
+        &local,
+        password,
+        |candidate| {
+            let unchanged = candidate
+                .cloud_state
+                .as_ref()
+                .is_some_and(|state| state.base_publications == accepted_heads);
+            if !unchanged {
+                return Err(SyncError::Api(
+                    "Drive changed after restore; use normal sync to review the new revision."
+                        .into(),
+                ));
+            }
+            Ok(())
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    match result {
+        SyncCycleResult::Success {
+            report,
+            merged_records,
+        } => {
+            let published = report.synchronized_vault(&local, merged_records);
+            store
+                .import_vault(pass.expose_secret(), &published)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        }
+        SyncCycleResult::AlreadySynchronized => Ok(()),
+        SyncCycleResult::Conflicts(_) => Err("Drive revisions require conflict review.".into()),
+        SyncCycleResult::Error(error) => Err(error),
+    }
+}
+
 /// Performs a read-only onboarding inventory & route resolution for `base_dir`.
 pub fn inspect_onboarding(
     base_dir: &Path,
@@ -95,6 +181,43 @@ impl SetupWizardView {
             tracing::info!("User cancelled active onboarding operation");
             cx.notify();
         }
+    }
+
+    pub(crate) fn open_drive_before_vault(&mut self, cx: &mut Context<Self>) {
+        if self.controller.operation.is_running() || self.inventory.has_valid_default_vault() {
+            return;
+        }
+        if let Err(error) = self.persist_checkpoint(|state| {
+            state.mode = shellumi_core::setup::SetupWizardMode::RestoreSetup;
+            state.current_step = SetupStep::GoogleDrive;
+        }) {
+            self.set_local_validation_error(&error, cx);
+            return;
+        }
+        self.controller.begin_drive_restore();
+        if self.cached_google_connected && !self.cloud_scan_complete {
+            self.fetch_cloud_vaults(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn start_fresh_after_drive(&mut self, cx: &mut Context<Self>) {
+        if self.controller.operation.is_running() || self.inventory.has_valid_default_vault() {
+            return;
+        }
+        let skip_drive = !self.cached_google_connected;
+        if let Err(error) = self.persist_checkpoint(|state| {
+            state.mode = shellumi_core::setup::SetupWizardMode::NewSetup;
+            state.current_step = SetupStep::DefaultVault;
+            state.google_drive_skipped = skip_drive;
+            state.google_drive_sync_enabled = false;
+        }) {
+            self.set_local_validation_error(&error, cx);
+            return;
+        }
+        self.sync_default_opt_in = false;
+        self.controller.begin_fresh_after_drive(skip_drive);
+        cx.notify();
     }
 
     pub fn start_fresh_vault_creation(&mut self, cx: &mut Context<Self>) {
@@ -173,13 +296,14 @@ impl SetupWizardView {
             })?;
 
             let staged_manifest_path = tx_dir.join("default.manifest.json");
-            let manifest = VaultManifest::new(
+            let mut manifest = VaultManifest::new(
                 vid.as_str().to_string(),
                 "Default Vault".to_string(),
                 primary_env.clone(),
                 recovery_env,
                 remember,
             );
+            manifest.drive_default_lineage = Some(Uuid::new_v4());
             manifest
                 .save_new_to_path(&staged_manifest_path)
                 .map_err(|e| {
@@ -1137,6 +1261,8 @@ impl SetupWizardView {
                         ) {
                             this.refresh_oauth_cache();
                             this.cloud_vaults = discovered;
+                            this.cloud_scan_complete = true;
+                            this.selected_cloud_vault = None;
                             if this.controller.mode
                                 == shellumi_core::setup::SetupWizardMode::RestoreSetup
                                 && !this.inventory.has_valid_default_vault()
@@ -1228,6 +1354,7 @@ impl SetupWizardView {
         else {
             return;
         };
+        self.cloud_scan_complete = false;
         cx.notify();
 
         let task = cx.background_executor().spawn(async move {
@@ -1253,6 +1380,8 @@ impl SetupWizardView {
                     Ok(vaults) => {
                         this.google_discovery_error = None;
                         this.cloud_vaults = vaults;
+                        this.cloud_scan_complete = true;
+                        this.selected_cloud_vault = None;
                         this.refresh_oauth_cache();
                         let _ = this.controller.finish_operation_ok(
                             gen,
@@ -1262,9 +1391,17 @@ impl SetupWizardView {
                                 this.cloud_vaults.len()
                             ),
                         );
+                        if !this.inventory.has_valid_default_vault()
+                            || this.controller.current_page == WizardPage::CloudRestore
+                        {
+                            this.controller.current_page = WizardPage::CloudRestore;
+                            this.controller.clear_feedback();
+                        }
                     }
                     Err(e) => {
                         this.google_discovery_error = Some(e.clone());
+                        this.cloud_vaults.clear();
+                        this.selected_cloud_vault = None;
                         this.refresh_oauth_cache();
                         this.controller.finish_operation_err(
                             gen,
@@ -1291,20 +1428,21 @@ impl SetupWizardView {
             self.set_local_validation_error("Enter the saved credential backup code.", cx);
             return;
         }
-        self.restore_cloud_vault(LEGACY_LOCAL_VAULT_ID.to_owned(), Some(code), cx);
+        self.restore_cloud_vault(LEGACY_LOCAL_VAULT_ID.to_owned(), None, Some(code), cx);
     }
 
     pub(crate) fn restore_selected_cloud_vault(
         &mut self,
-        vault_id_str: String,
+        backup: shellumi_core::CloudVaultSummary,
         cx: &mut Context<Self>,
     ) {
-        self.restore_cloud_vault(vault_id_str, None, cx);
+        self.restore_cloud_vault(backup.id, backup.default_lineage, None, cx);
     }
 
     fn restore_cloud_vault(
         &mut self,
         vault_id_str: String,
+        default_lineage: Option<Uuid>,
         backup_code: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -1320,7 +1458,18 @@ impl SetupWizardView {
             );
             return;
         }
+        if !data_path::is_safe_vault_id(&vault_id_str) {
+            self.set_local_validation_error("The backup has an unsupported vault identifier.", cx);
+            return;
+        }
         let is_default = vault_id_str == LEGACY_LOCAL_VAULT_ID;
+        if !is_default && !self.inventory.has_valid_default_vault() {
+            self.set_local_validation_error(
+                "Restore the Default Vault first, or start fresh and keep this backup.",
+                cx,
+            );
+            return;
+        }
         let db_path = if is_default {
             self.base_dir.join("vaults/default.db")
         } else {
@@ -1383,6 +1532,7 @@ impl SetupWizardView {
             let client =
                 GoogleDriveSyncClient::new(SystemHttpTransport::default(), &config.client_id)
                     .with_client_secret(config.client_secret);
+            let client = client.with_default_lineage(default_lineage);
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
@@ -1411,67 +1561,90 @@ impl SetupWizardView {
                         store.as_ref(),
                     ))
                     .map_err(|error| format!("Credential restore failed: {error}"))?;
-                return Ok((vault_id_str, is_default, backup.key().clone(), rec_code));
+                return Ok((vault_id_str, is_default, backup.key().clone(), rec_code, None));
             }
             let snapshot = client
                 .download_current_vault(&access_token, vid.as_str(), password)
-                .map_err(|e| format!("Failed to download cloud snapshot: {e}"))?;
-
-            let manifests_dir = base_dir.join("vault_manifests");
+                .map_err(cloud_restore_error)?;
+            let envelope = snapshot.key_envelope.as_ref()
+                .ok_or("This backup does not contain the key needed to restore it.")?;
+            let key = VaultKey::unwrap_with_password(&vid, password, envelope)
+                .map_err(cloud_restore_error)?;
+            let rec_code = VaultKey::generate_recovery_code().map_err(|e| e.to_string())?;
             let vaults_dir = base_dir.join("vaults");
-            data_path::prepare_parent(&manifests_dir.join("placeholder"))?;
             data_path::prepare_parent(&vaults_dir.join("placeholder"))?;
-
+            data_path::prepare_parent(&manifest_path)?;
+            let scratch = tempfile::Builder::new().prefix(".drive-restore-")
+                .tempdir_in(&vaults_dir)
+                .map_err(|_| "Could not create an encrypted restore staging area.".to_owned())?;
+            let staged_db = scratch.path().join("restore.db");
+            let staged_manifest = scratch.path().join(format!("{}.manifest.json", vid.as_str()));
             let options = RestoreVaultOptions {
                 vault_id: &vid,
-                vault_name: if is_default {
-                    "Default Vault"
-                } else {
-                    &vault_id_str
-                },
+                vault_name: if is_default { "Default Vault" } else { &vault_id_str },
                 password,
-                target_db_path: &db_path,
-                manifests_dir: &manifests_dir,
-                cred_store: if remember { Some(store.as_ref()) } else { None },
-                remember_in_keychain: remember,
+                target_db_path: &staged_db,
+                manifests_dir: scratch.path(),
+                cred_store: None,
+                remember_in_keychain: false,
             };
-
             let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| format!("Runtime init failed: {e}"))?;
+                .enable_all().build().map_err(|_| "Could not start the restore worker.".to_owned())?;
             runtime.block_on(async {
-                HostStore::restore_vault_from_sync(&snapshot, &options)
-                    .await
-                    .map_err(|e| format!("Restore failed: {e}"))?;
+                let mut restored = HostStore::restore_vault_from_sync(&snapshot, &options)
+                    .await.map_err(|e| format!("Could not import the backup: {e}"))?;
+                if is_default {
+                    restored.register_vault_context("Default Vault", &VaultContext::new(vid.clone(), VaultLocation::Local))
+                        .await.map_err(|e| e.to_string())?;
+                }
+                restored.checkpoint_wal().await.map_err(|e| e.to_string())?;
+                drop(restored);
+                let mut manifest = VaultManifest::load_from_path(&staged_manifest).map_err(|e| e.to_string())?;
+                manifest.drive_default_lineage = default_lineage;
+                manifest.remember_in_keychain = remember;
+                manifest.set_recovery_key(&key, &rec_code).map_err(|e| e.to_string())?;
+                manifest.save_to_path(&staged_manifest).map_err(|e| e.to_string())?;
+                let readback = VaultManifest::load_from_path(&staged_manifest).map_err(|e| e.to_string())?;
+                let recovery_key = readback.unlock_with_recovery(&rec_code).map_err(|e| e.to_string())?;
+                if recovery_key.expose_bytes() != key.expose_bytes() {
+                    return Err("Restored recovery key did not verify.".to_string());
+                }
+                let mut verified = HostStore::open_existing_with_key(
+                    staged_db.to_str().ok_or("Invalid staging database path.")?,
+                    Some(&recovery_key),
+                ).await.map_err(|e| format!("Could not reopen the restored vault: {e}"))?;
+                verified.set_vault_id(vid.clone());
+                verified.build_vault_directory().await.map_err(|e| e.to_string())?;
+                drop(verified);
                 Ok::<_, String>(())
             })?;
+            HostStore::install_verified_drive_restore(&staged_db, &staged_manifest, &db_path, &manifest_path)
+                .map_err(|error| error.to_string())?;
 
-            let envelope = snapshot
-                .key_envelope
-                .as_ref()
-                .ok_or_else(|| "Cloud snapshot missing key envelope".to_string())?;
-            let key = VaultKey::unwrap_with_password(&vid, password, envelope)
-                .map_err(|e| format!("DEK unwrap failed: {e}"))?;
-
-            let rec_code = VaultKey::generate_recovery_code().map_err(|e| e.to_string())?;
-            let mut manifest = VaultManifest::load_from_path(&manifest_path)
-                .map_err(|e| format!("Load restored manifest: {e}"))?;
-            manifest
-                .set_recovery_key(&key, &rec_code)
-                .map_err(|e| format!("Set recovery key: {e}"))?;
-            manifest
-                .save_to_path(&manifest_path)
-                .map_err(|e| format!("Save restored manifest: {e}"))?;
-
-            Ok::<_, String>((vault_id_str, is_default, key, rec_code))
+            let mut warning = None;
+            if remember && VaultKeyManager::provision_key(store.as_ref(), &vid, &key).is_err() {
+                tracing::warn!("Restored vault could not be provisioned for Keychain unlock");
+                warning = Some("Vault restored. Keychain could not remember its unlock key; use your vault password.".to_owned());
+            }
+            if snapshot.schema_version < shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA {
+                let uplift = runtime.block_on(publish_restored_drive_upgrade(
+                    &client, &access_token, &db_path, password, &vid, &key, &snapshot,
+                ));
+                if let Err(error) = uplift {
+                    tracing::warn!(reason = shellumi_core::logging::redact_sensitive(error), "Restored local vault; Drive upgrade not confirmed");
+                    warning.get_or_insert_with(String::new).push_str(
+                        " Your vault was restored locally, but the Drive upgrade didn’t finish. Enable Drive sync and use Sync Now to retry. The old backup is still available.",
+                    );
+                }
+            }
+            Ok::<_, String>((vault_id_str, is_default, key, rec_code, warning))
         });
 
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |this, cx| {
                 match result {
-                    Ok((vid, is_default, key, rec_code)) => {
+                    Ok((vid, is_default, key, rec_code, warning)) => {
                         let cp_res = this.persist_checkpoint(|s| {
                             if is_default {
                                 s.default_vault_created = true;
@@ -1511,6 +1684,7 @@ impl SetupWizardView {
                             format!("Vault '{vid}' restored and verified."),
                         ) {
                             this.active_vault_keys.insert(vid, key);
+                            this.cloud_upgrade_warning = warning;
                             if is_default {
                                 this.default_recovery_code = Some(rec_code);
                                 this.controller.default_vault_unlocked = true;
@@ -1542,6 +1716,8 @@ impl SetupWizardView {
             return;
         }
         self.cloud_vaults.clear();
+        self.cloud_scan_complete = false;
+        self.selected_cloud_vault = None;
         self.sync_default_opt_in = false;
         self.google_discovery_error = None;
         if let Err(e) = self.persist_checkpoint(|s| {

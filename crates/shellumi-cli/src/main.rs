@@ -130,6 +130,37 @@ const USAGE: &str = "Usage:
   shellumi-cli keychain delete <service> <account>
   shellumi-cli <database-path> keychain <status|set|get|delete>";
 
+/// Do not publish a newly provisioned default vault into the legacy Drive
+/// history when a CLI user points at the desktop database.
+fn scope_cli_drive_client(
+    client: GoogleDriveSyncClient<SystemHttpTransport>,
+    db: &str,
+    vault: &str,
+) -> Result<GoogleDriveSyncClient<SystemHttpTransport>, Box<dyn std::error::Error>> {
+    if vault != shellumi_storage::LEGACY_LOCAL_VAULT_ID {
+        return Ok(client);
+    }
+    let path = std::path::Path::new(db);
+    let Some(dir) = path.parent() else {
+        return Ok(client);
+    };
+    let root = if dir.file_name().and_then(|name| name.to_str()) == Some("vaults") {
+        dir.parent().unwrap_or(dir)
+    } else {
+        dir
+    };
+    let manifest = root
+        .join("vault_manifests")
+        .join(format!("{vault}.manifest.json"));
+    match std::fs::metadata(&manifest) {
+        Ok(_) => Ok(client.with_default_lineage(
+            shellumi_core::VaultManifest::load_from_path(&manifest)?.drive_default_lineage,
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(client),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
@@ -2925,7 +2956,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         .await?;
 
                     let transport = SystemHttpTransport::new();
-                    let client = GoogleDriveSyncClient::new(transport, "shellumi-cli");
+                    let client = scope_cli_drive_client(
+                        GoogleDriveSyncClient::new(transport, "shellumi-cli"),
+                        db_path,
+                        &local_vault.vault_id,
+                    )?;
 
                     println!("Connecting to Google Drive Application Data folder...");
                     let result = execute_cloud_vault_sync(
@@ -3002,7 +3037,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
                             )
                             .await?;
                         let transport = SystemHttpTransport::new();
-                        let client = GoogleDriveSyncClient::new(transport, "shellumi-cli");
+                        let client = scope_cli_drive_client(
+                            GoogleDriveSyncClient::new(transport, "shellumi-cli"),
+                            db_path,
+                            &local_vault.vault_id,
+                        )?;
                         let result = execute_cloud_vault_sync(
                             &client,
                             &token,

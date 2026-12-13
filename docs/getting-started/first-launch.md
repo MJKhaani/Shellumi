@@ -13,7 +13,13 @@ On smaller windows, scroll the center of **Appearance** or **Connection Options*
 2. **Google Drive Personal Sync:** Opt-in end-to-end encrypted synchronization using your own Google Drive account. See [Google Drive Sync](../synchronization/google-drive.md).
 3. **Self-Hosted Shellumi Server:** Connect to a self-hosted Shellumi Server for multi-device sync and team collaboration. See [Shellumi Server](../synchronization/shellumi-server.md).
 
-## 2. Create a Vault Password & Recovery Code
+## 2. Restore or Create the Default Vault
+
+Choose **Check Google Drive** before setting a new vault password, or **Start fresh offline** to skip sign-in. If Shellumi finds backups, select the one you want by name and date, enter its existing vault password, and choose **Restore Selected Vault**. A supported older snapshot is imported into the current encrypted database and reopened for verification. Shellumi then attempts to add an upgraded Drive revision without replacing the original. If the upload fails, keep working with the restored vault and retry via **Settings → Synchronization → Sync Now** after enabling sync.
+
+If a backup is unreadable or uses an unsupported format, choose **Start fresh and keep backups**. A new default vault has its own Drive backup history if you later enable sync. Existing Drive backups are not moved, renamed, or deleted.
+
+### Vault password and recovery code
 
 - Shellumi generates an independent random 256-bit Data Encryption Key (DEK) for your vault and wraps it using **Argon2id** (`m=64 MiB, t=3, p=1`) + **AES-256-GCM**.
 - Save your **Recovery Code** in a secure offline location. Because Shellumi is zero-knowledge, lost passwords cannot be reset by any server or support team.

@@ -247,6 +247,47 @@ impl HostStore {
     }
 }
 
+impl HostStore {
+    /// Install an already checkpointed and reopened vault. Both destination
+    /// files are create-only; rollback can remove only our own hard link.
+    pub fn install_verified_drive_restore(
+        db: &Path,
+        manifest: &Path,
+        target_db: &Path,
+        target_manifest: &Path,
+    ) -> Result<(), StorageError> {
+        let reject =
+            || invalid("Could not install the verified backup without replacing local files");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(db)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| reject())?;
+        std::fs::hard_link(manifest, target_manifest).map_err(|_| reject())?;
+        if std::fs::hard_link(db, target_db).is_err() {
+            if same_file::is_same_file(manifest, target_manifest).unwrap_or(false)
+                && std::fs::remove_file(target_manifest).is_err()
+            {
+                tracing::warn!("Could not undo the verified Drive restore manifest link");
+            }
+            return Err(reject());
+        }
+        #[cfg(unix)]
+        for dir in [target_db.parent(), target_manifest.parent()]
+            .into_iter()
+            .flatten()
+        {
+            if std::fs::File::open(dir)
+                .and_then(|file| file.sync_all())
+                .is_err()
+            {
+                tracing::warn!("Could not flush the verified Drive restore destination");
+            }
+        }
+        Ok(())
+    }
+}
+
 impl DriveCredentialRecovery {
     /// Read through the Drive adapter, never writing to the provider. Reject
     /// old/mixed histories, wrong keys, and snapshots that do not match the
@@ -338,6 +379,9 @@ impl DriveCredentialRecovery {
             None,
             false,
         );
+        // A standalone recovery code does not identify a normal Drive
+        // history. Keep any future sync separate from existing backups.
+        manifest.drive_default_lineage = Some(uuid::Uuid::new_v4());
         manifest.set_recovery_key(&self.key, &recovery_code)?;
         manifest.save_new_to_path(&portable_manifest)?;
 

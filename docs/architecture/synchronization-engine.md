@@ -69,3 +69,7 @@ signed batch with exact head, epoch, device and revision. The writer verifies
 the acknowledgement and matching change-feed record before retiring the durable
 batch; an authenticated competing change requires refresh and reapplication.
 The GUI sees metadata only and masked, newly typed password input.
+
+### Setup restore before creation
+
+The primary wizard checks Drive before it creates the local default vault. Normal default vault restores keep their selected cloud lineage. New default vaults use a random lineage in the portable manifest to route Drive files independently of legacy `legacy-local` filenames; the local vault ID and encrypted record scope are unchanged. A backup's preview is not trust evidence: decrypt and authenticate its snapshot selected by its Drive lineage. A staged database is imported under the current storage schema, checkpointed, reopened with the recovery key, and installed without overwriting existing paths. Older supported snapshots are upgraded only after installation, via the authenticated append-only sync path fenced to the restored parents. Upload failure does not roll back an installed local vault. No Drive update or delete is performed.

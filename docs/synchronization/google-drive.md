@@ -1,5 +1,12 @@
 # <img src="../../resources/icon_pack/icons/48/regular/google_drive.png" width="24" height="24" alt="Google Drive"> Google Drive Synchronization
 
+## First-run recovery
+
+**Check Google Drive** runs before the wizard creates a vault. The backup list is read-only and shows independent default-vault histories separately. Restore uses the selected backup’s existing vault password. The decrypted inventory is written only into a staged encrypted database, then reopened before the vault is activated. Supported older snapshots can be published as a new, authenticated revision after successful restore; the old revisions are retained. If the cloud head changes, the wizard leaves the verified local restore in place and asks you to retry through normal sync.
+
+**Start fresh and keep backups** creates a new local default vault. Any later Drive synchronization uses an independent cloud history, not the existing default-vault backup. Existing installs keep their original history; older clients may not list the new separate histories.
+
+
 [Docs Home](../README.md) / [Synchronization](README.md) / Google Drive Sync
 
 ---

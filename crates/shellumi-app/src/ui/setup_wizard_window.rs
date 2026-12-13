@@ -82,7 +82,9 @@ pub struct SetupWizardView {
     pub google_discovery_error: Option<String>,
     pub(crate) oauth_cancel_flag: Option<Arc<AtomicBool>>,
     pub cloud_vaults: Vec<CloudVaultSummary>,
-    pub(crate) selected_cloud_vault_id: Option<String>,
+    pub(crate) selected_cloud_vault: Option<CloudVaultSummary>,
+    pub(crate) cloud_scan_complete: bool,
+    pub(crate) cloud_upgrade_warning: Option<String>,
     pub(crate) cloud_vault_password_input: Entity<TextInput>,
     pub(crate) cloud_credential_backup_code: Entity<TextInput>,
     pub(crate) sync_default_opt_in: bool,
@@ -221,7 +223,9 @@ impl SetupWizardView {
             google_discovery_error: None,
             oauth_cancel_flag: None,
             cloud_vaults: Vec::new(),
-            selected_cloud_vault_id: None,
+            selected_cloud_vault: None,
+            cloud_scan_complete: false,
+            cloud_upgrade_warning: None,
             cloud_vault_password_input,
             cloud_credential_backup_code: cx
                 .new(|cx| TextInput::new(cx, "", "Credential backup code")),
@@ -362,6 +366,7 @@ impl SetupWizardView {
                         (WizardPage::FreshWelcome, "Welcome"),
                         (WizardPage::GoogleDrive, "Google Drive"),
                         (WizardPage::CloudRestore, "Restore Backup"),
+                        (WizardPage::RecoveryCode, "Recovery Code"),
                         (WizardPage::AdditionalVaults, "More Vaults"),
                         (WizardPage::Appearance, "Appearance"),
                         (WizardPage::ConnectionOptions, "Connection Options"),
@@ -371,9 +376,9 @@ impl SetupWizardView {
                 } else {
                     vec![
                         (WizardPage::FreshWelcome, "Welcome"),
+                        (WizardPage::GoogleDrive, "Google Drive"),
                         (WizardPage::VaultPassword, "Secure Vault"),
                         (WizardPage::RecoveryCode, "Recovery Code"),
-                        (WizardPage::GoogleDrive, "Google Drive"),
                         (WizardPage::AdditionalVaults, "More Vaults"),
                         (WizardPage::Appearance, "Appearance"),
                         (WizardPage::ConnectionOptions, "Connection Options"),
@@ -496,6 +501,17 @@ impl SetupWizardView {
     }
 
     fn render_operation_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(warning) = &self.cloud_upgrade_warning {
+            if matches!(
+                self.controller.current_page,
+                WizardPage::RecoveryCode | WizardPage::GoogleDrive
+            ) && !self.controller.operation.is_running()
+            {
+                return Some(
+                    notice_card(NoticeKind::Warning, None, warning.clone()).into_any_element(),
+                );
+            }
+        }
         match &self.controller.operation {
             OperationState::Idle => None,
             OperationState::Running {
@@ -611,7 +627,7 @@ impl SetupWizardView {
         }
     }
 
-    fn render_fresh_welcome(&self, cx: &mut Context<Self>) -> Div {
+    fn render_fresh_welcome(&self, _cx: &mut Context<Self>) -> Div {
         div()
             .w_full()
             .min_w_0()
@@ -633,26 +649,11 @@ impl SetupWizardView {
                     .text_color(rgb(MacTheme::TEXT_SECONDARY))
                     .child("Your SSH hosts, credentials, and infrastructure stay encrypted locally on your device. No account is required."),
             )
-            .child(self.choice_card(
-                "welcome-create-new",
-                "Create a new vault",
-                "Set up a fresh encrypted Default Vault with its own password and recovery code.",
-                self.controller.mode == SetupWizardMode::NewSetup,
-                cx.listener(|this, _, _, cx| {
-                    this.controller.mode = SetupWizardMode::NewSetup;
-                    cx.notify();
-                }),
-            ))
-            .child(self.choice_card(
-                "welcome-restore-existing",
-                "Restore existing setup",
-                "Sign in to Google Drive or unlock an existing vault.",
-                self.controller.mode == SetupWizardMode::RestoreSetup,
-                cx.listener(|this, _, _, cx| {
-                    this.controller.mode = SetupWizardMode::RestoreSetup;
-                    cx.notify();
-                }),
-            ))
+            .child(
+                div().text_sm().text_color(rgb(MacTheme::TEXT_SECONDARY)).child(
+                    "Check Google Drive for an existing backup before choosing a new vault password, or start offline. Checking for backups won’t change them.",
+                ),
+            )
     }
 
     fn legacy_summary_text(&self) -> (String, String, usize, u64) {
@@ -1257,6 +1258,14 @@ impl SetupWizardView {
                     })),
                 ),
             )
+            .when(self.cached_google_connected && matches!(self.controller.route, OnboardingRoute::Fresh | OnboardingRoute::InterruptedRestore | OnboardingRoute::InterruptedCreation), |d| {
+                d.child(toggle_switch("google-sync-after-recovery", self.sync_default_opt_in,
+                    "Keep this vault synchronized with Google Drive")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sync_default_opt_in = !this.sync_default_opt_in;
+                        cx.notify();
+                    })))
+            })
     }
 
     fn render_migration_progress(&self) -> Div {
@@ -1403,6 +1412,7 @@ impl SetupWizardView {
     }
 
     fn render_google_drive(&self, cx: &mut Context<Self>) -> Div {
+        let before_vault = !self.inventory.has_valid_default_vault();
         let configured = self.cached_oauth_config.is_some();
         let connected = self.cached_google_connected;
         let has_inline_override = !self
@@ -1545,11 +1555,10 @@ impl SetupWizardView {
                             } else {
                                 format!("Google Drive connected, but backup scan failed: {}", err.chars().take(120).collect::<String>())
                             }
+                        } else if self.cloud_scan_complete {
+                            format!("Google Drive connected ({} backup(s) discovered).", self.cloud_vaults.len())
                         } else {
-                            format!(
-                                "Google Drive connected ({} backup(s) discovered).",
-                                self.cloud_vaults.len()
-                            )
+                            "Google Drive connected. Check for backups to continue.".into()
                         };
                         d.child(inline_notice(
                             None,
@@ -1582,7 +1591,7 @@ impl SetupWizardView {
                         )
                     }),
             )
-            .when(connected && self.google_discovery_error.is_none(), |d| {
+            .when(connected && !before_vault, |d| {
                 if self.ssh_review_blocks_standard_sync() {
                     return d.child(notice_card(
                         NoticeKind::Info,
@@ -1670,24 +1679,47 @@ impl SetupWizardView {
     }
 
     fn render_cloud_restore(&self, cx: &mut Context<Self>) -> Div {
-        let selected_id = self.selected_cloud_vault_id.clone();
+        let installed = self.inventory.has_valid_default_vault();
+        let available = || {
+            self.cloud_vaults
+                .iter()
+                .filter(|backup| !installed || !backup.is_default)
+        };
+        let selected = self
+            .selected_cloud_vault
+            .as_ref()
+            .and_then(|selected| {
+                available().find(|backup| {
+                    backup.id == selected.id && backup.default_lineage == selected.default_lineage
+                })
+            })
+            .or_else(|| available().find(|backup| backup.is_default))
+            .or_else(|| available().next())
+            .cloned();
         let mut list = div().w_full().flex().flex_col().gap_2();
-        for v in &self.cloud_vaults {
-            let vid = v.id.clone();
-            let is_sel = selected_id.as_deref() == Some(vid.as_str());
-            let title = format!("{} ({})", v.name, v.id);
-            let desc = format!(
-                "{} • {} records",
-                if v.is_default {
-                    "Default Vault"
-                } else {
-                    "Secondary Vault"
-                },
-                v.record_count
-            );
+        for v in available() {
+            let backup = v.clone();
+            let is_sel = selected.as_ref().is_some_and(|selected| {
+                selected.id == v.id && selected.default_lineage == v.default_lineage
+            });
+            let route = v
+                .default_lineage
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| v.id.clone());
+            let title = v.name.clone();
+            let date = if v.updated_at > 0 {
+                format!("{} UTC", crate::format_file_timestamp(Some(v.updated_at)))
+            } else {
+                "Date unavailable".into()
+            };
+            let desc = if v.has_key_envelope {
+                format!("{date} • {} records", v.record_count)
+            } else {
+                "Backup details could not be verified".into()
+            };
             list = list.child(
                 div()
-                    .id(SharedString::from(format!("cloud-vault-{}", v.id)))
+                    .id(SharedString::from(format!("cloud-vault-{route}")))
                     .w_full()
                     .p_3()
                     .rounded_md()
@@ -1704,7 +1736,7 @@ impl SetupWizardView {
                     })
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_cloud_vault_id = Some(vid.clone());
+                        this.selected_cloud_vault = Some(backup.clone());
                         cx.notify();
                     }))
                     .flex()
@@ -1756,47 +1788,30 @@ impl SetupWizardView {
                         })),
                     ),
             )
-            .when(self.cloud_vaults.is_empty(), |d| {
-                d.child(inline_notice(
-                    None,
-                    "No standard sync snapshots were found. You can still restore a credential backup by code.",
-                    false,
-                ))
+            .when(available().next().is_none(), |d| {
+                d.child(inline_notice(None, if !self.cloud_scan_complete {
+                    "Backup discovery has not completed. Refresh to try again."
+                } else if installed {
+                    "No additional vault backups were found."
+                } else {
+                    "No standard sync snapshots were found. You can still restore a credential backup by code."
+                }, false))
             })
             .child(list)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+            .child(inline_notice(None, "Supported older snapshots are imported into the current vault format. If an upgrade is needed, Shellumi publishes a new revision only after verifying the local restore.", false))
+            .when(selected.is_some() || !installed, |d| {
+                d.child(PasswordField::new("Vault or backup password", self.cloud_vault_password_input.clone()))
+            })
+            .when_some(selected, |d, backup| {
+                d.child(AppButton::new("cloud-restore-selected-btn", "Restore Selected Vault", ButtonVariant::Primary)
+                    .on_click(cx.listener(move |this, _, _, cx| this.restore_selected_cloud_vault(backup.clone(), cx))))
+            })
+            .when(!installed, |d| {
+                d.child(div().flex().flex_col().gap_2()
                     .child("Restore a credential backup")
                     .child(self.cloud_credential_backup_code.clone())
-                    .child(PasswordField::new(
-                        "Vault or backup password",
-                        self.cloud_vault_password_input.clone(),
-                    ))
-                    .child(
-                        AppButton::new(
-                            "cloud-restore-credentials-btn",
-                            "Restore credential backup",
-                            ButtonVariant::Secondary,
-                        )
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.restore_cloud_credential_backup(cx)),
-                        ),
-                    ),
-            )
-            .when_some(selected_id, |d, vid| {
-                d.child(
-                    AppButton::new(
-                        "cloud-restore-selected-btn",
-                        "Restore Selected Vault",
-                        ButtonVariant::Primary,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.restore_selected_cloud_vault(vid.clone(), cx);
-                    })),
-                )
+                    .child(AppButton::new("cloud-restore-credentials-btn", "Restore credential backup", ButtonVariant::Secondary)
+                        .on_click(cx.listener(|this, _, _, cx| this.restore_cloud_credential_backup(cx)))))
             })
     }
 
@@ -2037,20 +2052,21 @@ impl SetupWizardView {
         let mut right = div().flex().items_center().gap_2();
         match self.controller.current_page {
             WizardPage::FreshWelcome => {
-                right = right.child(btn_or_disabled(
-                    "wizard-next-btn",
-                    "Continue",
-                    ButtonVariant::Primary,
-                    !is_busy,
-                    Box::new(cx.listener(|this, _, _, cx| {
-                        if this.controller.mode == SetupWizardMode::RestoreSetup {
-                            this.controller.navigate_to(WizardPage::GoogleDrive);
-                        } else {
-                            this.controller.navigate_to(WizardPage::VaultPassword);
-                        }
-                        cx.notify();
-                    })),
-                ));
+                right = right
+                    .child(btn_or_disabled(
+                        "wizard-start-offline",
+                        "Start fresh offline",
+                        ButtonVariant::Secondary,
+                        !is_busy,
+                        Box::new(cx.listener(|this, _, _, cx| this.start_fresh_after_drive(cx))),
+                    ))
+                    .child(btn_or_disabled(
+                        "wizard-next-btn",
+                        "Check Google Drive",
+                        ButtonVariant::Primary,
+                        !is_busy,
+                        Box::new(cx.listener(|this, _, _, cx| this.open_drive_before_vault(cx))),
+                    ));
             }
             WizardPage::LegacyDecision | WizardPage::MigrationReview => {
                 right = right.child(btn_or_disabled(
@@ -2130,7 +2146,17 @@ impl SetupWizardView {
                     ButtonVariant::Primary,
                     !is_busy && self.controller.recovery_confirmed,
                     Box::new(cx.listener(|this, _, _, cx| {
-                        this.controller.navigate_to(WizardPage::GoogleDrive);
+                        let next = if matches!(
+                            this.controller.route,
+                            OnboardingRoute::Fresh
+                                | OnboardingRoute::InterruptedRestore
+                                | OnboardingRoute::InterruptedCreation
+                        ) {
+                            WizardPage::AdditionalVaults
+                        } else {
+                            WizardPage::GoogleDrive
+                        };
+                        this.controller.navigate_to(next);
                         cx.notify();
                     })),
                 ));
@@ -2153,16 +2179,55 @@ impl SetupWizardView {
                     })),
                 ));
             }
+            WizardPage::GoogleDrive if !self.inventory.has_valid_default_vault() => {
+                right = right
+                    .child(btn_or_disabled(
+                        "wizard-start-fresh-keep-cloud",
+                        "Start fresh and keep backups",
+                        ButtonVariant::Secondary,
+                        !is_busy,
+                        Box::new(cx.listener(|this, _, _, cx| this.start_fresh_after_drive(cx))),
+                    ))
+                    .child(btn_or_disabled(
+                        "wizard-drive-next",
+                        "Review backups",
+                        ButtonVariant::Primary,
+                        !is_busy && self.cached_google_connected,
+                        Box::new(cx.listener(|this, _, _, cx| {
+                            if this.cloud_scan_complete {
+                                this.controller.navigate_to(WizardPage::CloudRestore);
+                                cx.notify();
+                            } else {
+                                this.fetch_cloud_vaults(cx);
+                            }
+                        })),
+                    ));
+            }
             WizardPage::GoogleDrive => {
-                let is_restore = self.controller.mode == SetupWizardMode::RestoreSetup
-                    && !self.inventory.has_valid_default_vault();
+                if self.cached_google_connected {
+                    right = right.child(btn_or_disabled(
+                        "wizard-restore-more",
+                        "Restore another vault",
+                        ButtonVariant::Secondary,
+                        !is_busy,
+                        Box::new(cx.listener(|this, _, _, cx| {
+                            if this.controller.navigate_to(WizardPage::CloudRestore)
+                                && !this.cloud_scan_complete
+                            {
+                                this.fetch_cloud_vaults(cx);
+                            }
+                            cx.notify();
+                        })),
+                    ));
+                }
                 right = right
                     .child(btn_or_disabled(
                         "wizard-skip-drive",
                         "Skip",
                         ButtonVariant::Secondary,
-                        !is_busy && !is_restore,
+                        !is_busy,
                         Box::new(cx.listener(|this, _, _, cx| {
+                            this.sync_default_opt_in = false;
                             this.controller.google_drive_skipped = true;
                             if let Err(e) = this.persist_checkpoint(|s| {
                                 s.google_drive_skipped = true;
@@ -2181,30 +2246,50 @@ impl SetupWizardView {
                         ButtonVariant::Primary,
                         !is_busy,
                         Box::new(cx.listener(|this, _, _, cx| {
-                            if this.controller.mode == SetupWizardMode::RestoreSetup
-                                && !this.inventory.has_valid_default_vault()
-                            {
-                                this.controller.navigate_to(WizardPage::CloudRestore);
-                            } else {
-                                this.controller.navigate_to(WizardPage::AdditionalVaults);
-                            }
+                            this.controller.navigate_to(WizardPage::AdditionalVaults);
                             cx.notify();
                         })),
                     ));
             }
             WizardPage::CloudRestore => {
-                right = right.child(btn_or_disabled(
-                    "wizard-cloud-next",
-                    "Continue",
-                    ButtonVariant::Primary,
-                    !is_busy && self.inventory.has_valid_default_vault(),
-                    Box::new(cx.listener(|this, _, _, cx| {
-                        this.controller.navigate_to(WizardPage::AdditionalVaults);
-                        cx.notify();
-                    })),
-                ));
+                if self.inventory.has_valid_default_vault() {
+                    right = right.child(btn_or_disabled(
+                        "wizard-cloud-next",
+                        "Continue",
+                        ButtonVariant::Primary,
+                        !is_busy,
+                        Box::new(cx.listener(|this, _, _, cx| {
+                            this.controller.navigate_to(WizardPage::AdditionalVaults);
+                            cx.notify();
+                        })),
+                    ));
+                } else {
+                    right = right.child(btn_or_disabled(
+                        "wizard-start-fresh-keep-cloud",
+                        "Start fresh and keep backups",
+                        ButtonVariant::Secondary,
+                        !is_busy,
+                        Box::new(cx.listener(|this, _, _, cx| this.start_fresh_after_drive(cx))),
+                    ));
+                }
             }
             WizardPage::AdditionalVaults => {
+                if self.cached_google_connected {
+                    right = right.child(btn_or_disabled(
+                        "wizard-add-restore",
+                        "Restore another vault",
+                        ButtonVariant::Secondary,
+                        !is_busy,
+                        Box::new(cx.listener(|this, _, _, cx| {
+                            if this.controller.navigate_to(WizardPage::CloudRestore)
+                                && !this.cloud_scan_complete
+                            {
+                                this.fetch_cloud_vaults(cx);
+                            }
+                            cx.notify();
+                        })),
+                    ));
+                }
                 right = right.child(btn_or_disabled(
                     "wizard-add-next",
                     "Continue",

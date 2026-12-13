@@ -29,7 +29,13 @@ fn load<T: HttpTransport>(
 ) -> Result<Vec<SyncVault>, SyncError> {
     let files = client.list_vault_files(token)?;
     let mut snapshots = Vec::new();
-    for file in files.iter().filter(|f| matches_file(f, vault)) {
+    for file in files.iter().filter(|file| {
+        if vault == "legacy-local" && client.default_lineage.is_some() {
+            file.name == client.scoped_drive_filename(vault)
+        } else {
+            matches_file(file, vault)
+        }
+    }) {
         let snapshot = client.download_vault(token, &file.id)?;
         if snapshot.vault_id != vault {
             return Err(protocol_error(
@@ -495,7 +501,7 @@ pub(super) fn execute_bound_checked<T: HttpTransport>(
         let remote = &snapshots[&heads[0]];
         let metadata = DriveFileMetadata {
             id: remote.id.clone(),
-            name: drive_vault_filename(&local.vault_id),
+            name: client.scoped_drive_filename(&local.vault_id),
             mime_type: "application/json".into(),
             modified_time: None,
             size: None,
@@ -660,7 +666,7 @@ impl<T: HttpTransport> GoogleDriveSyncClient<T> {
     /// retrying a generated ID as 409, so neither retries nor races replace bytes.
     pub fn publish_immutable(&self, token: &str, vault: &SyncVault) -> Result<(), SyncError> {
         vault.validate_drive_format()?;
-        self.publish_immutable_named(token, vault, &drive_vault_filename(&vault.vault_id))
+        self.publish_immutable_named(token, vault, &self.scoped_drive_filename(&vault.vault_id))
     }
 
     fn publish_immutable_named(

@@ -22,6 +22,23 @@ async fn export_for_drive(
 
 static DRIVE_SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+fn scope_default_drive_client<T: shellumi_core::sync::HttpTransport>(
+    client: GoogleDriveSyncClient<T>,
+    root: &std::path::Path,
+    vault: &str,
+) -> Result<GoogleDriveSyncClient<T>, String> {
+    if vault != shellumi_storage::LEGACY_LOCAL_VAULT_ID {
+        return Ok(client);
+    }
+    let manifest = root
+        .join("vault_manifests")
+        .join(format!("{vault}.manifest.json"));
+    let lineage = shellumi_core::VaultManifest::load_from_path(&manifest)
+        .map_err(|_| "Could not read the Default Vault’s Drive backup settings.".to_string())?
+        .drive_default_lineage;
+    Ok(client.with_default_lineage(lineage))
+}
+
 // Only call from the blocking worker after checking the vault's persisted
 // consent. Keychain access and OAuth refresh can perform blocking I/O.
 fn prepare_drive_auth() -> Result<
@@ -192,6 +209,11 @@ impl Shellumi {
                 )
                 .await?;
                 let (client, token) = prepare_drive_auth()?;
+                let client = scope_default_drive_client(
+                    client,
+                    &crate::data_path::resolve_root_dir(std::path::Path::new(&registry_path)),
+                    &local_vault.vault_id,
+                )?;
                 let cycle_result = shellumi_core::execute_cloud_vault_sync_bound(
                     &client,
                     token.as_str(),
@@ -420,6 +442,10 @@ impl Shellumi {
                 directory_store.save_vault_directory_from_model(&default_vid, key, &directory).await.map_err(|e| e.to_string())?;
                 let local_vault = export_for_drive(&store, passphrase.expose_secret(), &device_id, active_key.as_ref()).await?;
                 let (client, token) = prepare_drive_auth()?;
+                let client = scope_default_drive_client(
+                    client, &crate::data_path::resolve_root_dir(std::path::Path::new(&registry_path)),
+                    &local_vault.vault_id,
+                )?;
                 let cycle_result = execute_cloud_vault_sync(
                     &client,
                     token.as_str(),

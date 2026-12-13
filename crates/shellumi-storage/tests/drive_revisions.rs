@@ -765,9 +765,12 @@ async fn staged_drive_recovers_nested_groups_and_passwords_on_a_fresh_device() {
     assert_ne!(new_reference, reference);
     assert_eq!(
         target
-            .resolve_active_identity_password(restored_login.id, &restored_login.username, recovery.key())
+            .resolve_active_identity_password(
+                restored_login.id,
+                &restored_login.username,
+                Some(recovery.key()),
+            )
             .await
-            .unwrap()
             .unwrap()
             .expose_secret(),
         login_password
@@ -902,4 +905,109 @@ async fn named_drive_credential_backup_upload_restores_a_fresh_encrypted_databas
     .await
     .unwrap();
     assert_eq!(actual.as_deref(), Some(login));
+}
+
+#[tokio::test]
+async fn fresh_default_drive_lineage_never_overwrites_an_existing_default_backup() {
+    let drive = Drive::default();
+    let mut original = Device::new(LEGACY_LOCAL_VAULT_ID).await;
+    original.sync(&drive).await.unwrap();
+    let legacy = GoogleDriveSyncClient::new(drive.clone(), "test");
+    let first_backup = legacy
+        .download_current_vault("token", LEGACY_LOCAL_VAULT_ID, OLD)
+        .unwrap();
+
+    let mut fresh = Device::new(LEGACY_LOCAL_VAULT_ID).await;
+    let lineage = uuid::Uuid::new_v4();
+    let mut manifest = VaultManifest::load_from_path(&fresh.manifest_path()).unwrap();
+    manifest.drive_default_lineage = Some(lineage);
+    manifest.save_to_path(&fresh.manifest_path()).unwrap();
+    assert_eq!(
+        VaultManifest::load_from_path(&fresh.manifest_path())
+            .unwrap()
+            .drive_default_lineage,
+        Some(lineage),
+    );
+    let scoped =
+        GoogleDriveSyncClient::new(drive.clone(), "test").with_default_lineage(Some(lineage));
+    let exported = fresh.export().await;
+    let pass = hex::encode(fresh.key.expose_bytes());
+    let cycle = execute_cloud_vault_sync(&scoped, "token", &exported, &pass, None).unwrap();
+    fresh.apply(&cycle).await;
+
+    let backups = legacy.discover_cloud_vaults("token").unwrap();
+    assert_eq!(backups.len(), 2);
+    assert!(backups.iter().all(|summary| summary.is_default));
+    assert!(backups
+        .iter()
+        .any(|summary| summary.default_lineage == Some(lineage)));
+    assert!(backups
+        .iter()
+        .any(|summary| summary.default_lineage.is_none()));
+    assert_eq!(
+        legacy
+            .download_current_vault("token", LEGACY_LOCAL_VAULT_ID, OLD)
+            .unwrap(),
+        first_backup
+    );
+    let new_backup = scoped
+        .download_current_vault("token", LEGACY_LOCAL_VAULT_ID, OLD)
+        .unwrap();
+    let restored = Device::restore(&new_backup, OLD).await;
+    assert_eq!(restored.key.expose_bytes(), fresh.key.expose_bytes());
+    assert_ne!(restored.key.expose_bytes(), original.key.expose_bytes());
+
+    // Restore v2 into current storage, then append v4 to the legacy backup.
+    let legacy_leaf = first_backup.publication_id().unwrap();
+    let reopened = Device::restore(&first_backup, OLD).await;
+    assert_eq!(reopened.store.list().await.unwrap()[0].name, "host");
+    let key = hex::encode(reopened.key.expose_bytes());
+    let current = reopened
+        .store
+        .export_vault_with_passwords(&key, "restored-device", &reopened.key)
+        .await
+        .unwrap();
+    let upgraded = shellumi_core::execute_cloud_vault_sync_checked(
+        &legacy,
+        "token",
+        &current,
+        &key,
+        |candidate| {
+            assert_eq!(
+                candidate.cloud_state.as_ref().unwrap().base_publications,
+                [legacy_leaf]
+            );
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(matches!(upgraded, SyncCycleResult::Success { .. }));
+    let new_legacy_head = legacy
+        .download_current_vault("token", LEGACY_LOCAL_VAULT_ID, OLD)
+        .unwrap();
+    assert_eq!(
+        new_legacy_head.schema_version,
+        shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+    );
+    assert!(drive
+        .0
+        .lock()
+        .unwrap()
+        .files
+        .values()
+        .any(|(_, snapshot)| snapshot == &first_backup));
+    assert_eq!(
+        scoped
+            .download_current_vault("token", LEGACY_LOCAL_VAULT_ID, OLD)
+            .unwrap(),
+        new_backup
+    );
+
+    assert!(!drive
+        .0
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .any(|r| matches!(r.method.as_str(), "PATCH" | "DELETE")));
 }

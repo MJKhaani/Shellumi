@@ -22,6 +22,9 @@ pub struct VaultManifest {
     pub primary_envelope: EncryptedEnvelope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_revision: Option<crate::sync::RevisionHistory>,
+    /// Cloud routing for a new default vault. Legacy installations omit this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_default_lineage: Option<uuid::Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_envelope: Option<EncryptedEnvelope>,
     #[serde(default)]
@@ -50,6 +53,7 @@ impl VaultManifest {
             name,
             primary_envelope,
             key_revision: None,
+            drive_default_lineage: None,
             recovery_envelope,
             remember_in_keychain,
             created_at: now,

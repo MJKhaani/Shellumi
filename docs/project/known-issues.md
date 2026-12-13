@@ -243,3 +243,7 @@ The experimental CLI checks only a configured HTTPS listener. The Windows
 desktop adds an authenticated HTTPS PowerShell command console, optional
 personal-vault password, and opt-in Windows metrics. Live Windows listener
 acceptance, shared-vault WinRM credentials and non-Windows clients remain open in [issue #17](https://github.com/MJKhaani/Shellumi/issues/17).
+
+### Drive recovery compatibility
+
+The first-run wizard restores supported authenticated Drive snapshots into a staged vault before publishing an upgrade. An unsupported or unreadable backup can be left untouched while starting fresh. Fresh default vaults use an independent Drive history that older clients may not list. Live recovery across two Google Drive devices has not been verified.

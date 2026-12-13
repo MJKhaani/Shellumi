@@ -1340,6 +1340,25 @@ impl OnboardingController {
         true
     }
 
+    /// Select the read-only Drive route before any default vault is created.
+    pub fn begin_drive_restore(&mut self) -> bool {
+        if self.default_vault_unlocked || !self.navigate_to(WizardPage::GoogleDrive) {
+            return false;
+        }
+        self.mode = SetupWizardMode::RestoreSetup;
+        true
+    }
+
+    /// The fresh-vault path is explicit; it never selects or replaces a backup.
+    pub fn begin_fresh_after_drive(&mut self, skipped: bool) -> bool {
+        if self.default_vault_unlocked || !self.navigate_to(WizardPage::VaultPassword) {
+            return false;
+        }
+        self.mode = SetupWizardMode::NewSetup;
+        self.google_drive_skipped = skipped;
+        true
+    }
+
     /// Only visit key review if discovery found an undecided key.
     pub fn finish_connection_options(&mut self, has_undecided_keys: bool) -> bool {
         self.current_page == WizardPage::ConnectionOptions
@@ -1367,7 +1386,9 @@ impl OnboardingController {
 
     /// Route-aware Back navigation; never replays creation or mutates consent.
     pub fn can_go_back(&self) -> bool {
-        if self.operation.is_running() {
+        if self.operation.is_running()
+            || (self.current_page == WizardPage::RecoveryCode && self.default_vault_unlocked)
+        {
             return false;
         }
         !matches!(
@@ -1395,7 +1416,12 @@ impl OnboardingController {
             WizardPage::RecoveryCode => WizardPage::VaultPassword,
             WizardPage::LocalUnlock => WizardPage::FreshWelcome,
             WizardPage::GoogleDrive => {
-                if self.mode == SetupWizardMode::RestoreSetup {
+                if self.recovery_confirmed && self.default_vault_unlocked {
+                    WizardPage::RecoveryCode
+                } else if self.mode == SetupWizardMode::RestoreSetup && self.default_vault_unlocked
+                {
+                    WizardPage::LocalUnlock
+                } else if self.mode == SetupWizardMode::RestoreSetup {
                     WizardPage::FreshWelcome
                 } else if self.recovery_confirmed {
                     WizardPage::RecoveryCode
@@ -1405,8 +1431,15 @@ impl OnboardingController {
             }
             WizardPage::CloudRestore => WizardPage::GoogleDrive,
             WizardPage::AdditionalVaults => {
-                if self.mode == SetupWizardMode::RestoreSetup {
-                    WizardPage::CloudRestore
+                if self.recovery_confirmed
+                    && matches!(
+                        self.route,
+                        OnboardingRoute::Fresh
+                            | OnboardingRoute::InterruptedRestore
+                            | OnboardingRoute::InterruptedCreation
+                    )
+                {
+                    WizardPage::RecoveryCode
                 } else {
                     WizardPage::GoogleDrive
                 }
@@ -1424,6 +1457,28 @@ impl OnboardingController {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn fresh_wizard_can_review_drive_then_start_fresh_without_reentering_creation() {
+        let mut controller = OnboardingController::from_resolution(&RouteResolution {
+            route: OnboardingRoute::Fresh,
+            reconcile_checkpoint: false,
+            needs_recovery_confirmation: false,
+            diagnostics: Vec::new(),
+        });
+        assert!(controller.begin_drive_restore());
+        assert_eq!(controller.current_page, WizardPage::GoogleDrive);
+        assert_eq!(controller.mode, SetupWizardMode::RestoreSetup);
+        assert!(!controller.default_vault_unlocked);
+        assert!(controller.navigate_to(WizardPage::CloudRestore));
+        assert!(controller.begin_fresh_after_drive(false));
+        assert_eq!(controller.current_page, WizardPage::VaultPassword);
+        assert_eq!(controller.mode, SetupWizardMode::NewSetup);
+        controller.default_vault_unlocked = true;
+        assert!(controller.navigate_to(WizardPage::RecoveryCode));
+        assert!(!controller.begin_fresh_after_drive(false));
+        assert!(!controller.go_back());
+    }
 
     #[test]
     fn appearance_is_optional_and_back_preserves_vault_navigation() {

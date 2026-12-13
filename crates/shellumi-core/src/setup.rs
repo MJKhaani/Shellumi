@@ -121,6 +121,9 @@ pub struct ConfiguredVaultSummary {
 /// Summary of a cloud vault discovered in Google Drive without exposing decrypted payloads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudVaultSummary {
+    /// Distinguishes independent fresh default backups in Drive.
+    #[serde(default)]
+    pub default_lineage: Option<uuid::Uuid>,
     pub id: String,
     pub name: String,
     pub updated_at: u64,

@@ -65,9 +65,12 @@ fn main() {
                     assert!(f32::from(wb.size.width) >= 760.0);
                     assert!(f32::from(wb.size.height) >= 540.0);
                     assert_eq!(view.controller.current_page, WizardPage::FreshWelcome);
-                    assert!(view.controller.navigate_to(WizardPage::VaultPassword));
-                    assert!(view.controller.navigate_to(WizardPage::GoogleDrive));
+                    assert!(view.controller.begin_drive_restore());
+                    assert_eq!(view.controller.current_page, WizardPage::GoogleDrive);
                     assert!(view.controller.navigate_to(WizardPage::CloudRestore));
+                    assert!(view.controller.begin_fresh_after_drive(false));
+                    assert_eq!(view.controller.current_page, WizardPage::VaultPassword);
+                    assert!(!fresh_dir.path().join("vaults/default.db").exists());
                     assert!(view.controller.navigate_to(WizardPage::AdditionalVaults));
                     assert!(view.controller.navigate_to(WizardPage::ReviewAndFinish));
                     window.remove_window();
@@ -80,9 +83,11 @@ fn main() {
                 cx.new(|cx| SetupWizardView::new(fresh_dir.path().to_path_buf(), false, None, cx));
             fresh_view.update(cx, |view, _cx| {
                 assert_eq!(view.controller.current_page, WizardPage::FreshWelcome);
-                assert!(view.controller.navigate_to(WizardPage::VaultPassword));
-                assert!(view.controller.navigate_to(WizardPage::GoogleDrive));
+                assert!(view.controller.begin_drive_restore());
+                assert_eq!(view.controller.current_page, WizardPage::GoogleDrive);
                 assert!(view.controller.navigate_to(WizardPage::CloudRestore));
+                assert!(view.controller.begin_fresh_after_drive(true));
+                assert!(!fresh_dir.path().join("vaults/default.db").exists());
                 assert!(view.controller.navigate_to(WizardPage::AdditionalVaults));
                 assert!(view.controller.navigate_to(WizardPage::ReviewAndFinish));
             });
@@ -287,6 +292,7 @@ fn main() {
                 shellumi_core::sync::DriveHealth::DiscoveryFailed { .. }
             ));
             view.cloud_vaults = vec![shellumi_core::CloudVaultSummary {
+                default_lineage: None,
                 id: "test-vault".into(),
                 name: "test-vault".into(),
                 updated_at: 1000,
