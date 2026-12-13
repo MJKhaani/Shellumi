@@ -238,6 +238,10 @@ impl Shellumi {
                         app.inspector_coordinator.invalidate_scope();
                         let old_vault = app.active_vault_id.clone();
                         app.close_winrm_tabs(&old_vault, cx);
+                        if app.active_vault_id != vault_id_str {
+                            let previous = app.active_vault_id.clone();
+                            app.stop_fido_enrollment_in_vault(&previous);
+                        }
                         app.active_vault_id = vault_id_str;
                         app.drive_consent = None;
                         app.selected_group = None;
@@ -286,6 +290,7 @@ impl Shellumi {
         self.cancel_shared_rdp_in_vault(&vault_id, cx);
         self.close_winrm_tabs(&vault_id, cx);
         self.revoke_terminal_monitor_vault(&vault_id);
+        self.stop_fido_enrollment_in_vault(&vault_id);
         self.failed_recordings.retain(|f| f.vault_id != vault_id);
         if is_active {
             self.infra_modal = None;

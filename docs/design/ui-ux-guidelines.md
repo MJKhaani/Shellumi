@@ -145,7 +145,7 @@ stateDiagram-v2
 
 ```text
 +----------------------------------------------------------------------------------+
-| Top Bar (Vault Selector, Quick Connect / Search, Session Tabs, Overflow Menu)    |
+| Top Bar (Vault Selector, Session Tabs, Overflow Menu)    |
 +----------+----------------------------------------------+------------------------+
 | Nav Rail | Primary Workspace                            | Unified Inspector      |
 |          | (Hosts Grid/List, SFTP Browser, Terminal,    | Preferred: 380-420px   |

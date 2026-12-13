@@ -1,11 +1,33 @@
 //! Desktop public inventory page and its actions.
 use super::*;
 
+#[derive(Clone, Copy)]
+enum FidoAlgorithm {
+    Ecdsa,
+    Ed25519,
+}
+
+impl FidoAlgorithm {
+    fn command(self) -> TerminalCommand {
+        let algorithm = match self {
+            Self::Ecdsa => "ecdsa-sk",
+            Self::Ed25519 => "ed25519-sk",
+        };
+        TerminalCommand::new("ssh-keygen")
+            .args(["-t", algorithm, "-w", "internal"])
+            // PIN and optional handle passphrase belong to the local console only.
+            .env("SSH_ASKPASS_REQUIRE", "never")
+    }
+}
+
 impl Shellumi {
     pub(super) fn refresh_public_inventory(&mut self, cx: &mut Context<Self>) {
         let keys = self.page == Some("Keychain");
+        self.desktop.public_inventory_ready = None;
         let home = crate::data_path::user_home_dir();
         let Some(home) = home else {
+            self.desktop.public_inventory_ready = Some(false);
+            self.desktop.public_records.clear();
             self.desktop.message = Some("Home directory is unavailable.".into());
             cx.notify();
             return;
@@ -24,6 +46,7 @@ impl Shellumi {
                 if app.page != Some(if keys { "Keychain" } else { "Known Hosts" }) {
                     return;
                 }
+                app.desktop.public_inventory_ready = Some(result.is_ok());
                 match result {
                     Ok(records) => app.desktop.public_records = records,
                     Err(error) => app.desktop.message = Some(error),
@@ -33,6 +56,131 @@ impl Shellumi {
         })
         .detach();
     }
+    pub(crate) fn stop_fido_enrollment_in_vault(&mut self, vault: &str) {
+        if self
+            .desktop
+            .fido_enrollment_scope
+            .as_ref()
+            .is_some_and(|(id, _)| id == vault)
+        {
+            self.desktop.fido_enrollment_scope = None;
+        }
+        for pane in self.tabs.iter_mut().flat_map(|tab| &mut tab.panes) {
+            if pane.vault_id == vault
+                && pane.security_key_enrollment
+                && pane.session.take().is_some()
+            {
+                pane.session_generation = pane.session_generation.wrapping_add(1);
+                pane.message = Some("FIDO2 enrollment stopped because the vault changed.".into());
+                tracing::debug!(
+                    "Stopped local security-key enrollment after a vault context change"
+                );
+            }
+        }
+    }
+
+    fn fido_scope_is_current(&self) -> bool {
+        self.page == Some("Keychain")
+            && self.unlock_vault_modal.is_none()
+            && self.active_vault_keys.contains_key(&self.active_vault_id)
+            && self
+                .desktop
+                .fido_enrollment_scope
+                .as_ref()
+                .is_some_and(|(vault, generation)| {
+                    vault == &self.active_vault_id && *generation == self.vault_load_generation
+                })
+    }
+
+    fn open_fido_enrollment(&mut self, cx: &mut Context<Self>) {
+        if self.page != Some("Keychain") || self.unlock_vault_modal.is_some() {
+            return;
+        }
+        if !self.active_vault_keys.contains_key(&self.active_vault_id) {
+            self.desktop.message =
+                Some("Unlock this window’s vault before generating an SSH security key.".into());
+            cx.notify();
+            return;
+        }
+        self.desktop.fido_enrollment_scope =
+            Some((self.active_vault_id.clone(), self.vault_load_generation));
+        cx.notify();
+    }
+
+    fn launch_fido_enrollment(
+        &mut self,
+        algorithm: FidoAlgorithm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.fido_scope_is_current() {
+            return;
+        }
+        let count = self.tabs.len();
+        self.start_session(
+            "Generate FIDO2 SSH key".into(),
+            SessionKind::Local,
+            algorithm.command(),
+            window,
+            cx,
+        );
+        if self.tabs.len() != count {
+            self.desktop.fido_enrollment_scope = None;
+            if let Some(tab) = self.tabs.last_mut() {
+                if let Some(pane) = tab.panes.first_mut() {
+                    pane.security_key_enrollment = true;
+                    pane.message = Some("Use the local OpenSSH prompts. When finished, close this tab and review the new key in Keychain.".into());
+                    let (tab_id, pane_id) = (tab.id, pane.id);
+                    cx.spawn(async move |app, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_secs(180)).await;
+                        let _ = app.update(cx, |app, cx| {
+                            if let Some(pane) = app.tabs.iter_mut().find(|tab| tab.id == tab_id)
+                                .and_then(|tab| tab.panes.iter_mut().find(|pane| pane.id == pane_id))
+                                .filter(|pane| pane.security_key_enrollment && pane.session.is_some())
+                            {
+                                pane.session = None;
+                                pane.session_generation = pane.session_generation.wrapping_add(1);
+                                pane.message = Some("FIDO2 enrollment timed out. Close this tab and retry from Keychain.".into());
+                                tracing::debug!("Stopped local FIDO2 enrollment at the timeout");
+                                cx.notify();
+                            }
+                        });
+                    }).detach();
+                }
+            }
+            tracing::debug!("Started local OpenSSH hardware-key enrollment");
+            cx.notify();
+        }
+    }
+
+    fn fido_enrollment_card(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded_md()
+            .bg(rgb(MacTheme::SURFACE))
+            .border_1()
+            .border_color(rgb(MacTheme::BORDER))
+            .child(heading("Generate FIDO2 SSH key"))
+            .child(muted("Plug in your security key. OpenSSH will ask you to touch it and may ask for its PIN. A FIDO-capable OpenSSH build is required; no software key will be generated."))
+            .child(muted("The authenticator holds the signing secret. Keep the OpenSSH handle on this device and add only the .pub file to an authorized server."))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(AppButton::sized("fido-generate-ecdsa", "Generate ECDSA-SK", ButtonVariant::Primary, ButtonSize::Sm)
+                    .on_click(cx.listener(|app, _, window, cx| app.launch_fido_enrollment(FidoAlgorithm::Ecdsa, window, cx))))
+                .child(AppButton::sized("fido-generate-ed25519", "Generate Ed25519-SK", ButtonVariant::Secondary, ButtonSize::Sm)
+                    .on_click(cx.listener(|app, _, window, cx| app.launch_fido_enrollment(FidoAlgorithm::Ed25519, window, cx))))
+                .child(AppButton::sized("fido-cancel", "Cancel", ButtonVariant::Ghost, ButtonSize::Sm)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.desktop.fido_enrollment_scope = None;
+                        cx.notify();
+                    }))))
+    }
+
     pub(super) fn public_inventory_page(
         &self,
         page: &'static str,
@@ -96,6 +244,17 @@ impl Shellumi {
         };
         use shellumi_ui::components::button::{AppButton, ButtonVariant};
 
+        let public_empty = |icon, title, detail| match self.desktop.public_inventory_ready {
+            None => div().p_4().child(muted("Reading local SSH records…")),
+            Some(false) => div()
+                .p_4()
+                .child(muted("Local SSH records are unavailable.")),
+            Some(true) => shellumi_ui::components::empty_state::empty_state(
+                Icon::new(icon).size(28.0),
+                title,
+                detail,
+            ),
+        };
         let inventory_controls = action_group()
             .child(inventory_view_toggle(
                 if keys {
@@ -188,13 +347,12 @@ impl Shellumi {
                     ),
                 inventory_controls
                     .child(icon_button("cert-btn", "certificate", "Certificate information").on_click(cx.listener(|app, _, _, cx| {
-                        app.desktop.message = Some("Certificate management: add certificates to identities or OpenSSH config.".into());
+                        app.desktop.message = Some("Shellumi CLI can register an existing OpenSSH certificate on an identity. The desktop app does not issue or attach SSH certificates.".into());
                         cx.notify();
                     })))
-                    .child(icon_button("fido2-btn", "fido2", "FIDO2 information").on_click(cx.listener(|app, _, _, cx| {
-                        app.desktop.message = Some("FIDO2 hardware keys supported via OpenSSH sk-ecdsa/sk-ed25519 keys.".into());
-                        cx.notify();
-                    }))),
+                    .child(icon_button("fido2-btn", "fido2", "Generate FIDO2 SSH key").on_click(
+                        cx.listener(|app, _, _, cx| app.open_fido_enrollment(cx)),
+                    )),
             );
 
             let mut keys_grid = if list_mode {
@@ -312,16 +470,19 @@ impl Shellumi {
                 );
             }
             if no_records {
-                keys_grid = keys_grid.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                        .child(if query.is_empty() {
-                            "No public SSH keys found in ~/.ssh."
-                        } else {
-                            "No matching public keys."
-                        }),
-                );
+                let (title, detail) = if self.desktop.public_records.is_empty() {
+                    (
+                        "No public SSH keys",
+                        "Local public keys from your SSH directory will appear here.",
+                    )
+                } else {
+                    ("No matching public keys", "Try a different search.")
+                };
+                keys_grid = div()
+                    .w_full()
+                    .h(px(150.0))
+                    .flex_shrink_0()
+                    .child(public_empty(IconName::PublicKey, title, detail));
             }
 
             let mut identities_grid = if list_mode {
@@ -470,16 +631,19 @@ impl Shellumi {
                 );
             }
             if no_identities {
-                identities_grid = identities_grid.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                        .child(if query.is_empty() {
-                            "No saved reusable identities yet."
-                        } else {
-                            "No matching identities."
-                        }),
-                );
+                let (title, detail) = if self.identities.is_empty() {
+                    (
+                        "No identities yet",
+                        "Create an identity to reuse SSH or Windows credentials across hosts.",
+                    )
+                } else {
+                    ("No matching identities", "Try a different search.")
+                };
+                identities_grid = div()
+                    .w_full()
+                    .h(px(150.0))
+                    .flex_shrink_0()
+                    .child(self.vault_inventory_empty(IconName::IdentityCard, title, detail));
             }
 
             let daemon = shellumi_core::probe_keychain_daemon();
@@ -570,6 +734,10 @@ impl Shellumi {
                 .flex_col()
                 .bg(rgb(MacTheme::CONTENT_BG))
                 .child(action_bar)
+                .children(
+                    self.fido_scope_is_current()
+                        .then(|| self.fido_enrollment_card(cx)),
+                )
                 .child(
                     div()
                         .px_6()
@@ -673,16 +841,16 @@ impl Shellumi {
                 );
             }
             if no_records {
-                hosts_grid = hosts_grid.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                        .child(if query.is_empty() {
-                            "No known-host records found in ~/.ssh/known_hosts."
-                        } else {
-                            "No matching known hosts."
-                        }),
-                );
+                let (title, detail) = if self.desktop.public_records.is_empty() {
+                    ("No known hosts", "Verified server keys from your local SSH known_hosts file will appear here.")
+                } else {
+                    ("No matching known hosts", "Try a different search.")
+                };
+                hosts_grid = div().w_full().min_h_0().flex_1().child(public_empty(
+                    IconName::KnownHosts,
+                    title,
+                    detail,
+                ));
             }
 
             let content_scroll = div()
@@ -819,4 +987,25 @@ pub(super) fn inventory_name_cell(icon: &str, name: impl Into<gpui::SharedString
                 .truncate()
                 .child(name.into()),
         )
+}
+
+#[cfg(test)]
+mod fido_tests {
+    use super::FidoAlgorithm;
+
+    #[test]
+    fn enrollment_uses_only_hardware_key_algorithms_and_the_internal_provider() {
+        for (kind, expected) in [
+            (FidoAlgorithm::Ecdsa, "ecdsa-sk"),
+            (FidoAlgorithm::Ed25519, "ed25519-sk"),
+        ] {
+            let command = kind.command();
+            assert_eq!(command.program, "ssh-keygen");
+            assert_eq!(command.args, ["-t", expected, "-w", "internal"]);
+            assert_eq!(
+                command.env.get("SSH_ASKPASS_REQUIRE").map(String::as_str),
+                Some("never")
+            );
+        }
+    }
 }

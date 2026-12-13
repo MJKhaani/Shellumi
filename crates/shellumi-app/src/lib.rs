@@ -983,7 +983,6 @@ struct Shellumi {
     next_tab_id: u64,
     search_input: Entity<TextInput>,
     quick_connect_input: Entity<TextInput>,
-    quick_connect_popover_open: bool,
     quick_connect_error: Option<String>,
     snippets: Vec<SavedSnippet>,
     terminal_tools_open: bool,
@@ -1796,6 +1795,7 @@ struct TerminalPane {
     session: Option<Session>,
     serial_connection: Option<actions::terminal::SerialPaneConnection>,
     imported_ssh_key: Option<imported_ssh_file::ImportedKeyFile>,
+    security_key_enrollment: bool,
     message: Option<String>,
     search_open: bool,
     search_input: Entity<TextInput>,
@@ -1827,6 +1827,12 @@ struct TerminalPane {
 enum SftpTabMode {
     DualPane,
     Terminal,
+}
+
+impl TerminalPane {
+    fn protects_interactive_input(&self) -> bool {
+        self.security_key_enrollment || self.imported_ssh_key.is_some()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2567,14 +2573,9 @@ impl Shellumi {
         cx.observe(&terminal_split_search, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&search_input, |_, _, cx| cx.notify()).detach();
-        cx.observe(&quick_connect_input, |_, _, cx| cx.notify())
-            .detach();
-        let quick_focus = quick_connect_input.read(cx).focus_handle(cx);
-        cx.on_blur(&quick_focus, window, |app, _, cx| {
-            if app.quick_connect_popover_open {
-                app.quick_connect_popover_open = false;
-                cx.notify();
-            }
+        cx.observe(&quick_connect_input, |app, _, cx| {
+            app.quick_connect_error = None;
+            cx.notify();
         })
         .detach();
         let sidebar_collapsed = app_appearance::load_sidebar(database.as_deref());
@@ -2620,7 +2621,6 @@ impl Shellumi {
             next_tab_id: 0,
             search_input,
             quick_connect_input,
-            quick_connect_popover_open: false,
             quick_connect_error: None,
             snippets: Vec::new(),
             terminal_tools_open: false,
@@ -3368,7 +3368,6 @@ impl Shellumi {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let is_hosts_view = self.page.is_none() && self.active_tab_idx.is_none();
         let chrome = ui::window_chrome::ChromeMetrics::for_workspace(window);
 
         let logo_element = if let Some(logo_path) = resolve_logo_path() {
@@ -3698,7 +3697,7 @@ impl Shellumi {
         let topbar_geom = ui::layout::calculate_topbar_geometry_with_chrome(
             window_w,
             total_tabs,
-            is_hosts_view,
+            false,
             chrome.total_reserved_width() + 110.0,
         );
         let max_visible_tabs = topbar_geom.max_visible_tabs.clamp(1, 10);
@@ -3941,36 +3940,6 @@ impl Shellumi {
                 .child("+"),
         );
 
-        // Quick Connect uses the same field in the expanded bar and compact popover.
-        let quick_connect_box = if !is_hosts_view {
-            None
-        } else if topbar_geom.quick_connect_collapsed {
-            Some(
-                shellumi_ui::components::button::IconButton::new(
-                    "quick-connect-compact",
-                    crate::ui::icon::Icon::new(crate::ui::icon::IconName::Search)
-                        .size(18.0)
-                        .into_any_element(),
-                    "Quick Connect",
-                )
-                .on_click(cx.listener(|app, _, window, cx| {
-                    if app.quick_connect_popover_open {
-                        app.quick_connect_popover_open = false;
-                        window.focus(&app.focus);
-                        cx.notify();
-                    } else {
-                        app.trigger_quick_connect(window, cx);
-                    }
-                }))
-                .into_any_element(),
-            )
-        } else {
-            Some(
-                self.render_quick_connect_field(topbar_geom.quick_connect_width, cx)
-                    .into_any_element(),
-            )
-        };
-
         let right_actions = div().flex().items_center().gap_2().child(
             div()
                 .id("topbar-command-palette-btn")
@@ -4032,7 +4001,6 @@ impl Shellumi {
                     .items_center()
                     .gap_3()
                     .flex_shrink_0()
-                    .children(quick_connect_box)
                     .child(right_actions)
                     .when(self.active_terminal_tools_available(), |row| {
                         row.child(
@@ -4060,32 +4028,17 @@ impl Shellumi {
             )
     }
 
-    fn quick_connect_is_compact(&self, window: &Window) -> bool {
-        let chrome = ui::window_chrome::ChromeMetrics::for_workspace(window);
-        ui::layout::calculate_topbar_geometry_with_chrome(
-            window.bounds().size.width.to_f64() as f32,
-            self.tabs.len(),
-            true,
-            chrome.total_reserved_width() + 110.0,
-        )
-        .quick_connect_collapsed
-    }
-
-    fn render_quick_connect_field(
-        &self,
-        width: f32,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    fn render_quick_connect_field(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         div()
-            .id("topbar-quick-connect-container")
+            .id("hosts-quick-connect-field")
             .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "enter" => {
                         app.quick_connect(window, cx);
                         cx.stop_propagation();
                     }
-                    "escape" if app.quick_connect_popover_open => {
-                        app.quick_connect_popover_open = false;
+                    "escape" => {
+                        app.quick_connect_error = None;
                         window.focus(&app.focus);
                         cx.notify();
                         cx.stop_propagation();
@@ -4096,8 +4049,8 @@ impl Shellumi {
             .flex()
             .items_center()
             .gap_2()
-            .w(px(width))
-            .flex_shrink_0()
+            .w_full()
+            .min_w_0()
             .h(px(36.0))
             .px_3()
             .rounded_lg()
@@ -4130,7 +4083,7 @@ impl Shellumi {
             )
             .child(
                 shellumi_ui::components::button::AppButton::control(
-                    "topbar-connect-btn",
+                    "hosts-quick-connect-submit",
                     shellumi_ui::components::button::ButtonVariant::Primary,
                     shellumi_ui::components::button::ButtonSize::Sm,
                     false,
@@ -4149,55 +4102,6 @@ impl Shellumi {
                 )
                 .child("Connect"),
             )
-    }
-
-    fn render_quick_connect_popover(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
-        if !self.quick_connect_popover_open || !self.quick_connect_is_compact(window) {
-            return None;
-        }
-        let chrome = ui::window_chrome::ChromeMetrics::for_workspace(window);
-        Some(
-            div()
-                .id("quick-connect-dismiss-layer")
-                .absolute()
-                .inset_0()
-                .on_click(cx.listener(|app, _, window, cx| {
-                    app.quick_connect_popover_open = false;
-                    window.focus(&app.focus);
-                    cx.notify();
-                }))
-                .child(shellumi_ui::motion::enter(
-                    div()
-                        .id("quick-connect-popover")
-                        .absolute()
-                        .top(px(48.0))
-                        .right(px(chrome.right_reserved_width + 72.0))
-                        .w(px(360.0))
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(rgb(MacTheme::BORDER))
-                        .bg(rgb(MacTheme::SURFACE))
-                        .shadow_lg()
-                        .p_2()
-                        .occlude()
-                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-                        .child(self.render_quick_connect_field(340.0, cx))
-                        .children(self.quick_connect_error.as_ref().map(|error| {
-                            div()
-                                .pt_2()
-                                .text_xs()
-                                .text_color(rgb(MacTheme::DANGER))
-                                .child(error.clone())
-                        })),
-                    "quick-connect-entrance",
-                    self.desktop.preferences.animations_enabled,
-                    shellumi_ui::motion::Entrance::Popover,
-                )),
-        )
     }
 
     fn render_vault_dropdown_overlay(

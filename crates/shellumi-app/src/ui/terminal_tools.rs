@@ -3,7 +3,7 @@ use crate::{
     theme::{rgb, MacTheme},
     SessionKind, SessionTab, Shellumi, TerminalPane, MONOSPACE_FONT,
 };
-use gpui::{div, prelude::*, Context, Div, ElementId, FontWeight, SharedString, Stateful};
+use gpui::{div, prelude::*, px, Context, Div, ElementId, FontWeight, SharedString, Stateful};
 use shellumi_storage::desktop::{TerminalFont, TerminalTheme};
 use shellumi_ui::components::{
     action_icon::ActionIcon,
@@ -51,6 +51,60 @@ fn label(value: impl Into<SharedString>) -> Div {
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .child(value.into())
+}
+
+fn section_title(value: &'static str) -> Div {
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(value)
+}
+
+fn theme_preview(palette: crate::terminal_theme::Palette) -> Div {
+    let chip = |color: u32, width: f32| {
+        div()
+            .w(px(width))
+            .h(px(3.0))
+            .rounded_sm()
+            .bg(gpui::rgb(color))
+    };
+    div()
+        .w(px(66.0))
+        .h(px(34.0))
+        .flex_shrink_0()
+        .rounded_md()
+        .border_1()
+        .border_color(gpui::Hsla::from(gpui::rgb(palette.foreground)).opacity(0.32))
+        .bg(gpui::rgb(palette.background))
+        .px_1p5()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap_1()
+        .child(div().flex().gap_1().child(chip(palette.foreground, 38.0)))
+        .child(
+            div()
+                .flex()
+                .gap_1()
+                .child(chip(palette.ansi[2], 24.0))
+                .child(chip(palette.ansi[4], 20.0)),
+        )
+        .child(
+            div()
+                .flex()
+                .gap_1()
+                .child(chip(palette.ansi[6], 14.0))
+                .child(chip(palette.ansi[3], 24.0))
+                .child(
+                    div()
+                        .w(px(3.0))
+                        .h(px(6.0))
+                        .rounded_sm()
+                        .bg(gpui::rgb(palette.cursor)),
+                ),
+        )
 }
 
 fn hint(value: &'static str) -> Div {
@@ -139,11 +193,50 @@ impl Shellumi {
                 })),
             );
         }
-        let (title, content) = match self.terminal_tool {
-            TerminalTool::Commands => ("Commands", commands.unwrap_or_else(div)),
-            TerminalTool::Snippets => ("Snippets", self.terminal_snippets(pane, cx)),
-            TerminalTool::History => ("History", terminal_history(pane)),
-            TerminalTool::Visual => ("Visual", self.terminal_visual_tools(cx)),
+        let snippets_unavailable = pane.vault_id != self.active_vault_id
+            || !self.active_vault_keys.contains_key(&self.active_vault_id);
+        let (title, content, centered) = match self.terminal_tool {
+            TerminalTool::Commands => ("Commands", commands.unwrap_or_else(div), false),
+            TerminalTool::Snippets if snippets_unavailable => (
+                "Snippets",
+                tools_empty(
+                    IconName::Keychain,
+                    "Vault locked",
+                    "Unlock this session’s vault to see its snippets.",
+                ),
+                true,
+            ),
+            TerminalTool::Snippets if self.snippets.is_empty() => (
+                "Snippets",
+                tools_empty(
+                    IconName::Snippets,
+                    "No saved snippets",
+                    "Snippets you create in the Snippets view appear here.",
+                ),
+                true,
+            ),
+            TerminalTool::Snippets => ("Snippets", self.terminal_snippets(pane, cx), false),
+            TerminalTool::History if pane.terminal.command_history().is_empty() => (
+                "History",
+                tools_empty(
+                    IconName::History,
+                    "No command history",
+                    "Commands reported by shell integration appear here.",
+                ),
+                true,
+            ),
+            TerminalTool::History => ("History", terminal_history(pane), false),
+            TerminalTool::Visual => ("Visual", self.terminal_visual_tools(cx), false),
+        };
+        let body = if centered {
+            div().flex_1().min_h_0().overflow_hidden().child(content)
+        } else {
+            div().flex().flex_col().flex_1().min_h_0().child(
+                shellumi_ui::components::side_panel::scroll_body(
+                    ("terminal-tool-content", self.terminal_tool as usize),
+                    content,
+                ),
+            )
         };
         Some(
             shellumi_ui::components::side_panel::overlay("terminal-tools-panel", viewport_width)
@@ -163,23 +256,17 @@ impl Shellumi {
                 }))
                 .child(
                     tabs.child(div().flex_1()).child(
-                        AppButton::compact_toolbar(
+                        shellumi_ui::components::side_panel::close_button(
                             "close-terminal-tools",
-                            ActionIcon::Close.render(),
                             "Hide terminal tools",
-                            ButtonVariant::Ghost,
-                            false,
                         )
                         .on_click(cx.listener(|app, _, window, cx| {
                             app.close_terminal_tools(window, cx);
                         })),
                     ),
                 )
-                .child(label(title))
-                .child(shellumi_ui::components::side_panel::scroll_body(
-                    ("terminal-tool-content", self.terminal_tool as usize),
-                    content,
-                )),
+                .child(section_title(title))
+                .child(body),
         )
     }
 
@@ -194,34 +281,11 @@ impl Shellumi {
     }
 
     fn terminal_snippets(&self, pane: &TerminalPane, cx: &mut Context<Self>) -> Div {
-        if pane.vault_id != self.active_vault_id
-            || !self.active_vault_keys.contains_key(&self.active_vault_id)
-        {
-            return div().child(hint("Unlock this session’s vault to see saved snippets."));
-        }
         let can_run = pane.session.is_some()
-            && pane.imported_ssh_key.is_none()
+            && !pane.protects_interactive_input()
             && !matches!(pane.kind, SessionKind::Telnet);
         let pane_id = pane.id;
-        let mut list = div().flex().flex_col().gap_2().child(
-            command_button(
-                "terminal-new-snippet",
-                Icon::new(IconName::Snippets).size(14.0),
-                "New snippet",
-                ButtonVariant::Secondary,
-                false,
-            )
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.open_snippet_inspector_mode(
-                    None,
-                    crate::ui::inspector::InspectorMode::Create,
-                    cx,
-                );
-            })),
-        );
-        if self.snippets.is_empty() {
-            return list.child(hint("No saved snippets in this vault."));
-        }
+        let mut list = div().flex().flex_col().gap_2();
         for snippet in &self.snippets {
             let id = snippet.id;
             let mut row = div()
@@ -276,7 +340,7 @@ impl Shellumi {
             .flex_col()
             .gap_1()
             .child(hint("Applies to terminals on this device."))
-            .child(label("Font"));
+            .child(section_title("Font"));
         for (i, font) in TerminalFont::ALL.into_iter().enumerate() {
             if crate::terminal_fonts::available(font) {
                 panel = panel.child(
@@ -300,7 +364,7 @@ impl Shellumi {
                 1,
                 cx,
             ))
-            .child(label("Theme"));
+            .child(section_title("Terminal theme"));
         for (i, theme) in TerminalTheme::ALL.into_iter().enumerate() {
             let palette = crate::terminal_theme::Palette::from(theme);
             panel = panel.child(
@@ -311,22 +375,23 @@ impl Shellumi {
                     prefs.terminal_theme == theme,
                 )
                 .w_full()
+                .h(px(46.0))
+                .gap_2()
+                .tab_index(0)
                 .justify_start()
-                .child(
+                .child(theme_preview(palette))
+                .child(div().flex_1().min_w_0().text_sm().child(theme.label()))
+                .children((prefs.terminal_theme == theme).then(|| {
                     div()
-                        .px_1()
-                        .rounded_sm()
-                        .bg(gpui::rgb(palette.background))
-                        .text_color(gpui::rgb(palette.foreground))
-                        .font_family(MONOSPACE_FONT)
-                        .child(">_"),
-                )
-                .child(theme.label())
+                        .flex_shrink_0()
+                        .text_color(rgb(MacTheme::ACCENT_BLUE))
+                        .child("✓")
+                }))
                 .on_click(cx.listener(move |app, _, _, cx| app.set_terminal_theme(theme, cx))),
             );
         }
         panel
-            .child(label("Monitoring"))
+            .child(section_title("Monitoring"))
             .child(self.terminal_visual_stepper(
                 "monitor_terminal_opacity",
                 format!(
@@ -360,6 +425,10 @@ impl Shellumi {
     }
 }
 
+fn tools_empty(icon: IconName, title: &'static str, detail: &'static str) -> Div {
+    shellumi_ui::components::empty_state::empty_state(Icon::new(icon).size(26.0), title, detail)
+}
+
 fn terminal_history(pane: &TerminalPane) -> Div {
     let mut list = div()
         .flex()
@@ -367,11 +436,6 @@ fn terminal_history(pane: &TerminalPane) -> Div {
         .gap_1()
         .child(label(pane.name.clone()));
     let commands = pane.terminal.command_history();
-    if commands.is_empty() {
-        return list.child(hint(
-            "No commands reported by shell integration in this pane yet.",
-        ));
-    }
     list = list.child(hint(
         "This session only. Commands are not saved by this panel.",
     ));

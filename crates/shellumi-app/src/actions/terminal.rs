@@ -84,7 +84,6 @@ impl Shellumi {
                 }
             };
             self.quick_connect_error = None;
-            self.quick_connect_popover_open = false;
             self.start_session_with_startup(
                 config.port.clone(),
                 SessionKind::Serial,
@@ -100,7 +99,6 @@ impl Shellumi {
             shellumi_core::parse_graphical_quick_connect(&target)
         {
             self.quick_connect_error = None;
-            self.quick_connect_popover_open = false;
             self.quick_connect_input.update(cx, |input, cx| {
                 input.clear_secret(cx);
             });
@@ -116,7 +114,6 @@ impl Shellumi {
         match shellumi_core::parse_quick_connect_target(&target) {
             Ok(destination) => {
                 self.quick_connect_error = None;
-                self.quick_connect_popover_open = false;
                 let mut arguments = destination.openssh_arguments();
                 if self.desktop.preferences.allow_legacy_ssh_algorithms {
                     let options = shellumi_core::connection::supported_legacy_ssh_options();
@@ -405,6 +402,7 @@ impl Shellumi {
             session: Some(session),
             serial_connection,
             imported_ssh_key: None,
+            security_key_enrollment: false,
             message: initial_message,
             search_open: false,
             search_input,
@@ -496,6 +494,7 @@ impl Shellumi {
             return;
         };
         if tab.panes.len() >= 8
+            || tab.panes.iter().any(|pane| pane.security_key_enrollment)
             || matches!(tab.kind, SessionKind::RemoteDesktop | SessionKind::Sftp)
             || self.unlock_vault_modal.is_some()
             || !matches!(&self.hosts, HostState::Loaded(_))
@@ -629,6 +628,7 @@ impl Shellumi {
             session: Some(session),
             serial_connection,
             imported_ssh_key: None,
+            security_key_enrollment: false,
             message: startup_snippet_name.map(|name| format!("Startup snippet '{name}' was not run automatically; run it manually after authentication.")),
             search_open: false,
             search_input,

@@ -752,6 +752,7 @@ impl Shellumi {
                 session,
                 serial_connection,
                 imported_ssh_key: None,
+                security_key_enrollment: false,
                 message: None,
                 search_open: false,
                 search_input,

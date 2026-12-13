@@ -88,14 +88,15 @@ impl Shellumi {
         PaletteContext {
             active_tab: tab.is_some(),
             terminal: terminal.is_some(),
-            can_split: terminal.is_some_and(|tab| tab.panes.len() < 8)
-                && self.unlock_vault_modal.is_none()
+            can_split: terminal.is_some_and(|tab| {
+                tab.panes.len() < 8 && !tab.panes.iter().any(|pane| pane.security_key_enrollment)
+            }) && self.unlock_vault_modal.is_none()
                 && matches!(self.hosts, HostState::Loaded(_)),
             can_broadcast: self.broadcast_pane_count().is_some(),
             can_save_workspace: vault_unlocked && terminal.is_some_and(|tab| tab.panes.len() >= 2),
             can_run_snippet: terminal
                 .and_then(|tab| tab.panes.get(tab.active_pane_idx))
-                .is_some_and(|pane| pane.session.is_some() && pane.imported_ssh_key.is_none()),
+                .is_some_and(|pane| pane.session.is_some() && !pane.protects_interactive_input()),
             can_run_batch: vault_unlocked
                 && matches!(&self.hosts, HostState::Loaded(hosts) if hosts.iter().any(|h| h.protocol() == ConnectionProtocol::Ssh)),
             vault_unlocked,

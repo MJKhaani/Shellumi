@@ -23,6 +23,8 @@ pub(super) struct DesktopUi {
     pub(crate) key_review: crate::ssh_key_review::KeyReview,
     pub public_records: Vec<shellumi_storage::desktop::PublicSshRecord>,
     pub public_selected: usize,
+    public_inventory_ready: Option<bool>,
+    fido_enrollment_scope: Option<(String, u64)>,
     pub keychain_list: bool,
     pub known_hosts_list: bool,
     pub workspaces_list: bool,
@@ -122,6 +124,8 @@ impl DesktopUi {
             public_records: Vec::new(),
             key_review: Default::default(),
             public_selected: 0,
+            public_inventory_ready: None,
+            fido_enrollment_scope: None,
             keychain_list: false,
             known_hosts_list: false,
             workspaces_list: false,
@@ -588,6 +592,7 @@ impl Shellumi {
         self.desktop.confirm = None;
         self.desktop.message = None;
         self.desktop.key_review = Default::default();
+        self.desktop.fido_enrollment_scope = None;
         self.desktop.settings_font_menu = false;
         self.desktop.settings_theme_menu = false;
         self.desktop.settings_scheme_menu = false;
@@ -1119,6 +1124,43 @@ impl Shellumi {
         cx.notify();
     }
 
+    fn vault_inventory_empty(
+        &self,
+        icon: crate::ui::icon::IconName,
+        title: &'static str,
+        detail: &'static str,
+    ) -> gpui::Div {
+        let unavailable = if self.unlock_vault_modal.is_some() {
+            Some("Unlock the active vault to see this inventory.")
+        } else {
+            match &self.hosts {
+                HostState::Loading => Some("Opening the active vault…"),
+                HostState::NoDatabase => Some("Vault storage is unavailable."),
+                HostState::MigrationRequired(_) => {
+                    Some("Complete migration to see this inventory.")
+                }
+                HostState::Error(_) => {
+                    Some("Could not open this inventory. Reload the vault and try again.")
+                }
+                HostState::Loaded(_) => None,
+            }
+        };
+        if let Some(message) = unavailable {
+            return div()
+                .w_full()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(muted(message));
+        }
+        shellumi_ui::components::empty_state::empty_state(
+            crate::ui::icon::Icon::new(icon).size(28.0),
+            title,
+            detail,
+        )
+    }
+
     pub(super) fn render_desktop_page(
         &self,
         page: &'static str,
@@ -1308,9 +1350,10 @@ impl Shellumi {
                         .min_h_0()
                         .overflow_y_scroll()
                         .p_6()
-                        .child(empty(
-                            "Port forwarding",
-                            "Create and manage saved SSH tunnel rules with New tunnel above.",
+                        .child(self.vault_inventory_empty(
+                            crate::ui::icon::IconName::PortForwarding,
+                            "No tunnels yet",
+                            "Choose New tunnel to save an SSH forwarding rule.",
                         ))
                 } else {
                     let mut list = if list_mode {

@@ -519,7 +519,11 @@ impl Shellumi {
         let Some(tab) = self.tabs.get_mut(idx) else {
             return;
         };
-        if tab.panes.iter().any(|pane| pane.imported_ssh_key.is_some()) {
+        if tab
+            .panes
+            .iter()
+            .any(|pane| pane.protects_interactive_input())
+        {
             self.desktop.message =
                 Some("Collaboration is disabled for protected SSH sessions.".into());
             tracing::debug!("Blocked collaboration on a protected SSH tab");
@@ -574,7 +578,11 @@ impl Shellumi {
         let Some(tab) = self.tabs.get_mut(idx) else {
             return;
         };
-        if tab.panes.iter().any(|pane| pane.imported_ssh_key.is_some()) {
+        if tab
+            .panes
+            .iter()
+            .any(|pane| pane.protects_interactive_input())
+        {
             self.desktop.message =
                 Some("Collaboration is disabled for protected SSH sessions.".into());
             tracing::debug!("Blocked collaboration on a protected SSH tab");
@@ -783,7 +791,11 @@ impl Shellumi {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
-        if tab.panes.iter().any(|pane| pane.imported_ssh_key.is_some()) {
+        if tab
+            .panes
+            .iter()
+            .any(|pane| pane.protects_interactive_input())
+        {
             return;
         }
         let Some(mp) = &tab.multiplayer else {
@@ -834,7 +846,11 @@ impl Shellumi {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
-        if tab.panes.iter().any(|pane| pane.imported_ssh_key.is_some()) {
+        if tab
+            .panes
+            .iter()
+            .any(|pane| pane.protects_interactive_input())
+        {
             return;
         }
         let Some(mp) = &tab.multiplayer else {
@@ -935,7 +951,11 @@ impl Shellumi {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
-        if tab.panes.iter().any(|pane| pane.imported_ssh_key.is_some()) {
+        if tab
+            .panes
+            .iter()
+            .any(|pane| pane.protects_interactive_input())
+        {
             return;
         }
         let Some(mp) = &mut tab.multiplayer else {

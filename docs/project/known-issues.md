@@ -34,6 +34,10 @@ Closing the palette now restores focus to its previous control or to the applica
 
 Desktop and CLI use native serial connections instead of `screen`, validate device and framing and report open errors. Hardware acceptance on Windows COM, macOS callout devices, and Linux tty devices is pending. Reconnect refuses an adapter without a verifiable identity; select it again manually. Verify non-default framing, busy ports, permission errors, unplug and reopening the same adapter.
 
+### `FIDO-001` — OpenSSH provider and native hardware acceptance (open)
+
+Desktop FIDO2 enrollment requires a PATH-visible OpenSSH build with a working internal FIDO provider for both generation and authentication. Some system installations lack one. The device-local handle is not portable through vault copy or sync, and Shellumi does not automatically install the public key on servers. Native USB security key and PIN acceptance is pending.
+
 ### `SSH-001` — Saved SSH trust prompts outside direct terminal sessions (open)
 
 The new in-app fingerprint check is limited to direct saved SSH terminals using saved credentials. Jump hosts, SFTP and tunnels still require separately established trust on saved-credential paths. An old fingerprint from custom/system known-host files may not appear in the warning. Only a single literal entry in the standard per-user file can be replaced in-app; consult OpenSSH or the administrator for other entries.

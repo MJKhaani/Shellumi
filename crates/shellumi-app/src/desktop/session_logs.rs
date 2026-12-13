@@ -161,16 +161,27 @@ impl Shellumi {
                     })
                     .collect();
                 if records.is_empty() {
-                    let message = if state.list_loading {
-                        "Loading recordings…"
-                    } else if state.recordings.is_empty() && state.status_notification.is_none() {
-                        "No recordings yet. Use Record in a terminal pane to start one."
-                    } else if state.recordings.is_empty() {
-                        "No recordings to display."
+                    if state.list_loading {
+                        content = content.child(muted("Loading recordings…"));
+                    } else if state.recordings.is_empty() && state.status_notification.is_some() {
+                        content = content.child(muted("No recordings to display."));
                     } else {
-                        "No recordings match your search."
-                    };
-                    content = content.child(muted(message));
+                        let (title, detail) = if state.recordings.is_empty() {
+                            (
+                                "No recordings yet",
+                                "Use Record in a terminal pane to start a recording.",
+                            )
+                        } else {
+                            ("No matching recordings", "Try a different search.")
+                        };
+                        content = content.child(div().min_h_0().flex_1().child(
+                            shellumi_ui::components::empty_state::empty_state(
+                                crate::ui::icon::render_icon("session_replay", false, 28.0),
+                                title,
+                                detail,
+                            ),
+                        ));
+                    }
                 } else if list {
                     let mut rows =
                         inventory_table(&["Recording", "Duration", "Recorded", "Actions"]);

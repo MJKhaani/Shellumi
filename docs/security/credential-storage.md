@@ -101,3 +101,8 @@ session and does not send snippets or start monitoring. A local owner with files
 process access is outside this app-level isolation boundary. Native interactive
 acceptance, especially Windows prompt behavior, is not established by Linux
 loopback tests.
+
+
+### FIDO2 OpenSSH handles
+
+The Keychain enrollment screen delegates to the installed OpenSSH internal FIDO provider. The signing secret remains on the authenticator, while the OpenSSH handle stays in the local file chosen in its prompt. Enrollment is not recorded or shared and does not feed the PIN into command arguments, a Shellumi credential store, or application logs. A linked handle is a device-local identity reference, not a portable vault key; authenticating with it does not bypass verification of the server's host key.

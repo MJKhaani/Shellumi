@@ -647,8 +647,12 @@ mod tests {
     use std::io::Write;
 
     fn fixture(public_value: u8) -> (String, String) {
+        fixture_for("ssh-ed25519", public_value)
+    }
+
+    fn fixture_for(algorithm: &str, public_value: u8) -> (String, String) {
         let public =
-            shellumi_core::identity::encode_openssh_public_key("ssh-ed25519", &[public_value; 32]);
+            shellumi_core::identity::encode_openssh_public_key(algorithm, &[public_value; 32]);
         let mut wire = b"openssh-key-v1\0".to_vec();
         let write_string = |out: &mut Vec<u8>, value: &[u8]| {
             out.write_all(&(value.len() as u32).to_be_bytes()).unwrap();
@@ -676,6 +680,18 @@ mod tests {
             ),
             shellumi_core::identity::compute_sha256_fingerprint(&public),
         )
+    }
+
+    #[test]
+    fn fido_key_handles_are_detected_but_not_eligible_for_portable_import() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("id_ed25519_sk");
+        let (key, expected) = fixture_for("sk-ssh-ed25519@openssh.com", 7);
+        fs::write(&path, key).unwrap();
+        let found = candidate(&path).expect("Can inspect a hardware key's public metadata");
+        assert_eq!(found.algorithm, "sk-ssh-ed25519@openssh.com");
+        assert_eq!(found.fingerprint, expected);
+        assert!(!found.import_eligible);
     }
 
     #[test]

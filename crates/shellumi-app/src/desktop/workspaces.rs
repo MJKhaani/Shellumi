@@ -104,12 +104,15 @@ impl Shellumi {
                     .child(actions),
             );
         }
-        if self.desktop_workspaces().next().is_none() {
-            grid = grid.child(empty(
-                "Build your workspace",
-                "Add two or more terminal panes, or split a live terminal and choose Save workspace. Opening a workspace starts fresh sessions.",
-            ));
-        }
+        let collection = if self.desktop_workspaces().next().is_none() {
+            self.vault_inventory_empty(
+                IconName::Workspaces,
+                "No workspaces yet",
+                "Use New workspace, or split a live terminal and choose Save workspace.",
+            )
+        } else {
+            grid
+        };
         let action_bar = inventory_toolbar(
             "workspaces-action-bar",
             AppButton::responsive_toolbar(
@@ -141,7 +144,7 @@ impl Shellumi {
             .min_h_0()
             .overflow_y_scroll()
             .p_6()
-            .child(grid);
+            .child(collection);
 
         div()
             .flex_1()

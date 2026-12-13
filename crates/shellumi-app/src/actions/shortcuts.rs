@@ -177,6 +177,9 @@ impl Shellumi {
             return;
         }
         if let Some(pane) = tab.panes.get(tab.active_pane_idx) {
+            if pane.security_key_enrollment {
+                return;
+            }
             if pane.kind == SessionKind::Serial {
                 self.reconnect_serial_pane(tab.id, pane.id, cx);
                 return;
@@ -192,12 +195,21 @@ impl Shellumi {
     }
 
     pub(crate) fn trigger_quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let already_hosts = self.page.is_none()
+            && self.active_tab_idx.is_none()
+            && !self.inspector_coordinator.is_open();
         self.select_tab(None, window, cx);
-        if self.page.is_some() || self.active_tab_idx.is_some() {
+        if self.page.is_some()
+            || self.active_tab_idx.is_some()
+            || self.inspector_coordinator.pending_guard().is_some()
+        {
             return;
         }
-        self.quick_connect_popover_open = self.quick_connect_is_compact(window);
-        // The compact input is mounted by the next render.
+        if already_hosts {
+            window.focus(&self.quick_connect_input.read(cx).focus_handle(cx));
+            return;
+        }
+        // From another route, the Hosts field mounts on the next render.
         cx.on_next_frame(window, |app, window, cx| {
             if app.page.is_none() && app.active_tab_idx.is_none() {
                 window.focus(&app.quick_connect_input.read(cx).focus_handle(cx));

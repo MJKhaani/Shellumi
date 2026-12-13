@@ -27,8 +27,8 @@ impl Shellumi {
         let Some(pane) = tab.panes.get_mut(active_pane_idx) else {
             return;
         };
-        if pane.imported_ssh_key.is_some() {
-            pane.message = Some("Snippets are disabled for this protected SSH session.".into());
+        if pane.protects_interactive_input() {
+            pane.message = Some("Snippets are disabled for this protected terminal.".into());
             cx.notify();
             return;
         }
@@ -170,10 +170,10 @@ impl Shellumi {
                     cx.notify();
                     return;
                 };
-                if pane.imported_ssh_key.is_some() {
+                if pane.protects_interactive_input() {
                     if let Some(modal) = &mut self.snippet_modal {
                         modal.error =
-                            Some("Snippets are disabled for this protected SSH session.".into());
+                            Some("Snippets are disabled for this protected terminal.".into());
                     }
                     cx.notify();
                     return;

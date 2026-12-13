@@ -63,3 +63,8 @@ These regression checks require native acceptance; source changes alone are not 
 ## Discovery inline credentials
 
 - With ordinary Google Drive sync enabled for a disposable personal vault, open a reviewed ESXi inventory and create an identity from Import settings. Check that Save and Cancel remain visible in a short window, and dismiss a validation error without losing the draft or moving the import controls off-screen. Confirm that the password is available only to this device, no consent changes, and import explains that the destination needs a non-synced personal vault.
+
+
+### FIDO2 SSH enrollment
+
+Native hardware acceptance is pending. With a FIDO-capable OpenSSH client and a disposable authorized SSH account, test a missing or unsupported authenticator, cancellation and timeout, successful local touch/PIN prompts, linking the resulting handle, first-contact host-key verification and a second touch for sign-in. Check that choosing a local hardware key never enables portable import or saves its PIN. Verify that protected enrollment offers no recording, collaboration, broadcast or snippet path.

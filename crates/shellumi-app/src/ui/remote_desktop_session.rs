@@ -1274,14 +1274,10 @@ impl Shellumi {
             )
             .child(
                 tabs.child(div().flex_1()).child(
-                    AppButton::compact_toolbar(
+                    side_panel::close_button(
                         "close-remote-desktop-tools",
-                        ActionIcon::Close.render(),
                         "Hide remote desktop tools",
-                        ButtonVariant::Ghost,
-                        false,
                     )
-                    .tab_index(0)
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.set_remote_desktop_tools(tab_id, None, window, cx);
                     })),

@@ -206,6 +206,65 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
             })
             .unwrap();
     }
+    let quick_shortcut = if cfg!(target_os = "macos") {
+        "cmd-o"
+    } else {
+        "ctrl-o"
+    };
+    cx.bind_keys([KeyBinding::new(quick_shortcut, crate::QuickConnect, None)]);
+    handle
+        .update(cx, |app, window, cx| {
+            app.hosts = crate::HostState::Loaded(Vec::new());
+            window.focus(&app.focus);
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        assert!(window.dispatch_keystroke(Keystroke::parse(quick_shortcut).unwrap(), cx));
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            assert!(app
+                .quick_connect_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window));
+            app.quick_connect_input.update(cx, |input, cx| {
+                input.set_value("serial:COM3@not-a-rate", cx)
+            });
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, _, _| {
+            assert!(app
+                .quick_connect_error
+                .as_deref()
+                .is_some_and(|e| e.contains("baud rate")));
+            assert!(app.page.is_none() && app.active_tab_idx.is_none() && app.tabs.is_empty());
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            assert!(app.focus.is_focused(window));
+            assert!(app.quick_connect_error.is_none());
+            app.quick_connect_input
+                .update(cx, |input, cx| input.set_value("", cx));
+        })
+        .unwrap();
     handle
         .update(cx, |app, window, cx| {
             assert!(app.page.is_none() && app.active_tab_idx.is_none());

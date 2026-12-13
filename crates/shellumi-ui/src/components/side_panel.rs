@@ -1,6 +1,7 @@
 //! Floating right-side surface. Its bounds do not participate in content layout.
+use super::button::{AppButton, ButtonVariant};
 use crate::theme::{rgb, sidebar_bg, text_primary, ShellumiTheme};
-use gpui::{div, prelude::*, px, Div, ElementId, IntoElement, Stateful};
+use gpui::{div, prelude::*, px, Div, ElementId, Hsla, IntoElement, Stateful};
 
 /// Mount after the content in a positioned container. Only the panel's own
 /// bounds occlude input; visible content beside it remains interactive.
@@ -22,9 +23,24 @@ pub fn overlay(id: impl Into<ElementId>, viewport_width: f32) -> Stateful<Div> {
         .rounded_md()
         .border_1()
         .border_color(rgb(ShellumiTheme::SEPARATOR))
-        .bg(sidebar_bg())
+        .bg(Hsla::from(sidebar_bg()).opacity(0.90))
         .text_color(text_primary())
         .shadow_lg()
+}
+
+/// Font-independent close glyph: native UI text, not the optional icon font.
+pub fn close_button(id: impl Into<ElementId>, tooltip: &'static str) -> Stateful<Div> {
+    AppButton::compact_toolbar(
+        id,
+        div()
+            .text_size(px(17.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .child("×"),
+        tooltip,
+        ButtonVariant::Ghost,
+        false,
+    )
+    .tab_index(0)
 }
 
 fn panel_width(viewport_width: f32) -> f32 {

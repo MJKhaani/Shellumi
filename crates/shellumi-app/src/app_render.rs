@@ -287,11 +287,7 @@ impl Render for Shellumi {
                     } else {
                         self.workspace_with_notice(view, cx)
                     };
-                    let mut row = div().flex().flex_1().min_h_0();
-                    if self.sidebar_visible {
-                        row = row.child(self.workspace_sidebar("Terminal", cx));
-                    }
-                    return self.session_overlays(root.child(row.child(workspace)), window, cx);
+                    return self.session_overlays(root.child(workspace), window, cx);
                 }
                 let is_sftp = tab.kind == SessionKind::Sftp;
                 let is_sftp_dual_pane = is_sftp
@@ -1714,20 +1710,12 @@ impl Render for Shellumi {
                         ),
                     )
                 } else if let Some(rd_state) = &tab.remote_desktop_state {
-                    let mut row = div().flex().flex_1().min_h_0().min_w_0();
-                    if self.sidebar_visible {
-                        row = row.child(self.workspace_sidebar("Remote Desktop", cx));
-                    }
                     let session_view =
                         self.render_remote_desktop_session(active_idx, rd_state, window, cx);
-                    root.child(row.child(
+                    root.child(
                         self.workspace_with_notice(body.child(session_view).into_any_element(), cx),
-                    ))
+                    )
                 } else {
-                    let mut row = div().flex().flex_1().min_h_0();
-                    if self.sidebar_visible {
-                        row = row.child(self.workspace_sidebar("Terminal", cx));
-                    }
                     let tools = self.render_terminal_tools(
                         tab,
                         sidebar_commands,
@@ -1748,11 +1736,9 @@ impl Render for Shellumi {
                             window,
                             cx,
                         );
-                        root.child(row.child(workspace))
+                        root.child(workspace)
                     } else {
-                        root.child(row.child(
-                            self.workspace_with_notice(terminal_body.into_any_element(), cx),
-                        ))
+                        root.child(self.workspace_with_notice(terminal_body.into_any_element(), cx))
                     }
                 };
                 return self.session_overlays(result, window, cx);
@@ -1872,15 +1858,11 @@ impl Shellumi {
         primary: gpui::AnyElement,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let compact_session = self.page.is_none()
+        let session_view = self.page.is_none()
             && self
                 .active_tab_idx
                 .and_then(|idx| self.tabs.get(idx))
-                .is_some_and(|tab| {
-                    !tab.sftp_state
-                        .as_ref()
-                        .is_some_and(|state| state.mode == SftpTabMode::DualPane)
-                });
+                .is_some();
         div()
             .flex()
             .flex_col()
@@ -1897,7 +1879,7 @@ impl Shellumi {
                     .child(primary),
             )
             .when(
-                (!compact_session && self.page != Some("Integrations"))
+                (!session_view && self.page != Some("Integrations"))
                     || self.desktop.message.is_some()
                     || (self.desktop.preferences.animations_enabled
                         && self.desktop.notice_exiting.is_some()),
@@ -2298,6 +2280,13 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
             .unwrap()
     };
     let (idle, window_height, idle_grid) = measure(cx);
+    let window_width = handle
+        .update(cx, |_, window, _| f32::from(window.viewport_size().width))
+        .unwrap();
+    assert!(
+        window_width - idle.width <= 20.0,
+        "live terminal must reclaim the inventory sidebar width"
+    );
     assert_eq!(idle.padding, TERMINAL_INSET);
     assert_eq!(
         idle.hit_test_live(

@@ -963,193 +963,181 @@ impl Shellumi {
             hosts_grid = hosts_grid.child(card);
         }
 
-        let empty_message = filtered.is_empty().then(|| match &self.hosts {
-            HostState::Loading => "Opening vault and checking database…".to_string(),
-            HostState::MigrationRequired(msg) => {
-                format!(
-                    "Legacy data detected: {msg}. Please complete migration to access your vaults."
-                )
-            }
-            HostState::Error(error) => format!("Could not load hosts: {error}"),
-            HostState::NoDatabase => "Host storage is unavailable.".to_string(),
-            HostState::Loaded(hosts) if hosts.is_empty() => {
-                "No saved hosts yet. Click '+ New host' above to add your first connection."
-                    .to_string()
-            }
-            _ if !query.is_empty() || self.active_tag_filter.is_some() => {
-                "No hosts match your filters.".into()
-            }
-            _ if self.selected_group.is_some() => {
-                "No saved hosts in this group or its subgroups.".into()
-            }
-            _ => "No saved hosts.".into(),
-        });
-        if let Some(message) = &empty_message {
-            hosts_grid = hosts_grid.child(
-                div()
-                    .p_8()
-                    .w_full()
-                    .text_center()
-                    .text_sm()
-                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                    .child(message.clone()),
-            );
-        }
-
-        let hosts_display = match self.view_mode {
-            HostViewMode::Grid => div().child(hosts_grid),
-            HostViewMode::List => {
-                let mut list_col = div()
-                    .id("hosts-list-table")
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .border_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .rounded_xl()
-                    .overflow_hidden()
-                    .bg(rgb(MacTheme::SURFACE));
-
-                let show_tags = viewport_w >= 1100.0;
-                let show_dest = viewport_w >= 900.0;
-
-                let mut header_row = div()
-                    .flex()
-                    .items_center()
-                    .px_4()
-                    .py_2()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                    .bg(rgb(MacTheme::INPUT_BG))
-                    .border_b_1()
-                    .border_color(rgb(MacTheme::BORDER))
-                    .child(div().flex_1().min_w(px(120.0)).child("NAME"))
-                    .child(div().w(px(120.0)).child("GROUP"))
-                    .child(div().w(px(75.0)).child("PROTOCOL"));
-
-                if show_dest {
-                    header_row = header_row.child(div().w(px(180.0)).child("DESTINATION / USER"));
-                }
-                if show_tags {
-                    header_row = header_row.child(div().w(px(120.0)).child("TAGS"));
-                }
-                header_row = header_row.child(div().w(px(40.0)).flex_shrink_0());
-                list_col = list_col.child(header_row);
-
-                for (l_idx, host) in filtered.iter().enumerate() {
-                    let id = host.id;
-                    let is_sel = selected.is_some_and(|s| s.id == id);
-                    let badge_fg = match host.protocol() {
-                        ConnectionProtocol::Ssh => rgb(0x389bf2),
-                        ConnectionProtocol::Serial => rgb(0x3dd68c),
-                        ConnectionProtocol::Mosh => rgb(0xf5a623),
-                        ConnectionProtocol::Telnet => rgb(0xeb5757),
-                        ConnectionProtocol::Local => rgb(0x3dd68c),
-                        ConnectionProtocol::Vnc => rgb(0xbb86fc),
-                        ConnectionProtocol::Rdp => rgb(0x3de0d8),
-                        ConnectionProtocol::WinRm => rgb(MacTheme::TEXT_SECONDARY),
+        let empty_content = filtered.is_empty().then(|| {
+            match &self.hosts {
+                HostState::Loaded(hosts) if self.unlock_vault_modal.is_none() => {
+                    let (title, detail) = if hosts.is_empty() && self.selected_group.is_none() {
+                        ("No saved hosts yet", "Choose New host to save your first connection.")
+                    } else if !query.is_empty() || self.active_tag_filter.is_some() {
+                        ("No matching hosts", "Try a different search or clear the active filters.")
+                    } else if self.selected_group.is_some() {
+                        ("No hosts in this group", "Hosts in this group and its subgroups will appear here.")
+                    } else {
+                        ("No saved hosts", "Choose New host to save a connection.")
                     };
-                    let mut row = div()
-                        .id(("host-list-row", l_idx))
+                    shellumi_ui::components::empty_state::empty_state(Icon::new(IconName::Hosts).size(28.0), title, detail)
+                }
+                state => {
+                    let message = match state {
+                        HostState::Loading => "Opening vault and checking database…".to_owned(),
+                        HostState::MigrationRequired(msg) => format!("Legacy data detected: {msg}. Please complete migration to access your vaults."),
+                        HostState::Error(error) => format!("Could not load hosts: {error}"),
+                        HostState::NoDatabase => "Host storage is unavailable.".to_owned(),
+                        HostState::Loaded(_) => "Unlock the active vault to see its hosts.".to_owned(),
+                    };
+                    div().p_8().w_full().text_center().text_sm()
+                        .text_color(rgb(MacTheme::TEXT_SECONDARY)).child(message)
+                }
+            }
+        });
+        let hosts_display = if let Some(empty) = empty_content {
+            empty
+        } else {
+            match self.view_mode {
+                HostViewMode::Grid => div().child(hosts_grid),
+                HostViewMode::List => {
+                    let mut list_col = div()
+                        .id("hosts-list-table")
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .border_1()
+                        .border_color(rgb(MacTheme::BORDER))
+                        .rounded_xl()
+                        .overflow_hidden()
+                        .bg(rgb(MacTheme::SURFACE));
+
+                    let show_tags = viewport_w >= 1100.0;
+                    let show_dest = viewport_w >= 900.0;
+
+                    let mut header_row = div()
                         .flex()
                         .items_center()
                         .px_4()
-                        .py_2p5()
+                        .py_2()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(MacTheme::TEXT_TERTIARY))
+                        .bg(rgb(MacTheme::INPUT_BG))
                         .border_b_1()
                         .border_color(rgb(MacTheme::BORDER))
-                        .bg(if is_sel {
-                            rgb(MacTheme::SURFACE_ACTIVE)
-                        } else {
-                            rgb(MacTheme::SURFACE)
-                        })
-                        .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.inspector_select_host(id, cx);
-                        }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(120.0))
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(self.inventory_host_icon(host, HostIconSize::List))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                        .truncate()
-                                        .child(host.name.clone()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(px(120.0))
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .truncate()
-                                .child(host.group_name.clone().unwrap_or_else(|| "—".into())),
-                        )
-                        .child(
-                            div()
-                                .w(px(75.0))
-                                .text_xs()
-                                .text_color(badge_fg)
-                                .child(host.protocol().display_name()),
-                        );
+                        .child(div().flex_1().min_w(px(120.0)).child("NAME"))
+                        .child(div().w(px(120.0)).child("GROUP"))
+                        .child(div().w(px(75.0)).child("PROTOCOL"));
 
                     if show_dest {
-                        row = row.child(
-                            div()
-                                .w(px(180.0))
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .truncate()
-                                .child(inventory_endpoint(host)),
-                        );
+                        header_row =
+                            header_row.child(div().w(px(180.0)).child("DESTINATION / USER"));
                     }
                     if show_tags {
-                        row = row.child(div().w(px(120.0)).flex().flex_wrap().gap_1().children(
-                            host.tags.iter().map(|t| {
+                        header_row = header_row.child(div().w(px(120.0)).child("TAGS"));
+                    }
+                    header_row = header_row.child(div().w(px(40.0)).flex_shrink_0());
+                    list_col = list_col.child(header_row);
+
+                    for (l_idx, host) in filtered.iter().enumerate() {
+                        let id = host.id;
+                        let is_sel = selected.is_some_and(|s| s.id == id);
+                        let badge_fg = match host.protocol() {
+                            ConnectionProtocol::Ssh => rgb(0x389bf2),
+                            ConnectionProtocol::Serial => rgb(0x3dd68c),
+                            ConnectionProtocol::Mosh => rgb(0xf5a623),
+                            ConnectionProtocol::Telnet => rgb(0xeb5757),
+                            ConnectionProtocol::Local => rgb(0x3dd68c),
+                            ConnectionProtocol::Vnc => rgb(0xbb86fc),
+                            ConnectionProtocol::Rdp => rgb(0x3de0d8),
+                            ConnectionProtocol::WinRm => rgb(MacTheme::TEXT_SECONDARY),
+                        };
+                        let mut row = div()
+                            .id(("host-list-row", l_idx))
+                            .flex()
+                            .items_center()
+                            .px_4()
+                            .py_2p5()
+                            .border_b_1()
+                            .border_color(rgb(MacTheme::BORDER))
+                            .bg(if is_sel {
+                                rgb(MacTheme::SURFACE_ACTIVE)
+                            } else {
+                                rgb(MacTheme::SURFACE)
+                            })
+                            .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.inspector_select_host(id, cx);
+                            }))
+                            .child(
                                 div()
-                                    .px_1p5()
-                                    .py_0p5()
-                                    .rounded_sm()
-                                    .bg(rgb(MacTheme::INPUT_BG))
+                                    .flex_1()
+                                    .min_w(px(120.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(self.inventory_host_icon(host, HostIconSize::List))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                                            .truncate()
+                                            .child(host.name.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(120.0))
                                     .text_xs()
                                     .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                    .child(t.clone())
-                            }),
-                        ));
+                                    .truncate()
+                                    .child(host.group_name.clone().unwrap_or_else(|| "—".into())),
+                            )
+                            .child(
+                                div()
+                                    .w(px(75.0))
+                                    .text_xs()
+                                    .text_color(badge_fg)
+                                    .child(host.protocol().display_name()),
+                            );
+
+                        if show_dest {
+                            row = row.child(
+                                div()
+                                    .w(px(180.0))
+                                    .text_xs()
+                                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                    .truncate()
+                                    .child(inventory_endpoint(host)),
+                            );
+                        }
+                        if show_tags {
+                            row =
+                                row.child(div().w(px(120.0)).flex().flex_wrap().gap_1().children(
+                                    host.tags.iter().map(|t| {
+                                        div()
+                                            .px_1p5()
+                                            .py_0p5()
+                                            .rounded_sm()
+                                            .bg(rgb(MacTheme::INPUT_BG))
+                                            .text_xs()
+                                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                            .child(t.clone())
+                                    }),
+                                ));
+                        }
+
+                        row = row.child(
+                            div()
+                                .w(px(40.0))
+                                .flex_shrink_0()
+                                .flex()
+                                .justify_end()
+                                .child(self.inventory_connect_button(id, cx)),
+                        );
+                        list_col = list_col.child(row);
                     }
 
-                    row = row.child(
-                        div()
-                            .w(px(40.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .justify_end()
-                            .child(self.inventory_connect_button(id, cx)),
-                    );
-                    list_col = list_col.child(row);
+                    div().child(list_col)
                 }
-
-                if let Some(message) = empty_message {
-                    list_col = list_col.child(
-                        div()
-                            .p_8()
-                            .w_full()
-                            .text_center()
-                            .text_sm()
-                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                            .child(message),
-                    );
-                }
-
-                div().child(list_col)
             }
         };
 
@@ -1168,6 +1156,9 @@ impl Shellumi {
                 div()
                     .flex()
                     .flex_col()
+                    .when(filtered.is_empty(), |section| {
+                        section.flex_1().min_h(px(150.0))
+                    })
                     .gap_2()
                     .child(
                         div()
@@ -1192,6 +1183,30 @@ impl Shellumi {
             .min_w_0()
             .min_h_0()
             .child(main_hosts_area);
+        let quick_connect = div()
+            .id("hosts-quick-connect")
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_6()
+            .pt_2()
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Quick Connect"),
+            )
+            .child(self.render_quick_connect_field(cx))
+            .children(self.quick_connect_error.as_ref().map(|error| {
+                shellumi_ui::components::notice::notice_card(
+                    shellumi_ui::components::notice::NoticeKind::Error,
+                    None,
+                    error.clone(),
+                )
+            }));
         let body = div()
             .id("shellumi")
             .relative()
@@ -1215,7 +1230,8 @@ impl Shellumi {
             .flex_col()
             .overflow_hidden()
             .bg(rgb(MacTheme::CONTENT_BG))
-            .child(action_bar);
+            .child(action_bar)
+            .child(quick_connect);
 
         if self.view_mode_menu_open
             || self.tag_filter_popover_open
@@ -1254,9 +1270,6 @@ impl Shellumi {
             row = row.child(sidebar);
         }
         let mut result = root.child(row.child(body.child(content)));
-        if let Some(popover) = self.render_quick_connect_popover(window, cx) {
-            result = result.child(popover);
-        }
         if let Some(guard) = self.render_unsaved_changes_guard(cx) {
             result = result.child(guard);
         }

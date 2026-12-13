@@ -227,6 +227,7 @@ impl Shellumi {
         self.finalize_all_active_recordings("Vault switched", cx);
         let old_vault = self.active_vault_id.clone();
         if old_vault != vault_id {
+            self.stop_fido_enrollment_in_vault(&old_vault);
             self.cancel_shared_rdp_in_vault(&old_vault, cx);
             self.close_winrm_tabs(&old_vault, cx);
         }

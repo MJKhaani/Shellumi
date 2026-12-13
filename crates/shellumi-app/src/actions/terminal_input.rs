@@ -128,6 +128,15 @@ impl Shellumi {
             }
         }
 
+        if is_paste_keystroke(&event.keystroke)
+            && tab
+                .panes
+                .get(active_pane_idx)
+                .is_some_and(|pane| pane.security_key_enrollment)
+        {
+            cx.stop_propagation();
+            return;
+        }
         if is_copy_keystroke(&event.keystroke) {
             if let Some(active_p) = tab.panes.get(active_pane_idx) {
                 if let Some(sel) = active_p.selection {
@@ -145,7 +154,7 @@ impl Shellumi {
             && tab
                 .panes
                 .get(active_pane_idx)
-                .is_some_and(|pane| pane.imported_ssh_key.is_none());
+                .is_some_and(|pane| !pane.protects_interactive_input());
 
         if is_paste_keystroke(&event.keystroke) {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
@@ -169,7 +178,7 @@ impl Shellumi {
                         true
                     } else {
                         broadcast
-                            && p.imported_ssh_key.is_none()
+                            && !p.protects_interactive_input()
                             && !self.broadcast_manager.is_pane_excluded(p.id)
                     };
                     if should_send {
@@ -178,7 +187,7 @@ impl Shellumi {
                         if let Some(sess) = &p.session {
                             match sess.input(bytes.to_vec()) {
                                 Ok(()) => {
-                                    if p.imported_ssh_key.is_none() {
+                                    if !p.protects_interactive_input() {
                                         p.terminal.record_input_with_policy(&bytes, false);
                                     }
                                 }
@@ -240,7 +249,7 @@ impl Shellumi {
                     true
                 } else {
                     broadcast
-                        && p.imported_ssh_key.is_none()
+                        && !p.protects_interactive_input()
                         && !self.broadcast_manager.is_pane_excluded(p.id)
                 };
                 if should_send {
@@ -251,7 +260,7 @@ impl Shellumi {
                     if let Some(sess) = &p.session {
                         match sess.input(target_bytes.to_vec()) {
                             Ok(()) => {
-                                if p.imported_ssh_key.is_none() {
+                                if !p.protects_interactive_input() {
                                     p.terminal.record_input_with_policy(&target_bytes, false);
                                 }
                             }

@@ -97,10 +97,10 @@ impl Shellumi {
             .tabs
             .iter_mut()
             .flat_map(|tab| &mut tab.panes)
-            .find(|pane| pane.id == pane_id && pane.imported_ssh_key.is_some())
+            .find(|pane| pane.id == pane_id && pane.protects_interactive_input())
         {
             tracing::debug!("Recording is disabled for an imported SSH identity");
-            pane.message = Some("Recording is disabled for this protected SSH session.".into());
+            pane.message = Some("Recording is disabled for this protected terminal.".into());
             cx.notify();
             return;
         }

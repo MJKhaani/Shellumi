@@ -61,7 +61,10 @@ When editing a host or identity that already has a stored secret:
 ## Hardware Security: Available vs. Planned
 
 - **Available Now:** Software Ed25519/ECDSA/RSA keys, OpenSSH certificates, OS SSH agent forwarding (explicit opt-in), and OS credential stores.
-- **Planned (`REQ-CERT-002`, `REQ-CERT-003`):** Hardware FIDO2/U2F security-key presence confirmation, device-bound passkey SSH credentials, and platform biometric unlock (Touch ID / Windows Hello) are preserved requirements and **not yet implemented**.
+- **Experimental desktop FIDO2 (`REQ-CERT-002`):** Open **Keychain → Generate FIDO2 SSH key**, plug in your authenticator, then choose **Generate ECDSA-SK** (widest authenticator support) or **Generate Ed25519-SK**. Complete OpenSSH’s local touch and any PIN/passphrase prompts. Closing the generation tab or locking or switching its vault cancels a running process; unfinished enrollment stops after three minutes. Use a new filename if OpenSSH asks about an existing key.
+- Shellumi launches the `ssh-keygen` available to the desktop app with OpenSSH’s internal authenticator provider and does not generate a software fallback. Both `ssh-keygen` and the `ssh` client available to Shellumi must come from a FIDO-capable OpenSSH installation; some system builds, including some macOS installations, have no usable built-in provider. No app-level device enumeration or hardware acceptance is claimed.
+- After success, add only the public `.pub` key to the intended SSH account. Close the tab and use **Review new SSH keys → Use on this device** if you saved to `~/.ssh`, or choose the **SSH key** file without `.pub` in a new identity. Choose that identity on a saved SSH host. Leave the identity’s saved passphrase field empty so OpenSSH can prompt locally for any authenticator PIN or handle passphrase. Do not record keystrokes during sign-in. The non-resident OpenSSH key file is a device-local handle; the signing secret stays in the authenticator. Shellumi does not copy or portably back up the handle. Server host-key verification still applies.
+- **Planned:** Native biometric vault unlock on desktop (Touch ID / Windows Hello) and passkey-based certificate issuance (`REQ-CERT-003`).
 
 ---
 

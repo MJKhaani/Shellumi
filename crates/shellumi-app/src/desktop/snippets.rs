@@ -344,27 +344,53 @@ impl Shellumi {
                                     })),
                             ),
                     );
-        } else {
-            editor = editor.child(heading("Your command library")).child(muted(
-                "Create a snippet to save commands, scripts and parameterized templates.",
-            ));
         }
+        let content = if self.snippets.is_empty() {
+            self.vault_inventory_empty(
+                IconName::Snippets,
+                "No snippets yet",
+                "Create a snippet to reuse commands, scripts, and templates.",
+            )
+        } else if selected.is_none() {
+            div()
+                .size_full()
+                .min_h_0()
+                .flex()
+                .gap_3()
+                .child(packages)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(self.desktop.search.clone())
+                        .child(div().min_h_0().flex_1().child(
+                            shellumi_ui::components::empty_state::empty_state(
+                                Icon::new(IconName::Snippets).size(28.0),
+                                "No matching snippets",
+                                "Try a different search or select All snippets.",
+                            ),
+                        )),
+                )
+        } else {
+            div()
+                .flex()
+                .items_start()
+                .flex_wrap()
+                .gap_3()
+                .child(packages)
+                .child(list)
+                .child(editor)
+        };
         let content_scroll = div()
             .id("snippets-content-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .p_6()
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .flex_wrap()
-                    .gap_3()
-                    .child(packages)
-                    .child(list)
-                    .child(editor),
-            );
+            .child(content);
 
         div()
             .flex_1()
