@@ -14,7 +14,7 @@ or revealing a credential does not change the draft. If you edited a value,
 choose **Keep Editing** to return to your draft or discard it to continue to
 the page or item you selected.
 
-**Quick Connect** is at the top of Hosts. Type a destination and press **Enter** or click **Connect**. Partial text still filters saved hosts. Use the [Quick Connect shortcut](../reference/keyboard-shortcuts.md) or Command Palette to jump to the field from another view.
+**Quick Connect** is immediately before the view options in the Hosts toolbar. On a narrow window, select the **Quick Connect** icon to open the field below it. Type a destination and press **Enter** or click **Connect**. Partial text still filters saved hosts. Use the [Quick Connect shortcut](../reference/keyboard-shortcuts.md) or Command Palette to jump to the field from another view.
 
 ## Prerequisites & Access
 

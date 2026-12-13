@@ -8,6 +8,29 @@ use shellumi_ui::components::scrollbar::with_vertical_scrollbar;
 use shellumi_ui::components::status::nested_groups_indicator;
 use std::collections::{HashMap, HashSet};
 
+fn compact_quick_connect_at_width(viewport_width: f32, sidebar_width: f32) -> bool {
+    // The toolbar spans the entire Hosts column; its inspector sits below it.
+    // Reserve room for both action groups and the 276px inline field.
+    viewport_width - sidebar_width < 820.0
+}
+
+fn quick_connect_error_notice(error: &str) -> gpui::Div {
+    shellumi_ui::components::notice::notice_card(
+        shellumi_ui::components::notice::NoticeKind::Error,
+        None,
+        error.to_owned(),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn quick_connect_collapses_using_hosts_column_width() {
+    assert!(!compact_quick_connect_at_width(1000.0, 56.0));
+    assert!(compact_quick_connect_at_width(1000.0, 230.0));
+    assert!(!compact_quick_connect_at_width(876.0, 56.0));
+    assert!(compact_quick_connect_at_width(875.0, 56.0));
+}
+
 /// Browse-time index for group links in the active vault. It does not change
 /// host assignments or flatten the subgroup navigation.
 pub(crate) struct GroupTree<'a> {
@@ -459,6 +482,69 @@ impl Shellumi {
         }))
     }
 
+    fn hosts_sidebar_width(&self) -> f32 {
+        if !self.sidebar_visible {
+            0.0
+        } else if self.sidebar_collapsed {
+            56.0
+        } else {
+            MacTheme::SIDEBAR_WIDTH
+        }
+    }
+
+    pub(crate) fn quick_connect_is_compact(&self, window: &Window) -> bool {
+        compact_quick_connect_at_width(
+            window.viewport_size().width.to_f64() as f32,
+            self.hosts_sidebar_width(),
+        )
+    }
+
+    fn render_hosts_quick_connect(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
+        if !compact {
+            return div()
+                .w(px(276.0))
+                .flex_shrink_0()
+                .child(self.render_quick_connect_field(cx));
+        }
+
+        let open = self.quick_connect_popover_open;
+        let trigger = AppButton::responsive_toolbar(
+            "hosts-quick-connect-trigger",
+            Icon::new(IconName::Search).size(20.0).active(open),
+            "Quick Connect",
+            ButtonVariant::Secondary,
+            open,
+            true,
+        )
+        .on_click(cx.listener(move |app, _, window, cx| {
+            if open {
+                app.quick_connect_popover_open = false;
+                window.focus(&app.focus);
+                cx.notify();
+            } else {
+                app.trigger_quick_connect(window, cx);
+            }
+        }));
+        let popover = open.then(|| {
+            div()
+                .id("hosts-quick-connect-popover")
+                .track_focus(&self.quick_connect_popover_focus)
+                .gap_2()
+                .child(self.render_quick_connect_field(cx))
+                .children(
+                    self.quick_connect_error
+                        .as_ref()
+                        .map(|error| quick_connect_error_notice(error)),
+                )
+        });
+        div()
+            .w(px(32.0))
+            .flex_shrink_0()
+            .child(shellumi_ui::components::form::combo_box(
+                trigger, popover, 344.0,
+            ))
+    }
+
     pub(crate) fn render_hosts_view(
         &mut self,
         root: gpui::Stateful<gpui::Div>,
@@ -499,6 +585,12 @@ impl Shellumi {
             .copied()
             .find(|host| Some(host.id) == self.selected_host_id);
 
+        let compact_quick_connect = self.quick_connect_is_compact(window);
+        if !compact_quick_connect {
+            self.quick_connect_popover_open = false;
+        }
+        let quick_connect = self.render_hosts_quick_connect(compact_quick_connect, cx);
+
         // Termius Sub-Action Bar
         let view_mode_menu = self.render_hosts_view_mode_menu(cx);
 
@@ -531,6 +623,7 @@ impl Shellumi {
                 )
                 .child(self.host_library_actions(cx)),
             action_group()
+                .child(quick_connect)
                 .child(
                     AppButton::responsive_toolbar(
                         "hosts-view-mode",
@@ -548,6 +641,7 @@ impl Shellumi {
                     )
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.view_mode_menu_open = !app.view_mode_menu_open;
+                        app.quick_connect_popover_open = false;
                         app.tag_filter_popover_open = false;
                         app.sort_menu_open = false;
                         app.profile_menu_open = false;
@@ -567,6 +661,7 @@ impl Shellumi {
                     )
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.tag_filter_popover_open = !app.tag_filter_popover_open;
+                        app.quick_connect_popover_open = false;
                         app.view_mode_menu_open = false;
                         app.sort_menu_open = false;
                         app.profile_menu_open = false;
@@ -586,6 +681,7 @@ impl Shellumi {
                     )
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.sort_menu_open = !app.sort_menu_open;
+                        app.quick_connect_popover_open = false;
                         app.view_mode_menu_open = false;
                         app.tag_filter_popover_open = false;
                         app.profile_menu_open = false;
@@ -605,6 +701,7 @@ impl Shellumi {
                     )
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.profile_menu_open = !app.profile_menu_open;
+                        app.quick_connect_popover_open = false;
                         app.view_mode_menu_open = false;
                         app.tag_filter_popover_open = false;
                         app.sort_menu_open = false;
@@ -651,13 +748,7 @@ impl Shellumi {
             bar
         });
 
-        let sidebar_width = if !self.sidebar_visible {
-            0.0
-        } else if self.sidebar_collapsed {
-            56.0
-        } else {
-            MacTheme::SIDEBAR_WIDTH
-        };
+        let sidebar_width = self.hosts_sidebar_width();
         let is_inspector_open = self.inspector_coordinator.is_open();
         let viewport_w = window.viewport_size().width.to_f64() as f32;
         let layout_calc =
@@ -1183,30 +1274,6 @@ impl Shellumi {
             .min_w_0()
             .min_h_0()
             .child(main_hosts_area);
-        let quick_connect = div()
-            .id("hosts-quick-connect")
-            .w_full()
-            .min_w_0()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .px_6()
-            .pt_2()
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Quick Connect"),
-            )
-            .child(self.render_quick_connect_field(cx))
-            .children(self.quick_connect_error.as_ref().map(|error| {
-                shellumi_ui::components::notice::notice_card(
-                    shellumi_ui::components::notice::NoticeKind::Error,
-                    None,
-                    error.clone(),
-                )
-            }));
         let body = div()
             .id("shellumi")
             .relative()
@@ -1231,18 +1298,35 @@ impl Shellumi {
             .overflow_hidden()
             .bg(rgb(MacTheme::CONTENT_BG))
             .child(action_bar)
-            .child(quick_connect);
+            .children(
+                (!compact_quick_connect)
+                    .then_some(self.quick_connect_error.as_ref())
+                    .flatten()
+                    .map(|error| {
+                        div()
+                            .px_6()
+                            .pt_1()
+                            .flex()
+                            .justify_end()
+                            .child(quick_connect_error_notice(error))
+                    }),
+            );
 
         if self.view_mode_menu_open
             || self.tag_filter_popover_open
             || self.sort_menu_open
             || self.profile_menu_open
+            || (compact_quick_connect && self.quick_connect_popover_open)
         {
             let backdrop = div()
                 .id("hosts-popover-backdrop")
                 .absolute()
                 .inset_0()
-                .on_click(cx.listener(|app, _, _, cx| {
+                .on_click(cx.listener(|app, _, window, cx| {
+                    if app.quick_connect_popover_open {
+                        app.quick_connect_popover_open = false;
+                        window.focus(&app.focus);
+                    }
                     app.view_mode_menu_open = false;
                     app.tag_filter_popover_open = false;
                     app.sort_menu_open = false;

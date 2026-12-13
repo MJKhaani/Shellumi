@@ -129,7 +129,7 @@ fn failure(error: CollectError) -> &'static str {
 impl Shellumi {
     fn host_history_scope(&self, pane_id: u64) -> Option<HistoryScope> {
         if !self.active_terminal_tools_available()
-            || !self.terminal_tools_open
+            || !self.terminal_tools_are_open()
             || self.terminal_tool != TerminalTool::History
         {
             return None;

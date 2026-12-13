@@ -84,6 +84,7 @@ impl Shellumi {
                 }
             };
             self.quick_connect_error = None;
+            self.quick_connect_popover_open = false;
             self.start_session_with_startup(
                 config.port.clone(),
                 SessionKind::Serial,
@@ -99,6 +100,7 @@ impl Shellumi {
             shellumi_core::parse_graphical_quick_connect(&target)
         {
             self.quick_connect_error = None;
+            self.quick_connect_popover_open = false;
             self.quick_connect_input.update(cx, |input, cx| {
                 input.clear_secret(cx);
             });
@@ -114,6 +116,7 @@ impl Shellumi {
         match shellumi_core::parse_quick_connect_target(&target) {
             Ok(destination) => {
                 self.quick_connect_error = None;
+                self.quick_connect_popover_open = false;
                 let mut arguments = destination.openssh_arguments();
                 if self.desktop.preferences.allow_legacy_ssh_algorithms {
                     let options = shellumi_core::connection::supported_legacy_ssh_options();
@@ -356,6 +359,7 @@ impl Shellumi {
         if self.inspector_coordinator.is_open() {
             return false;
         }
+        self.dismiss_terminal_tools();
         self.pending_terminal_split = None;
         self.session_replay_modal = None;
         self.measured_workspace_width = None;
@@ -1237,6 +1241,9 @@ impl Shellumi {
 
     pub(crate) fn remove_session_tab(&mut self, pos: usize, cx: &mut Context<Self>) {
         let tab = self.tabs.remove(pos);
+        if self.terminal_tools_tab == Some(tab.id) {
+            self.dismiss_terminal_tools();
+        }
         if let Some(winrm) = tab.winrm {
             winrm.close(cx);
         }

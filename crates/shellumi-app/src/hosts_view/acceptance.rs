@@ -215,6 +215,7 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
     handle
         .update(cx, |app, window, cx| {
             app.hosts = crate::HostState::Loaded(Vec::new());
+            app.sidebar_visible = false;
             window.focus(&app.focus);
             cx.notify();
         })
@@ -227,6 +228,7 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
     .unwrap();
     handle
         .update(cx, |app, window, cx| {
+            assert!(!app.quick_connect_popover_open);
             assert!(app
                 .quick_connect_input
                 .read(cx)
@@ -263,6 +265,70 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
             assert!(app.quick_connect_error.is_none());
             app.quick_connect_input
                 .update(cx, |input, cx| input.set_value("", cx));
+        })
+        .unwrap();
+    // Exercise the anchored popup on an actual narrow Hosts window, including
+    // keyboard submit/error retention and Escape dismissal.
+    let compact = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(700.0), px(720.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+        )
+        .unwrap();
+    compact
+        .update(cx, |app, window, cx| {
+            app.hosts = crate::HostState::Loaded(Vec::new());
+            assert!(app.quick_connect_is_compact(window));
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(compact.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        assert!(window.dispatch_keystroke(Keystroke::parse(quick_shortcut).unwrap(), cx));
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    compact
+        .update(cx, |app, window, cx| {
+            assert!(app.quick_connect_popover_open);
+            assert!(app
+                .quick_connect_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window));
+            app.quick_connect_input.update(cx, |input, cx| {
+                input.set_value("serial:COM3@not-a-rate", cx);
+            });
+        })
+        .unwrap();
+    cx.update_window(compact.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    compact
+        .update(cx, |app, _, _| {
+            assert!(app.quick_connect_popover_open && app.quick_connect_error.is_some());
+        })
+        .unwrap();
+    cx.update_window(compact.into(), |_, window, cx| {
+        window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    compact
+        .update(cx, |app, window, _| {
+            assert!(!app.quick_connect_popover_open && app.quick_connect_error.is_none());
+            assert!(app.focus.is_focused(window));
+            window.remove_window();
         })
         .unwrap();
     handle

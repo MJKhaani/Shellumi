@@ -238,6 +238,7 @@ impl Render for Shellumi {
 
         root = root.child(self.render_unified_top_bar(window, cx));
         self.refresh_notice_timeout(cx);
+        self.dismiss_inactive_terminal_tools();
         self.sync_terminal_resources(cx);
 
         if let Some(page) = self.page {
@@ -296,7 +297,7 @@ impl Render for Shellumi {
                         .as_ref()
                         .is_some_and(|s| s.mode == SftpTabMode::DualPane);
                 let show_commands = self.active_terminal_tools_available()
-                    && self.terminal_tools_open
+                    && self.terminal_tools_are_open()
                     && self.terminal_tool == TerminalTool::Commands;
                 let mut sidebar_commands = None;
 
@@ -2043,6 +2044,11 @@ fn handle_terminal_mouse_down(
     window: &mut Window,
     cx: &mut Context<Shellumi>,
 ) {
+    // Tools are a sibling occluding surface, so a canvas click is always outside.
+    if app.terminal_tools_are_open() {
+        app.dismiss_terminal_tools();
+    }
+
     if let Some(tab) = app.active_tab_idx.and_then(|i| app.tabs.get_mut(i)) {
         if let Some(p) = tab.panes.iter_mut().find(|p| p.id == pane_id) {
             p.has_unread_bell = false;
@@ -2320,9 +2326,7 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
                         .terminal
                         .process_str("\x1b]133;P;cl=printf fixture\x07\x1b]133;C\x07");
                 }
-                app.terminal_tool = tool;
-                app.terminal_tools_open = true;
-                cx.notify();
+                app.open_terminal_tool(tool, cx);
             })
             .unwrap();
         let (open, _, open_grid) = measure(cx);
@@ -2340,9 +2344,19 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
         );
     }
     handle
-        .update(cx, |app, _, cx| {
-            app.terminal_tools_open = false;
-            cx.notify();
+        .update(cx, |app, window, cx| {
+            let pane_id = app.tabs[app.active_tab_idx.unwrap()].panes[0].id;
+            let point = gpui::point(px(idle.origin_x + 10.0), px(idle.origin_y + 15.0));
+            let modifiers = gpui::Modifiers::default();
+            handle_terminal_mouse_down(app, pane_id, 0, point, &modifiers, window, cx);
+            handle_terminal_mouse_up(app, pane_id, 0, point, &modifiers, cx);
+            assert!(
+                !app.terminal_tools_are_open(),
+                "a terminal click must dismiss tools"
+            );
+            assert!(app.tabs[app.active_tab_idx.unwrap()].panes[0]
+                .focus_handle
+                .is_focused(window));
         })
         .unwrap();
     let (closed, _, closed_grid) = measure(cx);
@@ -2368,7 +2382,16 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
     handle
         .update(cx, |app, window, cx| {
             let tab = app.tabs[app.active_tab_idx.unwrap()].id;
+            app.open_terminal_tool(TerminalTool::History, cx);
             app.close_tab(tab, window, cx);
+            app.open_local_terminal(window, cx);
+            assert_ne!(app.tabs[app.active_tab_idx.unwrap()].id, tab);
+            assert!(
+                !app.terminal_tools_are_open(),
+                "a new terminal must start with tools closed"
+            );
+            let new_tab = app.tabs[app.active_tab_idx.unwrap()].id;
+            app.close_tab(new_tab, window, cx);
             window.remove_window();
         })
         .unwrap();

@@ -275,57 +275,37 @@ impl Shellumi {
         let can_resize = has_desktop && state.display_control_ready && !state.view_only;
 
         // Live session controls, mounted only in the floating side panel.
-        let (status_bg, status_color, status_text) = match state.status {
-            RemoteDesktopStatus::Connected if has_desktop => (
-                rgb(MacTheme::SURFACE_ACTIVE),
-                rgb(MacTheme::SUCCESS),
-                "Connected".to_string(),
-            ),
+        let (status_color, status_text) = match state.status {
+            RemoteDesktopStatus::Connected if has_desktop => {
+                (rgb(MacTheme::SUCCESS), "Connected".to_string())
+            }
             RemoteDesktopStatus::Connected => (
-                rgb(MacTheme::SURFACE_ACTIVE),
                 rgb(MacTheme::ACCENT_BLUE),
                 "Waiting for desktop…".to_string(),
             ),
-            RemoteDesktopStatus::Connecting => (
-                rgb(MacTheme::SURFACE_ACTIVE),
-                rgb(MacTheme::ACCENT_BLUE),
-                "Connecting…".to_string(),
-            ),
+            RemoteDesktopStatus::Connecting => {
+                (rgb(MacTheme::ACCENT_BLUE), "Connecting…".to_string())
+            }
             RemoteDesktopStatus::Reconnecting {
                 attempt,
                 max_attempts,
             } => (
-                rgb(MacTheme::SURFACE_ACTIVE),
                 rgb(MacTheme::WARNING),
                 format!("Reconnecting ({attempt}/{max_attempts})…"),
             ),
-            RemoteDesktopStatus::NotConnected => (
-                rgb(MacTheme::SURFACE_ACTIVE),
-                rgb(MacTheme::TEXT_SECONDARY),
-                "Offline".to_string(),
-            ),
-            RemoteDesktopStatus::Disconnected => (
-                rgb(MacTheme::SURFACE_ACTIVE),
-                rgb(MacTheme::DANGER),
-                "Disconnected".to_string(),
-            ),
-            RemoteDesktopStatus::Error => (
-                rgb(MacTheme::SURFACE_ACTIVE),
-                rgb(MacTheme::DANGER),
-                "Error".to_string(),
-            ),
+            RemoteDesktopStatus::NotConnected => {
+                (rgb(MacTheme::TEXT_SECONDARY), "Offline".to_string())
+            }
+            RemoteDesktopStatus::Disconnected => {
+                (rgb(MacTheme::DANGER), "Disconnected".to_string())
+            }
+            RemoteDesktopStatus::Error => (rgb(MacTheme::DANGER), "Error".to_string()),
         };
 
-        let status_pill = div()
+        let status_line = div()
             .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .px_2p5()
-            .py_1()
-            .rounded_md()
             .text_xs()
-            .bg(status_bg)
+            .font_weight(FontWeight::MEDIUM)
             .text_color(status_color)
             .child(status_text);
 
@@ -611,67 +591,6 @@ impl Shellumi {
             move |app, _, cx| app.remote_desktop_toggle_view_only(tab_idx, cx),
         );
 
-        let is_fs = window.is_fullscreen();
-        let fs_btn = IconButton::styled(
-            ("rd-fullscreen", tab_idx),
-            Icon::new(IconName::Fullscreen)
-                .size(18.0)
-                .active(is_fs)
-                .into_any_element(),
-            if is_fs {
-                "Exit fullscreen"
-            } else {
-                "Fullscreen"
-            },
-            ButtonVariant::Ghost,
-            is_fs,
-        )
-        .on_click(cx.listener(move |app, _, window, cx| {
-            window.toggle_fullscreen();
-            app.invalidate_layout();
-            cx.notify();
-        }));
-
-        let is_reconnecting = matches!(state.status, RemoteDesktopStatus::Reconnecting { .. });
-        let disc_btn =
-            if is_connected || state.status == RemoteDesktopStatus::Connecting || is_reconnecting {
-                IconButton::styled(
-                    ("rd-disconnect", tab_idx),
-                    Icon::new(IconName::Disconnect)
-                        .size(18.0)
-                        .into_any_element(),
-                    if is_reconnecting {
-                        "Cancel reconnect"
-                    } else if state.status == RemoteDesktopStatus::Connecting {
-                        "Cancel connection"
-                    } else {
-                        "Disconnect"
-                    },
-                    ButtonVariant::Danger,
-                    false,
-                )
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    app.close_tab(tab_id, window, cx);
-                }))
-            } else {
-                IconButton::styled(
-                    ("rd-reconnect", tab_idx),
-                    Icon::new(IconName::Reconnect).size(18.0).into_any_element(),
-                    if state.status == RemoteDesktopStatus::NotConnected {
-                        "Connect"
-                    } else {
-                        "Reconnect"
-                    },
-                    ButtonVariant::Primary,
-                    false,
-                )
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    if let Some(idx) = app.tabs.iter().position(|tab| tab.id == tab_id) {
-                        app.remote_desktop_reconnect(idx, window, cx);
-                    }
-                }))
-            };
-
         let action_note = state
             .last_action_note
             .as_ref()
@@ -882,25 +801,26 @@ impl Shellumi {
 
         fn spec_row(label: &'static str, value: &str) -> gpui::Div {
             div()
+                .w_full()
                 .min_w_0()
                 .flex()
-                .flex_col()
-                .gap_0p5()
-                .px_2()
+                .items_start()
+                .gap_2()
                 .py_1()
-                .rounded_sm()
-                .bg(rgb(MacTheme::SURFACE_ACTIVE))
+                .text_xs()
                 .child(
                     div()
-                        .text_xs()
+                        .w(gpui::relative(0.42))
+                        .flex_shrink_0()
                         .text_color(rgb(MacTheme::TEXT_SECONDARY))
                         .child(label),
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
                         .font_weight(FontWeight::MEDIUM)
-                        .truncate()
                         .child(value.to_string()),
                 )
         }
@@ -1290,7 +1210,7 @@ impl Shellumi {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .child(status_pill)
+            .child(status_line)
             .child(side_panel::scroll_body(
                 ("rd-side-content", selected as usize),
                 div()
@@ -1300,15 +1220,6 @@ impl Shellumi {
                     .children(action_note)
                     .child(content),
             ))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .children(has_desktop.then_some(fs_btn))
-                    .child(disc_btn),
-            )
         })
     }
 

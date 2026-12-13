@@ -116,15 +116,42 @@ fn hint(value: &'static str) -> Div {
 }
 
 impl Shellumi {
+    fn active_terminal_tools_tab(&self) -> Option<u64> {
+        if self.page.is_some() {
+            return None;
+        }
+        let tab = self.active_tab_idx.and_then(|index| self.tabs.get(index))?;
+        (!tab.panes.is_empty()
+            && !matches!(tab.kind, SessionKind::RemoteDesktop | SessionKind::Sftp))
+        .then_some(tab.id)
+    }
+
     pub(crate) fn active_terminal_tools_available(&self) -> bool {
-        self.page.is_none()
-            && self
-                .active_tab_idx
-                .and_then(|i| self.tabs.get(i))
-                .is_some_and(|tab| {
-                    !tab.panes.is_empty()
-                        && !matches!(tab.kind, SessionKind::RemoteDesktop | SessionKind::Sftp)
-                })
+        self.active_terminal_tools_tab().is_some()
+    }
+
+    pub(crate) fn terminal_tools_are_open(&self) -> bool {
+        self.terminal_tools_tab.is_some()
+            && self.terminal_tools_tab == self.active_terminal_tools_tab()
+    }
+
+    pub(crate) fn dismiss_terminal_tools(&mut self) {
+        self.terminal_tools_tab = None;
+        self.prune_host_history();
+    }
+
+    pub(crate) fn dismiss_inactive_terminal_tools(&mut self) {
+        if self.terminal_tools_tab.is_some() && !self.terminal_tools_are_open() {
+            self.dismiss_terminal_tools();
+        }
+    }
+
+    pub(crate) fn open_terminal_tool(&mut self, tool: TerminalTool, cx: &mut Context<Self>) {
+        if let Some(tab_id) = self.active_terminal_tools_tab() {
+            self.terminal_tools_tab = Some(tab_id);
+            self.terminal_tool = tool;
+            cx.notify();
+        }
     }
 
     pub(crate) fn toggle_terminal_tools(
@@ -132,17 +159,16 @@ impl Shellumi {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        if self.terminal_tools_open {
+        if self.terminal_tools_are_open() {
             self.close_terminal_tools(window, cx);
-        } else {
-            self.terminal_tools_open = true;
+        } else if self.active_terminal_tools_available() {
+            self.open_terminal_tool(self.terminal_tool, cx);
             window.focus(&self.side_panel_focus);
-            cx.notify();
         }
     }
 
     fn close_terminal_tools(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        self.terminal_tools_open = false;
+        self.dismiss_terminal_tools();
         if let Some(pane) = self
             .active_tab_idx
             .and_then(|i| self.tabs.get(i))
@@ -154,11 +180,11 @@ impl Shellumi {
     }
 
     pub(crate) fn toggle_terminal_snippets(&mut self, cx: &mut Context<Self>) {
-        if self.active_terminal_tools_available() {
-            self.terminal_tools_open =
-                !(self.terminal_tools_open && self.terminal_tool == TerminalTool::Snippets);
-            self.terminal_tool = TerminalTool::Snippets;
+        if self.terminal_tools_are_open() && self.terminal_tool == TerminalTool::Snippets {
+            self.dismiss_terminal_tools();
             cx.notify();
+        } else {
+            self.open_terminal_tool(TerminalTool::Snippets, cx);
         }
     }
 
@@ -169,7 +195,7 @@ impl Shellumi {
         viewport_width: f32,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if !self.terminal_tools_open || !self.active_terminal_tools_available() {
+        if !self.terminal_tools_are_open() {
             return None;
         }
         let pane = tab.panes.get(tab.active_pane_idx)?;

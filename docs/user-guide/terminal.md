@@ -26,7 +26,7 @@ For a quick session, enter `serial:COM3@9600` or `serial:/dev/ttyUSB0@9600` in Q
 
 ## Multi-Terminal Workflow: Tabs, Splits & Broadcast Input
 
-The session title is in the tab bar. The inventory sidebar stays hidden in live sessions, leaving space for the session itself. Use **Show terminal tools** in the upper-right corner to open the floating right-side panel. It covers the right edge without resizing the terminal or changing its rows and columns. The translucent panel closes with **×** or **Esc** when it has focus. Split layouts keep a small label and, when enabled, independent resource graphs in each supported SSH pane. The region below the terminal is reclaimed when no notification is visible. Telnet warnings and active recording or broadcast indicators remain visible.
+The session title is in the tab bar. The inventory sidebar stays hidden in live sessions, leaving space for the session itself. Use **Show terminal tools** in the upper-right corner to open the floating right-side panel. It covers the right edge without resizing the terminal or changing its rows and columns. Click the terminal, click **×**, or press **Esc** while the panel has focus to dismiss it. New sessions always start with the tools closed. Split layouts keep a small label and, when enabled, independent resource graphs in each supported SSH pane. The region below the terminal is reclaimed when no notification is visible. Telnet warnings and active recording or broadcast indicators remain visible.
 
 **Terminal tools** has four tabs:
 

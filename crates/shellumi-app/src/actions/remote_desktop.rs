@@ -3864,6 +3864,9 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The canvas does not receive clicks covered by the occluding tools panel.
+        // Dismiss the panel for exposed-canvas clicks and process the click normally.
+        self.set_remote_desktop_tools(tab_id, None, window, cx);
         let fh = self.ensure_rd_focus_handle(tab_id, window, cx);
         window.focus(&fh);
         self.poll_active_rd_file_clipboard(cx);

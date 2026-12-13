@@ -30,6 +30,13 @@ Session Logs now uses the standard inventory background, searchable List and Gri
 
 Closing the palette now restores focus to its previous control or to the application root. Broadcast and other terminal commands are filtered to applicable views. Verify shortcut → Escape → shortcut from Hosts and an active terminal; the graphical regression exercises the real application keyboard path.
 
+### `SESSION-TOOLS-001` — Side panel lingered after returning to or reopening a session
+
+A click on the exposed terminal or remote desktop now dismisses its panel,
+without swallowing the click. Terminal tools use the session tab ID rather than
+a window-wide open flag. Verify with the graphical terminal and VNC harnesses;
+native visual acceptance remains separate.
+
 ### `SERIAL-001` — Serial adapter hardware acceptance (open)
 
 Desktop and CLI use native serial connections instead of `screen`, validate device and framing and report open errors. Hardware acceptance on Windows COM, macOS callout devices, and Linux tty devices is pending. Reconnect refuses an adapter without a verifiable identity; select it again manually. Verify non-default framing, busy ports, permission errors, unplug and reopening the same adapter.

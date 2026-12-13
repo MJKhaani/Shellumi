@@ -198,15 +198,19 @@ impl Shellumi {
         let already_hosts = self.page.is_none()
             && self.active_tab_idx.is_none()
             && !self.inspector_coordinator.is_open();
-        self.select_tab(None, window, cx);
+        if !already_hosts {
+            self.select_tab(None, window, cx);
+        }
         if self.page.is_some()
             || self.active_tab_idx.is_some()
             || self.inspector_coordinator.pending_guard().is_some()
         {
             return;
         }
+        self.quick_connect_popover_open = self.quick_connect_is_compact(window);
         if already_hosts {
             window.focus(&self.quick_connect_input.read(cx).focus_handle(cx));
+            cx.notify();
             return;
         }
         // From another route, the Hosts field mounts on the next render.

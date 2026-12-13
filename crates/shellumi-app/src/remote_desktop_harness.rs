@@ -280,6 +280,60 @@ async fn verify_overlay_viewport(
             ));
         }
     }
+    window
+        .update(cx, |app, window, cx| {
+            app.set_remote_desktop_tools(
+                before.0.tab_id,
+                Some(RemoteDesktopTool::Telemetry),
+                window,
+                cx,
+            );
+        })
+        .map_err(|error| error.to_string())?;
+    window
+        .update(cx, |app, window, cx| {
+            let bounds = before.0.viewport;
+            let position = gpui::point(
+                bounds.origin.x + bounds.size.width * 0.25,
+                bounds.origin.y + bounds.size.height * 0.5,
+            );
+            let down = gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            };
+            let up = gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            };
+            app.remote_desktop_handle_mouse_down(before.0.tab_id, &down, window, cx);
+            app.remote_desktop_handle_mouse_up(before.0.tab_id, &up, cx);
+        })
+        .map_err(|error| error.to_string())?;
+    let dismissed = window
+        .update(cx, |app, window, _| {
+            let state = app
+                .tabs
+                .get(app.active_tab_idx?)?
+                .remote_desktop_state
+                .as_ref()?;
+            let focused = app
+                .rd_focus_handles
+                .get(&before.0.tab_id)?
+                .is_focused(window);
+            Some(state.tools_tab.is_none() && focused)
+        })
+        .map_err(|error| error.to_string())?;
+    if dismissed != Some(true) {
+        return Err(
+            "Clicking the visible desktop did not dismiss tools and restore canvas focus".into(),
+        );
+    }
+    eprintln!("REMOTE_DESKTOP_CANVAS_CLICK_DISMISSED_TOOLS");
     eprintln!("REMOTE_DESKTOP_OVERLAY_VIEWPORT_UNCHANGED");
     Ok(())
 }

@@ -984,8 +984,10 @@ struct Shellumi {
     search_input: Entity<TextInput>,
     quick_connect_input: Entity<TextInput>,
     quick_connect_error: Option<String>,
+    quick_connect_popover_open: bool,
+    quick_connect_popover_focus: gpui::FocusHandle,
     snippets: Vec<SavedSnippet>,
-    terminal_tools_open: bool,
+    terminal_tools_tab: Option<u64>,
     terminal_tool: ui::terminal_tools::TerminalTool,
     pub(crate) workspaces: Vec<SavedWorkspace>,
     pub(crate) identities: Vec<SavedIdentity>,
@@ -2579,6 +2581,14 @@ impl Shellumi {
             cx.notify();
         })
         .detach();
+        let quick_connect_popover_focus = cx.focus_handle();
+        cx.on_focus_out(&quick_connect_popover_focus, window, |app, _, _, cx| {
+            if app.quick_connect_popover_open {
+                app.quick_connect_popover_open = false;
+                cx.notify();
+            }
+        })
+        .detach();
         let sidebar_collapsed = app_appearance::load_sidebar(database.as_deref());
         use app_appearance::InventorySection;
         let load_list = |section| app_appearance::load_inventory_list(database.as_deref(), section);
@@ -2623,8 +2633,10 @@ impl Shellumi {
             search_input,
             quick_connect_input,
             quick_connect_error: None,
+            quick_connect_popover_open: false,
+            quick_connect_popover_focus,
             snippets: Vec::new(),
-            terminal_tools_open: false,
+            terminal_tools_tab: None,
             terminal_tool: ui::terminal_tools::TerminalTool::default(),
             workspaces: Vec::new(),
             identities: Vec::new(),
@@ -4008,13 +4020,13 @@ impl Shellumi {
                             shellumi_ui::components::button::AppButton::compact_toolbar(
                                 "toggle-terminal-tools",
                                 ui::icon::Icon::new(ui::icon::IconName::SplitView).size(14.0),
-                                if self.terminal_tools_open {
+                                if self.terminal_tools_are_open() {
                                     "Hide terminal tools"
                                 } else {
                                     "Show terminal tools"
                                 },
                                 shellumi_ui::components::button::ButtonVariant::Ghost,
-                                self.terminal_tools_open,
+                                self.terminal_tools_are_open(),
                             )
                             .tab_index(0)
                             .on_click(cx.listener(
@@ -4040,6 +4052,7 @@ impl Shellumi {
                     }
                     "escape" => {
                         app.quick_connect_error = None;
+                        app.quick_connect_popover_open = false;
                         window.focus(&app.focus);
                         cx.notify();
                         cx.stop_propagation();
@@ -4052,7 +4065,7 @@ impl Shellumi {
             .gap_2()
             .w_full()
             .min_w_0()
-            .h(px(36.0))
+            .h(px(32.0))
             .px_3()
             .rounded_lg()
             .bg(rgb(MacTheme::INPUT_BG))

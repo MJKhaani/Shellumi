@@ -78,17 +78,15 @@ for path in (UI / "src").rglob("*.rs"):
     )
 
 toolbar = (APP / "ui/remote_desktop_session.rs").read_text(encoding="utf-8")
-for name in (
-    "rd-fullscreen", "rd-disconnect", "rd-reconnect",
-):
+for removed_control in ("rd-fullscreen", "rd-disconnect"):
     require(
-        bool(re.search(r'IconButton::styled\(\s*\("' + name + r'"\s*,', toolbar)),
-        f"{name}: must use the shared icon-only remote toolbar action constructor",
+        removed_control not in toolbar,
+        f"{removed_control}: session tools must not reintroduce this removed action",
     )
-    require(
-        not re.search(r'\.id\(\s*\("' + name + r'"\s*,', toolbar),
-        f"{name}: duplicate raw control implementation",
-    )
+require(
+    re.search(r'AppButton::compact_toolbar\(\s*\("rd-side-tab"\s*,', toolbar),
+    "Remote desktop tools tabs must use the shared compact toolbar control",
+)
 
 require("side_panel::overlay(" in toolbar, "Remote desktop must use the shared floating side panel")
 terminal_tools = (APP / "ui/terminal_tools.rs").read_text(encoding="utf-8")
