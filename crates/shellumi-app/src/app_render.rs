@@ -417,7 +417,7 @@ impl Render for Shellumi {
                                     "split-vertical",
                                     Icon::new(IconName::SplitView).size(14.0),
                                     "Split vertical",
-                                    ButtonVariant::Secondary,
+                                    ButtonVariant::Ghost,
                                     false,
                                 )
                                 .on_click(cx.listener(
@@ -431,7 +431,7 @@ impl Render for Shellumi {
                                     "split-horizontal",
                                     Icon::new(IconName::GridView).size(14.0),
                                     "Split horizontal",
-                                    ButtonVariant::Secondary,
+                                    ButtonVariant::Ghost,
                                     false,
                                 )
                                 .on_click(cx.listener(
@@ -450,7 +450,7 @@ impl Render for Shellumi {
                                             "reconnect-serial-pane",
                                             Icon::new(IconName::Reconnect).size(14.0),
                                             "Reconnect serial",
-                                            ButtonVariant::Secondary,
+                                            ButtonVariant::Ghost,
                                             false,
                                         )
                                         .on_click(
@@ -467,7 +467,7 @@ impl Render for Shellumi {
                                         "save-terminal-workspace",
                                         Icon::new(IconName::NewWorkspace).size(14.0),
                                         "Save workspace",
-                                        ButtonVariant::Secondary,
+                                        ButtonVariant::Ghost,
                                         false,
                                     )
                                     .on_click(cx.listener(
@@ -508,7 +508,7 @@ impl Render for Shellumi {
                                         if is_on {
                                             ButtonVariant::Danger
                                         } else {
-                                            ButtonVariant::Secondary
+                                            ButtonVariant::Ghost
                                         },
                                         is_on,
                                     )

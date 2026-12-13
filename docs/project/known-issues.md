@@ -47,6 +47,15 @@ The new in-app fingerprint check is limited to direct saved SSH terminals using 
 The encrypted default personal vault can opt in to local-only RDP/VNC host passwords. Google Drive and Shellumi Server do not carry these passwords. Legacy snapshot export/import stops rather than omitting them. SSH/SFTP need a session-bound AskPass transport for vault secrets before the same local storage option can be enabled there. An explicit credential backup/restore draft uses a separate Drive namespace for an encrypted default personal vault. It does not migrate existing history, continuously sync credentials, or share them via Shellumi Server. Passphrase-protected default-vault SSH imports have a separate direct connection path; team sharing, custom routes, hardware-backed or unencrypted keys, SFTP/workspaces and crash-atomic cross-store restore are still pending. See [Credential storage](../security/credential-storage.md).
 
 
+### `HISTORY-001` — Saved history and session command reporting differ
+
+A shell can report its prompt and working directory without reporting any
+command text. History now offers a separate, explicitly loaded saved history
+view for supported SSH sessions. Custom history files, unsaved shell history,
+SSH jump hosts, imported-key SSH sessions, and Windows clients cannot use this
+reader. Servers that reject extra SSH channels cannot use it either. Native and
+external SSH acceptance are pending.
+
 ### `MON-001` — Terminal resource platform limits (native acceptance pending)
 
 The original sampler required noninteractive key authentication and only collected Linux counters. The draft extends collection to macOS and uses the authenticated direct terminal on Unix clients when available, including password-based terminals. Compatibility depends on the remote server allowing separate SSH command sessions. Cisco IOS / IOS XE resource collection is paused. No Cisco metrics commands run; an unrecognized SSH host may still receive the generic Linux/macOS capability check. If a connected switch refuses an extra SSH channel, Shellumi stops probing for that terminal; repeated SSH logins and read-only SNMPv3 collection are not automatic fallbacks. Verify with disposable real hosts using [the acceptance checklist](../qa/next-release-manual-acceptance.md#optional-resource-and-reachability-monitors).

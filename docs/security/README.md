@@ -50,6 +50,15 @@ saved host before using it. Monitoring uses a fixed read-only command on
 the authenticated session only after opt-in. Commands entered in the window run in the authenticated remote session, not
 in the local helper; output is bounded and not added to recordings.
 
+## Reading saved SSH shell history
+
+**Load host history** is explicit and display-only. The reader checks the
+active pane and unlocked vault and reuses only that pane’s authenticated SSH
+connection. It neither starts a new authentication flow nor sends keystrokes
+to an interactive shell. Its fixed command reads a bounded tail of the default
+Bash or Zsh history file. Contents may include secrets; they are not logged,
+inserted in terminal output, added to recordings, shared, or synchronized.
+
 ## VMware Discovery HTTPS exception (Experimental)
 
 The [vCenter and standalone ESXi Discovery forms](../user-guide/infrastructure.md#managed-discovery-experimental-development-branch)

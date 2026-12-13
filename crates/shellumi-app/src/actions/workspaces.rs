@@ -1,7 +1,13 @@
 //! Workspaces actions.
 use super::terminal::TerminalLaunch;
 use super::*;
-use shellumi_core::workspace::WorkspaceSplitTree;
+use crate::terminal_resources::MonitorSocket;
+use shellumi_core::{connection::ConnectionPlan, workspace::WorkspaceSplitTree};
+
+struct WorkspaceLaunch {
+    launch: TerminalLaunch,
+    adjunct: Option<(ConnectionPlan, MonitorSocket)>,
+}
 
 enum PreparedWorkspacePane {
     Command(TerminalCommand),
@@ -435,7 +441,12 @@ impl Shellumi {
                     }
                     for pane in running {
                         match pane {
-                            RunningWorkspacePane::Launch(launch) => commands.push(launch),
+                            RunningWorkspacePane::Launch(launch) => {
+                                commands.push(WorkspaceLaunch {
+                                    launch,
+                                    adjunct: None,
+                                })
+                            }
                             RunningWorkspacePane::SavedSsh { host_id, check } => {
                                 let op = ssh_ops
                                     .get(&host_id)
@@ -450,8 +461,22 @@ impl Shellumi {
                                     prechecked, &handle, &app, op, cx,
                                 )
                                 .await?;
-                                let args = plan.ssh_arguments.clone();
-                                commands.push(askpass::command("ssh", args, &plan)?.into());
+                                let launch = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        let socket = MonitorSocket::prepare(&plan);
+                                        let mut args = plan.ssh_arguments.clone();
+                                        if let Some(socket) = &socket {
+                                            socket.foreground_args(&mut args);
+                                        }
+                                        let launch = askpass::command("ssh", args, &plan)?.into();
+                                        Ok::<_, String>(WorkspaceLaunch {
+                                            launch,
+                                            adjunct: socket.map(|socket| (plan, socket)),
+                                        })
+                                    })
+                                    .await?;
+                                commands.push(launch);
                             }
                         }
                     }
@@ -500,7 +525,7 @@ impl Shellumi {
     fn start_workspace(
         &mut self,
         ws: SavedWorkspace,
-        commands: Vec<TerminalLaunch>,
+        commands: Vec<WorkspaceLaunch>,
         origin: crate::SessionTabOrigin,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -544,7 +569,7 @@ impl Shellumi {
 
         self.broadcast_manager = BroadcastManager::new(session_specs.len());
 
-        for (idx, sess) in session_specs.iter().enumerate() {
+        for (sess, launch) in session_specs.iter().zip(commands) {
             let pane_id = self.next_tab_id.wrapping_add(1);
             self.next_tab_id = pane_id;
 
@@ -573,7 +598,7 @@ impl Shellumi {
                     | WorkspaceSessionKind::Serial
                     | WorkspaceSessionKind::Sftp
             ) {
-                let (session, serial) = commands[idx].clone().start();
+                let (session, serial) = launch.launch.start();
                 (Some(session), serial)
             } else {
                 (None, None)
@@ -782,6 +807,18 @@ impl Shellumi {
 
             if sess.excluded_from_broadcast {
                 self.broadcast_manager.exclude_pane(pane_id);
+            }
+            if let Some((plan, socket)) = launch.adjunct {
+                let saved = match &self.hosts {
+                    HostState::Loaded(hosts) => hosts
+                        .iter()
+                        .find(|host| Some(host.id) == sess.host_id)
+                        .cloned(),
+                    _ => None,
+                };
+                if let Some(saved) = saved {
+                    self.register_terminal_resource_plan(pane_id, &plan, &saved, Some(socket));
+                }
             }
             panes.push(pane);
             if let Some(events) = events {

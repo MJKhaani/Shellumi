@@ -368,8 +368,6 @@ impl Shellumi {
         let active_vault_id = op_ctx.vault_id.clone();
         let active_key = self.active_vault_key();
         let handle = window.window_handle();
-        let monitor =
-            !sftp && (self.terminal_resources_enabled() || self.host_logo_detection_enabled());
         let legacy = !sftp && self.desktop.preferences.allow_legacy_ssh_algorithms;
         self.desktop.message = Some("Resolving connection identity…".into());
         cx.notify();
@@ -422,7 +420,7 @@ impl Shellumi {
                 Ok((plan, custody)) => {
                     cx.background_executor()
                         .spawn(async move {
-                            let socket = (monitor && custody.is_none())
+                            let socket = (!sftp && custody.is_none())
                                 .then(|| crate::terminal_resources::MonitorSocket::prepare(&plan))
                                 .flatten();
                             Ok((plan, socket, custody))

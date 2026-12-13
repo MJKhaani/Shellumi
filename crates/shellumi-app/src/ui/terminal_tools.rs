@@ -1,5 +1,6 @@
 //! Device-local terminal tools. Only the selected pane supplies history and actions.
 use crate::{
+    terminal_resources::HostHistoryResult,
     theme::{rgb, MacTheme},
     SessionKind, SessionTab, Shellumi, TerminalPane, MONOSPACE_FONT,
 };
@@ -216,16 +217,7 @@ impl Shellumi {
                 true,
             ),
             TerminalTool::Snippets => ("Snippets", self.terminal_snippets(pane, cx), false),
-            TerminalTool::History if pane.terminal.command_history().is_empty() => (
-                "History",
-                tools_empty(
-                    IconName::History,
-                    "No command history",
-                    "Commands reported by shell integration appear here.",
-                ),
-                true,
-            ),
-            TerminalTool::History => ("History", terminal_history(pane), false),
+            TerminalTool::History => ("History", self.terminal_history(pane, cx), false),
             TerminalTool::Visual => ("Visual", self.terminal_visual_tools(cx), false),
         };
         let body = if centered {
@@ -429,33 +421,83 @@ fn tools_empty(icon: IconName, title: &'static str, detail: &'static str) -> Div
     shellumi_ui::components::empty_state::empty_state(Icon::new(icon).size(26.0), title, detail)
 }
 
-fn terminal_history(pane: &TerminalPane) -> Div {
-    let mut list = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(label(pane.name.clone()));
-    let commands = pane.terminal.command_history();
-    list = list.child(hint(
-        "This session only. Commands are not saved by this panel.",
-    ));
-    for command in commands.iter().rev().take(100) {
-        // Render as plain, bounded text. Nothing here writes to the terminal.
-        let preview: String = command
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(256)
-            .collect();
-        list = list.child(
-            div()
-                .p_1()
-                .rounded_sm()
-                .bg(rgb(MacTheme::INPUT_BG))
-                .font_family(MONOSPACE_FONT)
-                .text_xs()
-                .truncate()
-                .child(preview),
-        );
+impl Shellumi {
+    fn terminal_history(&self, pane: &TerminalPane, cx: &mut Context<Self>) -> Div {
+        let mut list = div().flex().flex_col().gap_2();
+        if pane.vault_id != self.active_vault_id
+            || !self.active_vault_keys.contains_key(&self.active_vault_id)
+        {
+            return list.child(hint("Unlock this session’s vault to view history."));
+        }
+        let pane_id = pane.id;
+        let result = self.host_history_result(pane_id);
+        if self.can_read_host_history(pane_id) {
+            list = list.child(hint(
+                "Saved commands may contain secrets. Shellumi shows them here without saving or syncing them.",
+            ));
+            if matches!(result, Some(HostHistoryResult::Loading)) {
+                list = list.child(hint("Reading saved history…"));
+            } else {
+                list = list.child(
+                    command_button(
+                        "terminal-read-host-history",
+                        Icon::new(IconName::History).size(14.0),
+                        if result.is_some() {
+                            "Reload host history"
+                        } else {
+                            "Load host history"
+                        },
+                        ButtonVariant::Ghost,
+                        false,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| app.read_host_history(pane_id, cx))),
+                );
+            }
+        }
+        match result {
+            Some(HostHistoryResult::Entries(entries)) if !entries.is_empty() => {
+                return list
+                    .child(hint("Saved on the host · newest first"))
+                    .children(entries.iter().map(|line| history_row(line.clone())));
+            }
+            Some(HostHistoryResult::Entries(_)) => {
+                list = list.child(hint("The host’s saved history is empty."));
+            }
+            Some(HostHistoryResult::Notice(message)) => list = list.child(hint(message)),
+            _ => {}
+        }
+        let commands = pane.terminal.command_history();
+        if commands.is_empty() {
+            if result.is_none() && !self.can_read_host_history(pane_id) {
+                return list.child(tools_empty(
+                    IconName::History,
+                    "No command history",
+                    "Saved host history requires a supported SSH session. This pane has not reported any commands.",
+                ));
+            }
+        } else {
+            list = list.child(hint("Reported in this session · newest first"));
+            for command in commands.iter().rev().take(100) {
+                let preview: String = command
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(512)
+                    .collect();
+                list = list.child(history_row(preview));
+            }
+        }
+        list
     }
-    list
+}
+
+fn history_row(command: String) -> Div {
+    div()
+        .min_w_0()
+        .px_2()
+        .py_1()
+        .rounded_sm()
+        .bg(rgb(MacTheme::INPUT_BG))
+        .font_family(MONOSPACE_FONT)
+        .text_xs()
+        .child(command)
 }

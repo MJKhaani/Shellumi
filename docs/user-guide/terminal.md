@@ -32,7 +32,7 @@ The session title is in the tab bar. The inventory sidebar stays hidden in live 
 
 - **Commands:** Split, record, save a multi-pane workspace, search scrollback, and manage the selected pane. Broadcast is explicit and its status remains visible when the sidebar is closed.
 - **Snippets:** Copy or run a saved snippet in the selected pane, subject to the active vault and session permissions. Create snippets in the main Snippets view.
-- **History:** Shows the most recent commands reported by shell integration in the selected pane. This is a read-only, session-only view, not the remote shell’s saved history. If the shell does not report commands it stays empty.
+- **History:** For a saved SSH host opened from macOS or Linux, choose **Load host history** to read up to 100 recent lines from the account's default Bash or Zsh history file. This can include commands from previous sessions. The host decides when commands are written to disk; this does not read an in-memory history list or a custom history location. It uses a separate channel on the existing connection, with no terminal input or second login. Commands are display-only and may contain secrets. Shellumi does not save, record, or sync the loaded list. When saved history is unavailable, commands explicitly reported by the selected shell integration can still appear under **Reported in this session**.
 - **Visual:** Pick terminal font, font size, or a theme from its terminal-color preview card. Adjust idle resource-graph opacity here too. Changes apply to terminals on this device, not the app theme.
 
 - **Session Tabs:** Open multiple hosts or local shells in parallel tabs; rename, switch, or close tabs (closing a dirty/active session respects confirmation guards).

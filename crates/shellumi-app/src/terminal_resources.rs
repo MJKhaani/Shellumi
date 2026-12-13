@@ -1,6 +1,8 @@
-//! Opt-in host metrics and OS detection over separate, noninteractive SSH commands.
+//! Host metrics, OS detection, and explicit saved-history reads over separate SSH channels.
+mod host_history;
 use crate::{HostState, SavedHost, SessionKind, Shellumi};
 use gpui::{div, px, Context, Div, ParentElement, SharedString, Styled};
+pub(crate) use host_history::HostHistoryResult;
 use shellumi_core::{connection::ConnectionPlan, SshDestination};
 use shellumi_ui::{components::button::AppTooltip, theme};
 use std::{
@@ -234,6 +236,7 @@ pub(crate) struct TerminalResources {
     plans: BTreeMap<u64, TerminalPlan>,
     logos: LogoDetection,
     panes: BTreeMap<u64, PaneMonitor>,
+    history: Option<host_history::HostHistoryRequest>,
 }
 
 impl TerminalResources {
@@ -875,8 +878,14 @@ fn request_current<T: PartialEq>(
 
 impl Shellumi {
     fn terminal_resources_scope(&self, pane_id: u64) -> Option<Scope> {
-        if !self.terminal_resources_enabled()
-            || self.page.is_some()
+        if !self.terminal_resources_enabled() {
+            return None;
+        }
+        self.ssh_adjunct_scope(pane_id)
+    }
+
+    fn ssh_adjunct_scope(&self, pane_id: u64) -> Option<Scope> {
+        if self.page.is_some()
             || self.unlock_vault_modal.is_some()
             || self.setup_wizard_modal.is_some()
             || !self.active_vault_keys.contains_key(&self.active_vault_id)
@@ -959,6 +968,7 @@ impl Shellumi {
         self.terminal_resources
             .plans
             .retain(|_, plan| plan.vault != vault);
+        self.prune_host_history();
         self.terminal_resources
             .panes
             .retain(|_, monitor| monitor.scope.vault != vault);
@@ -1129,6 +1139,7 @@ impl Shellumi {
         self.terminal_resources
             .plans
             .retain(|pane, _| current_panes.contains(pane));
+        self.prune_host_history();
         self.sync_host_logo_detection(cx);
         let desired: BTreeMap<_, _> = self
             .active_tab_idx
