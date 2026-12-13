@@ -765,7 +765,7 @@ async fn staged_drive_recovers_nested_groups_and_passwords_on_a_fresh_device() {
     assert_ne!(new_reference, reference);
     assert_eq!(
         target
-            .resolve_identity_password(restored_login.id, &target_credentials)
+            .resolve_active_identity_password(restored_login.id, &restored_login.username, recovery.key())
             .await
             .unwrap()
             .unwrap()
