@@ -42,7 +42,7 @@ for member in members:
         for key, value in deps.items()
     }
     if name == "shellumi-ui":
-        require(resolved == {"gpui"}, "shellumi-ui must depend only on GPUI")
+        require(resolved == {"gpui", "tracing"}, "shellumi-ui may use only GPUI and structured logging")
     elif name == "shellumi-app":
         require("shellumi-ui" in resolved, "app must consume shellumi-ui")
     else:

@@ -1451,40 +1451,48 @@ impl Shellumi {
     }
 }
 
-fn bar() -> Div {
+pub(crate) const RESOURCE_LANE_HEIGHT: f32 = 24.0;
+
+fn graph_grid() -> Div {
     div()
+        .relative()
         .w_full()
         .min_w_0()
-        .h(px(24.0))
+        .h(px(RESOURCE_LANE_HEIGHT))
         .flex_none()
         .overflow_hidden()
         .rounded_md()
         .px_1()
         .text_xs()
         .text_color(theme::text_secondary())
+        .grid()
+        .grid_cols(3)
+        .gap_1()
 }
 
 fn empty_bar(status: String) -> Div {
-    use gpui::prelude::*;
-    let status: SharedString = status.into();
-    let details = status.clone();
-    bar().child(
+    // Keep the same metric slots in the layout while waiting for the first sample.
+    let mut grid = graph_grid();
+    for id in ["resources-cpu", "resources-memory", "resources-network"] {
+        grid = grid.child(metric(
+            id,
+            String::new(),
+            status.clone(),
+            std::iter::empty(),
+            100.0,
+            false,
+        ));
+    }
+    grid.child(
         div()
-            .id("resources-status")
-            .w_full()
-            .h_full()
+            .absolute()
+            .inset_0()
             .flex()
             .items_center()
-            .px_1()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(status),
-            )
-            .tooltip(move |_, cx| cx.new(|_| AppTooltip(details.clone())).into()),
+            .px_2()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .child(status),
     )
 }
 
@@ -1536,7 +1544,11 @@ fn sparkline(
         theme::accent_blue()
     };
     canvas(
-        |_, _, _| (),
+        |bounds, _, _| {
+            #[cfg(feature = "monitoring-acceptance")]
+            graph_acceptance::record_slot(bounds);
+            let _ = bounds;
+        },
         move |bounds, (), window, _| {
             let inset = px(1.5);
             if bounds.size.width <= inset * 2.0 || bounds.size.height <= inset * 2.0 {
@@ -1676,10 +1688,7 @@ fn resources_bar(history: &VecDeque<Reading>, now: &Reading, status: Option<Stri
         Some(status) => format!("{status} · {details}"),
         None => details,
     };
-    bar()
-        .grid()
-        .grid_cols(3)
-        .gap_1()
+    graph_grid()
         .child(metric(
             "resources-cpu",
             format!("CPU {cpu}"),

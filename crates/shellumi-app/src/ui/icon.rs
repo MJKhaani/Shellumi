@@ -1441,6 +1441,9 @@ impl AssetSource for ShellumiAssetSource {
         if path.contains("..") || path.starts_with('/') || path.starts_with('\\') {
             return Ok(None);
         }
+        if path.starts_with("action-icons/") {
+            return Ok(shellumi_ui::components::action_icon::load_asset(path));
+        }
         if let Some(root) = resolve_icon_pack_root() {
             let disk_path = root.join(path);
             if disk_path.exists() {

@@ -43,7 +43,7 @@ The following preferences are stored per vault database in `database.with_extens
 
 ## Terminal font selection and navigation
 
-Settings includes a category search, independently scrolling navigation, a terminal font selector and preview, and category-specific reset. Font names unavailable on the platform are labeled unavailable. Official builds are configured to embed the three pinned Nerd Font Mono families; see [font provisioning](../../resources/fonts/README.md). The platform fallback is used when the selected family is not registered. Font notices are available in About Shellumi.
+Settings includes a category search, independently scrolling navigation, a terminal font selector and preview, and category-specific reset. Font names unavailable on the platform are labeled unavailable. Official builds are configured to embed the three pinned Nerd Font Mono families; see [font provisioning](../../resources/fonts/README.md). The platform fallback is used when the selected family is not registered. Font notices are available in About Shellumi. Button icons are embedded vectors and do not require a Nerd Font or any other font download.
 
 The active-vault preference file is still the persistence authority in this increment. The global settings migration and full protocol/default/provider settings redesign are not yet implemented; see [the roadmap](../project/roadmap.md).
 

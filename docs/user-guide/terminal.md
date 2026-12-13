@@ -46,6 +46,8 @@ The session title is in the tab bar. The inventory sidebar stays hidden in live 
 
 In the saved SSH host’s **Advanced Settings**, enable **Use separate SSH connection for terminal monitoring**, save, and reconnect. This applies only when experimental terminal resource monitoring is enabled. Shellumi then opens a bounded, noninteractive SSH connection for each sample while the pane is visible instead of opening a command channel on the main connection. It never types into your terminal. The host must already be trusted and support noninteractive sign-in. If connection sharing is unavailable and the switch is off, Shellumi does not open a monitoring connection. Jump hosts and vault-imported SSH keys are not supported by the separate path.
 
+The monitoring row reserves the same space while waiting and after data arrives. Missing measurements stay blank rather than being drawn as zero.
+
 Recognized Cisco devices, including CDP imports, default to the switch being on. You can override it. This does not enable Cisco resource collection: the sampler still supports Linux and macOS only.
 
 ## Appearance & Keyboard Shortcuts

@@ -959,7 +959,11 @@ impl Render for Shellumi {
                                 .min_w_0()
                                 .gap_1()
                                 .px_1()
-                                .when(monitored, |row| row.bg(gpui::rgb(palette.background)))
+                                .when(monitored, |row| {
+                                    row.h(px(terminal_resources::RESOURCE_LANE_HEIGHT))
+                                        .overflow_hidden()
+                                        .bg(gpui::rgb(palette.background))
+                                })
                                 .when(has_pane_status || prompt.is_some(), |row| {
                                     row.child(pane_info_group.when(monitored, |info| {
                                         info.flex_none().max_w(gpui::relative(0.26))
