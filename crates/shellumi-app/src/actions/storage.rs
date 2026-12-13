@@ -79,6 +79,7 @@ impl Shellumi {
 
     pub(crate) fn start_storage(&mut self, create_parent: bool, cx: &mut Context<Self>) {
         self.vault_load_generation = self.vault_load_generation.wrapping_add(1);
+        self.connection_ops.cancel_for_vault();
         self.enforce_sftp_vault_scope(true);
         let gen = self.vault_load_generation;
         let Some(path) = self.active_vault_db_path() else {

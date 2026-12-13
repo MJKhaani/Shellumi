@@ -30,6 +30,7 @@ pub mod setup;
 pub mod sftp;
 pub mod snippet;
 pub mod ssh_config;
+pub mod ssh_password_handoff;
 pub mod startup;
 pub mod sync;
 pub mod tunnel;

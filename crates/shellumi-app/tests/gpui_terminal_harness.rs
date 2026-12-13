@@ -8,7 +8,6 @@ use shellumi_app::{
     TerminalSelection, TerminalViewportGeometry,
 };
 use shellumi_terminal::{Terminal, TerminalCommand, TerminalModes};
-use std::collections::HashMap;
 use std::time::Duration;
 
 fn collect_screen_text(term: &Terminal) -> String {
@@ -115,19 +114,9 @@ fn main() {
         // Case 4: Real PTY session, input byte budget, output streaming and clean child reap
         ledger.start_case("pty_session_output_and_cleanup");
         #[cfg(windows)]
-        let cmd = TerminalCommand {
-            program: "cmd".to_string(),
-            args: vec!["/C".to_string(), "echo gpui-pty-ok".to_string()],
-            cwd: None,
-            env: HashMap::new(),
-        };
+        let cmd = TerminalCommand::new("cmd").args(["/C", "echo gpui-pty-ok"]);
         #[cfg(not(windows))]
-        let cmd = TerminalCommand {
-            program: "/bin/sh".to_string(),
-            args: vec!["-c".to_string(), "echo gpui-pty-ok".to_string()],
-            cwd: None,
-            env: HashMap::new(),
-        };
+        let cmd = TerminalCommand::new("/bin/sh").args(["-c", "echo gpui-pty-ok"]);
         let session = Session::start(cmd);
         let oversized = vec![b'x'; MAX_PASTE_BYTES + 1];
         assert_eq!(

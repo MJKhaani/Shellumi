@@ -34,14 +34,14 @@ shellumi-cli <database-path> delete <id>
 ## 2. Identities
 
 ```text
-shellumi-cli <database-path> identity add <name> [--username <user>] [--auth <password|publickey|agent|certificate>] [--key-path <path>] [--cert-path <path>] [--password <secret>] [--passphrase <secret>] [--password-ref <uri>] [--passphrase-ref <uri>] [--tags <tag1,tag2>] [--comment <comment>]
+shellumi-cli <database-path> identity add <name> [--username <user>] [--auth <password|publickey|agent|certificate>] [--key-path <path>] [--cert-path <path>] [--password-stdin] [--passphrase <secret>] [--passphrase-ref <uri>] [--tags <tag1,tag2>] [--comment <comment>]
 shellumi-cli <database-path> identity list [--tag <tag>]
 shellumi-cli <database-path> identity show <id>
 shellumi-cli <database-path> identity delete <id>
 ```
 
 - **Auth Modes:** `password`, `publickey`, `agent`, `certificate`.
-- **Note:** Prefer `--password-ref` / `--passphrase-ref` (`keychain://...`) over `--password` / `--passphrase` (`SEC-001`).
+- **Note:** Use `--password-stdin` to save a login password in an unlocked encrypted vault. Prefer `--passphrase-ref` for an existing SSH key passphrase rather than exposing the passphrase in command-line arguments (`SEC-001`).
 
 ## 3. Groups
 

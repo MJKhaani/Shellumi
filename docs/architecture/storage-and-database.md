@@ -6,12 +6,14 @@
 
 Shellumi uses local async **Turso** (`turso`) SQLite databases with experimental AES-256-GCM page encryption enabled for every vault (`vaults/default.db` and `vaults/<vault-id>.db`).
 
-## Current Schema Version: `36`
+## Current Schema Version: `38`
 
 | Table(s) | Purpose |
 | :--- | :--- |
 | `hosts`, `groups`, `identities` | Vault-scoped inventory; Schema 32 adds `sync_id` and `unresolved_identity_sync_id` / `unresolved_identity_name` / `auth_dependency_unresolved` |
 | `vault_host_passwords` (Schema 36) | Encrypted password envelopes bound to the vault and host, not plaintext or OS credential references |
+| `vault_ssh_key_envelopes` (Schema 37) | Encrypted portable SSH private keys bound to the identity and vault |
+| `vault_staged_identity_passwords`, `vault_identity_passwords` (Schema 38) | Separate encrypted preparation and active records for Password identity migration; not enabled in the application |
 | `snippets`, `tunnels`, `workspaces` | Vault-scoped reusable scripts, SSH port-forwarding rules, and saved multi-session layouts. Starter snippet import checks for an empty library and inserts the set in one transaction |
 | `sftp_transfers`, `session_recordings` | Transfer history and opt-in Asciicast v2 recording metadata |
 | `cloud_providers`, `discovered_hosts` | Local infrastructure provider records and merged discovery inventory |
@@ -26,4 +28,8 @@ Shellumi uses local async **Turso** (`turso`) SQLite databases with experimental
 - **Fail-Closed Encryption:** Opening an encrypted vault path without its 256-bit DEK is refused before any SQLite file creation or query executes.
 - **Atomic Host+Identity+Sync Commits:** `save_host_with_identity_and_journal_tx_inner` creates/updates the identity and host, serializes sanitized sync payloads, updates `vault_mutations`, and marks `credential_operations` as `Committed` in a single SQLite transaction.
 
+- **Identity password migration staging:** Schema 38 is additive. The schema upgrade does not call the OS credential store. Staging later requires the owning encrypted vault and an owned credential reference, checks for concurrent edits, and verifies authenticated readback before committing. Staging does not change the live credential reference. The separate activation transaction verifies and switches it to a vault marker and records the retired reference without deleting the original OS credential. The encrypted recovery format rejects older readers rather than letting them restore migrated identities into the OS credential store.
+
 See [Database Migrations](../development/database-migrations.md) for contributor rules.
+
+For the vault-password migration, an approved foreground SSH launch can issue a short-lived, single-use in-memory credential handoff. The helper gets only an ephemeral ticket and rejects unrelated prompts. Other connection paths cannot use the new password until they own a scoped handoff. This work is not enabled for saved credentials yet.

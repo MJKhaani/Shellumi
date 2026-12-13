@@ -523,12 +523,43 @@ impl From<SftpProtocolError> for SftpError {
     }
 }
 
+/// A process-scoped authorization environment and its lifetime owner.
+pub struct SftpProcessCredentials {
+    pub environment: Vec<(String, String)>,
+    pub owner: Option<Box<dyn Send>>,
+}
+
+type PrepareSftpCredentials =
+    dyn Fn(&crate::SshDestination) -> Result<SftpProcessCredentials, SftpError> + Send + Sync;
+
+#[derive(Clone)]
+pub struct SftpCredentialProvider(std::sync::Arc<PrepareSftpCredentials>);
+
+impl SftpCredentialProvider {
+    pub fn new(
+        prepare: impl Fn(&crate::SshDestination) -> Result<SftpProcessCredentials, SftpError>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        Self(std::sync::Arc::new(prepare))
+    }
+}
+
+impl PartialEq for SftpCredentialProvider {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for SftpCredentialProvider {}
+
 /// Options for connecting to an SFTP subsystem over SSH.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SftpConnectOptions {
     /// Optional explicit OpenSSH config; None preserves the user's normal configuration.
     pub ssh_config_file: Option<PathBuf>,
     pub environment: Vec<(String, String)>,
+    pub credential_provider: Option<SftpCredentialProvider>,
     pub port: Option<u16>,
     pub identity_file: Option<String>,
     pub certificate_file: Option<String>,
@@ -536,11 +567,25 @@ pub struct SftpConnectOptions {
     pub extra_ssh_options: Vec<(String, String)>,
 }
 
+impl std::fmt::Debug for SftpConnectOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SftpConnectOptions")
+            .field("port", &self.port)
+            .field("timeout_seconds", &self.timeout_seconds)
+            .field(
+                "has_process_credentials",
+                &self.credential_provider.is_some(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for SftpConnectOptions {
     fn default() -> Self {
         Self {
             ssh_config_file: None,
             environment: Vec::new(),
+            credential_provider: None,
             port: None,
             identity_file: None,
             certificate_file: None,
@@ -595,11 +640,21 @@ impl SftpClient {
         cmd.arg("-s");
         cmd.arg("-e");
         cmd.arg("none");
-        let askpass = options
-            .environment
+        let credentials = options
+            .credential_provider
+            .as_ref()
+            .map(|provider| (provider.0)(destination))
+            .transpose()?;
+        let environment = credentials
+            .as_ref()
+            .map_or(options.environment.as_slice(), |values| {
+                values.environment.as_slice()
+            });
+        let askpass = environment
             .iter()
             .any(|(key, value)| key == "SHELLUMI_ASKPASS_MODE" && value == "1");
-        cmd.envs(options.environment.iter().cloned());
+        cmd.envs(environment.iter().cloned());
+        control.check()?;
         cmd.arg("-o").arg(if askpass {
             "BatchMode=no"
         } else {

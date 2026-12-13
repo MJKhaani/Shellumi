@@ -612,6 +612,10 @@ pub struct SyncVault {
     pub staged_credential_inventory: Option<EncryptedEnvelope>,
 }
 
+/// Authenticated password-bearing records. Clients that know only v1/v2
+/// reject this schema rather than overwriting credentials they cannot read.
+pub const VAULT_PASSWORD_SNAPSHOT_SCHEMA: u32 = 4;
+
 impl SyncVault {
     pub fn new(vault_id: impl Into<String>, created_at: u64) -> Self {
         Self {
@@ -629,7 +633,10 @@ impl SyncVault {
 
     /// Refuse an unknown record schema before publishing or importing a snapshot.
     pub fn validate_snapshot_version(&self) -> Result<(), SyncError> {
-        if !(1..=2).contains(&self.schema_version) || self.staged_credential_inventory.is_some() {
+        if !matches!(self.schema_version, 1 | 2 | VAULT_PASSWORD_SNAPSHOT_SCHEMA)
+            || self.staged_credential_inventory.is_some()
+            || (self.schema_version == VAULT_PASSWORD_SNAPSHOT_SCHEMA && self.cloud_state.is_none())
+        {
             return Err(revisions::protocol_error(
                 "Unsupported vault snapshot schema. Update Shellumi before synchronizing this vault.",
             ));

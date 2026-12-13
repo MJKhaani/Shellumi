@@ -8,9 +8,7 @@ use crate::ui::components::{
 use gpui::Div;
 use shellumi_core::infrastructure::managed_discovery::{https_origin_key, ImportRow, VmCandidate};
 use shellumi_core::infrastructure::vmware_discovery::DiscoveryTarget;
-use shellumi_core::{
-    ConnectionProtocol, CredentialStore, ProtocolCapabilities, SecretString, VaultScope,
-};
+use shellumi_core::{ConnectionProtocol, ProtocolCapabilities, SecretString, VaultScope};
 use shellumi_ui::components::{
     button::AppTooltip,
     form::{combo_box, combo_box_option, combo_box_trigger, toggle_switch},
@@ -556,6 +554,19 @@ impl Shellumi {
                 );
                 return;
             };
+            if identity
+                .password_secret_ref
+                .as_deref()
+                .is_some_and(|reference| {
+                    reference != shellumi_storage::VAULT_IDENTITY_PASSWORD_MARKER
+                })
+            {
+                self.discovery_error(
+                    "Re-enter this identity’s password to save it in the vault before discovery.",
+                    cx,
+                );
+                return;
+            }
             let Ok(vault_id) = shellumi_core::VaultId::new(&scope.vault_id) else {
                 return;
             };
@@ -567,8 +578,10 @@ impl Shellumi {
             ]
             .into_iter()
             .flatten()
-            .any(|reference| validator.validate_reference(reference).is_err())
-            {
+            .any(|reference| {
+                reference != shellumi_storage::VAULT_IDENTITY_PASSWORD_MARKER
+                    && validator.validate_reference(reference).is_err()
+            }) {
                 self.discovery_error(
                     "The selected identity does not have vault-scoped credentials.",
                     cx,
@@ -579,6 +592,19 @@ impl Shellumi {
         } else {
             None
         };
+        let cdp_vault = cdp_identity
+            .as_ref()
+            .filter(|identity| {
+                identity.password_secret_ref.as_deref()
+                    == Some(shellumi_storage::VAULT_IDENTITY_PASSWORD_MARKER)
+            })
+            .map(|_| {
+                (
+                    self.active_vault_db_path(),
+                    self.active_vault_key(),
+                    scope.vault_id.clone(),
+                )
+            });
         let legacy = self.desktop.preferences.allow_legacy_ssh_algorithms;
         if let Some(panel) = self.discovery_mut() {
             panel.identity_picker = None;
@@ -612,9 +638,35 @@ impl Shellumi {
                             22,
                         )
                         .map_err(|e| e.to_string())?;
+                        let vault_password = if let Some((database, key, vault)) = cdp_vault {
+                            let database =
+                                database.ok_or("The active vault could not be opened.")?;
+                            let key = key.ok_or("Unlock the active vault to use this password.")?;
+                            let mut store =
+                                HostStore::open_existing_with_key(&database, Some(&key))
+                                    .await
+                                    .map_err(|error| error.to_string())?;
+                            store.set_vault_id(
+                                shellumi_core::VaultId::new(&vault)
+                                    .map_err(|error| error.to_string())?,
+                            );
+                            Some(
+                                store
+                                    .resolve_active_identity_password(
+                                        identity.id,
+                                        &identity.username,
+                                        Some(&key),
+                                    )
+                                    .await
+                                    .map_err(|error| error.to_string())?,
+                            )
+                        } else {
+                            None
+                        };
                         let switches = match super::managed_discovery_cdp::collect(
                             destination,
                             identity,
+                            vault_password,
                             legacy,
                         )
                         .await?
@@ -1061,8 +1113,6 @@ impl Shellumi {
             );
             return;
         }
-        // Ordinary Drive sync cannot restore this device-local password, but
-        // it need not prevent saving a personal identity on this device.
         if self.is_active_vault_remote() {
             self.discovery_error(SERVER_DISCOVERY_IDENTITY_LIMIT, cx);
             return;
@@ -1089,15 +1139,8 @@ impl Shellumi {
                 .enable_all()
                 .build()
                 .map_err(|_| "Could not start identity creation.".to_owned())?;
-            let backend = shellumi_core::default_credential_store();
             runtime.block_on(create_discovery_identity(
-                &path,
-                &scope,
-                &key,
-                backend.as_ref(),
-                name,
-                user,
-                password,
+                &path, &scope, &key, name, user, password,
             ))
         });
         cx.spawn(async move |app, cx| {
@@ -1706,7 +1749,7 @@ impl Shellumi {
                 .bg(rgb(MacTheme::SURFACE))
                 .when(self.managed_discovery_drive_enabled() && !self.is_active_vault_remote(), |editor| {
                     editor.child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
-                        .child("The password stays on this device. Ordinary Google Drive sync does not copy it."))
+                        .child("The password is encrypted in the active vault. Google Drive can copy it after password sync is upgraded."))
                 })
                 .child(fields)
                 .children(panel.issue.as_ref().map(|error| self.discovery_error_label(error.clone(), cx)))
@@ -2452,122 +2495,21 @@ async fn create_discovery_identity(
     path: &str,
     scope: &VaultScope,
     key: &shellumi_core::VaultKey,
-    backend: &dyn CredentialStore,
     name: String,
     username: String,
     password: SecretString,
 ) -> Result<i64, String> {
-    use shellumi_storage::{CredentialCleanupStatus, CredentialOpPhase, CredentialOperationRecord};
-
-    let vid = shellumi_core::VaultId::new(&scope.vault_id).map_err(|_| "Invalid vault.")?;
-    let mut store = HostStore::open_with_key(path, Some(key))
+    let mut store = HostStore::open_existing_with_key(path, Some(key))
         .await
-        .map_err(|_| "Could not open the vault.")?;
-    store.set_vault_id(vid.clone());
-    if store
-        .get_vault_context(vid.as_str())
-        .await
-        .map_err(|_| "Could not verify the active vault type.")?
-        .is_some_and(|context| {
-            matches!(
-                context.location(),
-                shellumi_core::VaultLocation::Remote { .. }
-            )
-        })
-    {
-        tracing::warn!("Rejected device-local Discovery identity in remote vault");
-        return Err(SERVER_DISCOVERY_IDENTITY_LIMIT.into());
-    }
-    let access = shellumi_core::VaultCredentialStore::new(backend, &vid);
-    let operation = shellumi_core::VaultCredentialStore::generate_credential_id()
-        .map_err(|_| "Could not prepare identity creation.")?;
-    let reference = access
-        .plan_unique_ref("identity-password")
-        .map_err(|_| "Could not prepare identity creation.")?;
-    let _guard = HostStore::acquire_credential_op_guard(&operation);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+        .map_err(|e| e.to_string())?;
+    store.set_vault_id(shellumi_core::VaultId::new(&scope.vault_id).map_err(|e| e.to_string())?);
+    let identity =
+        shellumi_core::NewIdentity::new(&name, &username, shellumi_core::AuthMethod::Password)
+            .map_err(|e| e.to_string())?;
     store
-        .record_credential_operation(&CredentialOperationRecord {
-            operation_id: operation.clone(),
-            vault_id: scope.vault_id.clone(),
-            target_host_id: None,
-            target_identity_id: None,
-            operation_type: "create_identity".into(),
-            old_refs: Vec::new(),
-            planned_new_refs: vec![reference.clone()],
-            phase: CredentialOpPhase::Planned,
-            cleanup_status: CredentialCleanupStatus::Pending,
-            last_error: None,
-            updated_at: now,
-        })
+        .save_password_identity_in_vault(None, &identity, key, Some(&password))
         .await
-        .map_err(|_| "Could not journal identity creation.")?;
-    let save = async {
-        access
-            .store_planned(&reference, password.expose_secret())
-            .map_err(|_| "Could not save the password to the credential store.")?;
-        store
-            .update_credential_operation_phase(
-                &operation,
-                CredentialOpPhase::Staged,
-                CredentialCleanupStatus::Pending,
-                None,
-            )
-            .await
-            .map_err(|_| "Could not checkpoint identity creation.")?;
-        let identity = shellumi_core::NewIdentity {
-            name,
-            username,
-            auth_method: shellumi_core::AuthMethod::Password,
-            password_secret_ref: Some(reference.clone()),
-            passphrase_secret_ref: None,
-            key_path: None,
-            certificate_path: None,
-            tags: Vec::new(),
-            comment: None,
-        };
-        store
-            .save_identity_with_journal_tx(None, &identity, Some(&operation), false)
-            .await
-            .map_err(|_| "Could not save the identity.")
-    }
-    .await;
-    if save.is_ok() {
-        if store
-            .update_credential_operation_phase(
-                &operation,
-                CredentialOpPhase::Completed,
-                CredentialCleanupStatus::Completed,
-                None,
-            )
-            .await
-            .is_err()
-        {
-            tracing::warn!("Could not checkpoint discovery identity cleanup");
-        }
-    } else {
-        let cleaned = access.delete(&reference).is_ok();
-        if store
-            .update_credential_operation_phase(
-                &operation,
-                CredentialOpPhase::RolledBack,
-                if cleaned {
-                    CredentialCleanupStatus::Completed
-                } else {
-                    CredentialCleanupStatus::RetryPending
-                },
-                None,
-            )
-            .await
-            .is_err()
-        {
-            tracing::warn!("Could not checkpoint discovery identity rollback");
-        }
-    }
-    save.map_err(str::to_owned)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(feature = "monitoring-acceptance")]
@@ -3001,24 +2943,17 @@ mod tests {
     };
 
     #[tokio::test]
-    async fn personal_discovery_identity_persists_without_changing_drive_consent() {
+    async fn personal_discovery_identity_uses_encrypted_vault_storage() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("discovery-identity.db");
         let path = db.to_str().unwrap();
         let key = shellumi_core::VaultKey::generate().unwrap();
-        let backend = shellumi_core::EphemeralCredentialStore::new();
         let scope = VaultScope::new(shellumi_storage::LEGACY_LOCAL_VAULT_ID, 1);
-        let mut store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
-        assert!(store
-            .set_vault_sync_enabled(&scope.vault_id, true)
-            .await
-            .unwrap());
-        drop(store);
+        drop(HostStore::open_with_key(path, Some(&key)).await.unwrap());
         let id = create_discovery_identity(
             path,
             &scope,
             &key,
-            &backend,
             "VM login".into(),
             "fixture".into(),
             SecretString::new("fixture-only".into()),
@@ -3026,15 +2961,18 @@ mod tests {
         .await
         .unwrap();
         let store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
-        assert!(store.is_vault_sync_enabled(&scope.vault_id).await.unwrap());
+        assert!(!store.is_vault_sync_enabled(&scope.vault_id).await.unwrap());
         let identity = store.get_identity(id).await.unwrap().unwrap();
-        assert_eq!(identity.username, "fixture");
-        let vault = shellumi_core::VaultId::new(&scope.vault_id).unwrap();
-        let secrets = shellumi_core::VaultCredentialStore::new(&backend, &vault);
-        let reference = identity.password_secret_ref.as_deref().unwrap();
-        assert_ne!(reference, "fixture-only");
         assert_eq!(
-            secrets.resolve(reference).unwrap().unwrap().expose_secret(),
+            identity.password_secret_ref.as_deref(),
+            Some(shellumi_storage::VAULT_IDENTITY_PASSWORD_MARKER)
+        );
+        assert_eq!(
+            store
+                .resolve_active_identity_password(id, "fixture", Some(&key))
+                .await
+                .unwrap()
+                .expose_secret(),
             "fixture-only"
         );
         assert!(discovery_import_limitation(false, true)

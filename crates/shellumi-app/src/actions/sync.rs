@@ -1,6 +1,36 @@
 //! Sync actions.
 use super::*;
 
+/// A format upgrade starts only from a deliberate Settings action.
+async fn export_for_drive(
+    store: &HostStore,
+    passphrase: &str,
+    device_id: &str,
+    key: Option<&shellumi_core::VaultKey>,
+    upgrade: bool,
+) -> Result<shellumi_core::SyncVault, String> {
+    let accepted = store
+        .drive_password_format_accepted()
+        .await
+        .map_err(|e| e.to_string())?;
+    if accepted || upgrade {
+        let key = key.ok_or("Unlock the vault before syncing its passwords.")?;
+        let snapshot = store
+            .export_vault_with_passwords(passphrase, device_id, key)
+            .await
+            .map_err(|e| e.to_string())?;
+        if snapshot.key_envelope.is_none() {
+            return Err("Set up a portable vault recovery password before enabling password synchronization.".into());
+        }
+        Ok(snapshot)
+    } else {
+        store
+            .export_vault(passphrase, device_id)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
 static DRIVE_SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // Only call from the blocking worker after checking the vault's persisted
@@ -113,6 +143,7 @@ impl Shellumi {
         let active_key = self.active_vault_key();
         let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
 
+        let modal_upgrade = modal.upgrade_password_format;
         let resolutions = modal.resolutions;
         let sync_scope = self.current_vault_scope();
         self.drive_sync_in_progress = true;
@@ -165,10 +196,14 @@ impl Shellumi {
                     )
                     .await
                     .map_err(|e| e.to_string())?;
-                let local_vault = store
-                    .export_vault(passphrase.expose_secret(), &device_id)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let local_vault = export_for_drive(
+                    &store,
+                    passphrase.expose_secret(),
+                    &device_id,
+                    active_key.as_ref(),
+                    modal_upgrade,
+                )
+                .await?;
                 let (client, token) = prepare_drive_auth()?;
                 let cycle_result = shellumi_core::execute_cloud_vault_sync_bound(
                     &client,
@@ -320,6 +355,19 @@ impl Shellumi {
     }
 
     pub(crate) fn trigger_sync(&mut self, cx: &mut Context<Self>) {
+        self.trigger_drive_sync(false, cx);
+    }
+
+    pub(crate) fn upgrade_drive_password_format(&mut self, cx: &mut Context<Self>) {
+        if self.active_vault_id != shellumi_storage::LEGACY_LOCAL_VAULT_ID
+            || self.is_active_vault_remote()
+        {
+            return;
+        }
+        self.trigger_drive_sync(true, cx);
+    }
+
+    fn trigger_drive_sync(&mut self, upgrade_password_format: bool, cx: &mut Context<Self>) {
         if self.is_active_vault_remote() {
             self.sync_active_vault(cx);
             return;
@@ -396,10 +444,7 @@ impl Shellumi {
                 let key = default_key.as_ref().ok_or("Unlock the default vault registry before synchronizing.")?;
                 let directory_store = HostStore::open_with_key(&registry_path, Some(key)).await.map_err(|e| e.to_string())?;
                 directory_store.save_vault_directory_from_model(&default_vid, key, &directory).await.map_err(|e| e.to_string())?;
-                let local_vault = store
-                    .export_vault(passphrase.expose_secret(), &device_id)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let local_vault = export_for_drive(&store, passphrase.expose_secret(), &device_id, active_key.as_ref(), upgrade_password_format).await?;
                 let (client, token) = prepare_drive_auth()?;
                 let cycle_result = execute_cloud_vault_sync(
                     &client,
@@ -467,6 +512,7 @@ impl Shellumi {
                             resolutions: default_resolutions,
                             file_id: "google-drive-sync".into(),
                             vault_id: conflict_vault_id.clone(),
+                            upgrade_password_format,
                         });
                         app.sync_status = AppSyncStatus::Conflict {
                             message: format!("{total_conflicts} conflicting changes detected"),

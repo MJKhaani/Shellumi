@@ -112,7 +112,7 @@ impl Shellumi {
                 }
                 let show_hidden = pane.show_hidden;
                 let host_id = h.id;
-                let remote_endpoint = shellumi_core::RemoteEndpoint {
+                let mut remote_endpoint = shellumi_core::RemoteEndpoint {
                     endpoint_id,
                     vault_scope: scope.clone(),
                     host_id,
@@ -130,6 +130,7 @@ impl Shellumi {
                     return;
                 };
                 let _op_id = lease.op_id;
+                let scoped_connect = scope.clone();
 
                 let task = cx.background_executor().spawn(async move {
                     let _lease = lease;
@@ -144,27 +145,14 @@ impl Shellumi {
                                 active_vault_key.as_ref(),
                             ))
                             .map_err(SftpError::ProcessSpawn)?;
-                        let command = askpass::command("ssh", Vec::new(), &plan)
-                            .map_err(SftpError::ProcessSpawn)?;
-                        let base = SftpConnectOptions {
-                            port: Some(plan.destination.port().get()),
-                            identity_file: plan.identity_file,
-                            certificate_file: plan.certificate_file,
-                            extra_ssh_options: plan.authentication_options,
-                            environment: command.env.into_iter().collect(),
-                            ..Default::default()
-                        };
-                        let mut merged = shellumi_core::merge_connect_options(&base, &opts);
-                        if let Some(jump) = plan.jump_host {
-                            if !merged
-                                .extra_ssh_options
-                                .iter()
-                                .any(|(k, _)| k.eq_ignore_ascii_case("ProxyJump"))
-                            {
-                                merged.extra_ssh_options.push(("ProxyJump".into(), jump));
-                            }
+                        let gate = controller.auth_gate.clone();
+                        let auth_scope = scoped_connect;
+                        if plan.uses_vault_password() {
+                            remote_endpoint.destination = plan.destination.clone();
                         }
-                        merged
+                        crate::saved_sftp_options(plan, &opts, move || {
+                            gate.is_authorized(&auth_scope)
+                        })?
                     } else {
                         opts
                     };

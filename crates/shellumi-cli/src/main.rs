@@ -34,7 +34,7 @@ const USAGE: &str = "Usage:
   shellumi-cli <database-path> add <name> <hostname> <username> <port> [--group <group>] [--tags <tag1,tag2>] [--jump-host <jump>] [--startup-snippet <id>] [--protocol <ssh|mosh|telnet|serial>] [--protocol-config <config>] [--identity-id <id>]
   shellumi-cli <database-path> update <id> <name> <hostname> <username> <port> [--group <group>] [--tags <tag1,tag2>] [--jump-host <jump>] [--startup-snippet <id>] [--protocol <ssh|mosh|telnet|serial>] [--protocol-config <config>] [--identity-id <id>]
   shellumi-cli <database-path> delete <id>
-  shellumi-cli <database-path> identity add <name> [--username <user>] [--auth <password|publickey|agent|certificate>] [--key-path <path>] [--cert-path <path>] [--password <secret>] [--passphrase <secret>] [--password-ref <uri>] [--passphrase-ref <uri>] [--tags <tag1,tag2>] [--comment <comment>]
+  shellumi-cli <database-path> identity add <name> [--username <user>] [--auth <password|publickey|agent|certificate>] [--key-path <path>] [--cert-path <path>] [--password-stdin] [--passphrase <secret>] [--passphrase-ref <uri>] [--tags <tag1,tag2>] [--comment <comment>]
   shellumi-cli <database-path> identity list [--tag <tag>]
   shellumi-cli <database-path> identity show <id>
   shellumi-cli <database-path> identity delete <id>
@@ -1665,22 +1665,23 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         .unwrap_or_default();
                     let comment = extract_flag(extra, "--comment");
 
-                    let password_opt = extract_flag(extra, "--password");
+                    if extra
+                        .iter()
+                        .any(|arg| arg == "--password" || arg == "--password-ref")
+                    {
+                        return Err(invalid(
+                            "Use --password-stdin to save the password in the vault.",
+                        )
+                        .into());
+                    }
+                    let password_stdin = extra.iter().any(|arg| arg == "--password-stdin");
+                    if password_stdin && (auth_method != AuthMethod::Password || key.is_none()) {
+                        return Err(invalid("--password-stdin requires an unlocked vault and password authentication.").into());
+                    }
                     let passphrase_opt = extract_flag(extra, "--passphrase");
-                    let mut password_secret_ref = extract_flag(extra, "--password-ref");
                     let mut passphrase_secret_ref = extract_flag(extra, "--passphrase-ref");
 
                     let keychain_store = default_credential_store();
-                    if let Some(pw) = password_opt {
-                        let acc = format!("identity:{name}:password");
-                        let uri = store_secret_to_ref(
-                            &*keychain_store,
-                            DEFAULT_KEYCHAIN_SERVICE,
-                            &acc,
-                            &pw,
-                        )?;
-                        password_secret_ref = Some(uri);
-                    }
                     if let Some(pp) = passphrase_opt {
                         let acc = format!("identity:{name}:passphrase");
                         let uri = store_secret_to_ref(
@@ -1696,14 +1697,37 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         name: name.to_string(),
                         username,
                         auth_method,
-                        password_secret_ref,
+                        password_secret_ref: None,
                         key_path,
                         passphrase_secret_ref,
                         certificate_path: cert_path,
                         tags,
                         comment,
                     };
-                    let id = store.create_identity(&new_id).await?;
+                    let id = if password_stdin {
+                        use std::io::{BufRead, Read};
+                        let mut password = String::new();
+                        io::stdin().lock().take(4098).read_line(&mut password)?;
+                        let password = shellumi_core::SecretString::new(password);
+                        let value = password.expose_secret().trim_end_matches(['\r', '\n']);
+                        if value.is_empty() || value.len() > 4096 {
+                            return Err(invalid(
+                                "Provide one nonempty password line (up to 4096 bytes).",
+                            )
+                            .into());
+                        }
+                        let secret = shellumi_core::SecretString::new(value.to_owned());
+                        store
+                            .save_password_identity_in_vault(
+                                None,
+                                &new_id,
+                                key.as_ref().ok_or_else(|| invalid("Unlock the vault."))?,
+                                Some(&secret),
+                            )
+                            .await?
+                    } else {
+                        store.create_identity(&new_id).await?
+                    };
                     println!("{id}");
                 }
                 "list" => {

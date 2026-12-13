@@ -6,12 +6,26 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Configuration options for spawning a local terminal session.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct TerminalCommand {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub env: HashMap<String, String>,
+    // A narrowly scoped process resource; never exposed through Debug or env.
+    launch_resource: Option<std::sync::Arc<dyn Send + Sync>>,
+}
+
+impl std::fmt::Debug for TerminalCommand {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output
+            .debug_struct("TerminalCommand")
+            .field("program", &self.program)
+            .field("argument_count", &self.args.len())
+            .field("custom_workdir", &self.cwd.is_some())
+            .field("environment_count", &self.env.len())
+            .finish()
+    }
 }
 
 impl Default for TerminalCommand {
@@ -40,6 +54,7 @@ impl TerminalCommand {
             args: Vec::new(),
             cwd: None,
             env: HashMap::new(),
+            launch_resource: None,
         }
     }
 
@@ -118,7 +133,14 @@ impl TerminalCommand {
             args: Vec::new(),
             cwd: None,
             env: HashMap::new(),
+            launch_resource: None,
         }
+    }
+
+    /// Keep a launch resource alive until this process command is released.
+    pub fn with_launch_resource(mut self, resource: impl Send + Sync + 'static) -> Self {
+        self.launch_resource = Some(std::sync::Arc::new(resource));
+        self
     }
 
     pub fn arg(mut self, arg: impl Into<String>) -> Self {

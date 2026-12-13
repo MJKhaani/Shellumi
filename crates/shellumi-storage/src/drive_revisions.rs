@@ -15,6 +15,9 @@ struct Cache {
 fn cache_id(id: &str) -> String {
     format!("drive_revision_state:{id}")
 }
+fn password_format_id(id: &str) -> String {
+    format!("drive_password_format_accepted:{id}")
+}
 fn record_id(record: &shellumi_core::SyncRecord) -> String {
     format!("{}:{}", record.entity_type, record.object_id)
 }
@@ -60,6 +63,16 @@ impl HostStore {
             .transpose()
     }
 
+    /// True only after importing a validated published password-format revision.
+    /// Preparing a local export does not negotiate a cloud format.
+    pub async fn drive_password_format_accepted(&self) -> Result<bool, StorageError> {
+        Ok(self
+            .get_encrypted_vault_directory(&password_format_id(self.vault_id().as_str()))
+            .await?
+            .as_deref()
+            == Some("v4"))
+    }
+
     async fn save_drive_cache(
         &self,
         vault: &shellumi_core::SyncVault,
@@ -85,6 +98,13 @@ impl HostStore {
         pass: &str,
         manifest: Option<&shellumi_core::VaultManifest>,
     ) -> Result<(), StorageError> {
+        if vault.schema_version != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+            && self.drive_password_format_accepted().await?
+        {
+            return Err(error(
+                "This vault cannot publish an older password-free snapshot format.",
+            ));
+        }
         let key = revision_key(vault, pass)?;
         let has_vault_key =
             vault.key_envelope.is_some() || hex::decode(pass).is_ok_and(|bytes| bytes.len() == 32);
@@ -226,6 +246,13 @@ impl HostStore {
         if vault.vault_id != self.vault_id().as_str() {
             return Err(error("Sync import vault ownership mismatch"));
         }
+        if vault.schema_version != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+            && self.drive_password_format_accepted().await?
+        {
+            return Err(error(
+                "An older snapshot cannot replace this vault's accepted password format.",
+            ));
+        }
         let cache = self.drive_cache().await?;
         if vault.cloud_state.is_none() {
             if cache.is_some() {
@@ -317,6 +344,22 @@ impl HostStore {
     ) -> Result<(), StorageError> {
         if let Some(key) = key {
             self.save_drive_cache(vault, pass, key).await?;
+            if vault.schema_version == shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+                && vault.key_envelope.is_some()
+                && vault
+                    .cloud_state
+                    .as_ref()
+                    .and_then(|state| state.publication.as_ref())
+                    .is_some_and(|publication| publication.cloud)
+            {
+                self.connection
+                    .execute(
+                        "INSERT INTO vault_directories(id, encrypted_data) VALUES (?1, 'v4')
+                    ON CONFLICT(id) DO UPDATE SET encrypted_data = excluded.encrypted_data",
+                        (password_format_id(self.vault_id().as_str()),),
+                    )
+                    .await?;
+            }
         }
         Ok(())
     }

@@ -192,6 +192,12 @@ pub fn merge_connect_options(
     caller: &SftpConnectOptions,
 ) -> SftpConnectOptions {
     let mut merged = base.clone();
+    if base.credential_provider.is_some() {
+        if caller.timeout_seconds > 0 {
+            merged.timeout_seconds = caller.timeout_seconds;
+        }
+        return merged;
+    }
     if caller.ssh_config_file.is_some() {
         merged.ssh_config_file = caller.ssh_config_file.clone();
     }

@@ -342,8 +342,8 @@ impl DriveCredentialRecovery {
         manifest.save_new_to_path(&portable_manifest)?;
 
         let mut store = HostStore::open_with_key(db_path, Some(&self.key)).await?;
-        let new_refs = store
-            .restore_credential_inventory_with_refs(&self.key, credentials, &self.backup)
+        store
+            .restore_credential_inventory(&self.key, credentials, &self.backup)
             .await?;
         let installed = async {
             {
@@ -392,9 +392,6 @@ impl DriveCredentialRecovery {
             Ok(())
         }
         .await;
-        if installed.is_err() {
-            cleanup_restored_refs(credentials, &self.vault, new_refs);
-        }
         installed?;
         tracing::info!("Installed fresh personal vault from a Drive credential backup");
         Ok(recovery_code)
@@ -453,19 +450,6 @@ fn inventory_for_snapshot(
         return Err(invalid("Staged recovery is missing inventory links"));
     }
     Ok(backup)
-}
-
-fn cleanup_restored_refs(
-    credentials: &dyn CredentialStore,
-    vault: &VaultId,
-    refs: impl IntoIterator<Item = String>,
-) {
-    let scoped = shellumi_core::VaultCredentialStore::new(credentials, vault);
-    for reference in refs {
-        if scoped.delete(&reference).is_err() {
-            tracing::warn!("Unable to clean up a staged credential reference");
-        }
-    }
 }
 
 #[cfg(test)]

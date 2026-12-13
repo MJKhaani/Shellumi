@@ -2,9 +2,11 @@
 pub mod desktop;
 pub mod discard;
 mod drive_credential_recovery;
+mod drive_passwords;
 mod drive_revisions;
 pub use drive_credential_recovery::DriveCredentialRecovery;
 mod group_backup;
+mod identity_password_migration;
 mod portable_credentials;
 mod portable_ssh_keys;
 pub use portable_credentials::CredentialInventoryBackup;
@@ -41,10 +43,11 @@ use std::str::FromStr;
 use turso::Builder;
 use turso::{transaction::TransactionBehavior, Connection, Database};
 
-const SCHEMA_VERSION: i64 = 37;
+const SCHEMA_VERSION: i64 = 38;
 mod host_password;
 mod managed_discovery;
 pub use host_password::{VaultHostPasswordEdit, VAULT_HOST_PASSWORD_MARKER};
+pub use identity_password_migration::VAULT_IDENTITY_PASSWORD_MARKER;
 
 /// Registry identity reserved for the existing, unscoped local data.
 pub const LEGACY_LOCAL_VAULT_ID: &str = "legacy-local";
@@ -1361,6 +1364,25 @@ impl HostStore {
             )
             .await?;
         if id_rows.next().await?.is_some() {
+            return Ok(true);
+        }
+
+        // Retain the original secret during staged migration even if a
+        // previous journal operation has scheduled it for cleanup.
+        if self
+            .connection
+            .query(
+                "SELECT 1 FROM vault_identity_passwords WHERE vault_id = ?1 AND retired_os_ref = ?2
+             UNION ALL
+             SELECT 1 FROM vault_retired_host_passwords WHERE vault_id = ?1 AND retired_os_ref = ?2
+             LIMIT 1",
+                (self.host_vault_id.as_str(), reference),
+            )
+            .await?
+            .next()
+            .await?
+            .is_some()
+        {
             return Ok(true);
         }
 
@@ -3953,6 +3975,71 @@ impl HostStore {
                 }
                 tx.execute("PRAGMA user_version = 37", ()).await?;
             }
+            if version < 38 {
+                // Only install password storage; never read OS credentials during DDL.
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_staged_identity_passwords (
+                        identity_id INTEGER PRIMARY KEY REFERENCES identities(id) ON DELETE CASCADE,
+                        vault_id TEXT NOT NULL,
+                        binding TEXT NOT NULL,
+                        envelope TEXT NOT NULL
+                    )",
+                    (),
+                ).await?;
+                {
+                    let mut existing = tx.query(
+                        "SELECT identity_id, vault_id, binding, envelope FROM vault_staged_identity_passwords LIMIT 1",
+                        (),
+                    ).await?;
+                    if existing.next().await?.is_some() {
+                        return Err(StorageError::SchemaContentConflict(
+                            "Identity password staging table is not empty under a pre-38 schema",
+                        ));
+                    }
+                }
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_identity_passwords (
+                        identity_id INTEGER PRIMARY KEY REFERENCES identities(id) ON DELETE CASCADE,
+                        vault_id TEXT NOT NULL,
+                        binding TEXT NOT NULL,
+                        envelope TEXT NOT NULL,
+                        retired_os_ref TEXT
+                    )",
+                    (),
+                ).await?;
+                {
+                    let mut existing = tx.query(
+                        "SELECT identity_id, vault_id, binding, envelope, retired_os_ref FROM vault_identity_passwords LIMIT 1",
+                        (),
+                    ).await?;
+                    if existing.next().await?.is_some() {
+                        return Err(StorageError::SchemaContentConflict(
+                            "Active identity password table is not empty under a pre-38 schema",
+                        ));
+                    }
+                }
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS vault_retired_host_passwords (
+                        host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+                        vault_id TEXT NOT NULL,
+                        retired_os_ref TEXT NOT NULL,
+                        PRIMARY KEY (host_id, vault_id, retired_os_ref)
+                    )",
+                    (),
+                ).await?;
+                {
+                    let mut existing = tx.query(
+                        "SELECT host_id, vault_id, retired_os_ref FROM vault_retired_host_passwords LIMIT 1",
+                        (),
+                    ).await?;
+                    if existing.next().await?.is_some() {
+                        return Err(StorageError::SchemaContentConflict(
+                            "Retired host password table is not empty under a pre-38 schema",
+                        ));
+                    }
+                }
+                tx.execute("PRAGMA user_version = 38", ()).await?;
+            }
                 let applied = schema_upgrade::version(&tx).await?;
                 if applied != SCHEMA_VERSION {
                     tracing::error!(
@@ -4084,14 +4171,19 @@ impl HostStore {
             ));
         }
         if server.is_some()
-            && host_password::contains_vault_host_passwords(connection, context.id().as_str())
+            && (host_password::contains_vault_host_passwords(connection, context.id().as_str())
                 .await?
+                || identity_password_migration::contains_active_identity_passwords(
+                    connection,
+                    context.id().as_str(),
+                )
+                .await?)
         {
             if let Some(tx) = tx {
                 tx.rollback().await?;
             }
             return Err(StorageError::Serialization(
-                "This vault contains local vault-backed host passwords and cannot be linked to a server.".into(),
+                "This vault contains local vault-backed passwords and cannot be linked to a server.".into(),
             ));
         }
         connection.execute(
@@ -4324,12 +4416,22 @@ impl HostStore {
                 "Standard Google Drive sync cannot carry imported SSH keys. Use an encrypted credential backup instead.".into(),
             ));
         }
-        if enabled && host_password::contains_vault_host_passwords(connection, vault_id).await? {
+        let password_format_accepted = enabled
+            && vault_id == LEGACY_LOCAL_VAULT_ID
+            && self.drive_password_format_accepted().await?;
+        if enabled
+            && !password_format_accepted
+            && (host_password::contains_vault_host_passwords(connection, vault_id).await?
+                || identity_password_migration::contains_active_identity_passwords(
+                    connection, vault_id,
+                )
+                .await?)
+        {
             if let Some(tx) = tx {
                 tx.rollback().await?;
             }
             return Err(StorageError::Serialization(
-                "Google Drive cannot carry the host passwords in this vault yet. No sync changes were made.".into(),
+                "Google Drive password sync has not been enabled for this vault. No sync changes were made.".into(),
             ));
         }
         let rows = connection
@@ -5825,6 +5927,7 @@ impl HostStore {
             false,
             password_edit,
             false,
+            None,
         )
         .await
     }
@@ -5847,6 +5950,7 @@ impl HostStore {
         journal_op_id: Option<&str>,
         record_sync_mutations: bool,
         password_edit: VaultHostPasswordEdit<'_>,
+        identity_password: Option<(&shellumi_core::VaultKey, &shellumi_core::SecretString)>,
     ) -> Result<(i64, Option<i64>), StorageError> {
         server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.save_host_with_identity_and_journal_tx_inner(
@@ -5866,6 +5970,7 @@ impl HostStore {
             false,
             password_edit,
             true,
+            identity_password,
         )
         .await
     }
@@ -5889,7 +5994,22 @@ impl HostStore {
         inject_sync_failure: bool,
         password_edit: VaultHostPasswordEdit<'_>,
         materialize_group: bool,
+        identity_password: Option<(&shellumi_core::VaultKey, &shellumi_core::SecretString)>,
     ) -> Result<(i64, Option<i64>), StorageError> {
+        if identity_password.is_some()
+            && (record_sync_mutations
+                || !new_identity.is_some_and(|identity| {
+                    identity.auth_method == shellumi_core::AuthMethod::Password
+                        && identity.password_secret_ref.is_none()
+                        && identity.key_path.is_none()
+                        && identity.passphrase_secret_ref.is_none()
+                        && identity.certificate_path.is_none()
+                }))
+        {
+            return Err(StorageError::Serialization(
+                "A new password-only identity and a supported vault are required.".into(),
+            ));
+        }
         if new_identity.is_some_and(|identity| {
             portable_ssh_keys::is_portable_ssh_method(&identity.auth_method)
         }) {
@@ -5990,8 +6110,15 @@ impl HostStore {
                         ),
                     )
                     .await?;
+                let id = self.connection.last_insert_rowid();
+                if let Some((key, password)) = identity_password {
+                    if !self.supports_vault_host_passwords().await? {
+                        return Err(StorageError::Serialization("This vault cannot store password identities with its current sync format.".into()));
+                    }
+                    self.restore_active_identity_password(id, &new_sync_id, key, password).await?;
+                }
                 resolved_identity_sync_id = Some(new_sync_id);
-                Some(self.connection.last_insert_rowid())
+                Some(id)
             } else {
                 existing_identity_id
             };
@@ -6231,6 +6358,9 @@ impl HostStore {
                 "Use the encrypted SSH key import to create an imported identity.".into(),
             ));
         }
+        if identity.password_secret_ref.as_deref() == Some(VAULT_IDENTITY_PASSWORD_MARKER) {
+            return Err(StorageError::InvalidIdentityReference);
+        }
         let name = validated_name(&identity.name)?;
         let username = identity.username.trim();
         if username
@@ -6252,6 +6382,11 @@ impl HostStore {
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result: Result<i64, StorageError> = async {
             if let Some(id) = editing_id {
+                if self.get_identity(id).await?.is_some_and(|saved| {
+                    saved.password_secret_ref.as_deref() == Some(VAULT_IDENTITY_PASSWORD_MARKER)
+                }) {
+                    return Err(StorageError::Serialization("Use the vault credential editor for this identity.".into()));
+                }
                 if self.get_identity(id).await?.as_ref().is_some_and(portable_ssh_keys::is_portable_ssh_identity) {
                     tracing::warn!("Rejected conversion of an imported SSH identity in the standard identity editor");
                     return Err(StorageError::Serialization(
@@ -6496,6 +6631,18 @@ impl HostStore {
             self.ensure_group_identity_unreferenced(identity_id).await?;
             self.connection
                 .execute(
+                    "DELETE FROM vault_identity_passwords WHERE identity_id = ?1 AND vault_id = ?2",
+                    (identity_id, self.host_vault_id.as_str()),
+                )
+                .await?;
+            self.connection
+                .execute(
+                    "DELETE FROM vault_staged_identity_passwords WHERE identity_id = ?1 AND vault_id = ?2",
+                    (identity_id, self.host_vault_id.as_str()),
+                )
+                .await?;
+            self.connection
+                .execute(
                     "DELETE FROM vault_ssh_key_envelopes WHERE identity_id = ?1 AND vault_id = ?2",
                     (identity_id, self.host_vault_id.as_str()),
                 )
@@ -6595,6 +6742,9 @@ impl HostStore {
         &mut self,
         identity: &shellumi_core::NewIdentity,
     ) -> Result<i64, StorageError> {
+        if identity.password_secret_ref.as_deref() == Some(VAULT_IDENTITY_PASSWORD_MARKER) {
+            return Err(StorageError::InvalidIdentityReference);
+        }
         let name = validated_name(&identity.name)?;
         let username = identity.username.trim();
         if username
@@ -6729,6 +6879,9 @@ impl HostStore {
                 "Imported SSH identities cannot be edited in the standard identity editor.".into(),
             ));
         }
+        if identity.password_secret_ref.as_deref() == Some(VAULT_IDENTITY_PASSWORD_MARKER) {
+            return Err(StorageError::InvalidIdentityReference);
+        }
         let name = validated_name(&identity.name)?;
         let username = identity.username.trim();
         if username
@@ -6749,7 +6902,7 @@ impl HostStore {
         let rows = self
             .connection
             .execute(
-                "UPDATE identities SET name = ?1, username = ?2, auth_method = ?3, password_secret_ref = ?4, key_path = ?5, passphrase_secret_ref = ?6, certificate_path = ?7, tags = ?8, comment = ?9, updated_at = datetime('now') WHERE id = ?10 AND vault_id = ?11",
+                "UPDATE identities SET name = ?1, username = ?2, auth_method = ?3, password_secret_ref = ?4, key_path = ?5, passphrase_secret_ref = ?6, certificate_path = ?7, tags = ?8, comment = ?9, updated_at = datetime('now') WHERE id = ?10 AND vault_id = ?11 AND password_secret_ref IS NOT ?12",
                 (
                     name,
                     username,
@@ -6762,9 +6915,19 @@ impl HostStore {
                     identity.comment.as_deref(),
                     id,
                     self.host_vault_id.as_str(),
+                    VAULT_IDENTITY_PASSWORD_MARKER,
                 ),
             )
             .await?;
+        if rows == 0
+            && self.get_identity(id).await?.is_some_and(|saved| {
+                saved.password_secret_ref.as_deref() == Some(VAULT_IDENTITY_PASSWORD_MARKER)
+            })
+        {
+            return Err(StorageError::Serialization(
+                "Use the vault credential editor for this identity.".into(),
+            ));
+        }
         Ok(rows != 0)
     }
 
@@ -9197,14 +9360,52 @@ impl HostStore {
         device_id: &str,
         iterations: u32,
     ) -> Result<shellumi_core::SyncVault, StorageError> {
-        self.ensure_vault_host_password_export_allowed().await?;
+        self.export_vault_inner(passphrase, device_id, iterations, None)
+            .await
+    }
+
+    /// Explicit password-capable export. Legacy callers remain fenced until
+    /// the new format is selected and the real database DEK is verified.
+    pub async fn export_vault_with_passwords(
+        &self,
+        passphrase: &str,
+        device_id: &str,
+        key: &shellumi_core::VaultKey,
+    ) -> Result<shellumi_core::SyncVault, StorageError> {
+        self.export_vault_inner(
+            passphrase,
+            device_id,
+            shellumi_core::sync::DEFAULT_KDF_ITERATIONS,
+            Some(key),
+        )
+        .await
+    }
+
+    async fn export_vault_inner(
+        &self,
+        passphrase: &str,
+        device_id: &str,
+        iterations: u32,
+        password_key: Option<&shellumi_core::VaultKey>,
+    ) -> Result<shellumi_core::SyncVault, StorageError> {
+        if let Some(key) = password_key {
+            self.verify_drive_password_key(key)?;
+            self.ensure_personal_drive_password_scope().await?;
+            self.ensure_legacy_ssh_key_format_allowed().await?;
+        } else {
+            self.ensure_vault_host_password_export_allowed().await?;
+        }
         self.ensure_portable_groups_supported().await?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
         let mut vault = shellumi_core::SyncVault::new(self.vault_id().as_str(), now);
-        vault.schema_version = 2;
+        vault.schema_version = if password_key.is_some() {
+            shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+        } else {
+            2
+        };
 
         // Include encrypted directory describing other vaults during default-vault sync
         if self.vault_id().as_str() == LEGACY_LOCAL_VAULT_ID {
@@ -9252,6 +9453,12 @@ impl HostStore {
             })?);
         }
 
+        if let Some(key) = password_key {
+            let revision_key = shellumi_core::sync::revisions::revision_key(&vault, passphrase)?;
+            self.verify_drive_password_key(&revision_key)?;
+            self.verify_drive_password_key(key)?;
+        }
+
         // Export portable metadata, not OS-specific credential references.
         let identity_ids = self.portable_inventory_ids("identities").await?;
         let host_ids = self.portable_inventory_ids("hosts").await?;
@@ -9279,11 +9486,26 @@ impl HostStore {
                 tags: ident.tags.clone(),
                 comment: ident.comment.clone(),
             };
+            let mut raw = serde_json::to_value(&payload).map_err(|_| {
+                StorageError::Serialization("Could not encode identity metadata.".into())
+            })?;
+            if let Some(key) = password_key {
+                let password = self
+                    .export_drive_identity_password(&ident, payload.sync_id.as_deref(), key)
+                    .await?;
+                if password.is_some() || ident.password_secret_ref.is_none() {
+                    raw[drive_passwords::FIELD] = serde_json::to_value(password).map_err(|_| {
+                        StorageError::Serialization(
+                            "Could not encode identity password ciphertext.".into(),
+                        )
+                    })?;
+                }
+            }
             let envelope = shellumi_core::encrypt_entity_with_iterations(
                 passphrase,
                 "identity",
                 &ident.name,
-                &payload,
+                &raw,
                 iterations,
             )?;
             vault.records.push(shellumi_core::SyncRecord::new(
@@ -9388,6 +9610,33 @@ impl HostStore {
                     ));
                 }
                 payload["startup_snippet_name"] = serde_json::Value::String(name.clone());
+            }
+            if let Some(key) = password_key {
+                let password = self
+                    .export_drive_host_password(
+                        &host,
+                        host_ids.get(&host.id).map(String::as_str),
+                        key,
+                    )
+                    .await?;
+                let legacy_reference = host
+                    .protocol_config
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .and_then(|value| {
+                        value
+                            .get("host_secret_ref")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned)
+                    });
+                if password.is_some() || legacy_reference.is_none() {
+                    payload[drive_passwords::FIELD] =
+                        serde_json::to_value(password).map_err(|_| {
+                            StorageError::Serialization(
+                                "Could not encode host password ciphertext.".into(),
+                            )
+                        })?;
+                }
             }
             let object_id = format!("{}:{}", host.name, host.destination.host());
             let envelope = shellumi_core::encrypt_entity_with_iterations(
@@ -9546,7 +9795,9 @@ impl HostStore {
             }
         }
 
-        self.ensure_vault_host_password_export_allowed().await?;
+        if password_key.is_none() {
+            self.ensure_vault_host_password_export_allowed().await?;
+        }
         self.prepare_drive_export(&mut vault, passphrase, manifest_opt.as_ref())
             .await?;
         self.archive_snapshot(&vault.vault_id, &vault, 3).await?;
@@ -9562,7 +9813,12 @@ impl HostStore {
         server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result = async {
-            self.ensure_vault_host_password_export_allowed().await?;
+            if vault.schema_version != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA {
+                self.ensure_vault_host_password_export_allowed().await?;
+            } else {
+                self.ensure_legacy_ssh_key_format_allowed().await?;
+            }
+
             self.import_vault_in_transaction(passphrase, vault).await
         }
         .await;
@@ -9589,6 +9845,16 @@ impl HostStore {
         self.ensure_portable_groups_supported().await?;
         vault.validate_snapshot_version()?;
         let revision_key = self.validate_drive_import(vault, passphrase).await?;
+        let schema = vault.schema_version;
+        if schema == shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA {
+            self.ensure_personal_drive_password_scope().await?;
+            self.verify_drive_password_key(revision_key.as_ref().ok_or_else(|| {
+                StorageError::Serialization(
+                    "Password snapshots require authenticated revisions.".into(),
+                )
+            })?)?;
+        }
+
         let encoded_key = revision_key
             .as_ref()
             .map(|key| base64::engine::general_purpose::STANDARD.encode(key.expose_bytes()));
@@ -9710,10 +9976,16 @@ impl HostStore {
                         .get("startup_snippet_name")
                         .and_then(|value| value.as_str())
                         .map(str::to_owned);
+                    let password = drive_passwords::PasswordUpdate::decode(schema, &raw)?;
                     let payload: SyncHostPayload = serde_json::from_value(raw)
                         .map_err(|e| StorageError::Serialization(e.to_string()))?;
-                    self.import_inventory_host(payload, snippet_name.as_deref())
-                        .await?;
+                    self.import_inventory_host(
+                        payload,
+                        snippet_name.as_deref(),
+                        password,
+                        revision_key.as_ref(),
+                    )
+                    .await?;
                     summary.hosts_imported += 1;
                 }
                 shellumi_core::SyncEntityType::Tunnel => {
@@ -9896,9 +10168,13 @@ impl HostStore {
                     }
                 }
                 shellumi_core::SyncEntityType::Identity => {
-                    let payload: SyncIdentityPayload =
+                    let raw: serde_json::Value =
                         shellumi_core::decrypt_entity(passphrase, envelope)?;
-                    self.import_inventory_identity(payload).await?;
+                    let password = drive_passwords::PasswordUpdate::decode(schema, &raw)?;
+                    let payload = serde_json::from_value::<SyncIdentityPayload>(raw)
+                        .map_err(|e| StorageError::Serialization(e.to_string()))?;
+                    self.import_inventory_identity(payload, password, revision_key.as_ref())
+                        .await?;
                 }
             }
         }
@@ -10009,6 +10285,8 @@ impl HostStore {
     async fn import_inventory_identity(
         &mut self,
         payload: SyncIdentityPayload,
+        password: drive_passwords::PasswordUpdate,
+        key: Option<&shellumi_core::VaultKey>,
     ) -> Result<(), StorageError> {
         let sync_id = payload
             .sync_id
@@ -10050,10 +10328,45 @@ impl HostStore {
             None
         };
         let id = if let Some(existing) = existing {
+            if existing.password_secret_ref.as_deref() == Some(VAULT_IDENTITY_PASSWORD_MARKER) {
+                use drive_passwords::PasswordUpdate;
+                if matches!(password, PasswordUpdate::Unchanged) {
+                    if existing.username != identity.username
+                        || identity.auth_method != shellumi_core::AuthMethod::Password
+                    {
+                        return Err(StorageError::Serialization(
+                            "An older snapshot cannot move a vault password to another login."
+                                .into(),
+                        ));
+                    }
+                    let tags = serde_json::to_string(&identity.tags).map_err(|_| {
+                        StorageError::Serialization(
+                            "Could not save synchronized identity tags.".into(),
+                        )
+                    })?;
+                    self.connection.execute(
+                        "UPDATE identities SET name = ?1, tags = ?2, comment = ?3 WHERE id = ?4 AND vault_id = ?5",
+                        (identity.name.as_str(), tags.as_str(), identity.comment.as_deref(), existing.id, self.vault_id().as_str()),
+                    ).await?;
+                    return Ok(());
+                }
+                self.connection.execute(
+                    "UPDATE identities SET password_secret_ref = NULL WHERE id = ?1 AND vault_id = ?2",
+                    (existing.id, self.vault_id().as_str()),
+                ).await?;
+                if matches!(password, PasswordUpdate::Clear) {
+                    self.connection.execute(
+                        "DELETE FROM vault_identity_passwords WHERE identity_id = ?1 AND vault_id = ?2",
+                        (existing.id, self.vault_id().as_str()),
+                    ).await?;
+                }
+            }
             if existing.auth_method == identity.auth_method
                 && existing.username == identity.username
             {
-                identity.password_secret_ref = existing.password_secret_ref;
+                identity.password_secret_ref = existing
+                    .password_secret_ref
+                    .filter(|reference| reference != VAULT_IDENTITY_PASSWORD_MARKER);
                 identity.key_path = existing.key_path;
                 identity.passphrase_secret_ref = existing.passphrase_secret_ref;
                 identity.certificate_path = existing.certificate_path;
@@ -10071,6 +10384,18 @@ impl HostStore {
                 )
                 .await?;
         }
+        if let drive_passwords::PasswordUpdate::Replace(envelope) = password {
+            let no_scope = || {
+                StorageError::Serialization("A synchronized identity password needs a stable ID and authenticated vault key.".into())
+            };
+            self.install_drive_identity_password(
+                id,
+                sync_id.ok_or_else(no_scope)?,
+                key.ok_or_else(no_scope)?,
+                &envelope,
+            )
+            .await?;
+        }
         Ok(())
     }
 
@@ -10078,6 +10403,8 @@ impl HostStore {
         &mut self,
         payload: SyncHostPayload,
         snippet_name: Option<&str>,
+        password: drive_passwords::PasswordUpdate,
+        key: Option<&shellumi_core::VaultKey>,
     ) -> Result<(), StorageError> {
         let protocol = shellumi_core::ConnectionProtocol::parse(&payload.protocol)
             .ok_or_else(|| StorageError::Serialization("Unknown host protocol.".into()))?;
@@ -10163,13 +10490,106 @@ impl HostStore {
             .as_ref()
             .filter(|host| host.destination == destination && host.protocol == payload.protocol)
             .and_then(|host| host.protocol_config.as_deref());
-        let config = retain_local_winrm_tls_exception(
+        let mut config = retain_local_winrm_tls_exception(
             local,
             merge_synced_protocol_config(local, portable.as_ref(), None),
             protocol.as_str(),
             destination.host(),
             destination.port().get(),
         );
+        let previous_has_password = existing
+            .as_ref()
+            .is_some_and(|old| host_password::has_marker(old.protocol_config.as_deref()));
+        match &password {
+            drive_passwords::PasswordUpdate::Unchanged
+                if previous_has_password
+                    && (local.is_none()
+                        || identity_id.is_some()
+                        || unresolved
+                        || !host_password::has_marker(config.as_deref())
+                        || host_password::binding(
+                            sync_id.unwrap_or_default(),
+                            &destination,
+                            protocol.as_str(),
+                            local,
+                        ) != host_password::binding(
+                            sync_id.unwrap_or_default(),
+                            &destination,
+                            protocol.as_str(),
+                            config.as_deref(),
+                        )) =>
+            {
+                return Err(StorageError::Serialization(
+                    "An older snapshot cannot move or remove an existing vault password.".into(),
+                ))
+            }
+            drive_passwords::PasswordUpdate::Replace(_) => {
+                let mut map = config
+                    .as_deref()
+                    .map(serde_json::from_str::<serde_json::Map<String, serde_json::Value>>)
+                    .transpose()
+                    .map_err(|_| {
+                        StorageError::Serialization("Invalid synchronized host settings.".into())
+                    })?
+                    .unwrap_or_default();
+                if identity_id.is_some()
+                    || unresolved
+                    || map
+                        .get("auth_mode")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|mode| {
+                            matches!(mode, "ask" | "no_auth" | "inherit_group" | "identity")
+                        })
+                {
+                    return Err(StorageError::Serialization(
+                        "A synchronized host password needs direct password authentication.".into(),
+                    ));
+                }
+                for field in [
+                    "host_secret_ref",
+                    "host_passphrase_ref",
+                    "host_key_path",
+                    "local_credentials_required",
+                    "required_credential_kind",
+                ] {
+                    map.remove(field);
+                }
+                map.insert(VAULT_HOST_PASSWORD_MARKER.into(), true.into());
+                config = Some(serde_json::to_string(&map).map_err(|_| {
+                    StorageError::Serialization(
+                        "Could not encode synchronized password settings.".into(),
+                    )
+                })?);
+            }
+            drive_passwords::PasswordUpdate::Clear if previous_has_password => {
+                if let Some(raw) = config.as_mut() {
+                    let mut map =
+                        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw)
+                            .map_err(|_| {
+                                StorageError::Serialization(
+                                    "Invalid synchronized host settings.".into(),
+                                )
+                            })?;
+                    map.remove(VAULT_HOST_PASSWORD_MARKER);
+                    *raw = serde_json::to_string(&map).map_err(|_| {
+                        StorageError::Serialization(
+                            "Could not update synchronized host settings.".into(),
+                        )
+                    })?;
+                }
+            }
+            _ => {}
+        }
+        let previous_ref = existing
+            .as_ref()
+            .and_then(|host| host.protocol_config.as_deref())
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .and_then(|settings| {
+                settings
+                    .get("host_secret_ref")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            });
         let id = if let Some(existing) = existing {
             self.update_full(
                 existing.id,
@@ -10203,6 +10623,38 @@ impl HostStore {
             "UPDATE hosts SET sync_id = COALESCE(?1, sync_id), auth_dependency_unresolved = ?2, unresolved_identity_sync_id = NULL, unresolved_identity_name = NULL WHERE id = ?3 AND vault_id = ?4",
             (sync_id, if unresolved { 1i64 } else { 0i64 }, id, self.vault_id().as_str()),
         ).await?;
+        match password {
+            drive_passwords::PasswordUpdate::Replace(envelope) => {
+                let no_scope = || {
+                    StorageError::Serialization("A synchronized host password needs a stable ID and authenticated vault key.".into())
+                };
+                self.install_drive_host_password(
+                    id,
+                    sync_id.ok_or_else(no_scope)?,
+                    config.as_deref(),
+                    key.ok_or_else(no_scope)?,
+                    &envelope,
+                )
+                .await?;
+                if let Some(reference) =
+                    previous_ref.filter(|reference| reference.starts_with("keychain://"))
+                {
+                    self.connection.execute(
+                        "INSERT OR IGNORE INTO vault_retired_host_passwords (host_id, vault_id, retired_os_ref) VALUES (?1, ?2, ?3)",
+                        (id, self.vault_id().as_str(), reference.as_str()),
+                    ).await?;
+                }
+            }
+            drive_passwords::PasswordUpdate::Clear if previous_has_password => {
+                self.connection
+                    .execute(
+                        "DELETE FROM vault_host_passwords WHERE host_id = ?1 AND vault_id = ?2",
+                        (id, self.vault_id().as_str()),
+                    )
+                    .await?;
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -16117,6 +16569,7 @@ mod tests {
                 None,
                 false,
                 VaultHostPasswordEdit::Keep,
+                None,
             )
             .await
             .unwrap();
@@ -16150,6 +16603,7 @@ mod tests {
                 None,
                 false,
                 VaultHostPasswordEdit::Keep,
+                None,
             )
             .await
             .unwrap();
@@ -16214,6 +16668,7 @@ mod tests {
                 true,
                 VaultHostPasswordEdit::Keep,
                 true,
+                None,
             )
             .await;
         assert!(fail_res.is_err());

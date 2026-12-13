@@ -300,6 +300,7 @@ fn merge(
     let mut reviewed_components = BTreeSet::new();
     for id in heads {
         let other = &snapshots[id].vault;
+        result.schema_version = result.schema_version.max(other.schema_version);
         for kind in [true, false] {
             let candidate = component(other, kind);
             // Record forks may repeat an envelope or retain its predecessor.
@@ -501,6 +502,7 @@ pub(super) fn execute_bound_checked<T: HttpTransport>(
             .filter(|d| d.status != DiffStatus::Identical)
             .count();
         needs_upload |= remote.legacy
+            || merged.vault.schema_version != remote.vault.schema_version
             || remote_changes > 0
             || component(&merged.vault, true).head != component(&remote.vault, true).head
             || component(&merged.vault, false).head != component(&remote.vault, false).head;
@@ -522,6 +524,7 @@ pub(super) fn execute_bound_checked<T: HttpTransport>(
                     .base_publications
                     == heads;
             if accepted_locally
+                && local.schema_version == accepted.schema_version
                 && component(&local, true).head == component(accepted, true).head
                 && component(&local, false).head == component(accepted, false).head
                 && local_changes == 0
@@ -917,7 +920,8 @@ pub fn execute_snapshot_sync(
         return Ok(SyncCycleResult::Conflicts(merged.conflicts));
     }
     let identical = |left: &SyncVault, right: &SyncVault| {
-        component(left, true).head == component(right, true).head
+        left.schema_version == right.schema_version
+            && component(left, true).head == component(right, true).head
             && component(left, false).head == component(right, false).head
             && diff_sync_records_with_passphrase(&left.records, &right.records, Some(&encoded))
                 .iter()

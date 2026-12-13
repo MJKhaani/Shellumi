@@ -1379,18 +1379,21 @@ impl Shellumi {
                                         .and_then(|c| serde_json::from_str::<MoshConfig>(c).ok())
                                         .unwrap_or_default();
                                     let command =
-                                        match build_mosh_terminal_command(&plan, &mosh_cfg, |p| {
-                                            crate::askpass::environment(p)
-                                                .map_err(|e| e.to_string())
-                                        }) {
-                                            Ok(cmd) => cmd,
-                                            Err(err) => {
-                                                tracing::error!(
-                                                    host = %host.name,
-                                                    error = %err,
-                                                    "Mosh launch aborted: askpass setup failed"
+                                        match prepare_mosh_terminal_command(&plan, &mosh_cfg)
+                                            .and_then(|(command, handoff)| {
+                                                if let Some(handoff) = handoff {
+                                                    app.connection_ops.track_ssh_password_handoff(
+                                                        &op_ctx, handoff,
+                                                    )?;
+                                                }
+                                                Ok(command)
+                                            }) {
+                                            Ok(command) => command,
+                                            Err(error) => {
+                                                tracing::warn!(
+                                                    "Mosh launch stopped before authentication"
                                                 );
-                                                app.desktop.message = Some(err);
+                                                app.desktop.message = Some(error);
                                                 cx.notify();
                                                 return;
                                             }
@@ -1554,6 +1557,40 @@ impl Shellumi {
     }
 }
 
+pub(super) fn prepare_mosh_terminal_command(
+    plan: &shellumi_core::connection::ConnectionPlan,
+    config: &MoshConfig,
+) -> Result<
+    (
+        TerminalCommand,
+        Option<shellumi_core::ssh_password_handoff::SshPasswordHandoffRevoker>,
+    ),
+    String,
+> {
+    if !plan.uses_vault_password() {
+        return build_mosh_terminal_command(plan, config, crate::askpass::environment)
+            .map(|command| (command, None));
+    }
+    // Use the exact resolved SSH policy; the options in the Mosh profile
+    // cannot silently redirect a vault password to a different SSH port.
+    let mut args = config.build_arguments(&plan.destination, plan.jump_host.as_deref());
+    args.retain(|arg| !arg.starts_with("--ssh="));
+    let mut ssh = vec!["ssh".to_owned()];
+    ssh.extend(
+        plan.ssh_arguments
+            .iter()
+            .take_while(|value| value.as_str() != "--")
+            .cloned(),
+    );
+    let command = ssh
+        .iter()
+        .map(|a| format!("'{}'", a.replace('\'', "'\\''")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    args.insert(0, format!("--ssh={command}"));
+    Ok(crate::askpass::process_credentials(plan)?.attach(TerminalCommand::new("mosh").args(args)))
+}
+
 pub(crate) fn build_mosh_terminal_command(
     plan: &shellumi_core::connection::ConnectionPlan,
     mosh_cfg: &MoshConfig,
@@ -1673,17 +1710,18 @@ mod tests {
     }
 
     fn sample_mosh_plan() -> shellumi_core::connection::ConnectionPlan {
-        shellumi_core::connection::ConnectionPlan {
-            destination: shellumi_core::SshDestination::new("example.com", "alice", 2222).unwrap(),
-            ssh_arguments: Vec::new(),
-            sftp_arguments: Vec::new(),
-            jump_host: None,
-            identity_file: Some("/tmp/my 'key'/id_ed25519".to_string()),
-            certificate_file: Some("/tmp/my 'cert'/id_ed25519-cert.pub".to_string()),
-            authentication_options: vec![("-o".to_string(), "IdentitiesOnly=yes".to_string())],
-            password_ref: None,
-            passphrase_ref: None,
-        }
+        let mut plan = shellumi_core::connection::ConnectionPlan::new(
+            shellumi_core::SshDestination::new("example.com", "alice", 2222).unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        plan.ssh_arguments.clear();
+        plan.sftp_arguments.clear();
+        plan.identity_file = Some("/tmp/my 'key'/id_ed25519".into());
+        plan.certificate_file = Some("/tmp/my 'cert'/id_ed25519-cert.pub".into());
+        plan.authentication_options = vec![("-o".into(), "IdentitiesOnly=yes".into())];
+        plan
     }
 
     #[test]

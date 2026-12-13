@@ -1394,7 +1394,7 @@ impl Shellumi {
                 let creating_identity = form.persistence_choice == Storage::SaveAsIdentity;
                 if password_entered && !creating_identity {
                     section = section.child(caption(if can_save_host_password {
-                        "The password will be saved in the active encrypted vault. Ordinary cloud sync and snapshot export are unavailable while it is stored."
+                        "The password will be saved in the active encrypted vault. It syncs through Google Drive only after password sync has been upgraded."
                     } else {
                         "This protocol or vault can’t save a password directly. Create a reusable identity or choose Ask when connecting."
                     }));
@@ -1432,7 +1432,7 @@ impl Shellumi {
                 }
                 if creating_identity {
                     section = section.child(caption(
-                        "The identity belongs to the active vault. Its password or key passphrase is stored in this device’s credential store.",
+                        "The identity belongs to the active vault. Its login password is encrypted in the vault; an SSH key passphrase stays on this device.",
                     ));
                     if password_entered {
                         section = section.child(caption(

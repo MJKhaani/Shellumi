@@ -335,6 +335,26 @@ impl Shellumi {
                 let vid = shellumi_core::VaultId::new(&active_vault_id_task)
                     .map_err(|e| e.to_string())?;
                 store.set_vault_id(vid.clone());
+                if new_id.auth_method == shellumi_core::AuthMethod::Password
+                    && (!password.is_empty()
+                        || new_id.password_secret_ref.as_deref()
+                            == Some(shellumi_storage::VAULT_IDENTITY_PASSWORD_MARKER))
+                {
+                    let key = vault_key
+                        .as_ref()
+                        .ok_or("Unlock the vault before saving a password.")?;
+                    let password =
+                        (!password.is_empty()).then(|| shellumi_core::SecretString::new(password));
+                    return store
+                        .save_password_identity_in_vault(
+                            editing_id,
+                            &new_id,
+                            key,
+                            password.as_ref(),
+                        )
+                        .await
+                        .map_err(|error| error.to_string());
+                }
                 let credential_store = shellumi_core::default_credential_store();
                 let vault_store =
                     shellumi_core::VaultCredentialStore::new(credential_store.as_ref(), &vid);
@@ -351,15 +371,7 @@ impl Shellumi {
                 let mut staged_secrets: Vec<(String, String)> = Vec::new();
 
                 if !password.is_empty() {
-                    if let Some(prev) = new_id.password_secret_ref.take() {
-                        old_refs.push(prev);
-                    }
-                    let reference = vault_store
-                        .plan_unique_ref("identity-password")
-                        .map_err(|e| e.to_string())?;
-                    planned_new_refs.push(reference.clone());
-                    staged_secrets.push((reference.clone(), password.clone()));
-                    new_id.password_secret_ref = Some(reference);
+                    return Err("Choose a password-only identity to save a login password.".into());
                 }
                 if !passphrase.is_empty() {
                     if let Some(prev) = new_id.passphrase_secret_ref.take() {

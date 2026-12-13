@@ -239,11 +239,9 @@ fn read_cdp_report(
         command.env_remove("SSH_ASKPASS");
         command.env_remove("SSH_ASKPASS_REQUIRE");
     }
-    for (name, value) in
-        crate::askpass::environment(plan).map_err(|_| "SSH credential helper unavailable")?
-    {
-        command.env(name, value);
-    }
+    let credentials = crate::askpass::process_credentials(plan)
+        .map_err(|_| "SSH credential helper unavailable")?;
+    command.envs(credentials.environment().iter().cloned());
     let mut child = command.spawn().map_err(|_| "Could not start OpenSSH")?;
     let result = (|| -> Result<String, CaptureError> {
         let stdout = read_pipe(
@@ -413,6 +411,7 @@ pub(super) enum CdpRead {
 pub(super) async fn collect(
     destination: SshDestination,
     identity: Identity,
+    vault_password: Option<shellumi_core::SecretString>,
     legacy: bool,
 ) -> Result<CdpRead, String> {
     if !is_direct_host(destination.host()) {
@@ -429,11 +428,15 @@ pub(super) async fn collect(
         );
     }
     let password_identity = matches!(identity.auth_method, AuthMethod::Password);
-    let plan = ConnectionPlan::new(destination, Some(&identity), None).map_err(|_| {
+    let resolved = match vault_password {
+        Some(password) => ConnectionPlan::new_vault_password(destination, None, password),
+        None => ConnectionPlan::new(destination, Some(&identity), None),
+    };
+    let plan = resolved.map_err(|_| {
         tracing::debug!("Could not prepare saved identity for CDP capture");
         "The selected identity cannot be used to read CDP.".to_owned()
     })?;
-    if password_identity && plan.password_ref.is_none() {
+    if password_identity && !plan.uses_askpass() {
         tracing::debug!("Rejected missing SSH password reference for CDP capture");
         return Err("The selected identity does not have a saved SSH password.".into());
     }

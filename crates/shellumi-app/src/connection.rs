@@ -25,6 +25,11 @@ impl crate::ConnectionOpRegistry {
                 rec.state = crate::ConnectionOperationState::Superseded;
             }
         }
+        self.revoke_ssh_password_handoffs(|ctx| {
+            ctx.vault_id == vault_id
+                && ((tab_id.is_some() && ctx.tab_id == tab_id)
+                    || (tab_id.is_none() && ctx.tab_id.is_none() && ctx.host_id == host_id))
+        });
         let op_id = self.next_op_id;
         self.next_op_id = self.next_op_id.wrapping_add(1);
         let host_revision = self.host_revisions.get(&host_id).copied().unwrap_or(0);
@@ -53,7 +58,41 @@ impl crate::ConnectionOpRegistry {
         ctx
     }
 
+    pub(crate) fn track_ssh_password_handoff(
+        &mut self,
+        scope: &crate::ConnectionOperationContext,
+        handoff: shellumi_core::ssh_password_handoff::SshPasswordHandoffRevoker,
+    ) -> Result<(), String> {
+        self.ssh_password_handoffs
+            .retain(|(_, handoff)| handoff.is_active());
+        if self.ssh_password_handoffs.len() >= 64 {
+            handoff.revoke();
+            return Err("Too many SSH password prompts are pending.".into());
+        }
+        self.ssh_password_handoffs.push((scope.clone(), handoff));
+        Ok(())
+    }
+
+    pub(crate) fn revoke_ssh_passwords_in_vault(&mut self, vault: &str) {
+        self.revoke_ssh_password_handoffs(|ctx| ctx.vault_id == vault);
+    }
+
+    fn revoke_ssh_password_handoffs(
+        &mut self,
+        mut matches: impl FnMut(&crate::ConnectionOperationContext) -> bool,
+    ) {
+        self.ssh_password_handoffs.retain(|(ctx, handoff)| {
+            if matches(ctx) {
+                handoff.revoke();
+                false
+            } else {
+                handoff.is_active()
+            }
+        });
+    }
+
     pub(crate) fn cancel_for_vault(&mut self) {
+        self.revoke_ssh_password_handoffs(|_| true);
         for rec in self.ops.values_mut() {
             if rec.state == crate::ConnectionOperationState::Pending {
                 rec.state = crate::ConnectionOperationState::Canceled;
@@ -62,6 +101,7 @@ impl crate::ConnectionOpRegistry {
     }
 
     pub(crate) fn cancel_for_tab(&mut self, tab_id: u64) {
+        self.revoke_ssh_password_handoffs(|ctx| ctx.tab_id == Some(tab_id));
         for rec in self.ops.values_mut() {
             if rec.state == crate::ConnectionOperationState::Pending
                 && rec.ctx.tab_id == Some(tab_id)
@@ -72,6 +112,7 @@ impl crate::ConnectionOpRegistry {
     }
 
     pub(crate) fn cancel_for_host(&mut self, host_id: i64) {
+        self.revoke_ssh_password_handoffs(|ctx| ctx.host_id == host_id);
         for rec in self.ops.values_mut() {
             if rec.state == crate::ConnectionOperationState::Pending && rec.ctx.host_id == host_id {
                 rec.state = crate::ConnectionOperationState::Canceled;
@@ -81,6 +122,7 @@ impl crate::ConnectionOpRegistry {
 
     #[allow(dead_code)]
     pub(crate) fn cancel_for_window(&mut self, window_id: gpui::WindowId) {
+        self.revoke_ssh_password_handoffs(|ctx| ctx.window_id == window_id);
         for rec in self.ops.values_mut() {
             if rec.state == crate::ConnectionOperationState::Pending
                 && rec.ctx.window_id == window_id
@@ -457,6 +499,13 @@ impl Shellumi {
                             // This is a local, non-echo OpenSSH prompt. The pane
                             // cannot record or forward its input to collaborators.
                             TerminalCommand::new(program).args(arguments).env("SSH_ASKPASS_REQUIRE", "never")
+                        } else if plan.uses_vault_password() {
+                            let (command, handoff) = askpass::process_credentials(&plan)?
+                                .attach(TerminalCommand::new(program).args(arguments));
+                            if let Some(handoff) = handoff {
+                                app.connection_ops.track_ssh_password_handoff(&op_ctx, handoff)?;
+                            }
+                            command
                         } else {
                             askpass::command(program, arguments, &plan)?
                         };
@@ -482,11 +531,11 @@ impl Shellumi {
                         }
                         Ok((command, plan, socket, custody)) => {
                             app.desktop.message = None;
-                            let helper_environment = command
-                                .env
-                                .iter()
-                                .map(|(key, value)| (key.clone(), value.clone()))
-                                .collect();
+                            let helper_environment = if sftp && !plan.uses_vault_password() {
+                                command.env.iter().map(|(key, value)| (key.clone(), value.clone())).collect()
+                            } else {
+                                Vec::new()
+                            };
                             let startup = if sftp || custody.is_some() {
                                 None
                             } else {
@@ -526,9 +575,7 @@ impl Shellumi {
                                     .and_then(|tab| tab.panes.last())
                                     .map(|pane| pane.id)
                                 {
-                                    app.register_terminal_resource_plan(
-                                        pane_id, &plan, &host, socket,
-                                    );
+                                    app.register_terminal_resource_plan(pane_id, &plan, &host, socket);
                                 }
                                 return;
                             }
@@ -562,25 +609,38 @@ impl Shellumi {
                                     .and_then(|tab| tab.panes.first())
                                     .map(|pane| pane.id)
                                 {
-                                    app.register_terminal_resource_plan(
-                                        pane_id, &plan, &host, socket,
-                                    );
+                                    app.register_terminal_resource_plan(pane_id, &plan, &host, socket);
                                 }
                             }
                             if sftp && app.tabs.len() > previous_tab_count {
+                                let vault_options = if plan.uses_vault_password() {
+                                    let gate = app.sftp_controller.auth_gate.clone();
+                                    let scope = app.current_vault_scope();
+                                    match crate::saved_sftp_options(plan.clone(), &SftpConnectOptions::default(), move || gate.is_authorized(&scope)) {
+                                        Ok(options) => Some(options),
+                                        Err(error) => {
+                                            tracing::warn!("Could not prepare the saved SFTP credential provider");
+                                            app.desktop.message = Some(error.to_string());
+                                            cx.notify();
+                                            return;
+                                        }
+                                    }
+                                } else {
+                                    None
+                                };
                                 if let Some(browser) =
                                     app.tabs.last_mut().and_then(|tab| tab.sftp_state.as_mut())
                                 {
                                     browser.destination = Some(plan.destination.clone());
                                     browser.jump_host = plan.jump_host.clone();
-                                    browser.connection_options = SftpConnectOptions {
+                                    browser.connection_options = vault_options.unwrap_or_else(|| SftpConnectOptions {
                                         port: Some(plan.destination.port().get()),
                                         identity_file: plan.identity_file.clone(),
                                         certificate_file: plan.certificate_file.clone(),
                                         extra_ssh_options: plan.authentication_options.clone(),
                                         environment: helper_environment,
                                         ..Default::default()
-                                    };
+                                    });
                                     // Stored secrets use a separate askpass process and require existing host trust.
                                     browser.mode = SftpTabMode::DualPane;
                                 }
@@ -989,7 +1049,7 @@ impl Shellumi {
                 );
             }
             arguments.extend(plan.ssh_arguments.clone());
-            askpass::command("ssh", arguments, &plan)
+            Ok::<_, String>((plan, arguments))
         });
         cx.spawn(async move |app, cx| {
             let result = task.await;
@@ -1007,6 +1067,15 @@ impl Shellumi {
                         );
                         return;
                     }
+                    let result = result.and_then(|(plan, arguments)| {
+                        let (command, handoff) =
+                            askpass::authorized_foreground_ssh(arguments, &plan)?;
+                        if let Some(handoff) = handoff {
+                            app.connection_ops
+                                .track_ssh_password_handoff(&op_ctx, handoff)?;
+                        }
+                        Ok(command)
+                    });
                     match result {
                         Ok(command) => {
                             app.start_session(name, SessionKind::Ssh, command, window, cx)
@@ -1138,6 +1207,46 @@ mod tests {
     }
 
     use crate::{ConnectionOpRegistry, ConnectionOperationState};
+
+    #[test]
+    fn foreground_vault_password_handoff_is_revoked_on_vault_lock() {
+        use shellumi_core::{connection::ConnectionPlan, SecretString, SshDestination};
+        let plan = ConnectionPlan::new_vault_password(
+            SshDestination::new("device.invalid", "operator", 22).unwrap(),
+            None,
+            SecretString::new("synthetic-helper-fixture".into()),
+        )
+        .unwrap();
+        let (command, revoker) =
+            crate::askpass::authorized_foreground_ssh(plan.ssh_arguments.clone(), &plan).unwrap();
+        let revoker = revoker.unwrap();
+        assert!(revoker.is_active());
+        assert!(!command
+            .env
+            .values()
+            .any(|value| value.contains("synthetic-helper-fixture")));
+        assert!(!command
+            .args
+            .iter()
+            .any(|value| value.contains("synthetic-helper-fixture")));
+        let mut registry = ConnectionOpRegistry::default();
+        let scope = registry.register(
+            gpui::WindowId::from(1),
+            "vault-a".into(),
+            1,
+            1,
+            None,
+            None,
+            0,
+        );
+        registry
+            .track_ssh_password_handoff(&scope, revoker.clone())
+            .unwrap();
+        registry.revoke_ssh_passwords_in_vault("vault-b");
+        assert!(revoker.is_active());
+        registry.revoke_ssh_passwords_in_vault("vault-a");
+        assert!(!revoker.is_active());
+    }
 
     #[test]
     fn test_connection_op_supersession_and_independent_rd_sessions() {

@@ -1,7 +1,9 @@
 //! Encrypted host-only passwords. Team-vault and flat sync payloads do not carry these records.
 use crate::{HostStore, SavedHost, StorageError};
 use shellumi_core::winrm::WinRmTransport;
-use shellumi_core::{SecretString, SshDestination, VaultCipher, VaultKey};
+use shellumi_core::{
+    CredentialStore, SecretString, SshDestination, VaultCipher, VaultCredentialStore, VaultKey,
+};
 
 pub const VAULT_HOST_PASSWORD_MARKER: &str = "vault_host_password";
 
@@ -60,7 +62,10 @@ impl HostStore {
         let local = self
             .connection
             .query(
-                "SELECT 1 FROM vault_contexts WHERE id = ?1 AND server_connection_id IS NULL AND server_vault_id IS NULL AND sync_enabled = 0",
+                "SELECT 1 FROM vault_contexts WHERE id = ?1 AND server_connection_id IS NULL AND server_vault_id IS NULL AND (sync_enabled = 0 OR EXISTS (
+                    SELECT 1 FROM vault_directories
+                    WHERE id = 'drive_password_format_accepted:' || ?1 AND encrypted_data = 'v4'
+                ))",
                 (self.vault_id().as_str(),),
             )
             .await?
@@ -68,6 +73,153 @@ impl HostStore {
             .await?
             .is_some();
         Ok(local)
+    }
+
+    /// Move a single canonical host-specific password into the encrypted vault
+    /// without deleting its device entry. Reads OS credentials before acquiring
+    /// SQLite's write lock, then revalidates host identity and policy under it.
+    pub async fn migrate_legacy_direct_host_password(
+        &mut self,
+        id: i64,
+        key: &VaultKey,
+        backend: &dyn CredentialStore,
+    ) -> Result<bool, StorageError> {
+        let invalid = |message: &'static str| {
+            tracing::warn!(
+                reason = message,
+                "Direct password migration did not complete"
+            );
+            StorageError::Serialization(message.into())
+        };
+        let proposed = ring::digest::digest(&ring::digest::SHA256, key.expose_bytes());
+        if !self
+            .database_key_fingerprint
+            .as_ref()
+            .is_some_and(|actual| actual.as_ref() == proposed.as_ref())
+            || !self.supports_vault_host_passwords().await?
+        {
+            return Err(invalid(
+                "Unlock the owning vault and check its credential migration support.",
+            ));
+        }
+        let initial = self
+            .get_host(id)
+            .await?
+            .ok_or_else(|| invalid("The saved host no longer exists."))?;
+        if initial.auth_dependency_unresolved
+            || initial.identity_id.is_some()
+            || !matches!(
+                initial.protocol.as_str(),
+                "ssh" | "mosh" | "rdp" | "vnc" | "winrm"
+            )
+        {
+            return Ok(false);
+        }
+        if has_marker(initial.protocol_config.as_deref()) {
+            return self
+                .resolve_vault_host_password(&initial, Some(key))
+                .await
+                .map(|password| password.is_some());
+        }
+        let mut config = initial
+            .protocol_config
+            .as_deref()
+            .map(serde_json::from_str::<serde_json::Map<String, serde_json::Value>>)
+            .transpose()
+            .map_err(|_| invalid("The saved host authentication settings are invalid."))?
+            .unwrap_or_default();
+        let Some(reference) = config
+            .get("host_secret_ref")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+        else {
+            return Ok(false);
+        };
+        if config
+            .get("auth_mode")
+            .and_then(|value| value.as_str())
+            .is_some_and(|mode| !matches!(mode, "password" | "host_specific" | "host"))
+            || ["host_key_path", "host_passphrase_ref"]
+                .iter()
+                .any(|field| {
+                    config
+                        .get(*field)
+                        .and_then(|value| value.as_str())
+                        .is_some_and(|value| !value.is_empty())
+                })
+        {
+            return Err(invalid(
+                "The saved host credential is not an unambiguous password.",
+            ));
+        }
+        let vault = self.vault_id().clone();
+        let secrets = VaultCredentialStore::new(backend, &vault);
+        secrets
+            .validate_reference(&reference)
+            .map_err(|_| invalid("The old password account is not owned by this vault."))?;
+        let password = secrets
+            .resolve(&reference)
+            .map_err(|_| invalid("Could not read the old saved host password."))?
+            .filter(|secret| !secret.expose_secret().is_empty())
+            .ok_or_else(|| invalid("The old saved host password is missing."))?;
+        config.remove("host_secret_ref");
+        config.remove("local_credentials_required");
+        config.remove("required_credential_kind");
+        config.insert(VAULT_HOST_PASSWORD_MARKER.into(), true.into());
+        let new_config = serde_json::to_string(&config)
+            .map_err(|_| invalid("Could not encode the migrated host settings."))?;
+
+        self.connection.execute("BEGIN IMMEDIATE", ()).await?;
+        let migrated = async {
+            if self.get_host(id).await?.as_ref() != Some(&initial) {
+                return Err(invalid("The host changed during password migration. Try again."));
+            }
+            let row = self.connection.query(
+                "SELECT sync_id FROM hosts WHERE id = ?1 AND vault_id = ?2",
+                (id, vault.as_str()),
+            ).await?.next().await?
+                .ok_or_else(|| invalid("The saved host no longer exists."))?;
+            let sync_id = row.get::<Option<String>>(0)?
+                .ok_or_else(|| invalid("The saved host has no stable vault ID."))?;
+            self.apply_vault_host_password_edit(
+                VaultHostPasswordEdit::Replace(key, &password), id, &sync_id,
+                &initial.destination, &initial.protocol, Some(&new_config),
+            ).await?;
+            let switched = self.connection.execute(
+                "UPDATE hosts SET protocol_config = ?1 WHERE id = ?2 AND vault_id = ?3",
+                (new_config.as_str(), id, vault.as_str()),
+            ).await?;
+            if switched != 1 {
+                return Err(invalid("The saved host changed during migration."));
+            }
+            let saved = self.get_host(id).await?
+                .ok_or_else(|| invalid("The saved host changed during migration."))?;
+            if self.resolve_vault_host_password(&saved, Some(key)).await?.as_ref() != Some(&password) {
+                return Err(invalid("The new host password failed its authenticated readback check."));
+            }
+            self.connection.execute(
+                "INSERT OR IGNORE INTO vault_retired_host_passwords (host_id, vault_id, retired_os_ref)
+                 VALUES (?1, ?2, ?3)",
+                (id, vault.as_str(), reference.as_str()),
+            ).await?;
+            Ok(())
+        }.await;
+        match migrated {
+            Ok(()) => {
+                if let Err(error) = self.connection.execute("COMMIT", ()).await {
+                    if self.connection.execute("ROLLBACK", ()).await.is_err() {
+                        tracing::error!("Could not close host password migration transaction");
+                    }
+                    return Err(error.into());
+                }
+                tracing::debug!("Migrated a direct host password to the encrypted vault");
+                Ok(true)
+            }
+            Err(error) => {
+                self.connection.execute("ROLLBACK", ()).await?;
+                Err(error)
+            }
+        }
     }
 
     pub(crate) async fn apply_vault_host_password_edit(
@@ -115,8 +267,12 @@ impl HostStore {
             }
             VaultHostPasswordEdit::Replace(key, password) => {
                 if !self.supports_vault_host_passwords().await?
-                    || !matches!(protocol, "rdp" | "vnc" | "winrm")
+                    || !matches!(protocol, "rdp" | "vnc" | "winrm" | "ssh" | "mosh")
                     || password.expose_secret().is_empty()
+                    || (matches!(protocol, "ssh" | "mosh")
+                        && (!shellumi_core::connection::is_askpass_secret_supported(
+                            password.expose_secret(),
+                        ) || password.expose_secret().len() > 4096))
                     || !self
                         .database_key_fingerprint
                         .as_ref()
@@ -227,9 +383,14 @@ impl HostStore {
         if self
             .has_vault_host_passwords(self.vault_id().as_str())
             .await?
+            || crate::identity_password_migration::contains_active_identity_passwords(
+                &self.connection,
+                self.vault_id().as_str(),
+            )
+            .await?
         {
             return Err(StorageError::Serialization(
-                "This backup or synchronization format cannot carry vault-backed host passwords. Keep the original encrypted vault; snapshot export and import are blocked to prevent password loss.".into(),
+                "This backup or synchronization format cannot carry vault-backed passwords. Keep the original encrypted vault; snapshot export and import are blocked to prevent password loss.".into(),
             ));
         }
         Ok(())

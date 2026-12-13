@@ -371,26 +371,48 @@ pub(crate) fn connect_saved_sftp(
             active_vault_key,
         ))
         .map_err(SftpError::ProcessSpawn)?;
-    let command = askpass::command("ssh", Vec::new(), &plan).map_err(SftpError::ProcessSpawn)?;
-    let base = SftpConnectOptions {
+    let target = plan.destination.clone();
+    let resolved = saved_sftp_options(plan, options, || true)?;
+    SftpClient::connect(&target, &resolved)
+}
+
+pub(crate) fn saved_sftp_options(
+    plan: shellumi_core::connection::ConnectionPlan,
+    options: &SftpConnectOptions,
+    authorized: impl Fn() -> bool + Send + Sync + 'static,
+) -> Result<SftpConnectOptions, SftpError> {
+    let password = plan.uses_vault_password();
+    let environment = if password {
+        Vec::new()
+    } else {
+        askpass::environment(&plan).map_err(SftpError::ProcessSpawn)?
+    };
+    let mut base = SftpConnectOptions {
         port: Some(plan.destination.port().get()),
-        identity_file: plan.identity_file,
-        certificate_file: plan.certificate_file,
-        extra_ssh_options: plan.authentication_options,
-        environment: command.env.into_iter().collect(),
+        identity_file: plan.identity_file.clone(),
+        certificate_file: plan.certificate_file.clone(),
+        extra_ssh_options: plan.authentication_options.clone(),
+        environment,
         ..Default::default()
     };
-    let mut resolved = shellumi_core::merge_connect_options(&base, options);
-    if let Some(jump) = plan.jump_host {
-        if !resolved
-            .extra_ssh_options
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("ProxyJump"))
-        {
-            resolved.extra_ssh_options.push(("ProxyJump".into(), jump));
-        }
+    if let Some(jump) = plan.jump_host.clone() {
+        base.extra_ssh_options.push(("ProxyJump".into(), jump));
     }
-    SftpClient::connect(&plan.destination, &resolved)
+    if password {
+        base.credential_provider = Some(shellumi_core::sftp::SftpCredentialProvider::new(
+            move |destination| {
+                if destination != &plan.destination || !authorized() {
+                    return Err(SftpError::PermissionDenied(
+                        "The saved SFTP vault scope changed.".into(),
+                    ));
+                }
+                askpass::process_credentials(&plan)
+                    .map(|values| values.into_sftp())
+                    .map_err(SftpError::ProcessSpawn)
+            },
+        ));
+    }
+    Ok(shellumi_core::merge_connect_options(&base, options))
 }
 
 fn parse_sftp_permissions(input: &str) -> Option<u32> {
@@ -446,6 +468,7 @@ enum HostState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ConflictModalState {
+    upgrade_password_format: bool,
     vault_id: String,
     items: Vec<ConflictItemView>,
     selected_index: usize,
@@ -1017,6 +1040,7 @@ struct Shellumi {
     sync_status: AppSyncStatus,
     drive_sync_in_progress: bool,
     drive_consent: Option<(String, bool)>,
+    drive_password_format_accepted: bool,
     conflict_modal: Option<ConflictModalState>,
     snippet_modal: Option<SnippetModalState>,
     batch_modal: Option<BatchModalState>,
@@ -1177,6 +1201,10 @@ pub(crate) struct ConnectionOpRegistry {
     pub ops: std::collections::HashMap<u64, ConnectionOperationRecord>,
     pub next_op_id: u64,
     pub host_revisions: std::collections::HashMap<i64, u64>,
+    pub(crate) ssh_password_handoffs: Vec<(
+        ConnectionOperationContext,
+        shellumi_core::ssh_password_handoff::SshPasswordHandoffRevoker,
+    )>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2615,6 +2643,7 @@ impl Shellumi {
                 ops: std::collections::HashMap::new(),
                 next_op_id: 1,
                 host_revisions: std::collections::HashMap::new(),
+                ssh_password_handoffs: Vec::new(),
             },
             rd_credential_edit_gen: std::collections::HashMap::new(),
             shared_rdp_selections: std::collections::HashMap::new(),
@@ -2666,6 +2695,7 @@ impl Shellumi {
             sync_status: AppSyncStatus::LocalOnly,
             drive_sync_in_progress: false,
             drive_consent: None,
+            drive_password_format_accepted: false,
             conflict_modal: None,
             snippet_modal: None,
             batch_modal: None,

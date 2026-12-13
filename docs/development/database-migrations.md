@@ -39,3 +39,16 @@ Materializes valid legacy host-only group names as root groups in their own vaul
 - **Recovery:** Verify and retain the encrypted source data/WAL with its original key before DDL. A failed migration leaves the original schema unchanged. Do not reset the vault or downgrade a migrated copy; see [vault upgrades](../user-guide/vaults.md#database-upgrades).
 - **Regression:** `encrypted_schema_36_upgrade_preserves_identities_and_creates_empty_ssh_key_storage`, `failed_encrypted_upgrade_retains_old_schema_and_a_recovery_copy`, and `rejects_future_schema_with_upgrade_guidance`.
 - **Legacy conversion:** An empty SSH-envelope table is safe to omit when converting a legacy single-file installation. Stop and retain the original source if any envelope exists, rather than copying or silently losing keys bound to the original vault.
+
+### Schema 38
+
+- **From:** Schema 37 directly; earlier migrations run in the same transaction.
+- **Changes:** Add separate staging and active tables for encrypted Password identity secrets, and a journal of retired device references for migrated direct host passwords. DDL does not access Keychain or change a saved credential reference. Staging later requires the correct owner-vault key, compares the identity under the write lock, then checks the encrypted copy before commit.
+- **Recovery:** Leave the original OS credential in place. The schema-37 checkpoint can be opened with the original unlock material; no old credential is deleted during staging. The separate activation transaction retains a retired reference without deleting it. The encrypted credential backup extension carries active identity passwords separately, so old readers reject it instead of restoring it to Keychain. A conflicting populated password table under a pre-38 schema aborts the upgrade.
+- **Regression:** `staged_identity_password_survives_reopen_without_changing_legacy_credential`, `activated_password_reads_from_vault_and_preserves_old_secret`, and `migration_does_not_read_another_vaults_credential`.
+
+### Drive password snapshot format (work in progress)
+
+- Live vault-password snapshots use a separate authenticated snapshot schema so older clients refuse the revision rather than silently dropping passwords.
+- A password envelope is bound to the stable host or identity ID, effective account, and owning vault. Cloud revisions copy the stored ciphertext unchanged. An older metadata record with no password field cannot clear or move a saved password.
+- Writing a password-capable local snapshot is not proof the Drive sync format has been accepted. A validated published revision establishes the upgrade fence. Repository work in this format does not enable it automatically in the application.

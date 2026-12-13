@@ -75,6 +75,7 @@ impl Shellumi {
             return;
         };
         let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
+        let scope = self.current_vault_scope();
         let consent_vault = self.active_vault_id.clone();
         let task_vault = consent_vault.clone();
         let task = cx.background_executor().spawn(async move {
@@ -92,7 +93,7 @@ impl Shellumi {
                             server_url: None,
                             server_vault_id: None,
                             is_locked: true,
-                        }], None));
+                        }], None, false));
                     }
                 };
                 let contexts = store
@@ -161,17 +162,20 @@ impl Shellumi {
                 }
 
                 let consent = store.is_vault_sync_enabled(&task_vault).await.ok();
-                Ok::<_, String>((summaries, consent))
+                let password_format_accepted = task_vault == shellumi_storage::LEGACY_LOCAL_VAULT_ID
+                    && store.drive_password_format_accepted().await.map_err(|e| e.to_string())?;
+                Ok::<_, String>((summaries, consent, password_format_accepted))
             })
         });
 
         cx.spawn(async move |app, cx| {
             let result = task.await;
             let _ = app.update(cx, |app, cx| {
-                if let Ok((summaries, consent)) = result {
+                if let Ok((summaries, consent, password_format_accepted)) = result {
                     app.available_vaults = summaries;
-                    if app.active_vault_id == consent_vault {
+                    if app.current_vault_scope() == scope {
                         app.drive_consent = consent.map(|enabled| (consent_vault.clone(), enabled));
+                        app.drive_password_format_accepted = password_format_accepted;
                     }
                     if app.is_active_vault_remote()
                         && matches!(app.sync_status, AppSyncStatus::LocalOnly)
@@ -234,6 +238,7 @@ impl Shellumi {
         self.invalidate_invitation_scope();
         self.active_vault_id = vault_id;
         self.drive_consent = None;
+        self.drive_password_format_accepted = false;
         self.selected_group = None;
         self.conflict_modal = None;
         self.sync_status = AppSyncStatus::LocalOnly;

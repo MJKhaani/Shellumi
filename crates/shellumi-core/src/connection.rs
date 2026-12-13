@@ -1,5 +1,5 @@
 //! UI-independent identity selection and OpenSSH launch policy.
-use crate::{AuthMethod, Identity, SshDestination};
+use crate::{AuthMethod, Identity, SecretString, SshDestination};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConnectionPlan {
@@ -12,12 +12,39 @@ pub struct ConnectionPlan {
     pub authentication_options: Vec<(String, String)>,
     pub password_ref: Option<String>,
     pub passphrase_ref: Option<String>,
+    pub(crate) vault_password: Option<SecretString>,
 }
 impl ConnectionPlan {
     pub fn new(
         destination: SshDestination,
         identity: Option<&Identity>,
         jump: Option<&str>,
+    ) -> Result<Self, String> {
+        Self::build(destination, identity, jump, None)
+    }
+
+    /// Prepare password-only arguments without a Keychain or environment reference.
+    /// The password remains redacted and is handed to one launch helper in memory.
+    pub fn new_vault_password(
+        destination: SshDestination,
+        jump: Option<&str>,
+        secret: SecretString,
+    ) -> Result<Self, String> {
+        if !is_askpass_secret_supported(secret.expose_secret())
+            || secret.expose_secret().len() > 4096
+        {
+            return Err(
+                "Vault SSH passwords must be one nonempty credential line up to 4096 bytes.".into(),
+            );
+        }
+        Self::build(destination, None, jump, Some(secret))
+    }
+
+    fn build(
+        destination: SshDestination,
+        identity: Option<&Identity>,
+        jump: Option<&str>,
+        vault_password: Option<SecretString>,
     ) -> Result<Self, String> {
         let mut plan = Self {
             destination,
@@ -32,7 +59,14 @@ impl ConnectionPlan {
             authentication_options: Vec::new(),
             password_ref: None,
             passphrase_ref: None,
+            vault_password,
         };
+        if plan.vault_password.is_some() {
+            plan.authentication_options.extend([
+                ("PreferredAuthentications".into(), "password".into()),
+                ("NumberOfPasswordPrompts".into(), "1".into()),
+            ]);
+        }
         if let Some(identity) = identity {
             identity.validate().map_err(|e| e.to_string())?;
             match &identity.auth_method {
@@ -196,7 +230,25 @@ impl ConnectionPlan {
     }
 
     pub fn uses_askpass(&self) -> bool {
-        self.password_ref.is_some() || self.passphrase_ref.is_some()
+        self.password_ref.is_some()
+            || self.passphrase_ref.is_some()
+            || self.vault_password.is_some()
+    }
+
+    pub fn uses_vault_password(&self) -> bool {
+        self.vault_password.is_some()
+    }
+
+    pub fn prepare_vault_password_handoff(
+        &self,
+        lifetime: std::time::Duration,
+    ) -> std::io::Result<Option<crate::ssh_password_handoff::SshPasswordHandoff>> {
+        self.vault_password
+            .as_ref()
+            .map(|secret| {
+                crate::ssh_password_handoff::SshPasswordHandoff::new(secret.clone(), lifetime)
+            })
+            .transpose()
     }
 }
 

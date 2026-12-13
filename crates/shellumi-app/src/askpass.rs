@@ -1,6 +1,13 @@
 //! OpenSSH helper with separate credential and credential-free trust modes.
 use shellumi_core::connection::{askpass_reference, is_askpass_secret_supported, ConnectionPlan};
+use shellumi_core::{
+    ssh_password_handoff::{receive_ssh_password, SshPasswordHandoff, SshPasswordHandoffRevoker},
+    SecretString,
+};
 use shellumi_terminal::TerminalCommand;
+
+const VAULT_HANDOFF_PORT: &str = "SHELLUMI_ASKPASS_VAULT_PORT";
+const VAULT_HANDOFF_TICKET: &str = "SHELLUMI_ASKPASS_VAULT_TICKET";
 
 pub(super) fn executable() -> Result<String, String> {
     let executable = std::env::current_exe()
@@ -18,12 +25,21 @@ pub(super) fn executable() -> Result<String, String> {
 }
 
 pub(super) fn environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>, String> {
+    // Legacy consumers only accept a direct reference. Until they own a
+    // scoped handoff, fail closed rather than falling back to interactive auth.
+    if plan.uses_vault_password() {
+        return Err("This SSH launch path does not yet support vault passwords.".into());
+    }
+    environment_parts(plan)
+}
+
+fn environment_parts(plan: &ConnectionPlan) -> Result<Vec<(String, String)>, String> {
     tracing::debug!(
-        saved_password = plan.password_ref.is_some(),
+        saved_password = plan.uses_vault_password(),
         saved_passphrase = plan.passphrase_ref.is_some(),
         "Resolved OpenSSH credential helper policy"
     );
-    if !plan.uses_askpass() {
+    if plan.passphrase_ref.is_none() && !plan.uses_vault_password() {
         return Ok(Vec::new());
     }
     // The helper performs the secure-store lookup itself. Doing it here as
@@ -44,7 +60,7 @@ pub(super) fn environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>
         ),
     ];
     for (key, value) in [
-        ("SHELLUMI_ASKPASS_PASSWORD_REF", plan.password_ref.as_ref()),
+        ("SHELLUMI_ASKPASS_PASSWORD_REF", None),
         (
             "SHELLUMI_ASKPASS_PASSPHRASE_REF",
             plan.passphrase_ref.as_ref(),
@@ -57,6 +73,8 @@ pub(super) fn environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>
     env.push(("SSH_ASKPASS_PROMPT".into(), String::new()));
     env.push(("SHELLUMI_ASKPASS_TRUST_REPORT".into(), String::new()));
     env.push(("SHELLUMI_ASKPASS_TRUST_APPROVAL".into(), String::new()));
+    env.push((VAULT_HANDOFF_PORT.into(), String::new()));
+    env.push((VAULT_HANDOFF_TICKET.into(), String::new()));
     Ok(env)
 }
 pub(super) fn command(
@@ -70,6 +88,71 @@ pub(super) fn command(
     }
     Ok(command)
 }
+/// One SSH process, not a reusable environment. Retain this until the
+/// process finishes authenticating (or moves the resource into a PTY command).
+pub(crate) struct ProcessCredentials {
+    environment: Vec<(String, String)>,
+    handoff: Option<SshPasswordHandoff>,
+}
+
+impl ProcessCredentials {
+    pub(crate) fn environment(&self) -> &[(String, String)] {
+        &self.environment
+    }
+
+    pub(crate) fn into_sftp(self) -> shellumi_core::sftp::SftpProcessCredentials {
+        shellumi_core::sftp::SftpProcessCredentials {
+            environment: self.environment,
+            owner: self
+                .handoff
+                .map(|handoff| Box::new(handoff) as Box<dyn Send>),
+        }
+    }
+
+    pub(crate) fn attach(
+        self,
+        mut command: TerminalCommand,
+    ) -> (TerminalCommand, Option<SshPasswordHandoffRevoker>) {
+        for (key, value) in self.environment {
+            command = command.env(key, value);
+        }
+        if let Some(handoff) = self.handoff {
+            let revoker = handoff.revoker();
+            (command.with_launch_resource(handoff), Some(revoker))
+        } else {
+            (command, None)
+        }
+    }
+}
+
+/// Call only for a validated destination and a process within a live scope.
+pub(crate) fn process_credentials(plan: &ConnectionPlan) -> Result<ProcessCredentials, String> {
+    let mut environment = environment_parts(plan)?;
+    let handoff = plan
+        .prepare_vault_password_handoff(std::time::Duration::from_secs(45))
+        .map_err(|_| "Could not prepare the unlocked vault's SSH password.")?;
+    if let Some(handoff) = &handoff {
+        environment.retain(|(key, _)| key != VAULT_HANDOFF_PORT && key != VAULT_HANDOFF_TICKET);
+        environment.push((VAULT_HANDOFF_PORT.into(), handoff.port().to_string()));
+        environment.push((
+            VAULT_HANDOFF_TICKET.into(),
+            handoff.helper_ticket().expose_secret().to_owned(),
+        ));
+    }
+    Ok(ProcessCredentials {
+        environment,
+        handoff,
+    })
+}
+
+/// Only called after authorizing a foreground SSH operation and confirming trust.
+pub(super) fn authorized_foreground_ssh(
+    arguments: Vec<String>,
+    plan: &ConnectionPlan,
+) -> Result<(TerminalCommand, Option<SshPasswordHandoffRevoker>), String> {
+    Ok(process_credentials(plan)?.attach(TerminalCommand::new("ssh").args(arguments)))
+}
+
 pub(super) fn run() -> i32 {
     fn invoke() -> Result<(), String> {
         let env = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
@@ -84,22 +167,46 @@ pub(super) fn run() -> i32 {
         let prompt = std::env::args().nth(1).ok_or("Missing askpass prompt.")?;
         let target = env("SHELLUMI_ASKPASS_TARGET").ok_or("Missing authentication target.")?;
         let key = env("SHELLUMI_ASKPASS_KEY");
-        let password = env("SHELLUMI_ASKPASS_PASSWORD_REF");
         let passphrase = env("SHELLUMI_ASKPASS_PASSPHRASE_REF");
         let kind = env("SSH_ASKPASS_PROMPT");
-        let reference = askpass_reference(
-            &prompt,
-            kind.as_deref(),
-            &target,
-            key.as_deref(),
-            password.as_deref(),
-            passphrase.as_deref(),
-        )
-        .ok_or("Unsupported authentication prompt.")?;
-        let store = shellumi_core::default_credential_store();
-        let secret = shellumi_core::resolve_secret_from_ref(&*store, reference)
-            .map_err(|_| "Could not resolve credential.")?
-            .ok_or("Credential is unavailable.")?;
+        let secret = match (env(VAULT_HANDOFF_PORT), env(VAULT_HANDOFF_TICKET)) {
+            (Some(port), Some(ticket)) => {
+                // Handoff is deliberately password-only. Host trust, key passphrase,
+                // and keyboard-interactive prompts can never obtain a vault password.
+                if askpass_reference(
+                    &prompt,
+                    kind.as_deref(),
+                    &target,
+                    None,
+                    Some("password"),
+                    None,
+                ) != Some("password")
+                {
+                    return Err("Unsupported authentication prompt.".into());
+                }
+                let port = port
+                    .parse::<u16>()
+                    .map_err(|_| "Invalid vault password handoff.")?;
+                receive_ssh_password(port, &SecretString::new(ticket))
+                    .map_err(|_| "Vault password handoff expired or was revoked.")?
+            }
+            (None, None) => {
+                let reference = askpass_reference(
+                    &prompt,
+                    kind.as_deref(),
+                    &target,
+                    key.as_deref(),
+                    None,
+                    passphrase.as_deref(),
+                )
+                .ok_or("Unsupported authentication prompt.")?;
+                let store = shellumi_core::default_credential_store();
+                shellumi_core::resolve_secret_from_ref(&*store, reference)
+                    .map_err(|_| "Could not resolve credential.")?
+                    .ok_or("Credential is unavailable.")?
+            }
+            _ => return Err("Invalid vault password handoff.".into()),
+        };
         if !is_askpass_secret_supported(secret.expose_secret()) {
             return Err("Unsupported credential format.".into());
         }

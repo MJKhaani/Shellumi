@@ -244,6 +244,7 @@ impl Shellumi {
                         }
                         app.active_vault_id = vault_id_str;
                         app.drive_consent = None;
+                        app.drive_password_format_accepted = false;
                         app.selected_group = None;
                         app.conflict_modal = None;
                         app.sync_status = AppSyncStatus::LocalOnly;
@@ -287,6 +288,7 @@ impl Shellumi {
 
         // 1. Evict from active in-memory keys and clear decrypted recovery/replay state for this vault
         let _ = self.active_vault_keys.remove(&vault_id);
+        self.connection_ops.revoke_ssh_passwords_in_vault(&vault_id);
         self.cancel_shared_rdp_in_vault(&vault_id, cx);
         self.close_winrm_tabs(&vault_id, cx);
         self.revoke_terminal_monitor_vault(&vault_id);
@@ -315,6 +317,7 @@ impl Shellumi {
             self.invalidate_invitation_scope();
             self.selected_group = None;
             self.drive_consent = None;
+            self.drive_password_format_accepted = false;
             self.clear_shared_inventory_editor(cx);
             self.shared_desktop_projection = None;
             self.conflict_modal = None;

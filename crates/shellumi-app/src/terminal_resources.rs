@@ -199,6 +199,25 @@ struct TerminalPlan {
 struct BackgroundProbe {
     args: Arc<[String]>,
     environment: Arc<[(String, String)]>,
+    vault_plan: Option<Box<ConnectionPlan>>,
+}
+
+impl BackgroundProbe {
+    fn process_credentials(
+        &self,
+        cancel: &AtomicBool,
+    ) -> Result<Option<crate::askpass::ProcessCredentials>, CollectError> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(CollectError::Cancelled);
+        }
+        self.vault_plan
+            .as_ref()
+            .map(|plan| {
+                crate::askpass::process_credentials(plan)
+                    .map_err(|_| CollectError::BackgroundAuthentication)
+            })
+            .transpose()
+    }
 }
 
 impl std::fmt::Debug for BackgroundProbe {
@@ -675,8 +694,11 @@ fn background_probe(plan: &ConnectionPlan) -> Result<BackgroundProbe, CollectErr
         return Err(CollectError::BackgroundRouteUnsupported);
     }
     let credentials = plan.uses_askpass();
-    let environment =
-        crate::askpass::environment(plan).map_err(|_| CollectError::BackgroundAuthentication)?;
+    let environment = if plan.uses_vault_password() {
+        Vec::new()
+    } else {
+        crate::askpass::environment(plan).map_err(|_| CollectError::BackgroundAuthentication)?
+    };
     let mut args: Vec<String> = [
         "-F",
         "none",
@@ -718,7 +740,7 @@ fn background_probe(plan: &ConnectionPlan) -> Result<BackgroundProbe, CollectErr
             "BatchMode=yes"
         },
         "-o",
-        if plan.password_ref.is_some() {
+        if plan.password_ref.is_some() || plan.uses_vault_password() {
             "PasswordAuthentication=yes"
         } else {
             "PasswordAuthentication=no"
@@ -732,6 +754,7 @@ fn background_probe(plan: &ConnectionPlan) -> Result<BackgroundProbe, CollectErr
     Ok(BackgroundProbe {
         args: args.into(),
         environment: environment.into(),
+        vault_plan: plan.uses_vault_password().then(|| Box::new(plan.clone())),
     })
 }
 
@@ -1002,13 +1025,20 @@ fn collect_cisco(
     cancel: &AtomicBool,
 ) -> Result<(Instant, Counters, Option<CiscoOs>), CollectError> {
     collect_cisco_from(detected, |script| {
+        // Version detection and sampling use different SSH children. Never
+        // reuse a one-use ticket, including on the first poll.
+        let credentials = background.process_credentials(cancel)?;
         capture_probe(
             &background.args,
             ProbeInput::CiscoCli(script),
             CISCO_MAX_OUTPUT,
             CISCO_PROBE_TIMEOUT,
             cancel,
-            Some(&background.environment),
+            Some(
+                credentials
+                    .as_ref()
+                    .map_or(&background.environment, |values| values.environment()),
+            ),
         )
     })
 }
@@ -1174,6 +1204,7 @@ impl Shellumi {
     ) {
         let args = match &socket {
             Some(socket) => Ok(socket.probe_args(&plan.destination)),
+            None if plan.uses_vault_password() => Err(CollectError::BackgroundAuthentication),
             None => probe_arguments(plan).map(Arc::from),
         };
         let background = shellumi_core::host_logo::separate_ssh_monitor(
@@ -1444,13 +1475,21 @@ impl Shellumi {
                                 return collect_cisco(&background, cisco_os, &request_cancel);
                             }
                             collect_from(|command| {
+                                let credentials =
+                                    background.process_credentials(&request_cancel)?;
                                 probe_output_with_env(
                                     &background.args,
                                     command,
                                     MAX_OUTPUT,
                                     PROBE_TIMEOUT,
                                     &request_cancel,
-                                    Some(&background.environment),
+                                    Some(
+                                        credentials
+                                            .as_ref()
+                                            .map_or(&background.environment, |values| {
+                                                values.environment()
+                                            }),
+                                    ),
                                 )
                             })
                             .map(|(at, counters)| (at, counters, None))
@@ -2170,6 +2209,53 @@ mod tests {
             Reading::between(previous.as_ref(), then, &current).network,
             None
         );
+    }
+
+    #[test]
+    fn separate_vault_ssh_probes_get_fresh_tickets_and_stop_when_cancelled() {
+        let plan = ConnectionPlan::new_vault_password(
+            SshDestination::new("fixture.invalid", "operator", 22).unwrap(),
+            None,
+            shellumi_core::SecretString::new("fixture-monitor-password".into()),
+        )
+        .unwrap();
+        let background = background_probe(&plan).unwrap();
+        // The schedule retains no live helper ticket.
+        assert!(background.environment.is_empty());
+        let cancel = AtomicBool::new(false);
+        for _ in 0..2 {
+            let prepared = background.process_credentials(&cancel).unwrap().unwrap();
+            let port = prepared
+                .environment()
+                .iter()
+                .find(|(name, _)| name == "SHELLUMI_ASKPASS_VAULT_PORT")
+                .unwrap()
+                .1
+                .parse()
+                .unwrap();
+            let ticket = prepared
+                .environment()
+                .iter()
+                .find(|(name, _)| name == "SHELLUMI_ASKPASS_VAULT_TICKET")
+                .unwrap()
+                .1
+                .clone();
+            let ticket = shellumi_core::SecretString::new(ticket);
+            assert_eq!(
+                shellumi_core::ssh_password_handoff::receive_ssh_password(port, &ticket)
+                    .unwrap()
+                    .expose_secret(),
+                "fixture-monitor-password"
+            );
+            assert!(
+                shellumi_core::ssh_password_handoff::receive_ssh_password(port, &ticket).is_err()
+            );
+        }
+        cancel.store(true, Ordering::Release);
+        assert!(matches!(
+            background.process_credentials(&cancel),
+            Err(CollectError::Cancelled)
+        ));
     }
 
     #[test]

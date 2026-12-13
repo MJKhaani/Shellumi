@@ -245,8 +245,12 @@ impl Shellumi {
         let kind = identity.auth_method.to_string();
         let credential_status = if imported {
             "Encrypted key in personal vault"
+        } else if identity.password_secret_ref.as_deref()
+            == Some(shellumi_storage::VAULT_IDENTITY_PASSWORD_MARKER)
+        {
+            "Password saved in this encrypted vault"
         } else if identity.password_secret_ref.is_some() {
-            "Password saved in the system credential store"
+            "Old device password is not used. Edit and re-enter the password."
         } else if identity.key_path.is_some() {
             "Key file linked on this device"
         } else if matches!(&identity.auth_method, shellumi_core::AuthMethod::Agent) {
@@ -467,7 +471,7 @@ impl Shellumi {
                         modal.password.clone(),
                     ))
                     .child(caption(if is_create {
-                        "The password is saved in this device’s system credential store."
+                        "New passwords are saved in the active encrypted vault."
                     } else {
                         "A blank password keeps the saved credential."
                     }));

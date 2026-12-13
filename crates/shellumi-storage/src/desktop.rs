@@ -1394,7 +1394,6 @@ pub async fn resolve_remote_desktop_auth_with_key(
     }
     let cred_store = shellumi_core::default_credential_store();
     let resolved = resolve_protocol_auth(&store, &host, cred_store.as_ref()).await?;
-    let vault_store = shellumi_core::VaultCredentialStore::new(&*cred_store, &store.host_vault_id);
     if let Some(ident) = resolved.identity {
         let explicit = host.destination.username();
         let uname = if proto == shellumi_core::ConnectionProtocol::Rdp
@@ -1410,10 +1409,30 @@ pub async fn resolve_remote_desktop_auth_with_key(
             Some(ident.username.clone())
         };
         let pwd = match ident.password_secret_ref.as_deref() {
-            Some(r) => vault_store
-                .resolve(r)
-                .map_err(|e| e.to_string())?
-                .map(|s| s.expose_secret().to_string()),
+            Some(crate::VAULT_IDENTITY_PASSWORD_MARKER) => {
+                if !matches!(
+                    resolved.source,
+                    ResolvedAuthSource::SavedIdentity(_) | ResolvedAuthSource::InheritedGroup(_)
+                ) {
+                    return Err("This credential must belong to a saved vault identity.".into());
+                }
+                Some(
+                    store
+                        .resolve_active_identity_password(
+                            ident.id,
+                            &ident.username,
+                            resolved_key.as_ref(),
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .expose_secret()
+                        .to_owned(),
+                )
+            }
+            Some(_) => {
+                tracing::debug!("Ignoring a retired device-stored remote desktop password");
+                return Ok((uname, None, ResolvedAuthSource::AskOnConnect));
+            }
             None => None,
         };
         Ok((uname, pwd, resolved.source))
@@ -1518,16 +1537,7 @@ async fn resolve_saved_ssh_launch(
         .await
         .map_err(|e| e.to_string())?
         .ok_or("Host no longer exists.")?;
-    resolve_ssh_launch(
-        &store,
-        &host,
-        if interactive {
-            resolved_key.as_ref()
-        } else {
-            None
-        },
-    )
-    .await
+    resolve_ssh_launch(&store, &host, resolved_key.as_ref(), interactive).await
 }
 
 /// Resolve SSH credentials from a host already loaded from this open vault.
@@ -1535,8 +1545,9 @@ async fn resolve_saved_ssh_launch(
 pub async fn resolve_ssh_for_saved_host(
     store: &HostStore,
     host: &crate::SavedHost,
+    key: Option<&shellumi_core::VaultKey>,
 ) -> Result<shellumi_core::connection::ConnectionPlan, String> {
-    match resolve_ssh_launch(store, host, None).await? {
+    match resolve_ssh_launch(store, host, key, false).await? {
         SavedSshLaunch::Standard(plan) => Ok(*plan),
         SavedSshLaunch::Imported(_) => Err(IMPORTED_SSH_UNSUPPORTED.into()),
     }
@@ -1545,13 +1556,32 @@ pub async fn resolve_ssh_for_saved_host(
 async fn resolve_ssh_launch(
     store: &HostStore,
     host: &crate::SavedHost,
-    interactive_key: Option<&shellumi_core::VaultKey>,
+    key: Option<&shellumi_core::VaultKey>,
+    interactive: bool,
 ) -> Result<SavedSshLaunch, String> {
     let proto = host.protocol();
     if proto != shellumi_core::ConnectionProtocol::Ssh
         && proto != shellumi_core::ConnectionProtocol::Mosh
     {
         return Err("The selected host does not use SSH authentication.".into());
+    }
+    let legacy_rsa =
+        shellumi_core::connection::legacy_rsa_host_key_enabled(host.protocol_config.as_deref());
+    if crate::host_password::has_marker(host.protocol_config.as_deref()) {
+        if host.auth_dependency_unresolved {
+            return Err("The host has an unresolved authentication dependency.".into());
+        }
+        let password = store
+            .resolve_vault_host_password(host, key)
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or("The vault host password is missing.")?;
+        return shellumi_core::connection::ConnectionPlan::new_vault_password(
+            host.destination.clone(),
+            host.jump_host.as_deref(),
+            password,
+        )
+        .map(|plan| SavedSshLaunch::Standard(Box::new(plan.with_legacy_rsa_host_key(legacy_rsa))));
     }
     let cred_store = shellumi_core::default_credential_store();
     let resolved = resolve_protocol_auth(store, host, cred_store.as_ref()).await?;
@@ -1582,6 +1612,14 @@ async fn resolve_ssh_launch(
             .map_err(|_| "Identity path is not valid UTF-8.".into())
     }
     if let Some(identity) = &mut identity {
+        if identity
+            .password_secret_ref
+            .as_deref()
+            .is_some_and(|reference| reference != crate::VAULT_IDENTITY_PASSWORD_MARKER)
+        {
+            tracing::debug!("Ignoring a retired device-stored SSH password");
+            identity.password_secret_ref = None;
+        }
         if let Some(path) = &identity.key_path {
             identity.key_path = Some(absolute(path)?);
         }
@@ -1615,13 +1653,36 @@ async fn resolve_ssh_launch(
         identity.as_ref(),
     )
     .map_err(|e| e.to_string())?;
-    let legacy_rsa =
-        shellumi_core::connection::legacy_rsa_host_key_enabled(host.protocol_config.as_deref());
+    if let Some(identity) = identity.as_ref().filter(|identity| {
+        identity.password_secret_ref.as_deref() == Some(crate::VAULT_IDENTITY_PASSWORD_MARKER)
+    }) {
+        if !matches!(
+            resolved.source,
+            ResolvedAuthSource::SavedIdentity(_) | ResolvedAuthSource::InheritedGroup(_)
+        ) {
+            return Err("This password requires a saved identity in the active vault.".into());
+        }
+        if destination.username() != identity.username {
+            return Err(
+                "The effective SSH username must match the saved vault password identity.".into(),
+            );
+        }
+        let password = store
+            .resolve_active_identity_password(identity.id, &identity.username, key)
+            .await
+            .map_err(|error| error.to_string())?;
+        return shellumi_core::connection::ConnectionPlan::new_vault_password(
+            destination,
+            host.jump_host.as_deref(),
+            password,
+        )
+        .map(|plan| SavedSshLaunch::Standard(Box::new(plan.with_legacy_rsa_host_key(legacy_rsa))));
+    }
     if let Some(identity) = identity
         .as_ref()
         .filter(|value| crate::portable_ssh_keys::is_portable_ssh_method(&value.auth_method))
     {
-        let Some(key) = interactive_key else {
+        let Some(key) = key.filter(|_| interactive) else {
             tracing::debug!("Imported SSH key is unavailable for this connection mode");
             return Err(IMPORTED_SSH_UNSUPPORTED.into());
         };
@@ -1659,6 +1720,124 @@ async fn resolve_ssh_launch(
 mod connection_tests {
     use super::*;
     use shellumi_core::{AuthMethod, HostGroup, NewIdentity, SshDestination};
+
+    #[tokio::test]
+    async fn direct_ssh_and_inherited_password_resolve_without_a_keychain_reference() {
+        use shellumi_core::{
+            EphemeralCredentialStore, SecretString, VaultCredentialStore, VaultKey,
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("ssh-passwords.db");
+        let path = path.to_str().unwrap();
+        let key = VaultKey::generate().unwrap();
+        let password = SecretString::new("synthetic-ssh-vault-password".into());
+        let target = SshDestination::new("device.invalid", "operator", 22).unwrap();
+        let mut store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        let backend = EphemeralCredentialStore::new();
+        let direct_ref = VaultCredentialStore::new(&backend, store.vault_id())
+            .store_unique("host-password", password.expose_secret())
+            .unwrap();
+        let cfg = serde_json::json!({ "host_secret_ref": direct_ref }).to_string();
+        let direct_id = store
+            .add_full(
+                "direct",
+                &target,
+                None,
+                &[],
+                None,
+                None,
+                "ssh",
+                Some(&cfg),
+                None,
+            )
+            .await
+            .unwrap();
+        let legacy = store.get_host(direct_id).await.unwrap().unwrap();
+        let plan = resolve_ssh_for_saved_host(&store, &legacy, Some(&key))
+            .await
+            .unwrap();
+        assert!(plan.password_ref.is_none());
+        assert!(!plan.uses_vault_password());
+        let missing_backend = EphemeralCredentialStore::new();
+        assert!(store
+            .migrate_legacy_direct_host_password(direct_id, &key, &missing_backend)
+            .await
+            .is_err());
+        assert_eq!(
+            store
+                .get_host(direct_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .protocol_config
+                .as_deref(),
+            Some(cfg.as_str())
+        );
+        assert!(store
+            .migrate_legacy_direct_host_password(direct_id, &key, &backend)
+            .await
+            .unwrap());
+        assert!(store.is_credential_ref_in_use(&direct_ref).await.unwrap());
+        assert!(store
+            .migrate_legacy_direct_host_password(direct_id, &key, &missing_backend)
+            .await
+            .unwrap());
+        let mut ident =
+            NewIdentity::new("Inherited fixture", "operator", AuthMethod::Password).unwrap();
+        ident.password_secret_ref = Some(
+            VaultCredentialStore::new(&backend, store.vault_id())
+                .store_unique("password", password.expose_secret())
+                .unwrap(),
+        );
+        let id = store.create_identity(&ident).await.unwrap();
+        assert!(store
+            .stage_legacy_identity_password(id, &key, &backend)
+            .await
+            .unwrap());
+        assert!(store
+            .activate_staged_identity_password(id, &key)
+            .await
+            .unwrap());
+        store
+            .add_group(
+                &HostGroup::new("Fleet", None, None, &[])
+                    .unwrap()
+                    .with_identity_id(Some(id)),
+            )
+            .await
+            .unwrap();
+        let inherited_id = store
+            .add_full(
+                "inherited",
+                &target,
+                Some("Fleet"),
+                &[],
+                None,
+                None,
+                "ssh",
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        for id in [direct_id, inherited_id] {
+            let host = store.get_host(id).await.unwrap().unwrap();
+            assert!(resolve_ssh_for_saved_host(&store, &host, None)
+                .await
+                .is_err());
+            let plan = resolve_ssh_for_saved_host(&store, &host, Some(&key))
+                .await
+                .unwrap();
+            assert!(plan.uses_vault_password());
+            assert!(plan.password_ref.is_none());
+            assert_eq!(plan.destination, target);
+            assert!(plan
+                .ssh_arguments
+                .iter()
+                .any(|arg| arg == "StrictHostKeyChecking=yes"));
+            assert!(!format!("{plan:?}").contains(password.expose_secret()));
+        }
+    }
 
     #[tokio::test]
     async fn connection_resolution_reopens_database_and_applies_host_over_group_identity() {
@@ -1719,7 +1898,7 @@ mod connection_tests {
             .await
             .unwrap();
         let cached_host = store.get_host(explicit).await.unwrap().unwrap();
-        let open_vault_plan = resolve_ssh_for_saved_host(&store, &cached_host)
+        let open_vault_plan = resolve_ssh_for_saved_host(&store, &cached_host, None)
             .await
             .unwrap();
         drop(store);

@@ -278,6 +278,13 @@ impl SyncVault {
     /// until its reader, dependency checks, and mixed-client plan are available.
     pub(super) fn validate_drive_format(&self) -> Result<(), SyncError> {
         self.validate_snapshot_version()?;
+        if self.schema_version == crate::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+            && self.key_envelope.is_none()
+        {
+            return Err(protocol_error(
+                "Password-capable Drive publications require a portable vault key.",
+            ));
+        }
         if self
             .cloud_state
             .as_ref()

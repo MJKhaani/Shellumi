@@ -7,9 +7,26 @@ use shellumi_core::{connection::ConnectionPlan, workspace::WorkspaceSplitTree};
 struct WorkspaceLaunch {
     launch: TerminalLaunch,
     adjunct: Option<(ConnectionPlan, Option<MonitorSocket>)>,
+    vault_password_launch: Option<ScopedWorkspacePassword>,
+}
+
+enum ScopedWorkspacePassword {
+    Ssh {
+        host_id: i64,
+    },
+    Mosh {
+        host_id: i64,
+        plan: Box<ConnectionPlan>,
+        config: MoshConfig,
+    },
+    Sftp {
+        host_id: i64,
+        plan: Box<ConnectionPlan>,
+    },
 }
 
 enum PreparedWorkspacePane {
+    VaultPassword(ScopedWorkspacePassword),
     Command(TerminalCommand),
     Serial(SerialConfig),
     SavedSsh {
@@ -23,6 +40,7 @@ const WORKSPACE_LOADING: &str = "Loading workspace…";
 const WORKSPACE_CHECKING_SSH: &str = "Checking workspace SSH hosts…";
 
 enum RunningWorkspacePane {
+    VaultPassword(ScopedWorkspacePassword),
     Launch(TerminalLaunch),
     SavedSsh {
         host_id: i64,
@@ -228,9 +246,12 @@ impl Shellumi {
         let allow_legacy = self.desktop.preferences.allow_legacy_ssh_algorithms;
         let mut ssh_ops = std::collections::BTreeMap::new();
         for host_id in ws.sessions.iter().filter_map(|session| {
-            (session.kind == WorkspaceSessionKind::Ssh)
-                .then_some(session.host_id)
-                .flatten()
+            matches!(
+                session.kind,
+                WorkspaceSessionKind::Ssh | WorkspaceSessionKind::Mosh | WorkspaceSessionKind::Sftp
+            )
+            .then_some(session.host_id)
+            .flatten()
         }) {
             ssh_ops
                 .entry(host_id)
@@ -310,7 +331,12 @@ impl Shellumi {
                         continue;
                     }
                     let mut plan = if let Some(host) = host {
-                        shellumi_storage::desktop::resolve_ssh_for_saved_host(&store, host).await?
+                        shellumi_storage::desktop::resolve_ssh_for_saved_host(
+                            &store,
+                            host,
+                            active_key.as_ref(),
+                        )
+                        .await?
                     } else {
                         shellumi_core::connection::ConnectionPlan::new(
                             session
@@ -328,6 +354,16 @@ impl Shellumi {
                             .as_deref()
                             .and_then(|json| serde_json::from_str::<MoshConfig>(json).ok())
                             .unwrap_or_default();
+                        if plan.uses_vault_password() {
+                            panes.push(PreparedWorkspacePane::VaultPassword(
+                                ScopedWorkspacePassword::Mosh {
+                                    host_id: host.id,
+                                    plan: Box::new(plan),
+                                    config,
+                                },
+                            ));
+                            continue;
+                        }
                         panes.push(PreparedWorkspacePane::Command(
                             super::terminal::build_mosh_terminal_command(&plan, &config, |plan| {
                                 crate::askpass::environment(plan).map_err(|error| error.to_string())
@@ -361,6 +397,17 @@ impl Shellumi {
                     } else {
                         ("ssh", plan.ssh_arguments.clone())
                     };
+                    if session.kind == WorkspaceSessionKind::Sftp && plan.uses_vault_password() {
+                        panes.push(PreparedWorkspacePane::VaultPassword(
+                            ScopedWorkspacePassword::Sftp {
+                                host_id: session
+                                    .host_id
+                                    .ok_or("The workspace SFTP password requires a saved host.")?,
+                                plan: Box::new(plan),
+                            },
+                        ));
+                        continue;
+                    }
                     panes.push(PreparedWorkspacePane::Command(askpass::command(
                         program, args, &plan,
                     )?));
@@ -406,6 +453,9 @@ impl Shellumi {
                     let mut running = Vec::new();
                     for pane in remaining.by_ref().take(WORKSPACE_SSH_CHECK_LIMIT) {
                         running.push(match pane {
+                            PreparedWorkspacePane::VaultPassword(password) => {
+                                RunningWorkspacePane::VaultPassword(password)
+                            }
                             PreparedWorkspacePane::Command(command) => {
                                 RunningWorkspacePane::Launch(command.into())
                             }
@@ -441,10 +491,18 @@ impl Shellumi {
                     }
                     for pane in running {
                         match pane {
+                            RunningWorkspacePane::VaultPassword(launch) => {
+                                commands.push(WorkspaceLaunch {
+                                    launch: TerminalCommand::new("").into(),
+                                    adjunct: None,
+                                    vault_password_launch: Some(launch),
+                                })
+                            }
                             RunningWorkspacePane::Launch(launch) => {
                                 commands.push(WorkspaceLaunch {
                                     launch,
                                     adjunct: None,
+                                    vault_password_launch: None,
                                 })
                             }
                             RunningWorkspacePane::SavedSsh { host_id, check } => {
@@ -461,6 +519,17 @@ impl Shellumi {
                                     prechecked, &handle, &app, op, cx,
                                 )
                                 .await?;
+                                if plan.uses_vault_password() {
+                                    let socket = MonitorSocket::prepare(&plan);
+                                    commands.push(WorkspaceLaunch {
+                                        launch: TerminalCommand::new("").into(),
+                                        adjunct: Some((plan, socket)),
+                                        vault_password_launch: Some(ScopedWorkspacePassword::Ssh {
+                                            host_id,
+                                        }),
+                                    });
+                                    continue;
+                                }
                                 let launch = cx
                                     .background_executor()
                                     .spawn(async move {
@@ -473,6 +542,7 @@ impl Shellumi {
                                         Ok::<_, String>(WorkspaceLaunch {
                                             launch,
                                             adjunct: Some((plan, socket)),
+                                            vault_password_launch: None,
                                         })
                                     })
                                     .await?;
@@ -505,6 +575,51 @@ impl Shellumi {
                         tracing::warn!("Discarded stale workspace launch");
                         return;
                     }
+                    let result = result.and_then(|mut commands| {
+                        for pane in &mut commands {
+                            if let Some(password) = pane.vault_password_launch.take() {
+                                let (host_id, (command, handoff)) = match password {
+                                    ScopedWorkspacePassword::Ssh { host_id } => {
+                                        let (plan, socket) = pane
+                                            .adjunct
+                                            .as_ref()
+                                            .ok_or("Missing SSH launch plan.")?;
+                                        let mut args = plan.ssh_arguments.clone();
+                                        if let Some(socket) = socket {
+                                            socket.foreground_args(&mut args);
+                                        }
+                                        (host_id, askpass::authorized_foreground_ssh(args, plan)?)
+                                    }
+                                    ScopedWorkspacePassword::Mosh {
+                                        host_id,
+                                        plan,
+                                        config,
+                                    } => (
+                                        host_id,
+                                        super::terminal::prepare_mosh_terminal_command(
+                                            &plan, &config,
+                                        )?,
+                                    ),
+                                    ScopedWorkspacePassword::Sftp { host_id, plan } => {
+                                        let command = TerminalCommand::new("sftp")
+                                            .args(plan.sftp_arguments.clone());
+                                        (
+                                            host_id,
+                                            askpass::process_credentials(&plan)?.attach(command),
+                                        )
+                                    }
+                                };
+                                let op = ssh_ops
+                                    .get(&host_id)
+                                    .ok_or("Missing saved SSH connection scope.")?;
+                                if let Some(handoff) = handoff {
+                                    app.connection_ops.track_ssh_password_handoff(op, handoff)?;
+                                }
+                                pane.launch = command.into();
+                            }
+                        }
+                        Ok(commands)
+                    });
                     match result {
                         Ok(commands) => {
                             app.desktop.message = None;
