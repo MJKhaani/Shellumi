@@ -26,7 +26,7 @@ traffic lights while they are visible.
 
 ## Inventory toolbars
 
-In Hosts, Keychain, Port Forwarding, Snippets, Workspaces, Known Hosts and Session Logs, use the left side for creation or the primary library action. View, filter, sort and other secondary controls are compact on the right. Hover over an icon to see its action; the List/Grid toggle also tells you which view is active. Session Logs opens directly to the recordings library; playback has a Back control above the replay instead of a footer. SFTP and Active Transfers keep their own controls.
+In Hosts, Keychain, Port Forwarding, Snippets, Workspaces, Known Hosts and Session Logs, use the left side for creation or the primary library action. View, filter, sort and other secondary controls are compact on the right. Keychain, Known Hosts, and Session Logs keep the filter directly to the left of List/Grid. Hover over an icon to see its action; the List/Grid toggle also tells you which view is active. Session Logs opens directly to the recordings library; playback has a Back control above the replay instead of a footer. SFTP and Active Transfers keep their own controls.
 
 ## Navigation, Draft Guards & Dialogs
 

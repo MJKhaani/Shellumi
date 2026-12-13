@@ -81,7 +81,7 @@ pub fn verify_host_grid_labels(cx: &mut App) {
         .unwrap();
 }
 
-type ToolbarBounds = [[Option<Bounds<gpui::Pixels>>; 2]; 2];
+type ToolbarBounds = [[Option<Bounds<gpui::Pixels>>; 3]; 2];
 
 #[derive(Default)]
 struct InventoryToolbarFixture {
@@ -104,7 +104,10 @@ impl Render for InventoryToolbarFixture {
             app = app.child(div().w(px(width)).child(inventory_toolbar(
                 ("test-inventory-toolbar", row),
                 marker(0, 200.0),
-                marker(1, 116.0),
+                shellumi_ui::components::inventory_toolbar::filter_and_view(
+                    marker(1, 200.0),
+                    marker(2, 32.0),
+                ),
             )));
         }
         app
@@ -129,12 +132,20 @@ pub fn verify_inventory_toolbar_layout(cx: &mut App) {
         .unwrap();
     handle
         .update(cx, |fixture, window, _| {
-            let [[left, right], [narrow_left, narrow_right]] =
+            let [[left, filter, right], [narrow_left, narrow_filter, narrow_right]] =
                 fixture.bounds.borrow().map(|row| row.map(Option::unwrap));
             assert_eq!(left.origin.y, right.origin.y);
-            assert!(left.right() + px(100.0) < right.origin.x);
+            assert!(left.right() + px(100.0) < filter.origin.x);
             assert_eq!(left.origin.x, narrow_left.origin.x);
             assert!(narrow_left.bottom() <= narrow_right.origin.y);
+            for (filter, view) in [(filter, right), (narrow_filter, narrow_right)] {
+                assert_eq!(
+                    filter.origin.y, view.origin.y,
+                    "keep filter and view on one row"
+                );
+                assert!((px(1.0)..=px(12.0)).contains(&(view.left() - filter.right())));
+            }
+            println!("INVENTORY_FILTER_STAYS_BESIDE_VIEW_OPTIONS");
             // The wrapped line can place its auto margin one flex gap
             // differently. Both sets of controls must hug the padded right
             // edge rather than follow the creation group to the left.

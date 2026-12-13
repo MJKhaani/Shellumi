@@ -12,6 +12,7 @@ use shellumi_core::SessionRecordingSummary;
 use shellumi_ui::{
     components::{
         button::{AppButton, ButtonSize, ButtonVariant},
+        inventory_toolbar::filter_and_view,
         notice::{notice_card, NoticeKind},
     },
     theme::{rgb, text_primary},
@@ -52,18 +53,21 @@ impl Shellumi {
                 ),
             action_group().when(viewer.is_some() && !replaying, |right| {
                 right
+                    .child(filter_and_view(
+                        self.desktop.recording_search.clone(),
+                        inventory_view_toggle(
+                            "recordings-view-toggle",
+                            list,
+                            crate::app_appearance::InventorySection::Recordings,
+                            cx,
+                        ),
+                    ))
                     .child(
                         icon_button("recordings-refresh", "refresh", "Refresh recordings")
                             .on_click(
                                 cx.listener(|app, _, _, cx| app.refresh_session_recordings(cx)),
                             ),
                     )
-                    .child(inventory_view_toggle(
-                        "recordings-view-toggle",
-                        list,
-                        crate::app_appearance::InventorySection::Recordings,
-                        cx,
-                    ))
             }),
         );
         let mut content = div()
@@ -249,17 +253,6 @@ impl Shellumi {
             .flex_col()
             .bg(rgb(MacTheme::CONTENT_BG))
             .child(toolbar)
-            .when(
-                viewer.is_some_and(|state| !replaying && !state.recordings.is_empty()),
-                |page| {
-                    page.child(
-                        div()
-                            .px_6()
-                            .py_2()
-                            .child(self.desktop.recording_search.clone()),
-                    )
-                },
-            )
             .child(content)
     }
 

@@ -98,11 +98,10 @@ impl DesktopUi {
     pub fn new(cx: &mut Context<Shellumi>) -> Self {
         let search = cx.new(|cx| TextInput::new(cx, "", "Search snippets…"));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
-        let recording_search = cx.new(|cx| TextInput::new(cx, "", "Search session recordings…"));
+        let recording_search = cx.new(|cx| TextInput::new(cx, "", "Filter recordings…"));
         cx.observe(&recording_search, |_, _, cx| cx.notify())
             .detach();
-        let inventory_search =
-            cx.new(|cx| TextInput::new(cx, "", "Filter keys, identities or known hosts…"));
+        let inventory_search = cx.new(|cx| TextInput::new(cx, "", "Filter inventory…"));
         cx.observe(&inventory_search, |_, _, cx| cx.notify())
             .detach();
         let settings_search = cx.new(|cx| TextInput::new(cx, "", "Search settings…"));

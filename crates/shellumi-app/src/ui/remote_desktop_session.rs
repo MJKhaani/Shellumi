@@ -806,7 +806,6 @@ impl Shellumi {
                 .flex()
                 .items_start()
                 .gap_2()
-                .py_1()
                 .text_xs()
                 .child(
                     div()
@@ -827,7 +826,7 @@ impl Shellumi {
 
         let diagnostics = || {
             panel_group()
-                .gap_1()
+                .gap_0p5()
                 .child(spec_row(
                     "Protocol Engine",
                     if is_vnc {

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Tighten remote desktop telemetry rows, make the Quick Connect submit icon-only, and place filters before view options in Keychain, Known Hosts, and Session Logs.
 - Keep the terminal monitoring lane and graph slots stable when the first sample arrives.
 - Draw button icons from bundled vector artwork instead of an icon font.
 - Move shell hook setup, prompt diagnostics, and autocomplete examples into the Shell Integration category in Settings.

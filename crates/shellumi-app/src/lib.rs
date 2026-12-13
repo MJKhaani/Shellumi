@@ -4099,25 +4099,15 @@ impl Shellumi {
                     .child(self.quick_connect_input.clone()),
             )
             .child(
-                shellumi_ui::components::button::AppButton::control(
+                shellumi_ui::components::button::AppButton::compact_toolbar(
                     "hosts-quick-connect-submit",
+                    ui::icon::Icon::new(ui::icon::IconName::Connect).size(16.0),
+                    "Connect",
                     shellumi_ui::components::button::ButtonVariant::Primary,
-                    shellumi_ui::components::button::ButtonSize::Sm,
                     false,
                 )
-                .on_click(cx.listener(|app, _, window, cx| app.quick_connect(window, cx)))
-                .child(
-                    if let Some(icon_path) = resolve_icon_path("connect", false, 48) {
-                        div()
-                            .w(px(18.0))
-                            .h(px(18.0))
-                            .child(gpui::img(icon_path).size_full())
-                            .into_any_element()
-                    } else {
-                        div().into_any_element()
-                    },
-                )
-                .child("Connect"),
+                .tab_index(0)
+                .on_click(cx.listener(|app, _, window, cx| app.quick_connect(window, cx))),
             )
     }
 

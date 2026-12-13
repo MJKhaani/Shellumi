@@ -1,7 +1,7 @@
 //! Shared two-sided toolbar for desktop inventory views.
 
 use crate::theme::{rgb, ShellumiTheme};
-use gpui::{div, prelude::*, Div, ElementId, Stateful};
+use gpui::{div, prelude::*, px, Div, ElementId, Stateful};
 
 /// Creation and library actions stay left; compact view controls stay right.
 /// Keep the groups aligned to their respective edges even if they wrap.
@@ -28,4 +28,17 @@ pub fn inventory_toolbar(
 /// Preserve the common spacing when actions need to wrap within a group.
 pub fn action_group() -> Div {
     div().flex().flex_wrap().items_center().gap_2()
+}
+
+/// Keep a search field immediately to the left of its view control, even when
+/// the surrounding toolbar wraps actions onto another row.
+pub fn filter_and_view(filter: impl IntoElement, view: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .max_w_full()
+        .child(div().w(px(200.0)).min_w_0().child(filter))
+        .child(view)
 }

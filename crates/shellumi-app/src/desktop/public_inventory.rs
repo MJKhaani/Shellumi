@@ -242,7 +242,10 @@ impl Shellumi {
             app_appearance::InventorySection,
             ui::icon::{Icon, IconName},
         };
-        use shellumi_ui::components::button::{AppButton, ButtonVariant};
+        use shellumi_ui::components::{
+            button::{AppButton, ButtonVariant},
+            inventory_toolbar::filter_and_view,
+        };
 
         let public_empty = |icon, title, detail| match self.desktop.public_inventory_ready {
             None => div().p_4().child(muted("Reading local SSH records…")),
@@ -256,19 +259,22 @@ impl Shellumi {
             ),
         };
         let inventory_controls = action_group()
-            .child(inventory_view_toggle(
-                if keys {
-                    "keychain-grid-btn"
-                } else {
-                    "known-hosts-grid-btn"
-                },
-                list_mode,
-                if keys {
-                    InventorySection::Keychain
-                } else {
-                    InventorySection::KnownHosts
-                },
-                cx,
+            .child(filter_and_view(
+                self.desktop.inventory_search.clone(),
+                inventory_view_toggle(
+                    if keys {
+                        "keychain-grid-btn"
+                    } else {
+                        "known-hosts-grid-btn"
+                    },
+                    list_mode,
+                    if keys {
+                        InventorySection::Keychain
+                    } else {
+                        InventorySection::KnownHosts
+                    },
+                    cx,
+                ),
             ))
             .child(
                 AppButton::responsive_toolbar(
@@ -738,12 +744,6 @@ impl Shellumi {
                     self.fido_scope_is_current()
                         .then(|| self.fido_enrollment_card(cx)),
                 )
-                .child(
-                    div()
-                        .px_6()
-                        .py_2()
-                        .child(self.desktop.inventory_search.clone()),
-                )
                 .child(content_scroll)
         } else {
             // Known Hosts view
@@ -879,12 +879,6 @@ impl Shellumi {
                 .flex_col()
                 .bg(rgb(MacTheme::CONTENT_BG))
                 .child(action_bar)
-                .child(
-                    div()
-                        .px_6()
-                        .py_2()
-                        .child(self.desktop.inventory_search.clone()),
-                )
                 .child(content_scroll)
         }
     }
