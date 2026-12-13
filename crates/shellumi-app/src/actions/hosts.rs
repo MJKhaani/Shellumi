@@ -97,22 +97,6 @@ impl Shellumi {
             .flatten()
     }
 
-    fn host_group_defaults(&self, name: &str) -> Option<shellumi_core::HostGroup> {
-        let groups = &self.desktop.groups;
-        let current = groups.iter().find(|g| g.name == name)?;
-        let mut effective = current.clone();
-        let mut parent = current.parent_group.as_deref();
-        for _ in 0..64 {
-            let Some(name) = parent else {
-                return Some(effective);
-            };
-            let group = groups.iter().find(|g| g.name == name)?;
-            effective.inherit_from(group);
-            parent = group.parent_group.as_deref();
-        }
-        None
-    }
-
     pub(crate) fn host_group_identity(
         &self,
         form: &crate::HostForm,
@@ -122,13 +106,21 @@ impl Shellumi {
         if !caps.allows_group_inheritance {
             return None;
         }
-        let group = self.match_host_group(form.group.read(cx).value().trim())?;
-        let id = self
-            .host_group_defaults(&group.name)?
-            .identity_for_protocol(form.protocol)?;
-        self.identities
-            .iter()
-            .find(|i| i.id == id && caps.is_auth_method_compatible(&i.auth_method))
+        let mut group = self.match_host_group(form.group.read(cx).value().trim());
+        for _ in 0..64 {
+            let current = group?;
+            if let Some(id) = current.identity_for_protocol(form.protocol) {
+                let identity = self.identities.iter().find(|i| i.id == id)?;
+                if caps.is_auth_method_compatible(&identity.auth_method) {
+                    return Some(identity);
+                }
+            }
+            group = current
+                .parent_group
+                .as_deref()
+                .and_then(|parent| self.desktop.groups.iter().find(|g| g.name == parent));
+        }
+        None
     }
 
     pub(crate) fn effective_host_auth_source(
@@ -1599,6 +1591,8 @@ impl Shellumi {
                         map.insert("host_logo".into(), serde_json::Value::String(logo.into()));
                     }
                     if let Some(ref m) = auth_mode_str {
+                        map.remove("local_credentials_required");
+                        map.remove("required_credential_kind");
                         map.insert(
                             "auth_mode".to_string(),
                             serde_json::Value::String(m.clone()),

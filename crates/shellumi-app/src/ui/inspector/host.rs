@@ -1142,9 +1142,7 @@ impl Shellumi {
         use crate::HostAuthSourceKind as Source;
         let inherited = self.host_group_identity(form, cx);
         let mut sources = Vec::new();
-        if caps.allows_group_inheritance
-            && (inherited.is_some() || auth_source == Source::InheritGroup)
-        {
+        if caps.allows_group_inheritance {
             sources.push((
                 Source::InheritGroup,
                 if inherited.is_some() {
@@ -1483,6 +1481,17 @@ impl Shellumi {
             && caps.supports_username
         {
             let inherited = self.host_inherited_username(form, cx);
+            if auth_source == Source::InheritGroup
+                && self.host_group_identity(form, cx).is_some_and(|identity| {
+                    identity.password_secret_ref.as_deref()
+                        == Some(shellumi_storage::VAULT_IDENTITY_PASSWORD_MARKER)
+                })
+            {
+                if let Some(user) = inherited {
+                    section = section.child(caption(format!("Group sign-in uses {user}.")));
+                }
+                return section;
+            }
             if let Some(user) = inherited {
                 let override_user = form.username.read(cx).value().trim();
                 section = section.child(caption(if override_user.is_empty() {

@@ -1149,14 +1149,17 @@ pub async fn resolve_protocol_auth(
         return Err("This host requires the vault-aware Remote Desktop password resolver.".into());
     }
     let caps = shellumi_core::ProtocolCapabilities::for_protocol(proto);
-    let group = if let Some(name) = &host.group_name {
-        store
-            .effective_group(name)
-            .await
-            .map_err(|e| e.to_string())?
-    } else {
-        None
+    let chain = match host.group_name.as_deref() {
+        Some(name) => store.group_chain(name).await.map_err(|e| e.to_string())?,
+        None => Vec::new(),
     };
+    let group = chain.split_first().map(|(nearest, parents)| {
+        let mut effective = nearest.clone();
+        for parent in parents {
+            effective.inherit_from(parent);
+        }
+        effective
+    });
 
     let cfg_map = host
         .protocol_config
@@ -1277,10 +1280,11 @@ pub async fn resolve_protocol_auth(
         });
     }
 
-    if cfg_map
-        .get("local_credentials_required")
-        .and_then(|v| v.as_bool())
-        == Some(true)
+    if auth_mode.as_deref() != Some("inherit_group")
+        && cfg_map
+            .get("local_credentials_required")
+            .and_then(|v| v.as_bool())
+            == Some(true)
         && host_secret_ref.is_none()
         && host_key_path.is_none()
         && host_passphrase_ref.is_none()
@@ -1291,8 +1295,8 @@ pub async fn resolve_protocol_auth(
         ));
     }
 
-    if let Some(name) = &host.group_name {
-        for ancestor in store.group_chain(name).await.map_err(|e| e.to_string())? {
+    if caps.allows_group_inheritance {
+        for ancestor in &chain {
             if store
                 .is_group_auth_dependency_unresolved(&ancestor.name)
                 .await
@@ -1300,20 +1304,22 @@ pub async fn resolve_protocol_auth(
             {
                 return Err("Group has an unresolved synchronized identity dependency. Sync or assign an identity before connecting.".into());
             }
-            if ancestor.identity_for_protocol(proto).is_some() {
-                break;
-            }
-        }
-    }
-
-    if let Some(group_identity_id) = group.as_ref().and_then(|g| g.identity_for_protocol(proto)) {
-        if caps.allows_saved_identity {
+            let Some(group_identity_id) = ancestor.identity_for_protocol(proto) else {
+                continue;
+            };
             let ident = store
                 .get_identity(group_identity_id)
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or("Group identity no longer exists.")?
                 .to_identity();
+            if !caps.is_auth_method_compatible(&ident.auth_method) {
+                tracing::debug!(
+                    ?proto,
+                    "Skipping a group identity for a different authentication method"
+                );
+                continue;
+            }
             validate_identity(&ident)?;
             return Ok(ResolvedProtocolAuth {
                 source: ResolvedAuthSource::InheritedGroup(group_identity_id),
@@ -1334,6 +1340,21 @@ pub async fn resolve_protocol_auth(
         identity: None,
         group,
     })
+}
+
+fn uses_explicit_inherited_vault_password(
+    host: &crate::SavedHost,
+    source: &ResolvedAuthSource,
+    identity: Option<&shellumi_core::Identity>,
+) -> bool {
+    matches!(source, ResolvedAuthSource::InheritedGroup(_))
+        && identity.is_some_and(|ident| {
+            ident.password_secret_ref.as_deref() == Some(crate::VAULT_IDENTITY_PASSWORD_MARKER)
+        })
+        && crate::PortableProtocolSettings::from_local_json(host.protocol_config.as_deref())
+            .and_then(|settings| settings.auth_mode)
+            .as_deref()
+            == Some("inherit_group")
 }
 
 /// Resolve saved/inherited RDP or VNC credentials through the unified protocol auth resolver.
@@ -1398,6 +1419,7 @@ pub async fn resolve_remote_desktop_auth_with_key(
         let explicit = host.destination.username();
         let uname = if proto == shellumi_core::ConnectionProtocol::Rdp
             && matches!(resolved.source, ResolvedAuthSource::InheritedGroup(_))
+            && !uses_explicit_inherited_vault_password(&host, &resolved.source, Some(&ident))
             && !matches!(
                 explicit,
                 "" | "-" | shellumi_core::group::INHERITED_USERNAME
@@ -1410,6 +1432,15 @@ pub async fn resolve_remote_desktop_auth_with_key(
         };
         let pwd = match ident.password_secret_ref.as_deref() {
             Some(crate::VAULT_IDENTITY_PASSWORD_MARKER) => {
+                if proto == shellumi_core::ConnectionProtocol::Rdp
+                    && matches!(resolved.source, ResolvedAuthSource::InheritedGroup(_))
+                    && uname.as_deref() != Some(ident.username.as_str())
+                {
+                    tracing::debug!(
+                        "Prompting instead of using a vault password for a different RDP username"
+                    );
+                    return Ok((uname, None, ResolvedAuthSource::AskOnConnect));
+                }
                 if !matches!(
                     resolved.source,
                     ResolvedAuthSource::SavedIdentity(_) | ResolvedAuthSource::InheritedGroup(_)
@@ -1645,14 +1676,28 @@ async fn resolve_ssh_launch(
             _ => {}
         }
     }
+    let username =
+        if uses_explicit_inherited_vault_password(host, &resolved.source, identity.as_ref()) {
+            None
+        } else {
+            Some(host.destination.username())
+        };
     let destination = shellumi_core::resolve_effective_destination_with_identity(
         host.destination.host(),
-        Some(host.destination.username()),
+        username,
         Some(host.destination.port().get()),
         group.as_ref(),
         identity.as_ref(),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| {
+        if matches!(resolved.source, ResolvedAuthSource::AskOnConnect)
+            && host.destination.username() == shellumi_core::group::INHERITED_USERNAME
+        {
+            "No group identity supplied a username. Enter a username in Host Settings and reconnect to sign in.".into()
+        } else {
+            e.to_string()
+        }
+    })?;
     if let Some(identity) = identity.as_ref().filter(|identity| {
         identity.password_secret_ref.as_deref() == Some(crate::VAULT_IDENTITY_PASSWORD_MARKER)
     }) {
@@ -1806,16 +1851,27 @@ mod connection_tests {
             )
             .await
             .unwrap();
+        for (name, parent) in [("Site", "Fleet"), ("Rack", "Site")] {
+            store
+                .add_group(
+                    &HostGroup::new(name, None, None, &[])
+                        .unwrap()
+                        .with_parent_group(Some(parent.into())),
+                )
+                .await
+                .unwrap();
+        }
+        let original = SshDestination::new("device.invalid", "old-host-account", 22).unwrap();
         let inherited_id = store
             .add_full(
                 "inherited",
-                &target,
-                Some("Fleet"),
+                &original,
+                Some("Rack"),
                 &[],
                 None,
                 None,
                 "ssh",
-                None,
+                Some(r#"{"auth_mode":"inherit_group","local_credentials_required":true}"#),
                 None,
             )
             .await
@@ -1837,6 +1893,75 @@ mod connection_tests {
                 .any(|arg| arg == "StrictHostKeyChecking=yes"));
             assert!(!format!("{plan:?}").contains(password.expose_secret()));
         }
+
+        let nearest = store
+            .create_identity(&NewIdentity::new("Site SSH", "site-user", AuthMethod::Agent).unwrap())
+            .await
+            .unwrap();
+        store
+            .update_group(
+                &HostGroup::new("Site", None, None, &[])
+                    .unwrap()
+                    .with_parent_group(Some("Fleet".into()))
+                    .with_identity_id(Some(nearest)),
+            )
+            .await
+            .unwrap();
+        let inherited = store.get_host(inherited_id).await.unwrap().unwrap();
+        let resolved = resolve_protocol_auth(&store, &inherited, &backend)
+            .await
+            .unwrap();
+        assert_eq!(resolved.source, ResolvedAuthSource::InheritedGroup(nearest));
+
+        let mut root = store.get_group("Fleet").await.unwrap().unwrap();
+        root.windows_identity_id = Some(id);
+        store.update_group(&root).await.unwrap();
+        let rdp_id = store
+            .add_full(
+                "inherited-rdp",
+                &SshDestination::new("device.invalid", "old-host-account", 3389).unwrap(),
+                Some("Rack"),
+                &[],
+                None,
+                None,
+                "rdp",
+                Some(r#"{"auth_mode":"inherit_group"}"#),
+                None,
+            )
+            .await
+            .unwrap();
+        let (user, secret, source) =
+            resolve_remote_desktop_auth_with_key(path, rdp_id, None, Some(&key))
+                .await
+                .unwrap();
+        assert_eq!(source, ResolvedAuthSource::InheritedGroup(id));
+        assert_eq!(user.as_deref(), Some("operator"));
+        assert_eq!(secret.as_deref(), Some(password.expose_secret()));
+
+        root.identity_id = None;
+        root.windows_identity_id = None;
+        store
+            .save_group_with_links(Some("Fleet"), &root)
+            .await
+            .unwrap();
+        let mut site = store.get_group("Site").await.unwrap().unwrap();
+        site.identity_id = None;
+        store.update_group(&site).await.unwrap();
+        let resolved = resolve_protocol_auth(&store, &inherited, &backend)
+            .await
+            .unwrap();
+        assert_eq!(resolved.source, ResolvedAuthSource::AskOnConnect);
+        let plan = resolve_ssh_for_saved_host(&store, &inherited, Some(&key))
+            .await
+            .unwrap();
+        assert_eq!(plan.destination, original);
+        assert!(!plan.uses_vault_password());
+        let (_, secret, source) =
+            resolve_remote_desktop_auth_with_key(path, rdp_id, None, Some(&key))
+                .await
+                .unwrap();
+        assert_eq!(source, ResolvedAuthSource::AskOnConnect);
+        assert!(secret.is_none());
     }
 
     #[tokio::test]
