@@ -80,7 +80,7 @@ async fn independent_drive_opt_in_survives_restart_and_secondary_export_keeps_id
 }
 
 #[tokio::test]
-async fn directory_restore_updates_default_consent_and_preserves_shared_server_credentials() {
+async fn directory_restore_applies_personal_drive_consent_and_preserves_server_credentials() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("registry.db");
     let key = VaultKey::generate().unwrap();
@@ -108,6 +108,11 @@ async fn directory_restore_updates_default_consent_and_preserves_shared_server_c
         (
             LEGACY_LOCAL_VAULT_ID,
             false,
+            shellumi_core::VaultDirectoryLocation::Local,
+        ),
+        (
+            "personal",
+            true,
             shellumi_core::VaultDirectoryLocation::Local,
         ),
         (
@@ -143,13 +148,16 @@ async fn directory_restore_updates_default_consent_and_preserves_shared_server_c
             .import_encrypted_vault_directory(&default_id, Some(&key), &envelope)
             .await
             .unwrap(),
-        2
+        3
     );
     assert!(!registry
         .is_vault_sync_enabled(LEGACY_LOCAL_VAULT_ID)
         .await
         .unwrap());
-    assert!(registry.is_vault_sync_enabled("remote-one").await.unwrap());
+    assert!(registry.is_vault_sync_enabled("personal").await.unwrap());
+    // Old directories could advertise Drive sync for a server-bound vault.
+    // Keep the registry entry, but never activate a second sync backend.
+    assert!(!registry.is_vault_sync_enabled("remote-one").await.unwrap());
     assert!(!registry.is_vault_sync_enabled("remote-two").await.unwrap());
     assert_eq!(
         registry
