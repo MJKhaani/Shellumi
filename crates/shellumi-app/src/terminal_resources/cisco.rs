@@ -10,11 +10,10 @@ pub(super) enum CiscoOs {
 }
 
 // No command is built from a device response, user input, or a local shell.
-// The pager setting is scoped to the temporary CLI session.
-pub(super) const VERSION: &[u8] = b"terminal length 0\nshow version\nexit\n";
-const IOS_METRICS: &[u8] = b"terminal length 0\nshow processes cpu | include CPU utilization\nshow memory\nshow interfaces | include line protocol|packets input|packets output\nexit\n";
-const NXOS_METRICS: &[u8] =
-    b"terminal length 0\nshow system resources\nshow interface counters\nexit\n";
+// The pager setting is scoped to the dedicated CLI session.
+pub(super) const VERSION: &[u8] = b"show version\n";
+const IOS_METRICS: &[u8] = b"show processes cpu | include CPU utilization\nshow memory\nshow interfaces | include line protocol|packets input|packets output\n";
+const NXOS_METRICS: &[u8] = b"show system resources\nshow interface counters\n";
 
 impl CiscoOs {
     pub(super) fn detect(output: &[u8]) -> Result<Self, CollectError> {
@@ -294,8 +293,9 @@ mod tests {
         );
         assert_ne!(CiscoOs::NxOs.script(), CiscoOs::IosXe.script());
         for script in [VERSION, IOS_METRICS, NXOS_METRICS] {
-            assert!(script.starts_with(b"terminal length 0\n"));
-            assert!(script.ends_with(b"\nexit\n"));
+            assert!(script.starts_with(b"show "));
+            assert!(!script.windows(4).any(|word| word == b"exit"));
+            assert!(script.ends_with(b"\n"));
         }
     }
 

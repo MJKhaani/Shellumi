@@ -128,10 +128,11 @@ vault-scoped preview without contacting the guests.
 ### Cisco SSH resource probes
 
 A visible, saved, direct SSH pane with a Cisco logo hint and separate monitoring
-enabled uses its own short-lived, host-key-verified CLI connection. The hint
+enabled uses its own persistent, host-key-verified CLI connection. The hint
 only selects the Cisco probe path, not the OS. A fixed `show version` report
 selects IOS, IOS XE, or NX-OS; replayed reports never become command text.
-Only constant, bounded read-only scripts enter the temporary CLI. The foreground
+Only constant read-only commands enter the dedicated CLI. Shellumi waits for the
+CLI prompt after each command and reuses the connection for later polls. The foreground
 PTY, command history, and recording never receive this input or output. Vault
 or pane changes cancel the probe; an unsupported dialect stops collection.
 The probe uses the same trust and approved authentication policy as the existing

@@ -1,5 +1,7 @@
 //! Host metrics, OS detection, and explicit saved-history reads over separate SSH channels.
+mod background;
 mod cisco;
+use background::BackgroundMonitor;
 mod host_history;
 use crate::{HostState, SavedHost, SessionKind, Shellumi};
 use cisco::CiscoOs;
@@ -9,7 +11,7 @@ use shellumi_core::{connection::ConnectionPlan, SshDestination};
 use shellumi_ui::{components::button::AppTooltip, theme};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
-    io::{Read, Write},
+    io::Read,
     process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicU8, Ordering},
@@ -687,8 +689,8 @@ fn probe_arguments(plan: &ConnectionPlan) -> Result<Vec<String>, CollectError> {
     Ok(args)
 }
 
-/// A separate noninteractive session must not discover a route, change
-/// host trust, reuse user SSH config, or attach to any control master.
+/// A separate unattended session cannot discover a route, change host trust,
+/// reuse user SSH config, or attach to any control master.
 fn background_probe(plan: &ConnectionPlan) -> Result<BackgroundProbe, CollectError> {
     if plan.jump_host.is_some() {
         return Err(CollectError::BackgroundRouteUnsupported);
@@ -731,6 +733,10 @@ fn background_probe(plan: &ConnectionPlan) -> Result<BackgroundProbe, CollectErr
         "ConnectTimeout=4",
         "-o",
         "ConnectionAttempts=1",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=2",
         "-o",
         "NumberOfPasswordPrompts=1",
         "-o",
@@ -792,82 +798,23 @@ fn probe_output_with_deadline(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, CollectError> {
-    probe_output_with_env(args, command, limit, timeout, cancel, None)
-}
-
-fn probe_output_with_env(
-    args: &[String],
-    command: &'static str,
-    limit: usize,
-    timeout: Duration,
-    cancel: &AtomicBool,
-    environment: Option<&[(String, String)]>,
-) -> Result<Vec<u8>, CollectError> {
-    capture_probe(
-        args,
-        ProbeInput::Exec(command),
-        limit,
-        timeout,
-        cancel,
-        environment,
-    )
-}
-
-enum ProbeInput {
-    Exec(&'static str),
-    CiscoCli(&'static [u8]),
-}
-
-fn capture_probe(
-    args: &[String],
-    input: ProbeInput,
-    limit: usize,
-    timeout: Duration,
-    cancel: &AtomicBool,
-    environment: Option<&[(String, String)]>,
-) -> Result<Vec<u8>, CollectError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(CollectError::Cancelled);
     }
     if !multiplex_socket_ready(args) {
         return Err(CollectError::AwaitingSsh);
     }
-    let mut command = shellumi_core::process::background_command("ssh");
-    match input {
-        ProbeInput::Exec(exec) => {
-            command.args(args).arg(exec).stdin(Stdio::null());
-        }
-        ProbeInput::CiscoCli(_) => {
-            // A shell channel to an already trusted, explicitly selected Cisco host,
-            // never the user's terminal and never the foreground control master.
-            command
-                .arg("-tt")
-                .args(args.iter().filter(|arg| arg.as_str() != "-T"))
-                .env("TERM", "dumb")
-                .stdin(Stdio::piped());
-        }
-    }
-    let mut child = command
+    let mut child = shellumi_core::process::background_command("ssh")
+        .args(args)
+        .arg(command)
+        .stdin(Stdio::null())
         .env("SSH_ASKPASS_REQUIRE", "never")
         .env_remove("SSH_ASKPASS")
-        .envs(
-            environment
-                .unwrap_or_default()
-                .iter()
-                .map(|(key, value)| (key, value)),
-        )
         .env("LC_ALL", "C")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| CollectError::Connection)?;
-    if let (ProbeInput::CiscoCli(script), Some(mut stdin)) = (input, child.stdin.take()) {
-        // The small fixed script fits into the pipe before authentication.
-        // Preserve exit diagnostics if SSH closed the pipe early.
-        if let Err(error) = stdin.write_all(script) {
-            tracing::debug!(kind = ?error.kind(), "Could not write read-only Cisco probe input");
-        }
-    }
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
@@ -907,14 +854,6 @@ fn capture_probe(
         // command channel. Recognize only explicit channel rejection phrases.
         let diagnostic = diagnostic.map_err(|_| CollectError::Connection)?;
         let detail = String::from_utf8_lossy(&diagnostic);
-        if environment.is_some()
-            && (detail.contains("Permission denied")
-                || detail.contains("Host key verification failed")
-                || detail.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
-                || detail.contains("SSH credential helper"))
-        {
-            return Err(CollectError::BackgroundAuthentication);
-        }
         return Err(probe_failure(status.code(), &detail));
     }
     let output = output.map_err(|_| CollectError::Connection)?;
@@ -947,8 +886,9 @@ fn probe_failure(exit_code: Option<i32>, detail: &str) -> CollectError {
         CollectError::AdjunctRefused
     } else if exit_code.is_some_and(|code| code != 255)
         || detail.lines().any(|line| {
-            line.trim_start()
-                .starts_with("exec request failed on channel")
+            let line = line.trim_start();
+            line.starts_with("exec request failed on channel")
+                || line.starts_with("shell request failed on channel")
         })
     {
         CollectError::RemoteCommand
@@ -1017,30 +957,6 @@ fn collect_from(
 
 fn collect(args: &[String], cancel: &AtomicBool) -> Result<(Instant, Counters), CollectError> {
     collect_from(|command| probe_output(args, command, MAX_OUTPUT, cancel))
-}
-
-fn collect_cisco(
-    background: &BackgroundProbe,
-    detected: Option<CiscoOs>,
-    cancel: &AtomicBool,
-) -> Result<(Instant, Counters, Option<CiscoOs>), CollectError> {
-    collect_cisco_from(detected, |script| {
-        // Version detection and sampling use different SSH children. Never
-        // reuse a one-use ticket, including on the first poll.
-        let credentials = background.process_credentials(cancel)?;
-        capture_probe(
-            &background.args,
-            ProbeInput::CiscoCli(script),
-            CISCO_MAX_OUTPUT,
-            CISCO_PROBE_TIMEOUT,
-            cancel,
-            Some(
-                credentials
-                    .as_ref()
-                    .map_or(&background.environment, |values| values.environment()),
-            ),
-        )
-    })
 }
 
 fn collect_cisco_from(
@@ -1448,16 +1364,21 @@ impl Shellumi {
         monitor.cancel = Some(cancel.clone());
         self.terminal_resources.panes.insert(pane_id, monitor);
         cx.spawn(async move |weak, cx| {
-            let mut cisco_os = None;
+            let background_monitor = scope.background.as_ref().map(|plan| {
+                BackgroundMonitor::start(
+                    plan.as_ref().map_err(|reason| *reason)?.clone(),
+                    scope.cisco,
+                    cancel.clone(),
+                )
+            });
             loop {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
                 let args = scope.args.clone();
-                let background = scope.background.clone();
+                let background = background_monitor.clone();
                 let adjunct = scope.adjunct.clone();
                 let request_cancel = cancel.clone();
-                let cisco = scope.cisco;
                 let result = cx
                     .background_executor()
                     .spawn(async move {
@@ -1471,33 +1392,10 @@ impl Shellumi {
                             {
                                 return Err(CollectError::AwaitingSsh);
                             }
-                            if cisco {
-                                return collect_cisco(&background, cisco_os, &request_cancel);
-                            }
-                            collect_from(|command| {
-                                let credentials =
-                                    background.process_credentials(&request_cancel)?;
-                                probe_output_with_env(
-                                    &background.args,
-                                    command,
-                                    MAX_OUTPUT,
-                                    PROBE_TIMEOUT,
-                                    &request_cancel,
-                                    Some(
-                                        credentials
-                                            .as_ref()
-                                            .map_or(&background.environment, |values| {
-                                                values.environment()
-                                            }),
-                                    ),
-                                )
-                            })
-                            .map(|(at, counters)| (at, counters, None))
+                            background.sample(&request_cancel)
                         } else {
                             let args = args?;
-                            adjunct
-                                .run(&request_cancel, || collect(&args, &request_cancel))
-                                .map(|(at, counters)| (at, counters, None))
+                            adjunct.run(&request_cancel, || collect(&args, &request_cancel))
                         }
                     })
                     .await;
@@ -1509,8 +1407,7 @@ impl Shellumi {
                         return None;
                     }
                     match result {
-                        Ok((now, counters, detected_cisco_os)) => {
-                            cisco_os = detected_cisco_os;
+                        Ok((now, counters)) => {
                             let reading =
                                 Reading::between(monitor.previous.as_ref(), now, &counters);
                             monitor.previous = Some((now, counters));
@@ -2212,7 +2109,7 @@ mod tests {
     }
 
     #[test]
-    fn separate_vault_ssh_probes_get_fresh_tickets_and_stop_when_cancelled() {
+    fn new_background_logins_get_fresh_tickets_and_stop_when_cancelled() {
         let plan = ConnectionPlan::new_vault_password(
             SshDestination::new("fixture.invalid", "operator", 22).unwrap(),
             None,

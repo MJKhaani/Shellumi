@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Reuse one dedicated background SSH connection across monitoring polls rather than signing in for every sample.
 - Save host and reusable login passwords in whichever encrypted personal vault owns them. Normal Drive sync includes saved passwords and supported groups, with no separate upgrade button. Retired OS login passwords are not read or migrated.
 - Offer 12 optional read-only starter snippets for PowerShell, CMD, Bash, and Zsh in an empty personal vault.
 - Keep only Open group, Edit, and Remove in the Group Inspector footer.

@@ -62,19 +62,23 @@ fn monitor_acceptance_loopback() {
     let authorized = root.path().join("authorized_keys");
     let cisco_fixture = root.path().join("cisco_cli_fixture.sh");
     fs::write(&cisco_fixture, r#"test -t 0 && test -t 1 || exit 3
-IFS= read -r line && [ "$line" = "terminal length 0" ] || exit 4
+printf "Cisco fixture banner\nfixture-switch# "
 while IFS= read -r line; do
+    if [ -f "${0%/*}/drop-cisco" ]; then
+        rm -f "${0%/*}/drop-cisco"
+        exit 0
+    fi
     case "$line" in
+        'terminal length 0') :;;
         'show version') printf '%s\n' "Cisco Nexus Operating System (NX-OS) Software";;
         'show system resources')
             printf '%s\n' "CPU states : 10% user, 5% kernel, 85% idle" "Memory usage: 8192K total, 2048K used, 6144K free";;
         'show interface counters')
             printf '%s\n' "Port InOctets InUcastPkts" "Eth1/1 900 12" "Port OutOctets OutUcastPkts" "Eth1/1 700 9";;
-        exit) exit 0;;
         *) exit 5;;
     esac
+    printf "fixture-switch# "
 done
-exit 6
 "#).unwrap();
     fs::write(
         &authorized,
@@ -300,37 +304,71 @@ exit 6
     // requires the trusted host key and the saved identity.
     let mut dedicated_plan = plan.clone();
     add_fixture_trust(&mut dedicated_plan.ssh_arguments, &known_hosts);
-    let dedicated = background_probe(&dedicated_plan).unwrap();
-    let read_dedicated = || {
-        collect_from(|command| {
-            probe_output_with_env(
-                &dedicated.args,
-                command,
-                MAX_OUTPUT,
-                PROBE_TIMEOUT,
-                &running,
-                Some(&dedicated.environment),
-            )
-        })
+    let logins = || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains("Accepted publickey"))
+            .count()
     };
-    let (_, sampled) = read_dedicated().expect("dedicated SSH while foreground channel is full");
-    assert!(sampled.total_memory > 0);
-    let (_, cisco_sample, cisco_os) =
-        collect_cisco(&cisco_probe, None, &running).expect("Cisco CLI SSH with a full master");
-    assert_eq!(cisco_os, Some(CiscoOs::NxOs));
-    assert_eq!(cisco_sample.cpu_percent, Some(15.0));
-    assert_eq!(cisco_sample.total_memory, 8192 * 1024);
-    assert_eq!(cisco_sample.interfaces["Eth1/1"], (900, 700));
+    let before = logins();
+    let dedicated_cancel = Arc::new(AtomicBool::new(false));
+    let dedicated = BackgroundMonitor::start(
+        background_probe(&dedicated_plan).unwrap(),
+        false,
+        dedicated_cancel.clone(),
+    )
+    .unwrap();
+    let cisco =
+        BackgroundMonitor::start(cisco_probe.clone(), true, dedicated_cancel.clone()).unwrap();
+    for _ in 0..2 {
+        let (_, sampled) = dedicated
+            .sample(&dedicated_cancel)
+            .expect("persistent POSIX SSH while foreground channel is full");
+        assert!(sampled.total_memory > 0);
+        let (_, cisco_sample) = cisco
+            .sample(&dedicated_cancel)
+            .expect("persistent Cisco shell while foreground channel is full");
+        assert_eq!(cisco_sample.cpu_percent, Some(15.0));
+        assert_eq!(cisco_sample.total_memory, 8192 * 1024);
+        assert_eq!(cisco_sample.interfaces["Eth1/1"], (900, 700));
+    }
+    assert_eq!(
+        logins() - before,
+        2,
+        "each monitor must authenticate only once"
+    );
+    fs::write(root.path().join("drop-cisco"), "").unwrap();
+    assert!(matches!(
+        cisco.sample(&dedicated_cancel),
+        Err(CollectError::Connection)
+    ));
+    assert_eq!(logins() - before, 2, "do not retry within the failed poll");
+    assert!(
+        cisco.sample(&dedicated_cancel).is_ok(),
+        "reconnect after a real disconnect"
+    );
+    assert_eq!(logins() - before, 3);
+    dedicated_cancel.store(true, Ordering::Release);
+    assert!(matches!(
+        dedicated.sample(&dedicated_cancel),
+        Err(CollectError::Cancelled)
+    ));
+    drop((dedicated, cisco));
+
     fs::write(&known_hosts, &wrong_trust).unwrap();
-    assert!(matches!(
-        collect_cisco(&cisco_probe, None, &running),
-        Err(CollectError::BackgroundAuthentication)
-    ));
+    for (probe, cisco) in [
+        (background_probe(&dedicated_plan).unwrap(), false),
+        (cisco_probe, true),
+    ] {
+        let monitor =
+            BackgroundMonitor::start(probe, cisco, Arc::new(AtomicBool::new(false))).unwrap();
+        assert!(matches!(
+            monitor.sample(&running),
+            Err(CollectError::BackgroundAuthentication)
+        ));
+    }
     println!("CISCO_METRICS_OVER_ISOLATED_TRUSTED_SSH");
-    assert!(matches!(
-        read_dedicated(),
-        Err(CollectError::BackgroundAuthentication)
-    ));
     assert_eq!(fs::read_to_string(&known_hosts).unwrap(), wrong_trust);
     fs::write(&known_hosts, &good_trust).unwrap();
     drop(occupied);
