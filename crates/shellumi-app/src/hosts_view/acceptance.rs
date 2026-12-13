@@ -388,6 +388,15 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
                 modal.layout.bounds().size.width > px(300.0),
                 "Integrations page must render inventory"
             );
+            let title = modal.header_layout[0].bounds();
+            let tabs = modal.header_layout[1].bounds();
+            assert!(title.size.width > px(50.0) && tabs.size.width > px(150.0));
+            assert!(tabs.left() > title.right(), "tabs should follow the title");
+            assert!(
+                (title.center().y - tabs.center().y).abs() <= px(1.0),
+                "title and tabs should share the standard header row"
+            );
+            println!("DISCOVERY_TABS_SHARE_HEADER_WITH_TITLE");
         })
         .unwrap();
     handle

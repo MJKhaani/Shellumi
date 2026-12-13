@@ -1,6 +1,7 @@
 //! Shared Infrastructure page rendering.
 use super::*;
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use shellumi_ui::components::inventory_toolbar::inventory_header;
 use shellumi_ui::components::notice::{notice_card, NoticeKind};
 use shellumi_ui::components::page_tabs::{page_tab, page_tab_strip};
 use shellumi_ui::components::segmented_control::{
@@ -37,21 +38,22 @@ impl Shellumi {
         #[cfg(feature = "monitoring-acceptance")]
         let page = page.track_scroll(&modal.layout);
 
-        let header = div()
+        let title = div()
+            .id("infrastructure-title")
             .flex()
             .flex_shrink_0()
             .items_center()
             .gap_2()
-            .px_6()
-            .pt_4()
-            .pb_2()
-            .child(crate::ui::icon::render_icon("discovery", false, 22.0))
+            .child(crate::ui::icon::render_icon("discovery", false, 18.0))
             .child(
                 div()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child("Discovery"),
             );
+        #[cfg(feature = "monitoring-acceptance")]
+        let title = title.track_scroll(&modal.header_layout[0]);
+
         let mut tabs = page_tab_strip("infrastructure-tabs");
         for (tab, id, label) in [
             (
@@ -91,6 +93,15 @@ impl Shellumi {
                 )),
             );
         }
+
+        #[cfg(feature = "monitoring-acceptance")]
+        let tabs = tabs.track_scroll(&modal.header_layout[1]);
+
+        let header = inventory_header("infrastructure-header")
+            .min_w_0()
+            .gap_x_4()
+            .child(title)
+            .child(tabs);
 
         let mut content = div()
             .id(("infrastructure-tab-content", modal.active_tab.index()))
@@ -601,7 +612,7 @@ impl Shellumi {
             }
         }
 
-        page.child(header).child(tabs).child(content)
+        page.child(header).child(content)
     }
 }
 

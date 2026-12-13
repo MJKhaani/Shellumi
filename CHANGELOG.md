@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Place Discovery tabs beside the title in the standard single-row inventory header.
 - Tighten remote desktop telemetry rows, make the Quick Connect submit icon-only, and place filters before view options in Keychain, Known Hosts, and Session Logs.
 - Keep the terminal monitoring lane and graph slots stable when the first sample arrives.
 - Draw button icons from bundled vector artwork instead of an icon font.

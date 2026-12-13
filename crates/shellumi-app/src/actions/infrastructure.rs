@@ -16,6 +16,8 @@ impl Shellumi {
         self.infra_modal = Some(InfraModalState {
             #[cfg(feature = "monitoring-acceptance")]
             layout: gpui::ScrollHandle::new(),
+            #[cfg(feature = "monitoring-acceptance")]
+            header_layout: std::array::from_fn(|_| gpui::ScrollHandle::new()),
             managed: None,
             active_tab: InfraModalTab::Managed,
             tab_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),

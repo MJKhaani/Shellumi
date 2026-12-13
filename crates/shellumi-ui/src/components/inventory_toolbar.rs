@@ -3,13 +3,8 @@
 use crate::theme::{rgb, ShellumiTheme};
 use gpui::{div, prelude::*, px, Div, ElementId, Stateful};
 
-/// Creation and library actions stay left; compact view controls stay right.
-/// Keep the groups aligned to their respective edges even if they wrap.
-pub fn inventory_toolbar(
-    id: impl Into<ElementId>,
-    actions: impl IntoElement,
-    controls: impl IntoElement,
-) -> Stateful<Div> {
+/// The shared inventory header height, inset and bottom rule.
+pub fn inventory_header(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -21,6 +16,16 @@ pub fn inventory_toolbar(
         .py_3()
         .border_b_1()
         .border_color(rgb(ShellumiTheme::BORDER))
+}
+
+/// Creation and library actions stay left; compact view controls stay right.
+/// Keep the groups aligned to their respective edges even if they wrap.
+pub fn inventory_toolbar(
+    id: impl Into<ElementId>,
+    actions: impl IntoElement,
+    controls: impl IntoElement,
+) -> Stateful<Div> {
+    inventory_header(id)
         .child(action_group().child(actions))
         .child(action_group().ml_auto().justify_end().child(controls))
 }

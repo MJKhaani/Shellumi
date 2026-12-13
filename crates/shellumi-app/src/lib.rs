@@ -575,6 +575,8 @@ impl InfraModalTab {
 struct InfraModalState {
     #[cfg(feature = "monitoring-acceptance")]
     layout: gpui::ScrollHandle,
+    #[cfg(feature = "monitoring-acceptance")]
+    header_layout: [gpui::ScrollHandle; 2],
     managed: Option<ui::managed_discovery::DiscoveryPanel>,
     active_tab: InfraModalTab,
     tab_focus: [FocusHandle; 3],

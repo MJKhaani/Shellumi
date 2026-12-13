@@ -1,4 +1,4 @@
-//! A page-level navigation strip, distinct from ordinary action buttons.
+//! A page-level navigation strip embedded in an inventory header.
 
 use crate::theme::{rgb, ShellumiTheme};
 use gpui::{div, prelude::*, Div, ElementId, FocusHandle, FontWeight, Stateful};
@@ -11,9 +11,8 @@ pub fn page_tab_strip(id: impl Into<ElementId>) -> Stateful<Div> {
         .flex_wrap()
         .items_end()
         .gap_x_3()
-        .px_6()
-        .border_b_1()
-        .border_color(rgb(ShellumiTheme::BORDER))
+        .max_w_full()
+        .min_w_0()
 }
 
 pub fn page_tab(
@@ -28,7 +27,7 @@ pub fn page_tab(
         .flex()
         .flex_shrink_0()
         .items_center()
-        .h(gpui::px(ShellumiTheme::CONTROL_HEIGHT + 4.0))
+        .h(gpui::px(ShellumiTheme::CONTROL_HEIGHT))
         .px_2()
         .border_b_2()
         .border_color(if selected {
