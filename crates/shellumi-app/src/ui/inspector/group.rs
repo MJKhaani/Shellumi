@@ -10,7 +10,7 @@ use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::icon::{Icon, IconName};
 use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
-use crate::{SavedHost, Shellumi};
+use crate::Shellumi;
 use gpui::{
     div, prelude::*, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled, Window,
 };
@@ -88,16 +88,6 @@ impl Shellumi {
         let member_hosts =
             crate::hosts_view::visible_inventory_hosts(hosts, Some(&scope), None, "");
         let member_count = member_hosts.len();
-        // Bulk connection stays direct and never opens individual WinRM prompts.
-        let hosts_to_connect: Vec<SavedHost> = member_hosts
-            .iter()
-            .copied()
-            .filter(|host| {
-                host.group_name.as_deref() == Some(name_str.as_str())
-                    && host.protocol() != crate::ConnectionProtocol::WinRm
-            })
-            .cloned()
-            .collect();
         let name_for_edit = name_str.clone();
         let name_for_delete = name_str.clone();
 
@@ -143,32 +133,6 @@ impl Shellumi {
         );
 
         let mut body = div().flex().flex_col().gap_3();
-
-        let mut actions = div().flex().flex_wrap().gap_1p5().child(edit_btn);
-        if !hosts_to_connect.is_empty() {
-            actions = actions.child(
-                AppButton::with_icon(
-                    "group-connect-all-btn",
-                    "Connect Direct Hosts",
-                    ButtonVariant::Secondary,
-                    ActionIcon::Play,
-                )
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    for host in &hosts_to_connect {
-                        app.connect(host, window, cx);
-                    }
-                })),
-            );
-        }
-        actions = actions.child(
-            AppButton::with_icon(
-                "group-collaborate-btn",
-                "Collaborate",
-                ButtonVariant::Secondary,
-                ActionIcon::People,
-            )
-            .on_click(cx.listener(|app, _, _, cx| app.open_invite_modal(cx))),
-        );
 
         let open_group = AppButton::with_icon(
             "group-show-hosts-btn",
@@ -315,8 +279,8 @@ impl Shellumi {
             header,
             body,
             Some(InspectorShell::footer(
-                actions.child(open_group),
-                None::<Div>,
+                open_group,
+                Some(edit_btn),
                 Some(delete.into_any_element()),
             )),
             self.active_inspector_width(),

@@ -145,6 +145,20 @@ require(
     "Hosts inventory must not duplicate the invite action outside the menu",
 )
 
+group_inspector = (APP / "ui/inspector/group.rs").read_text(encoding="utf-8")
+group_view = group_inspector.split("fn render_group_view_inspector", 1)[-1].split(
+    "fn render_group_edit_inspector", 1
+)[0]
+require(
+    re.search(
+        r"InspectorShell::footer\(\s*open_group,\s*Some\(edit_btn\),\s*Some\(delete\.into_any_element\(\)\)",
+        group_view,
+    )
+    and '"Connect Direct Hosts"' not in group_view
+    and "app.open_invite_modal" not in group_view,
+    "Group Inspector footer should contain Open group, Edit, and an isolated Remove action",
+)
+
 if ERRORS:
     for error in ERRORS:
         print(f"UI architecture: {error}", file=sys.stderr)

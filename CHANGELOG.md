@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Keep only Open group, Edit, and Remove in the Group Inspector footer.
 - Replace long group Inspector lists with counts and up to five frequently opened hosts.
 - Add experimental IOS, IOS XE, and NX-OS resource monitoring through an isolated, trusted SSH CLI.
 - Place Discovery tabs beside the title in the standard single-row inventory header.
