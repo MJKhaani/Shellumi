@@ -48,7 +48,13 @@ In the saved SSH host’s **Advanced Settings**, enable **Use separate SSH conne
 
 The monitoring row reserves the same space while waiting and after data arrives. Missing measurements stay blank rather than being drawn as zero.
 
-Recognized Cisco devices, including CDP imports, default to the switch being on. You can override it. This does not enable Cisco resource collection: the sampler still supports Linux and macOS only.
+### Cisco IOS, IOS XE, and NX-OS (Experimental)
+
+For a trusted direct SSH host, select a Cisco icon or use a Cisco host imported from CDP. Leave **Use separate SSH connection for terminal monitoring** enabled (the default for these hosts) and reconnect. Shellumi runs `show version` in an isolated CLI session, then chooses the read-only commands for that OS. It never writes into your interactive terminal and does not use SNMP. The background account must have permission to run the commands without an additional login prompt.
+
+- **IOS and IOS XE:** `show processes cpu`, `show memory`, and `show interfaces` report IOS CPU, processor-pool memory, and physical Ethernet byte counts.
+- **NX-OS:** `show system resources` and `show interface counters` report aggregate CPU, system memory, and physical Ethernet byte counts.
+- The Cisco interval is at least 30 seconds. Traffic rates need two samples, and aggregate/link-layer interfaces are excluded to prevent double counting. Unsupported output or counters remain unavailable, not zero. Model and release formats vary; physical device verification is pending.
 
 ## Appearance & Keyboard Shortcuts
 

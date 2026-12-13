@@ -53,13 +53,39 @@ fn monitor_acceptance_loopback() {
     let root = tempfile::tempdir().expect("create private test directory");
     let key = root.path().join("monitor_client");
     let other_key = root.path().join("other_client");
+    let cisco_key = root.path().join("cisco_client");
     let host_key = root.path().join("host_key");
     let other_host_key = root.path().join("other_host_key");
-    for path in [&key, &other_key, &host_key, &other_host_key] {
+    for path in [&key, &other_key, &cisco_key, &host_key, &other_host_key] {
         generate_key(path);
     }
     let authorized = root.path().join("authorized_keys");
-    fs::copy(key.with_extension("pub"), &authorized).unwrap();
+    let cisco_fixture = root.path().join("cisco_cli_fixture.sh");
+    fs::write(&cisco_fixture, r#"test -t 0 && test -t 1 || exit 3
+IFS= read -r line && [ "$line" = "terminal length 0" ] || exit 4
+while IFS= read -r line; do
+    case "$line" in
+        'show version') printf '%s\n' "Cisco Nexus Operating System (NX-OS) Software";;
+        'show system resources')
+            printf '%s\n' "CPU states : 10% user, 5% kernel, 85% idle" "Memory usage: 8192K total, 2048K used, 6144K free";;
+        'show interface counters')
+            printf '%s\n' "Port InOctets InUcastPkts" "Eth1/1 900 12" "Port OutOctets OutUcastPkts" "Eth1/1 700 9";;
+        exit) exit 0;;
+        *) exit 5;;
+    esac
+done
+exit 6
+"#).unwrap();
+    fs::write(
+        &authorized,
+        format!(
+            "{}restrict,pty,command=\"/bin/sh '{}'\" {}",
+            fs::read_to_string(key.with_extension("pub")).unwrap(),
+            cisco_fixture.display(),
+            fs::read_to_string(cisco_key.with_extension("pub")).unwrap(),
+        ),
+    )
+    .unwrap();
     let whoami = Command::new("id").arg("-un").output().expect("run id -un");
     assert!(whoami.status.success());
     let username = std::str::from_utf8(&whoami.stdout).unwrap().trim();
@@ -72,7 +98,7 @@ fn monitor_acceptance_loopback() {
     fs::write(
         &config,
         format!(
-            "Port {port}\nListenAddress 127.0.0.1\nHostKey \"{}\"\nPidFile \"{}\"\nAuthorizedKeysFile \"{}\"\nAllowUsers {username}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nAuthenticationMethods publickey\nUsePAM no\nStrictModes no\nDisableForwarding yes\nPermitTTY no\nUseDNS no\nMaxSessions 1\n",
+            "Port {port}\nListenAddress 127.0.0.1\nHostKey \"{}\"\nPidFile \"{}\"\nAuthorizedKeysFile \"{}\"\nAllowUsers {username}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nAuthenticationMethods publickey\nUsePAM no\nStrictModes no\nDisableForwarding yes\nPermitTTY yes\nUseDNS no\nMaxSessions 1\n",
             host_key.display(),
             root.path().join("sshd.pid").display(),
             authorized.display()
@@ -193,6 +219,9 @@ fn monitor_acceptance_loopback() {
     );
     // Reuse the already authenticated transport without lending the
     // collector either the fixture's private key or a known_hosts override.
+    let mut cisco_plan = plan(&cisco_key);
+    add_fixture_trust(&mut cisco_plan.ssh_arguments, &known_hosts);
+    let cisco_probe = background_probe(&cisco_plan).unwrap();
     let plan = plan(&key);
     let socket = MonitorSocket::prepare(&plan).unwrap();
     let mut foreground = scoped_fixture_args(&plan, &known_hosts);
@@ -286,7 +315,18 @@ fn monitor_acceptance_loopback() {
     };
     let (_, sampled) = read_dedicated().expect("dedicated SSH while foreground channel is full");
     assert!(sampled.total_memory > 0);
+    let (_, cisco_sample, cisco_os) =
+        collect_cisco(&cisco_probe, None, &running).expect("Cisco CLI SSH with a full master");
+    assert_eq!(cisco_os, Some(CiscoOs::NxOs));
+    assert_eq!(cisco_sample.cpu_percent, Some(15.0));
+    assert_eq!(cisco_sample.total_memory, 8192 * 1024);
+    assert_eq!(cisco_sample.interfaces["Eth1/1"], (900, 700));
     fs::write(&known_hosts, &wrong_trust).unwrap();
+    assert!(matches!(
+        collect_cisco(&cisco_probe, None, &running),
+        Err(CollectError::BackgroundAuthentication)
+    ));
+    println!("CISCO_METRICS_OVER_ISOLATED_TRUSTED_SSH");
     assert!(matches!(
         read_dedicated(),
         Err(CollectError::BackgroundAuthentication)

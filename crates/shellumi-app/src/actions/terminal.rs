@@ -1313,6 +1313,12 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(&self.hosts, crate::HostState::Loaded(hosts) if hosts.iter().any(|current| current.id == host.id && current.destination == host.destination))
+        {
+            self.desktop
+                .host_open_history
+                .record(&self.active_vault_id, host.id);
+        }
         let proto = host.protocol();
         match proto {
             ConnectionProtocol::Ssh => {

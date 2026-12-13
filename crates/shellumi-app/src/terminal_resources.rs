@@ -1,13 +1,15 @@
 //! Host metrics, OS detection, and explicit saved-history reads over separate SSH channels.
+mod cisco;
 mod host_history;
 use crate::{HostState, SavedHost, SessionKind, Shellumi};
+use cisco::CiscoOs;
 use gpui::{div, px, Context, Div, ParentElement, SharedString, Styled};
 pub(crate) use host_history::HostHistoryResult;
 use shellumi_core::{connection::ConnectionPlan, SshDestination};
 use shellumi_ui::{components::button::AppTooltip, theme};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
-    io::Read,
+    io::{Read, Write},
     process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicU8, Ordering},
@@ -19,6 +21,9 @@ use std::{
 const MAX_HISTORY: usize = 20;
 const MAX_OUTPUT: usize = 128 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+const CISCO_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
+const CISCO_MAX_OUTPUT: usize = 1024 * 1024;
+const CISCO_MIN_INTERVAL: Duration = Duration::from_secs(30);
 const HOST_PROBE: &str = concat!(
     r#"LC_ALL=C; export LC_ALL; case "$(uname -s)" in "#,
     r#"Linux) printf 'shellumi-linux-v1\n'; cat /proc/stat && printf '\n--memory--\n' && cat /proc/meminfo && printf '\n--network--\n' && cat /proc/net/dev;; "#,
@@ -243,6 +248,7 @@ struct Scope {
     host: i64,
     host_revision: u64,
     interval: Duration,
+    cisco: bool,
     args: Result<Arc<[String]>, CollectError>,
     background: Option<Result<BackgroundProbe, CollectError>>,
 }
@@ -363,7 +369,9 @@ enum CollectError {
     AdjunctBusy,
     AwaitingSsh,
     UnsupportedPlatform,
-    CiscoUnavailable,
+    CiscoNeedsSeparateSession,
+    CiscoVersionUnknown,
+    CiscoCommandsUnavailable,
     BackgroundAuthentication,
     BackgroundRouteUnsupported,
     SharedChannelUnavailable,
@@ -385,8 +393,10 @@ impl CollectError {
             Self::AdjunctRefused => "This SSH session refused an extra channel. Monitoring stopped for this terminal.",
             Self::AdjunctBusy => "Waiting for the other SSH probe.",
             Self::AwaitingSsh => "Waiting for the terminal to finish SSH authentication.",
-            Self::UnsupportedPlatform => "Resource monitoring is available only for Linux and macOS SSH hosts.",
-            Self::CiscoUnavailable => "Resource monitoring is not available for Cisco devices yet.",
+            Self::UnsupportedPlatform => "The host did not report a supported Linux or macOS shell. For a Cisco device, select its Cisco host icon and reconnect.",
+            Self::CiscoNeedsSeparateSession => "Cisco monitoring needs a separate SSH connection. Enable it in the host’s Advanced Settings and reconnect.",
+            Self::CiscoVersionUnknown => "The switch did not return a recognized IOS, IOS XE or NX-OS show version report.",
+            Self::CiscoCommandsUnavailable => "The switch did not allow the read-only resource commands for this account.",
             Self::SharedChannelUnavailable => "This SSH client cannot reuse the session. Enable separate SSH monitoring in the host’s Advanced Settings and reconnect.",
             Self::BackgroundRouteUnsupported => "Separate SSH monitoring requires a direct saved SSH host, without a jump host.",
             Self::BackgroundAuthentication => "Background SSH sign-in failed. Check the host’s saved sign-in method and trust.",
@@ -770,15 +780,51 @@ fn probe_output_with_env(
     cancel: &AtomicBool,
     environment: Option<&[(String, String)]>,
 ) -> Result<Vec<u8>, CollectError> {
+    capture_probe(
+        args,
+        ProbeInput::Exec(command),
+        limit,
+        timeout,
+        cancel,
+        environment,
+    )
+}
+
+enum ProbeInput {
+    Exec(&'static str),
+    CiscoCli(&'static [u8]),
+}
+
+fn capture_probe(
+    args: &[String],
+    input: ProbeInput,
+    limit: usize,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    environment: Option<&[(String, String)]>,
+) -> Result<Vec<u8>, CollectError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(CollectError::Cancelled);
     }
     if !multiplex_socket_ready(args) {
         return Err(CollectError::AwaitingSsh);
     }
-    let mut child = shellumi_core::process::background_command("ssh")
-        .args(args)
-        .arg(command)
+    let mut command = shellumi_core::process::background_command("ssh");
+    match input {
+        ProbeInput::Exec(exec) => {
+            command.args(args).arg(exec).stdin(Stdio::null());
+        }
+        ProbeInput::CiscoCli(_) => {
+            // A shell channel to an already trusted, explicitly selected Cisco host,
+            // never the user's terminal and never the foreground control master.
+            command
+                .arg("-tt")
+                .args(args.iter().filter(|arg| arg.as_str() != "-T"))
+                .env("TERM", "dumb")
+                .stdin(Stdio::piped());
+        }
+    }
+    let mut child = command
         .env("SSH_ASKPASS_REQUIRE", "never")
         .env_remove("SSH_ASKPASS")
         .envs(
@@ -788,11 +834,17 @@ fn probe_output_with_env(
                 .map(|(key, value)| (key, value)),
         )
         .env("LC_ALL", "C")
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| CollectError::Connection)?;
+    if let (ProbeInput::CiscoCli(script), Some(mut stdin)) = (input, child.stdin.take()) {
+        // The small fixed script fits into the pipe before authentication.
+        // Preserve exit diagnostics if SSH closed the pipe early.
+        if let Err(error) = stdin.write_all(script) {
+            tracing::debug!(kind = ?error.kind(), "Could not write read-only Cisco probe input");
+        }
+    }
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
@@ -944,6 +996,35 @@ fn collect(args: &[String], cancel: &AtomicBool) -> Result<(Instant, Counters), 
     collect_from(|command| probe_output(args, command, MAX_OUTPUT, cancel))
 }
 
+fn collect_cisco(
+    background: &BackgroundProbe,
+    detected: Option<CiscoOs>,
+    cancel: &AtomicBool,
+) -> Result<(Instant, Counters, Option<CiscoOs>), CollectError> {
+    collect_cisco_from(detected, |script| {
+        capture_probe(
+            &background.args,
+            ProbeInput::CiscoCli(script),
+            CISCO_MAX_OUTPUT,
+            CISCO_PROBE_TIMEOUT,
+            cancel,
+            Some(&background.environment),
+        )
+    })
+}
+
+fn collect_cisco_from(
+    detected: Option<CiscoOs>,
+    mut execute: impl FnMut(&'static [u8]) -> Result<Vec<u8>, CollectError>,
+) -> Result<(Instant, Counters, Option<CiscoOs>), CollectError> {
+    let os = match detected {
+        Some(os) => os,
+        None => CiscoOs::detect(&execute(cisco::VERSION)?)?,
+    };
+    let report = execute(os.script())?;
+    Ok((Instant::now(), os.parse(&report)?, Some(os)))
+}
+
 fn parse_host_logo(output: &[u8]) -> Option<&'static str> {
     let output = std::str::from_utf8(output).ok()?;
     let mut lines = output.lines();
@@ -1005,10 +1086,14 @@ impl Shellumi {
         };
         let host = hosts.iter().find(|host| host.id == scope.host)?;
         let plan = self.terminal_resources.plans.get(&pane_id)?;
-        if self.monitor_host_is_cisco(host) {
-            scope.args = Err(CollectError::CiscoUnavailable);
-        } else if plan.background.is_some() {
+        scope.cisco = self.monitor_host_is_cisco(host);
+        if scope.cisco {
+            scope.interval = scope.interval.max(CISCO_MIN_INTERVAL);
+        }
+        if plan.background.is_some() {
             scope.background = plan.background.clone();
+        } else if scope.cisco {
+            scope.args = Err(CollectError::CiscoNeedsSeparateSession);
         } else if plan.socket.is_none() {
             // Off means no extra login, even when OpenSSH cannot multiplex.
             scope.args = Err(CollectError::SharedChannelUnavailable);
@@ -1072,6 +1157,7 @@ impl Shellumi {
             interval: self
                 .terminal_resources_interval()
                 .clamp(Duration::from_secs(5), Duration::from_secs(300)),
+            cisco: false,
             args: plan.args.clone(),
             background: None,
         })
@@ -1330,94 +1416,109 @@ impl Shellumi {
         let cancel = Arc::new(AtomicBool::new(false));
         monitor.cancel = Some(cancel.clone());
         self.terminal_resources.panes.insert(pane_id, monitor);
-        cx.spawn(async move |weak, cx| loop {
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            let args = scope.args.clone();
-            let background = scope.background.clone();
-            let adjunct = scope.adjunct.clone();
-            let request_cancel = cancel.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    if let Some(background) = background {
-                        let background = background?;
-                        // If the foreground has a private control socket, wait until
-                        // the interactive SSH connection has authenticated first.
-                        if args
-                            .as_ref()
-                            .is_ok_and(|args| !multiplex_socket_ready(args))
-                        {
-                            return Err(CollectError::AwaitingSsh);
-                        }
-                        collect_from(|command| {
-                            probe_output_with_env(
-                                &background.args,
-                                command,
-                                MAX_OUTPUT,
-                                PROBE_TIMEOUT,
-                                &request_cancel,
-                                Some(&background.environment),
-                            )
-                        })
-                    } else {
-                        let args = args?;
-                        adjunct.run(&request_cancel, || collect(&args, &request_cancel))
-                    }
-                })
-                .await;
-            let delay = weak.update(cx, |app, cx| {
-                let current = app.terminal_resources_scope(pane_id);
-                let monitor = app.terminal_resources.panes.get_mut(&pane_id)?;
-                if !request_current(&scope, current.as_ref(), &cancel, monitor.cancel.as_ref()) {
-                    return None;
+        cx.spawn(async move |weak, cx| {
+            let mut cisco_os = None;
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
                 }
-                match result {
-                    Ok((now, counters)) => {
-                        let reading = Reading::between(monitor.previous.as_ref(), now, &counters);
-                        monitor.previous = Some((now, counters));
-                        monitor.last_sample = Some(now);
-                        monitor.status = None;
-                        monitor.failures = 0;
-                        if monitor.history.len() == MAX_HISTORY {
-                            monitor.history.pop_front();
+                let args = scope.args.clone();
+                let background = scope.background.clone();
+                let adjunct = scope.adjunct.clone();
+                let request_cancel = cancel.clone();
+                let cisco = scope.cisco;
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        if let Some(background) = background {
+                            let background = background?;
+                            // If the foreground has a private control socket, wait until
+                            // the interactive SSH connection has authenticated first.
+                            if args
+                                .as_ref()
+                                .is_ok_and(|args| !multiplex_socket_ready(args))
+                            {
+                                return Err(CollectError::AwaitingSsh);
+                            }
+                            if cisco {
+                                return collect_cisco(&background, cisco_os, &request_cancel);
+                            }
+                            collect_from(|command| {
+                                probe_output_with_env(
+                                    &background.args,
+                                    command,
+                                    MAX_OUTPUT,
+                                    PROBE_TIMEOUT,
+                                    &request_cancel,
+                                    Some(&background.environment),
+                                )
+                            })
+                            .map(|(at, counters)| (at, counters, None))
+                        } else {
+                            let args = args?;
+                            adjunct
+                                .run(&request_cancel, || collect(&args, &request_cancel))
+                                .map(|(at, counters)| (at, counters, None))
                         }
-                        monitor.history.push_back(reading);
+                    })
+                    .await;
+                let delay = weak.update(cx, |app, cx| {
+                    let current = app.terminal_resources_scope(pane_id);
+                    let monitor = app.terminal_resources.panes.get_mut(&pane_id)?;
+                    if !request_current(&scope, current.as_ref(), &cancel, monitor.cancel.as_ref())
+                    {
+                        return None;
                     }
-                    Err(CollectError::Cancelled) => return None,
-                    Err(CollectError::AdjunctBusy) => return Some(Duration::from_millis(200)),
-                    Err(CollectError::AwaitingSsh) => {
-                        monitor.status = Some(CollectError::AwaitingSsh.message());
-                        monitor.previous = None;
-                        monitor.failures = 0;
-                    }
+                    match result {
+                        Ok((now, counters, detected_cisco_os)) => {
+                            cisco_os = detected_cisco_os;
+                            let reading =
+                                Reading::between(monitor.previous.as_ref(), now, &counters);
+                            monitor.previous = Some((now, counters));
+                            monitor.last_sample = Some(now);
+                            monitor.status = None;
+                            monitor.failures = 0;
+                            if monitor.history.len() == MAX_HISTORY {
+                                monitor.history.pop_front();
+                            }
+                            monitor.history.push_back(reading);
+                        }
+                        Err(CollectError::Cancelled) => return None,
+                        Err(CollectError::AdjunctBusy) => return Some(Duration::from_millis(200)),
+                        Err(CollectError::AwaitingSsh) => {
+                            monitor.status = Some(CollectError::AwaitingSsh.message());
+                            monitor.previous = None;
+                            monitor.failures = 0;
+                        }
 
-                    Err(err) => {
-                        tracing::debug!(reason = ?err, "Terminal resource probe unavailable");
-                        monitor.status = Some(err.message());
-                        monitor.previous = None;
-                        monitor.failures = monitor.failures.saturating_add(1);
-                        if matches!(
-                            err,
-                            CollectError::Unsupported
-                                | CollectError::RemoteCommand
-                                | CollectError::AdjunctRefused
-                                | CollectError::UnsupportedPlatform
-                                | CollectError::CiscoUnavailable
-                                | CollectError::BackgroundAuthentication
-                                | CollectError::BackgroundRouteUnsupported
-                        ) {
-                            cx.notify();
-                            return None;
+                        Err(err) => {
+                            tracing::debug!(reason = ?err, "Terminal resource probe unavailable");
+                            monitor.status = Some(err.message());
+                            monitor.previous = None;
+                            monitor.failures = monitor.failures.saturating_add(1);
+                            if matches!(
+                                err,
+                                CollectError::Unsupported
+                                    | CollectError::RemoteCommand
+                                    | CollectError::AdjunctRefused
+                                    | CollectError::UnsupportedPlatform
+                                    | CollectError::CiscoVersionUnknown
+                                    | CollectError::CiscoCommandsUnavailable
+                                    | CollectError::BackgroundAuthentication
+                                    | CollectError::BackgroundRouteUnsupported
+                            ) || (scope.cisco && err == CollectError::InvalidMetrics)
+                            {
+                                cx.notify();
+                                return None;
+                            }
                         }
                     }
-                }
-                cx.notify();
-                Some(scope.interval.saturating_mul(1 << monitor.failures.min(4)))
-            });
-            let Ok(Some(delay)) = delay else { return };
-            cx.background_executor().timer(delay).await;
+                    cx.notify();
+                    Some(scope.interval.saturating_mul(1 << monitor.failures.min(4)))
+                });
+                let Ok(Some(delay)) = delay else { return };
+                cx.background_executor().timer(delay).await;
+            }
         })
         .detach();
     }
@@ -1430,7 +1531,7 @@ impl Shellumi {
             None => error.to_owned(),
         });
         let graphs = match monitor.history.back() {
-            Some(reading) => resources_bar(&monitor.history, reading, status),
+            Some(reading) => resources_bar(&monitor.history, reading, status, monitor.scope.cisco),
             None => empty_bar(status.unwrap_or_else(|| "Waiting for host resources…".into())),
         };
         let opacity = f32::from(
@@ -1654,7 +1755,12 @@ fn bytes(value: f64, per_second: bool) -> String {
     format!("{value:.1} {unit}{suffix}")
 }
 
-fn resources_bar(history: &VecDeque<Reading>, now: &Reading, status: Option<String>) -> Div {
+fn resources_bar(
+    history: &VecDeque<Reading>,
+    now: &Reading,
+    status: Option<String>,
+    cisco: bool,
+) -> Div {
     let percentage = |value: Option<f64>| value.map_or("—".to_owned(), |v| format!("{v:.0}%"));
     let cpu = percentage(now.cpu);
     let memory = percentage(memory_percentage(now.memory_used, now.memory_total));
@@ -1665,7 +1771,9 @@ fn resources_bar(history: &VecDeque<Reading>, now: &Reading, status: Option<Stri
             "Interface traffic: ↓ {} ↑ {} · {} · chart shows total RX + TX",
             bytes(rx, true),
             bytes(tx, true),
-            if now.interfaces == 0 {
+            if cisco {
+                format!("{} physical Ethernet ports", now.interfaces)
+            } else if now.interfaces == 0 {
                 "Windows active adapters".into()
             } else {
                 format!("{} non-loopback interfaces", now.interfaces)
@@ -1700,7 +1808,11 @@ fn resources_bar(history: &VecDeque<Reading>, now: &Reading, status: Option<Stri
         .child(metric(
             "resources-memory",
             format!("RAM {memory}"),
-            with_status(format!("Reported memory: {ram} used / {total} total")),
+            with_status(if now.memory_total == 0 {
+                "No memory counters available for this sample.".into()
+            } else {
+                format!("Reported memory: {ram} used / {total} total")
+            }),
             history
                 .iter()
                 .map(|r| memory_percentage(r.memory_used, r.memory_total)),
@@ -1744,7 +1856,7 @@ pub(crate) fn winrm_resources_bar(
         })
         .collect();
     if let Some(latest) = history.back() {
-        resources_bar(&history, latest, status.map(str::to_owned))
+        resources_bar(&history, latest, status.map(str::to_owned), false)
     } else {
         empty_bar(status.unwrap_or("Waiting for Windows resources…").into())
     }
@@ -1774,7 +1886,7 @@ pub(crate) fn terminal_resources_preview() -> Div {
             interfaces: 2,
         })
         .collect();
-    resources_bar(&history, &history[history.len() - 1], None)
+    resources_bar(&history, &history[history.len() - 1], None, false)
 }
 
 #[cfg(test)]
@@ -1790,6 +1902,7 @@ mod resource_bar_tests {
             host,
             host_revision: 0,
             interval: Duration::from_secs(5),
+            cisco: false,
             args: Err(CollectError::Unsupported),
             background: None,
         };

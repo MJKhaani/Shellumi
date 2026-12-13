@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Replace long group Inspector lists with counts and up to five frequently opened hosts.
+- Add experimental IOS, IOS XE, and NX-OS resource monitoring through an isolated, trusted SSH CLI.
 - Place Discovery tabs beside the title in the standard single-row inventory header.
 - Tighten remote desktop telemetry rows, make the Quick Connect submit icon-only, and place filters before view options in Keychain, Known Hosts, and Session Logs.
 - Keep the terminal monitoring lane and graph slots stable when the first sample arrives.

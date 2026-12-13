@@ -5,6 +5,7 @@ use shellumi_ui::components::inventory_toolbar::{action_group, inventory_toolbar
 
 mod backup;
 mod files;
+pub(crate) mod host_open_history;
 mod overview;
 mod public_inventory;
 mod session_logs;
@@ -19,6 +20,7 @@ pub(super) struct DesktopUi {
     pub local_entries: Vec<FileEntry>,
     pub file_path: Entity<TextInput>,
     pub groups: Vec<shellumi_core::HostGroup>,
+    pub host_open_history: host_open_history::HostOpenHistory,
     pub preferences: Preferences,
     pub(crate) key_review: crate::ssh_key_review::KeyReview,
     pub public_records: Vec<shellumi_storage::desktop::PublicSshRecord>,
@@ -119,6 +121,7 @@ impl DesktopUi {
                 )
             }),
             groups: Vec::new(),
+            host_open_history: Default::default(),
             preferences: Preferences::default(),
             public_records: Vec::new(),
             key_review: Default::default(),

@@ -2,9 +2,9 @@
 //! Group inspector rendering and actions for View, Edit, and Create modes.
 
 use crate::theme::{
-    accent_blue, caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
+    caption, danger, rgb, subheader, surface, text_primary, text_secondary, MacTheme,
 };
-use crate::ui::components::button::{AppButton, ButtonVariant};
+use crate::ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 use crate::ui::components::form::{inline_notice, simple_field, simple_section};
 use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::icon::{Icon, IconName};
@@ -12,8 +12,7 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{SavedHost, Shellumi};
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
-    Window,
+    div, prelude::*, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled, Window,
 };
 use shellumi_ui::components::action_icon::ActionIcon;
 
@@ -72,13 +71,12 @@ impl Shellumi {
                     .unwrap_or_else(|| format!("Missing identity #{id}"))
             })
             .unwrap_or_else(|| "Inherit / ask on connect".into());
-        let child_groups: Vec<String> = self
+        let child_count = self
             .desktop
             .groups
             .iter()
             .filter(|group| group.parent_group.as_deref() == Some(name_str.as_str()))
-            .map(|group| group.name.clone())
-            .collect();
+            .count();
 
         let hosts = match &self.hosts {
             crate::HostState::Loaded(hosts) => hosts.as_slice(),
@@ -200,22 +198,14 @@ impl Shellumi {
             defaults_items,
         ));
 
-        let mut children = div().flex().flex_col().gap_2();
-        for (index, child) in child_groups.into_iter().enumerate() {
-            children = children.child(
-                AppButton::with_icon(
-                    ("group-child", index),
-                    child.clone(),
-                    ButtonVariant::Secondary,
-                    ActionIcon::Folder,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.inspector_select_group(&child, cx);
-                })),
-            );
-        }
+        let mut summary = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(self.render_detail_row("Direct subgroups", child_count.to_string()))
+            .child(self.render_detail_row("Hosts including subgroups", member_count.to_string()));
         let parent = name_str.clone();
-        children = children.child(
+        summary = summary.child(
             AppButton::with_icon(
                 "group-new-child",
                 "New child group",
@@ -226,102 +216,94 @@ impl Shellumi {
                 app.inspector_new_child_group(&parent, cx);
             })),
         );
-        body = body.child(simple_section("Child Groups", children));
+        body = body.child(simple_section("Group contents", summary));
 
-        // Member hosts section
-        let mut member_items = div().flex().flex_col().gap_1();
-
-        if member_hosts.is_empty() {
-            member_items = member_items.child(
-                div()
-                    .text_xs()
-                    .text_color(text_secondary())
-                    .p_2()
-                    .child("No saved hosts in this group or its subgroups."),
-            );
-        } else {
-            let mut host_list = div()
-                .id("group-member-hosts-list")
-                .flex()
-                .flex_col()
-                .gap_1()
-                .max_h(px(240.0))
-                .overflow_y_scroll();
-
-            for (idx, host) in member_hosts.into_iter().enumerate() {
-                let h_id = host.id;
-                let h_name = host.name.clone();
-                let subgroup = host
-                    .group_name
-                    .as_ref()
-                    .filter(|group| group.as_str() != name_str.as_str());
-                let proto_icon = match host.protocol() {
-                    crate::ConnectionProtocol::Ssh => IconName::Ssh,
-                    crate::ConnectionProtocol::WinRm => IconName::Terminal,
-                    crate::ConnectionProtocol::Rdp => IconName::Rdp,
-                    crate::ConnectionProtocol::Vnc => IconName::Vnc,
-                    crate::ConnectionProtocol::Mosh => IconName::Mosh,
-                    crate::ConnectionProtocol::Serial => IconName::Serial,
-                    crate::ConnectionProtocol::Telnet => IconName::Terminal,
-                    crate::ConnectionProtocol::Local => IconName::LocalTerminal,
-                };
-
-                host_list = host_list.child(
-                    div()
-                        .id(("group-member-host", idx))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px_2p5()
-                        .py_2()
-                        .rounded_md()
-                        .bg(rgb(MacTheme::INPUT_BG))
-                        .border_1()
-                        .border_color(rgb(MacTheme::BORDER))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            // INS-001: Selecting host from group replaces group inspector!
-                            app.inspector_select_host(h_id, cx);
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(Icon::new(proto_icon).size(16.0))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .truncate()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(text_primary())
-                                                .child(h_name),
-                                        )
-                                        .children(subgroup.map(|group| {
-                                            div()
-                                                .text_xs()
-                                                .truncate()
-                                                .text_color(text_secondary())
-                                                .child(group.clone())
-                                        })),
-                                ),
-                        )
-                        .child(div().text_xs().text_color(accent_blue()).child("Inspect →")),
-                );
-            }
-            member_items = member_items.child(host_list);
+        let recent = self.desktop.host_open_history.top(
+            &self.active_vault_id,
+            member_hosts.iter().map(|host| host.id),
+        );
+        let mut shortcuts = div()
+            .id("group-member-hosts-list")
+            .flex()
+            .flex_col()
+            .gap_1();
+        if recent.is_empty() {
+            shortcuts = shortcuts.child(div().text_xs().text_color(text_secondary()).child(
+                if member_hosts.is_empty() {
+                    "No saved hosts in this group or its subgroups."
+                } else {
+                    "No hosts from this group opened yet. Use Open group to browse them."
+                },
+            ));
         }
-
-        body = body.child(simple_section(
-            format!("Member Hosts ({})", member_count),
-            member_items,
-        ));
+        let vault_generation = self.vault_load_generation;
+        for host in recent
+            .iter()
+            .filter_map(|id| member_hosts.iter().find(|host| host.id == *id))
+        {
+            let h_id = host.id;
+            let proto_icon = match host.protocol() {
+                crate::ConnectionProtocol::Ssh => IconName::Ssh,
+                crate::ConnectionProtocol::WinRm => IconName::Terminal,
+                crate::ConnectionProtocol::Rdp => IconName::Rdp,
+                crate::ConnectionProtocol::Vnc => IconName::Vnc,
+                crate::ConnectionProtocol::Mosh => IconName::Mosh,
+                crate::ConnectionProtocol::Serial => IconName::Serial,
+                crate::ConnectionProtocol::Telnet => IconName::Terminal,
+                crate::ConnectionProtocol::Local => IconName::LocalTerminal,
+            };
+            shortcuts = shortcuts.child(
+                div()
+                    .id(("group-member-host", h_id as usize))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(
+                        AppButton::control(
+                            ("group-member-inspect", h_id as usize),
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            false,
+                        )
+                        .flex_1()
+                        .min_w_0()
+                        .justify_start()
+                        .child(Icon::new(proto_icon).size(14.0))
+                        .child(div().min_w_0().truncate().child(host.name.clone()))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            if app.vault_load_generation == vault_generation {
+                                app.inspector_select_host(h_id, cx);
+                            }
+                        })),
+                    )
+                    .child(
+                        AppButton::compact_toolbar(
+                            ("group-member-connect", h_id as usize),
+                            Icon::new(IconName::Connect).size(14.0),
+                            "Connect to host",
+                            ButtonVariant::Secondary,
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |app, _, window, cx| {
+                                if app.vault_load_generation != vault_generation {
+                                    return;
+                                }
+                                let crate::HostState::Loaded(hosts) = &app.hosts else {
+                                    return;
+                                };
+                                if let Some(host) =
+                                    hosts.iter().find(|host| host.id == h_id).cloned()
+                                {
+                                    app.connect(&host, window, cx);
+                                }
+                            },
+                        )),
+                    ),
+            );
+        }
+        body = body.child(simple_section("Most opened in this window", shortcuts));
 
         let delete = InspectorShell::trash("group-view-delete-btn", "Remove group").on_click(
             cx.listener(move |app, _, _, cx| {
