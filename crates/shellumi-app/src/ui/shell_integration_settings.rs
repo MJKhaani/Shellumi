@@ -307,25 +307,31 @@ impl Shellumi {
             results = results.child(detail("No built-in suggestions for this sample."));
         }
         for item in &settings.autocomplete_results {
+            // Give GPUI a definite line width for both text elements. A zero-basis
+            // flex sibling can be measured at min-content and wrap letter by letter.
             results = results.child(
                 div()
                     .flex()
+                    .flex_col()
                     .w_full()
                     .min_w_0()
-                    .items_start()
-                    .gap_3()
+                    .gap_1()
                     .py_2()
                     .border_b_1()
                     .border_color(rgb(MacTheme::SEPARATOR))
                     .child(
                         div()
-                            .w(px(96.0))
-                            .flex_shrink_0()
+                            .w_full()
+                            .min_w_0()
                             .text_xs()
                             .font_family(crate::MONOSPACE_FONT)
                             .child(item.display_label.clone()),
                     )
-                    .child(detail(item.description.clone().unwrap_or_default()).flex_1()),
+                    .children(
+                        item.description
+                            .as_ref()
+                            .map(|description| detail(description.clone()).w_full()),
+                    ),
             );
         }
         section("Try offline autocomplete")
