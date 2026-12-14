@@ -12,6 +12,7 @@ mod session_logs;
 mod sessions;
 mod settings;
 mod settings_drive;
+pub(super) mod snippet_package_editor;
 mod snippets;
 mod whats_new;
 mod workspaces;
@@ -44,6 +45,7 @@ pub(super) struct DesktopUi {
     pub notice_exiting: Option<String>,
     pub selected_snippet: Option<i64>,
     pub snippet_package: Option<String>,
+    pub(super) package_editor: Option<snippet_package_editor::PackageEditor>,
     pub starter_snippets_import_generation: Option<u64>,
     pub search: Entity<TextInput>,
     pub editor: Option<Editor>,
@@ -146,6 +148,7 @@ impl DesktopUi {
             notice_exiting: None,
             selected_snippet: None,
             snippet_package: None,
+            package_editor: None,
             starter_snippets_import_generation: None,
             search,
             editor: None,
@@ -520,6 +523,7 @@ impl Shellumi {
                         app.hosts = HostState::Loaded(snapshot.hosts);
                         app.desktop.groups = snapshot.groups;
                         app.snippets = snapshot.snippets;
+                        app.snippet_package_specs = snapshot.snippet_packages;
                         app.workspaces = snapshot.workspaces;
                         app.identities = snapshot.identities;
                         crate::app_appearance::merge_vault_policy(

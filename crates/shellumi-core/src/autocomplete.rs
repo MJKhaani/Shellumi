@@ -714,7 +714,7 @@ pub fn generate_bash_hook() -> &'static str {
     r#"# Shellumi Semantic Shell Integration for Bash
 # Emits OSC 133 semantic prompt demarcation and OSC 7 CWD reporting
 __shellumi_prompt_start() {
-    printf "\033]133;A\007\033]7;file://%s%s\007" "$HOSTNAME" "$PWD"
+    printf "\033]133;A;shell=bash\007\033]7;file://%s%s\007" "$HOSTNAME" "$PWD"
 }
 __shellumi_preexec() {
     printf "\033]133;C\007"
@@ -732,7 +732,7 @@ autoload -Uz add-zsh-hook
 __shellumi_precmd() {
     local exit_code=$?
     printf "\033]133;D;%d\007" "$exit_code"
-    printf "\033]133;A\007\033]7;file://%s%s\007" "$HOST" "$PWD"
+    printf "\033]133;A;shell=zsh\007\033]7;file://%s%s\007" "$HOST" "$PWD"
 }
 __shellumi_preexec() {
     printf "\033]133;C\007\033]133;P;cl=%s\007" "$1"
@@ -749,7 +749,7 @@ pub fn generate_fish_hook() -> &'static str {
 function __shellumi_precmd --on-event fish_prompt
     set -l exit_code $status
     printf "\033]133;D;%d\007" $exit_code
-    printf "\033]133;A\007\033]7;file://%s%s\007" (hostname) $PWD
+    printf "\033]133;A;shell=fish\007\033]7;file://%s%s\007" (hostname) $PWD
 end
 function __shellumi_preexec --on-event fish_preexec
     printf "\033]133;C\007\033]133;P;cl=%s\007" $argv[1]
@@ -769,7 +769,7 @@ function global:prompt {
     $bel = [char]7
     $cwd = (Get-Location).ProviderPath -replace '\\', '/'
     [Console]::Write("${esc}]133;D;$ec${bel}")
-    [Console]::Write("${esc}]133;A${bel}${esc}]7;file://localhost/$cwd${bel}")
+    [Console]::Write("${esc}]133;A;shell=powershell${bel}${esc}]7;file://localhost/$cwd${bel}")
     if ($global:__ShellumiOrigPrompt) { & $global:__ShellumiOrigPrompt } else { "PS $PWD> " }
 }
 "#

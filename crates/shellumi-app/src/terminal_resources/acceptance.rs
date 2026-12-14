@@ -339,11 +339,13 @@ done
     for _ in 0..2 {
         let (_, sampled) = dedicated
             .sample(&dedicated_cancel)
+            .1
             .expect("persistent POSIX SSH while foreground channel is full");
         assert!(sampled.total_memory > 0);
-        let (_, cisco_sample) = cisco
-            .sample(&dedicated_cancel)
-            .expect("persistent Cisco shell while foreground channel is full");
+        let (dialect, sample) = cisco.sample(&dedicated_cancel);
+        assert_eq!(dialect, Some(CiscoOs::IosXe));
+        let (_, cisco_sample) =
+            sample.expect("persistent Cisco shell while foreground channel is full");
         assert_eq!(cisco_sample.cpu_percent, Some(15.0));
         assert_eq!(cisco_sample.total_memory, 8192 * 1024);
         assert_eq!(cisco_sample.interfaces["Gi1/0/1"], (900, 700));
@@ -357,6 +359,7 @@ done
     fs::write(&verbose, "").unwrap();
     let (_, sample) = cisco
         .sample(&dedicated_cancel)
+        .1
         .expect("ignore more than one MiB of irrelevant CLI output");
     assert_eq!(sample.cpu_percent, Some(15.0));
     assert_eq!(sample.total_memory, 8192 * 1024);
@@ -367,11 +370,11 @@ done
     let empty = root.path().join("empty-cisco-sample");
     fs::write(&empty, "").unwrap();
     assert!(matches!(
-        cisco.sample(&dedicated_cancel),
+        cisco.sample(&dedicated_cancel).1,
         Err(CollectError::InvalidMetrics)
     ));
     fs::remove_file(empty).unwrap();
-    assert!(cisco.sample(&dedicated_cancel).is_ok());
+    assert!(cisco.sample(&dedicated_cancel).1.is_ok());
     assert_eq!(
         logins() - before,
         2,
@@ -390,6 +393,7 @@ done
     for _ in 0..2 {
         let (_, sample) = cisco
             .sample(&dedicated_cancel)
+            .1
             .expect("a stalled memory probe must not discard CPU and port data");
         assert_eq!(sample.cpu_percent, Some(15.0));
         assert_eq!(sample.total_memory, 0);
@@ -405,18 +409,18 @@ done
     println!("CISCO_3850_STALLED_MEMORY_PRESERVES_OTHER_GRAPHS");
     fs::write(root.path().join("drop-cisco"), "").unwrap();
     assert!(matches!(
-        cisco.sample(&dedicated_cancel),
+        cisco.sample(&dedicated_cancel).1,
         Err(CollectError::Connection)
     ));
     assert_eq!(logins() - before, 2, "do not retry within the failed poll");
     assert!(
-        cisco.sample(&dedicated_cancel).is_ok(),
+        cisco.sample(&dedicated_cancel).1.is_ok(),
         "reconnect after a real disconnect"
     );
     assert_eq!(logins() - before, 3);
     dedicated_cancel.store(true, Ordering::Release);
     assert!(matches!(
-        dedicated.sample(&dedicated_cancel),
+        dedicated.sample(&dedicated_cancel).1,
         Err(CollectError::Cancelled)
     ));
     drop((dedicated, cisco));
@@ -429,7 +433,7 @@ done
         let monitor =
             BackgroundMonitor::start(probe, cisco, Arc::new(AtomicBool::new(false))).unwrap();
         assert!(matches!(
-            monitor.sample(&running),
+            monitor.sample(&running).1,
             Err(CollectError::BackgroundAuthentication)
         ));
     }

@@ -518,6 +518,32 @@ mod tests {
     }
 
     #[test]
+    fn reported_shell_changes_with_pane_prompt_and_never_carries_over_to_an_untyped_prompt() {
+        use crate::shell_integration::ReportedShell;
+        let mut first = Terminal::new(24, 80);
+        let mut second = Terminal::new(24, 80);
+        first.process_bytes(b"\x1b]133;A;shell=z");
+        first.process_bytes(b"sh\x07");
+        second.process_str("\x1b]133;A;shell=bash\x07");
+        assert_eq!(
+            first.shell_integration().reported_shell,
+            Some(ReportedShell::Zsh)
+        );
+        assert_eq!(
+            second.shell_integration().reported_shell,
+            Some(ReportedShell::Bash)
+        );
+        first.process_str("\x1b]133;A;shell=unknown\x07");
+        assert_eq!(first.shell_integration().reported_shell, None);
+        assert_eq!(
+            second.shell_integration().reported_shell,
+            Some(ReportedShell::Bash)
+        );
+        second.process_str("\x1b]133;A\x07");
+        assert_eq!(second.shell_integration().reported_shell, None);
+    }
+
+    #[test]
     fn handles_osc_133_and_cwd_in_terminal_stream() {
         let mut term = Terminal::new(24, 80);
 

@@ -196,6 +196,30 @@ impl Shellumi {
         );
 
         let mut form_body = div().flex().flex_col().gap_3();
+        let package_input = form.package.clone();
+        let package_query = form.package.read(cx).value().trim().to_lowercase();
+        let package_choices = div().flex().flex_wrap().gap_1().children(
+            self.snippet_package_specs
+                .iter()
+                .filter(|record| {
+                    let name = record.name.to_lowercase();
+                    name != package_query && name.contains(&package_query)
+                })
+                .take(5)
+                .enumerate()
+                .map(|(index, record)| {
+                    let name = record.name.clone();
+                    let input = package_input.clone();
+                    AppButton::new(
+                        ("snippet-package-suggestion", index),
+                        name.clone(),
+                        ButtonVariant::Secondary,
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        input.update(cx, |field, cx| field.set_value(&name, cx));
+                    }))
+                }),
+        );
 
         form_body = form_body
             .child(crate::ui::components::form::required_field(
@@ -210,8 +234,11 @@ impl Shellumi {
                 "Command Script (e.g. docker ps)",
                 form.command.clone(),
             ))
-            .child(simple_field("Package (optional)", form.package.clone()))
-            .child(caption("Use an existing package name or type a new one."))
+            .child(simple_field("Package", form.package.clone()))
+            .child(package_choices)
+            .child(caption(
+                "Use a saved package, or General for commands without terminal restrictions.",
+            ))
             .child(simple_field(
                 "Tags (comma-separated, e.g. docker, ops)",
                 form.tags.clone(),
@@ -301,11 +328,19 @@ impl Shellumi {
             let package_val = existing
                 .and_then(|s| shellumi_core::snippet::snippet_package_name(&s.tags))
                 .or_else(|| {
-                    (mode == InspectorMode::Create)
-                        .then(|| self.desktop.snippet_package.clone())
-                        .flatten()
+                    self.desktop
+                        .snippet_package
+                        .as_ref()
+                        .filter(|name| {
+                            mode == InspectorMode::Create
+                                && self
+                                    .snippet_package_specs
+                                    .iter()
+                                    .any(|spec| spec.name == **name)
+                        })
+                        .cloned()
                 })
-                .unwrap_or_default();
+                .unwrap_or_else(|| "General".into());
 
             let name = cx.new(|cx| TextInput::new(cx, name_val, "Snippet title"));
             let description = cx.new(|cx| TextInput::new(cx, desc_val, "Description (optional)"));
@@ -336,6 +371,7 @@ impl Shellumi {
             return;
         };
 
+        let personal_vault = !self.is_active_vault_remote();
         let Some(form) = &mut self.snippet_form else {
             return;
         };
@@ -357,6 +393,16 @@ impl Shellumi {
             .collect();
         let id = form.id;
         let package = form.package.read(cx).value().trim().to_string();
+        let package = if package.is_empty() {
+            "General".to_string()
+        } else {
+            package
+        };
+        let package_spec = self
+            .snippet_package_specs
+            .iter()
+            .find(|record| record.name == package)
+            .cloned();
 
         if name.is_empty() || command.is_empty() {
             form.error = Some("Snippet title and command are required.".into());
@@ -378,7 +424,7 @@ impl Shellumi {
         .and_then(|mut snippet| {
             shellumi_core::snippet::assign_snippet_package(
                 &mut snippet.tags,
-                (!package.is_empty()).then_some(package.as_str()),
+                Some(package.as_str()),
             )?;
             Ok(snippet)
         });
@@ -396,6 +442,22 @@ impl Shellumi {
             }
         };
 
+        if package_spec.is_none()
+            && package != "General"
+            && !self.snippets.iter().any(|existing| {
+                Some(existing.id) == id
+                    && shellumi_core::snippet::snippet_package_name(&existing.tags).as_deref()
+                        == Some(package.as_str())
+            })
+        {
+            let error =
+                "Create that package from the Snippets toolbar first, or use General.".to_string();
+            form.error = Some(error.clone());
+            self.inspector_coordinator
+                .fail_save(&active_vid, gen, error);
+            cx.notify();
+            return;
+        }
         form.saving = true;
         form.error = None;
         let Some(db_path) = self.active_vault_db_path() else {
@@ -417,6 +479,20 @@ impl Shellumi {
                 if let Ok(vid) = shellumi_core::VaultId::new(&active_vault_id_task) {
                     store.set_vault_id(vid);
                 }
+                let created_package =
+                    if personal_vault && package == "General" && package_spec.is_none() {
+                        let package = shellumi_core::snippet::SnippetPackageRecord {
+                            name: package,
+                            compatibility: Default::default(),
+                        };
+                        store
+                            .save_snippet_package(&package)
+                            .await
+                            .map_err(|err| err.to_string())?;
+                        Some(package)
+                    } else {
+                        None
+                    };
                 let saved_id = match id {
                     Some(existing_id) => {
                         store
@@ -430,7 +506,7 @@ impl Shellumi {
                         .await
                         .map_err(|e| e.to_string())?,
                 };
-                Ok::<i64, String>(saved_id)
+                Ok::<_, String>((saved_id, created_package))
             })
         });
 
@@ -441,7 +517,7 @@ impl Shellumi {
                     f.saving = false;
                 }
                 match res {
-                    Ok(saved_id) => {
+                    Ok((saved_id, created_package)) => {
                         let target = InspectorTarget::Snippet(Some(saved_id));
                         let ok =
                             app.inspector_coordinator
@@ -456,6 +532,15 @@ impl Shellumi {
                             return;
                         }
 
+                        if let Some(package) = created_package {
+                            if !app
+                                .snippet_package_specs
+                                .iter()
+                                .any(|record| record.name == package.name)
+                            {
+                                app.snippet_package_specs.push(package);
+                            }
+                        }
                         app.snippet_form = None;
                         app.load_hosts(cx);
                         app.desktop.message =

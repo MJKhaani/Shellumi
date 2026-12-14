@@ -33,6 +33,27 @@ impl PromptSemanticMark {
     }
 }
 
+/// Advisory shell identifier emitted by the optional Shellumi prompt hooks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportedShell {
+    Bash,
+    Zsh,
+    Fish,
+    PowerShell,
+}
+
+impl ReportedShell {
+    fn from_prompt_property(property: &&[u8]) -> Option<Self> {
+        match *property {
+            b"shell=bash" => Some(Self::Bash),
+            b"shell=zsh" => Some(Self::Zsh),
+            b"shell=fish" => Some(Self::Fish),
+            b"shell=powershell" => Some(Self::PowerShell),
+            _ => None,
+        }
+    }
+}
+
 /// State tracking semantic shell integration, active CWD, and command history.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShellIntegrationState {
@@ -42,6 +63,8 @@ pub struct ShellIntegrationState {
     pub last_exit_code: Option<i32>,
     /// Current prompt demarcation mark.
     pub current_mark: Option<PromptSemanticMark>,
+    /// Shell reported on the latest prompt, not inferred from command output.
+    pub reported_shell: Option<ReportedShell>,
     /// Command line captured via OSC 133;P or inferred at command execution.
     pub current_command_line: Option<String>,
     /// Recent command history captured via semantic shell integration marks.
@@ -70,6 +93,10 @@ impl ShellIntegrationState {
 
         match action {
             "A" => {
+                // A prompt without a declaration does not inherit the previous shell.
+                self.reported_shell = params[1..]
+                    .iter()
+                    .find_map(ReportedShell::from_prompt_property);
                 // Prompt Start
                 self.current_mark = Some(PromptSemanticMark::PromptStart);
             }

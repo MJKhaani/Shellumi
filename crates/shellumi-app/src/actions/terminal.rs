@@ -28,6 +28,19 @@ impl From<TerminalCommand> for TerminalLaunch {
 }
 
 impl TerminalLaunch {
+    pub(super) fn snippet_context(
+        &self,
+        kind: SessionKind,
+    ) -> crate::ui::terminal_tools::PaneSnippetContext {
+        crate::ui::terminal_tools::PaneSnippetContext::for_launch(
+            kind,
+            match self {
+                Self::Pty(command) => Some(command.program.as_str()),
+                Self::Serial(_) => None,
+            },
+        )
+    }
+
     pub(super) fn start(self) -> (Session, Option<SerialPaneConnection>) {
         match self {
             Self::Pty(command) => (Session::start(command), None),
@@ -384,7 +397,9 @@ impl Shellumi {
         self.next_tab_id = self.next_tab_id.wrapping_add(1);
         let pane_id = self.next_tab_id;
 
-        let (session, serial_connection) = command.into().start();
+        let command = command.into();
+        let snippet_context = command.snippet_context(kind);
+        let (session, serial_connection) = command.start();
         let events = session.events.clone();
         let search_input = cx.new(|cx| TextInput::new(cx, "", "Search output…"));
         let initial_message = startup_snippet_name.as_ref().map(|name| {
@@ -418,6 +433,7 @@ impl Shellumi {
             search_error: None,
             session_uuid: uuid::Uuid::new_v4().to_string(),
             session_generation: 1,
+            snippet_context,
             vault_id: self.active_vault_id.clone(),
             host_id: None,
             recording_id: None,
@@ -616,7 +632,9 @@ impl Shellumi {
             return;
         }
 
-        let (session, serial_connection) = command.into().start();
+        let command = command.into();
+        let snippet_context = command.snippet_context(kind);
+        let (session, serial_connection) = command.start();
         let events = session.events.clone();
         let search_input = cx.new(|cx| TextInput::new(cx, "", "Search output…"));
         let pane = TerminalPane {
@@ -644,6 +662,7 @@ impl Shellumi {
             search_error: None,
             session_uuid: uuid::Uuid::new_v4().to_string(),
             session_generation: 1,
+            snippet_context,
             vault_id: self.active_vault_id.clone(),
             host_id,
             recording_id: None,
@@ -726,6 +745,7 @@ impl Shellumi {
         let config = serial.config.clone();
         let worker = pane.session.take().and_then(Session::stop_serial);
         pane.session_generation = pane.session_generation.wrapping_add(1);
+        pane.snippet_context = Default::default();
         let generation = pane.session_generation;
         pane.message = Some("Reconnecting to the same serial adapter…".into());
         cx.notify();

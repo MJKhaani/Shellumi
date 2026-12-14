@@ -473,6 +473,7 @@ pub enum SyncEntityType {
     Group,
     Tunnel,
     Snippet,
+    SnippetPackage,
     Workspace,
     SharedVault,
     TeamMember,
@@ -488,6 +489,7 @@ impl fmt::Display for SyncEntityType {
             Self::Group => f.write_str("group"),
             Self::Tunnel => f.write_str("tunnel"),
             Self::Snippet => f.write_str("snippet"),
+            Self::SnippetPackage => f.write_str("snippet_package"),
             Self::Workspace => f.write_str("workspace"),
             Self::SharedVault => f.write_str("shared_vault"),
             Self::TeamMember => f.write_str("team_member"),
@@ -1780,6 +1782,13 @@ pub fn format_record_summary(passphrase: Option<&str>, record: &SyncRecord) -> S
                             cmd.to_string()
                         };
                         format!("{name} (`{short_cmd}`)")
+                    }
+                    SyncEntityType::SnippetPackage => {
+                        let name = obj
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(&record.object_id);
+                        format!("Snippet package: {name}")
                     }
                     SyncEntityType::Workspace => {
                         let name = obj

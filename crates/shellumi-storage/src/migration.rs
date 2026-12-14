@@ -754,6 +754,7 @@ fn ensure_manifest(
 const TABLES: &[&str] = &[
     "vault_server_connections",
     "vault_contexts",
+    "snippet_packages",
     "snippets",
     "identities",
     "groups",
@@ -784,6 +785,7 @@ const TABLES: &[&str] = &[
 fn filter(table: &str, default: bool) -> &'static str {
     match table {
         "snippets"
+        | "snippet_packages"
         | "identities"
         | "groups"
         | "hosts"
@@ -2191,6 +2193,7 @@ impl MigrationEngine {
             "hosts",
             "identities",
             "snippets",
+            "snippet_packages",
             "groups",
             "tunnels",
             "workspaces",
@@ -2242,7 +2245,13 @@ impl MigrationEngine {
                 }
                 vault.existing_manifest_digest = Some(digest(&manifest)?);
             }
-            let records = ["hosts", "snippets", "workspaces", "identities"];
+            let records = [
+                "hosts",
+                "snippet_packages",
+                "snippets",
+                "workspaces",
+                "identities",
+            ];
             let mut count = 0;
             for table in records {
                 count += read_rows(source, table, &vault.id, false)

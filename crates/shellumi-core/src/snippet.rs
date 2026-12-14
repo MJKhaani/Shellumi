@@ -320,25 +320,95 @@ pub fn assign_snippet_package(
     Ok(())
 }
 
+/// OS or network-device CLI family that a package supports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnippetPlatform {
+    #[default]
+    Any,
+    Linux,
+    MacOs,
+    Windows,
+    CiscoIos,
+    CiscoIosXe,
+    CiscoNxOs,
+}
+
+/// Shell or CLI dialect that a package supports, independently of its OS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnippetShell {
+    #[default]
+    Any,
+    Bash,
+    Zsh,
+    Fish,
+    PowerShell,
+    Cmd,
+    CiscoCli,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SnippetTerminalContext {
+    pub platform: Option<SnippetPlatform>,
+    pub shell: Option<SnippetShell>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnippetCompatibility {
+    pub platform: SnippetPlatform,
+    pub shell: SnippetShell,
+}
+
+impl SnippetCompatibility {
+    /// Unknown session values match only unrestricted package dimensions.
+    pub fn matches(&self, context: SnippetTerminalContext) -> bool {
+        (self.platform == SnippetPlatform::Any || context.platform == Some(self.platform))
+            && (self.shell == SnippetShell::Any || context.shell == Some(self.shell))
+    }
+}
+
+/// Vault-owned package metadata; names are immutable keys for package membership.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnippetPackageRecord {
+    pub name: String,
+    pub compatibility: SnippetCompatibility,
+}
+
+impl SnippetPackageRecord {
+    pub fn validated_name(&self) -> Result<&str, SnippetError> {
+        package_name(&self.name)
+    }
+}
+
 /// A portable package does not contain vault references or execution targets.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SnippetPackage {
     version: u32,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<SnippetCompatibility>,
     pub snippets: Vec<Snippet>,
 }
 
 fn validated_package(mut package: SnippetPackage) -> Result<SnippetPackage, SnippetError> {
-    if package.version != 1 {
+    if !matches!(
+        (package.version, package.compatibility),
+        (1, None) | (2, Some(_))
+    ) {
         return Err(SnippetError::Deserialization(
             "unsupported snippet package version".into(),
         ));
     }
     package.name = package_name(&package.name)?.to_owned();
-    if package.snippets.is_empty() || package.snippets.len() > PACKAGE_SNIPPET_LIMIT {
+    if (package.version == 1 && package.snippets.is_empty())
+        || package.snippets.len() > PACKAGE_SNIPPET_LIMIT
+    {
         return Err(SnippetError::Deserialization(
-            "snippet packages must contain 1–512 snippets".into(),
+            "snippet package has an invalid number of snippets (maximum 512)".into(),
         ));
     }
     let mut names = std::collections::HashSet::new();
@@ -411,11 +481,28 @@ fn validated_package(mut package: SnippetPackage) -> Result<SnippetPackage, Snip
 }
 
 pub fn export_snippet_package(name: &str, snippets: &[Snippet]) -> Result<String, SnippetError> {
-    let package = validated_package(SnippetPackage {
+    serialize_package(SnippetPackage {
         version: 1,
         name: name.to_owned(),
+        compatibility: None,
         snippets: snippets.to_vec(),
-    })?;
+    })
+}
+
+pub fn export_typed_snippet_package(
+    package: &SnippetPackageRecord,
+    snippets: &[Snippet],
+) -> Result<String, SnippetError> {
+    serialize_package(SnippetPackage {
+        version: 2,
+        name: package.name.clone(),
+        compatibility: Some(package.compatibility),
+        snippets: snippets.to_vec(),
+    })
+}
+
+fn serialize_package(package: SnippetPackage) -> Result<String, SnippetError> {
+    let package = validated_package(package)?;
     let json = serde_json::to_string_pretty(&package)
         .map_err(|_| SnippetError::Serialization("unable to serialize package".into()))?;
     if json.len() > PACKAGE_FILE_LIMIT {
@@ -453,6 +540,7 @@ pub fn parse_snippet_transfer(json: &str) -> Result<Vec<Snippet>, SnippetError> 
         return Ok(validated_package(SnippetPackage {
             version: 1,
             name: "Legacy import".into(),
+            compatibility: None,
             snippets,
         })?
         .snippets);
@@ -467,6 +555,45 @@ pub fn parse_snippet_transfer(json: &str) -> Result<Vec<Snippet>, SnippetError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compatibility_uses_both_dimensions_and_does_not_guess() {
+        use SnippetPlatform::{CiscoIos, CiscoNxOs, Linux};
+        use SnippetShell::{Bash, CiscoCli, Zsh};
+        let linux_zsh = SnippetTerminalContext {
+            platform: Some(Linux),
+            shell: Some(Zsh),
+        };
+        assert!(SnippetCompatibility {
+            platform: Linux,
+            ..Default::default()
+        }
+        .matches(linux_zsh));
+        assert!(SnippetCompatibility {
+            shell: Zsh,
+            ..Default::default()
+        }
+        .matches(linux_zsh));
+        assert!(!SnippetCompatibility {
+            shell: Bash,
+            ..Default::default()
+        }
+        .matches(linux_zsh));
+        assert!(SnippetCompatibility::default().matches(SnippetTerminalContext::default()));
+        let ios = SnippetCompatibility {
+            platform: CiscoIos,
+            shell: CiscoCli,
+        };
+        assert!(!ios.matches(SnippetTerminalContext::default()));
+        assert!(!ios.matches(SnippetTerminalContext {
+            platform: Some(CiscoNxOs),
+            shell: Some(CiscoCli)
+        }));
+        assert!(ios.matches(SnippetTerminalContext {
+            platform: Some(CiscoIos),
+            shell: Some(CiscoCli)
+        }));
+    }
 
     #[test]
     fn portable_package_strips_targets_and_secret_defaults() {

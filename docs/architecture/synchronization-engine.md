@@ -13,6 +13,12 @@ Shellumi's synchronization layer spans `shellumi-core::{sync, server}` and `shel
 
 One authenticated encrypted revision stream covers each opted-in personal vault, including supported inventory and saved login passwords. This is one sync consent, not a separate password upgrade. Server-bound vaults publish only via the bound server.
 
+## Snippet package records
+
+Vault database schema 39 adds a separate vault-scoped package table. The upgrade is additive and uses the existing transactional schema guard and integrity check. It does not delete or reinterpret existing snippets or user tags. The immutable package name is the vault-scoped key, and the existing reserved membership marker keeps snippets linked independently of their visible tags.
+
+Encrypted personal-vault snapshots store package compatibility as a separate authenticated `snippet_package` record. This keeps empty packages intact after backup and restore. Upgrade other devices before opening a Drive snapshot containing these records: older clients do not recognize this entity type. Portable JSON transfers use version 2 for OS and shell compatibility, accept legacy version 1 files, and do not carry device-local execution targets or declared secret defaults. Typed package metadata is not yet included in Shellumi Server item synchronization.
+
 ## Server vault record contracts
 
 The v1 HTTP transport can advertise a separate per-vault record-format fence. Legacy vault metadata omits the format, and legacy callers send no format header. The client only requests a stable-group vault after an explicit choice and a matching server capability, and rejects a response that does not confirm the selection. Format-aware commit, change-feed and snapshot calls bind the header to the selected vault and require an authenticated registered device. A format mismatch is not a retryable revision conflict. The existing legacy synchronization engine refuses fenced vaults without dropping pending edits; this transport scaffolding alone does not turn on extended group synchronization.

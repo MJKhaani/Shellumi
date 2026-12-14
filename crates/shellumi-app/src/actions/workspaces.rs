@@ -704,6 +704,7 @@ impl Shellumi {
                 WorkspaceSessionKind::Vnc | WorkspaceSessionKind::Rdp => SessionKind::RemoteDesktop,
             };
 
+            let snippet_context = launch.launch.snippet_context(kind);
             let (session, serial_connection) = if matches!(
                 sess.kind,
                 WorkspaceSessionKind::Local
@@ -904,6 +905,7 @@ impl Shellumi {
                 search_error: None,
                 session_uuid: uuid::Uuid::new_v4().to_string(),
                 session_generation: 1,
+                snippet_context,
                 vault_id: self.active_vault_id.clone(),
                 host_id: sess.host_id,
                 recording_id: None,

@@ -1,6 +1,7 @@
 //! Local desktop operations. Call from a background worker, never the UI thread.
 use crate::{HostStore, SavedSnippet, SavedWorkspace};
 use serde::{Deserialize, Serialize};
+use shellumi_core::snippet::SnippetPackageRecord;
 use shellumi_core::{Snippet, WorkspaceSession};
 use std::path::{Path, PathBuf};
 
@@ -303,6 +304,7 @@ pub struct Snapshot {
     pub hosts: Vec<crate::SavedHost>,
     pub groups: Vec<shellumi_core::HostGroup>,
     pub snippets: Vec<SavedSnippet>,
+    pub snippet_packages: Vec<SnippetPackageRecord>,
     pub workspaces: Vec<SavedWorkspace>,
     pub preferences: Preferences,
 }
@@ -681,6 +683,10 @@ pub async fn execute_scoped_with_key(
         hosts: store.list().await.map_err(|e| e.to_string())?,
         groups: store.list_groups().await.map_err(|e| e.to_string())?,
         snippets: store.list_snippets().await.map_err(|e| e.to_string())?,
+        snippet_packages: store
+            .list_snippet_packages()
+            .await
+            .map_err(|e| e.to_string())?,
         workspaces: store.list_workspaces().await.map_err(|e| e.to_string())?,
         preferences: Preferences::load(Path::new(database))?,
     })

@@ -14,9 +14,10 @@ const CISCO_MEMORY_TIMEOUT: Duration = Duration::from_secs(4);
 const CISCO_PROMPT_RECOVERY: Duration = Duration::from_secs(2);
 
 type Sample = Result<(Instant, Counters), CollectError>;
+type ObservedSample = (Option<CiscoOs>, Sample);
 
 #[derive(Clone)]
-pub(super) struct BackgroundMonitor(Sender<SyncSender<Sample>>);
+pub(super) struct BackgroundMonitor(Sender<SyncSender<ObservedSample>>);
 
 impl BackgroundMonitor {
     pub(super) fn start(
@@ -24,7 +25,7 @@ impl BackgroundMonitor {
         cisco: bool,
         cancel: Arc<AtomicBool>,
     ) -> Result<Self, CollectError> {
-        let (send, requests) = mpsc::channel::<SyncSender<Sample>>();
+        let (send, requests) = mpsc::channel::<SyncSender<ObservedSample>>();
         std::thread::Builder::new()
             .name("ssh-resource-monitor".into())
             .spawn(move || {
@@ -51,6 +52,7 @@ impl BackgroundMonitor {
                         skip_cisco_memory = session.skip_cisco_memory;
                         session.cisco_desynchronized
                     });
+                    let os = session.as_ref().and_then(|session| session.os);
                     if desynchronized
                         || sample
                             .as_ref()
@@ -58,7 +60,7 @@ impl BackgroundMonitor {
                     {
                         session = None;
                     }
-                    if reply.send(sample).is_err() {
+                    if reply.send((os, sample)).is_err() {
                         break;
                     }
                 }
@@ -70,13 +72,17 @@ impl BackgroundMonitor {
         Ok(Self(send))
     }
 
-    pub(super) fn sample(&self, cancel: &AtomicBool) -> Sample {
+    pub(super) fn sample(&self, cancel: &AtomicBool) -> ObservedSample {
         if cancel.load(Ordering::Acquire) {
-            return Err(CollectError::Cancelled);
+            return (None, Err(CollectError::Cancelled));
         }
         let (send, result) = mpsc::sync_channel(1);
-        self.0.send(send).map_err(|_| CollectError::Connection)?;
-        result.recv().map_err(|_| CollectError::Connection)?
+        if self.0.send(send).is_err() {
+            return (None, Err(CollectError::Connection));
+        }
+        result
+            .recv()
+            .unwrap_or((None, Err(CollectError::Connection)))
     }
 }
 

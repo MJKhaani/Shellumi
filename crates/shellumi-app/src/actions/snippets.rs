@@ -39,7 +39,16 @@ impl Shellumi {
                     .import_starter_snippets()
                     .await
                     .map_err(|error| error.to_string())?;
-                Ok::<_, String>((count, store.list_snippets().await))
+                Ok::<_, String>((
+                    count,
+                    async {
+                        Ok::<_, shellumi_storage::StorageError>((
+                            store.list_snippets().await?,
+                            store.list_snippet_packages().await?,
+                        ))
+                    }
+                    .await,
+                ))
             })
         });
         cx.spawn(async move |app, cx| {
@@ -51,8 +60,9 @@ impl Shellumi {
                 }
                 app.desktop.starter_snippets_import_generation = None;
                 match result {
-                    Ok((count, Ok(snippets))) => {
+                    Ok((count, Ok((snippets, packages)))) => {
                         app.snippets = snippets;
+                        app.snippet_package_specs = packages;
                         app.desktop.message = Some(if count == 0 {
                             "Starter snippets weren’t imported because this vault already has snippets.".into()
                         } else {

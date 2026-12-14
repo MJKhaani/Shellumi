@@ -168,6 +168,7 @@ impl Shellumi {
                     .list_snippets()
                     .await
                     .map_err(|error| error.to_string())?;
+                let snippet_packages = store.list_snippet_packages().await.map_err(|error| error.to_string())?;
                 let workspaces = store
                     .list_workspaces()
                     .await
@@ -222,7 +223,7 @@ impl Shellumi {
                     }
                 }
                 Ok::<_, StartupStorageError>((
-                    hosts, snippets, workspaces, identities, tunnels, cloud_providers,
+                    hosts, snippets, snippet_packages, workspaces, identities, tunnels, cloud_providers,
                     groups, preferences, team, replacement_pending, key,
                 ))
             })
@@ -247,6 +248,7 @@ impl Shellumi {
                     Ok((
                         hosts,
                         snippets,
+                        snippet_packages,
                         workspaces,
                         identities,
                         tunnels,
@@ -263,6 +265,7 @@ impl Shellumi {
                         app.hosts = HostState::Loaded(hosts);
                         app.enforce_sftp_vault_scope(false);
                         app.snippets = snippets;
+                        app.snippet_package_specs = snippet_packages;
                         app.workspaces = workspaces;
                         app.identities = identities;
                         app.scan_local_keys(cx);

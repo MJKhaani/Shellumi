@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Add vault-owned OS and shell requirements for snippet packages, with active-pane filtering and manual terminal context when detection is unavailable.
 - Preserve existing tag-based snippet groups as browseable and exportable package cards after upgrading.
 - Start terminal monitoring promptly after SSH authentication without shortening the configured sampling interval.
 - Redesign Snippets as a searchable inventory with a compact Inspector and reusable, vault-synced JSON packages.

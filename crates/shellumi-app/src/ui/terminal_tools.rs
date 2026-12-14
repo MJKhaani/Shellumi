@@ -5,13 +5,93 @@ use crate::{
     SessionKind, SessionTab, Shellumi, TerminalPane, MONOSPACE_FONT,
 };
 use gpui::{div, prelude::*, px, Context, Div, ElementId, FontWeight, SharedString, Stateful};
+use shellumi_core::snippet::{
+    snippet_package_name, SnippetPlatform, SnippetShell, SnippetTerminalContext,
+};
 use shellumi_storage::desktop::{TerminalFont, TerminalTheme};
+use shellumi_terminal::shell_integration::ReportedShell;
 use shellumi_ui::components::{
     action_icon::ActionIcon,
     button::{AppButton, ButtonSize, ButtonVariant},
 };
 
 use super::icon::{Icon, IconName};
+
+#[derive(Default)]
+pub(crate) struct PaneSnippetContext {
+    launched_shell: Option<SnippetShell>,
+    platform: Option<SnippetPlatform>,
+    shell: Option<SnippetShell>,
+    show_all: bool,
+    picker: Option<TargetPicker>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetPicker {
+    Platform,
+    Shell,
+}
+
+const PLATFORMS: [(SnippetPlatform, &str); 6] = [
+    (SnippetPlatform::Linux, "Linux"),
+    (SnippetPlatform::MacOs, "macOS"),
+    (SnippetPlatform::Windows, "Windows"),
+    (SnippetPlatform::CiscoIos, "Cisco IOS"),
+    (SnippetPlatform::CiscoIosXe, "Cisco IOS XE"),
+    (SnippetPlatform::CiscoNxOs, "Cisco NX-OS"),
+];
+
+const SHELLS: [(SnippetShell, &str); 6] = [
+    (SnippetShell::Bash, "Bash"),
+    (SnippetShell::Zsh, "Zsh"),
+    (SnippetShell::Fish, "Fish"),
+    (SnippetShell::PowerShell, "PowerShell"),
+    (SnippetShell::Cmd, "Command Prompt"),
+    (SnippetShell::CiscoCli, "Cisco CLI"),
+];
+
+impl PaneSnippetContext {
+    pub(crate) fn for_launch(kind: SessionKind, program: Option<&str>) -> Self {
+        Self {
+            launched_shell: (kind == SessionKind::Local)
+                .then(|| shell_for_program(program?))
+                .flatten(),
+            ..Default::default()
+        }
+    }
+}
+
+fn shell_for_program(program: &str) -> Option<SnippetShell> {
+    let name = program.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    match name.strip_suffix(".exe").unwrap_or(&name) {
+        "bash" => Some(SnippetShell::Bash),
+        "zsh" => Some(SnippetShell::Zsh),
+        "fish" => Some(SnippetShell::Fish),
+        "pwsh" | "powershell" => Some(SnippetShell::PowerShell),
+        "cmd" => Some(SnippetShell::Cmd),
+        _ => None,
+    }
+}
+
+fn platform_for_logo(logo: &str) -> Option<SnippetPlatform> {
+    match logo {
+        "os_linux" | "os_debian" | "os_ubuntu" | "os_fedora" | "os_rhel" | "os_alpine"
+        | "os_arch" | "os_kali" | "os_opensuse" | "os_rocky" | "os_almalinux" | "os_centos"
+        | "os_proxmox" => Some(SnippetPlatform::Linux),
+        "os_macos" => Some(SnippetPlatform::MacOs),
+        "os_windows" | "os_windows_server" => Some(SnippetPlatform::Windows),
+        "os_cisco_ios" => Some(SnippetPlatform::CiscoIos),
+        "os_cisco_nxos" => Some(SnippetPlatform::CiscoNxOs),
+        _ => None,
+    }
+}
+
+fn is_cisco_platform(platform: Option<SnippetPlatform>) -> bool {
+    matches!(
+        platform,
+        Some(SnippetPlatform::CiscoIos | SnippetPlatform::CiscoIosXe | SnippetPlatform::CiscoNxOs)
+    )
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum TerminalTool {
@@ -298,19 +378,238 @@ impl Shellumi {
             && self.active_vault_keys.contains_key(&self.active_vault_id)
     }
 
+    fn snippet_terminal_context(&self, pane: &TerminalPane) -> SnippetTerminalContext {
+        let hints = &pane.snippet_context;
+        let platform = hints.platform.or_else(|| match pane.kind {
+            SessionKind::Local => match std::env::consts::OS {
+                "linux" => Some(SnippetPlatform::Linux),
+                "macos" => Some(SnippetPlatform::MacOs),
+                "windows" => Some(SnippetPlatform::Windows),
+                _ => None,
+            },
+            SessionKind::WinRm => Some(SnippetPlatform::Windows),
+            SessionKind::Ssh | SessionKind::Mosh | SessionKind::Serial | SessionKind::Telnet => {
+                self.monitored_snippet_platform(pane.id).or_else(|| {
+                    let crate::HostState::Loaded(hosts) = &self.hosts else {
+                        return None;
+                    };
+                    let host = hosts.iter().find(|host| Some(host.id) == pane.host_id)?;
+                    // Device icons are advisory. A generic Cisco switch does not
+                    // identify an IOS/NX-OS dialect; prefer monitored show-version.
+                    platform_for_logo(self.saved_host_logo(host)?)
+                })
+            }
+            SessionKind::RemoteDesktop | SessionKind::Sftp => None,
+        });
+        let shell = hints.shell.or_else(|| {
+            if is_cisco_platform(platform) {
+                return Some(SnippetShell::CiscoCli);
+            }
+            match pane.terminal.shell_integration().reported_shell {
+                Some(ReportedShell::Bash) => Some(SnippetShell::Bash),
+                Some(ReportedShell::Zsh) => Some(SnippetShell::Zsh),
+                Some(ReportedShell::Fish) => Some(SnippetShell::Fish),
+                Some(ReportedShell::PowerShell) => Some(SnippetShell::PowerShell),
+                None if pane.kind == SessionKind::WinRm => Some(SnippetShell::PowerShell),
+                None => hints.launched_shell,
+            }
+        });
+        SnippetTerminalContext { platform, shell }
+    }
+
+    fn snippet_settings_for_current_pane(
+        &mut self,
+        pane_id: u64,
+    ) -> Option<&mut PaneSnippetContext> {
+        if !self.terminal_snippet_target_is_current(pane_id) {
+            return None;
+        }
+        let tab = self.tabs.get_mut(self.active_tab_idx?)?;
+        Some(&mut tab.panes.get_mut(tab.active_pane_idx)?.snippet_context)
+    }
+
+    fn snippet_target_settings(
+        &self,
+        pane: &TerminalPane,
+        target: SnippetTerminalContext,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = pane.id;
+        let state = &pane.snippet_context;
+        let show_all = state.show_all;
+        let mut settings = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                command_button(
+                    "terminal-snippets-show-all",
+                    ActionIcon::Show.render(),
+                    if show_all {
+                        "All packages"
+                    } else {
+                        "Matching packages"
+                    },
+                    ButtonVariant::Ghost,
+                    show_all,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Some(state) = app.snippet_settings_for_current_pane(id) {
+                        state.show_all = !state.show_all;
+                        state.picker = None;
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(hint(if show_all {
+                "Showing all saved snippets. Review commands before running them."
+            } else {
+                "Matches this pane’s current OS and shell."
+            }));
+        if show_all {
+            return settings;
+        }
+
+        let os = PLATFORMS
+            .iter()
+            .find(|(value, _)| Some(*value) == target.platform)
+            .map_or("Unknown", |(_, label)| *label);
+        let shell = SHELLS
+            .iter()
+            .find(|(value, _)| Some(*value) == target.shell)
+            .map_or("Unknown", |(_, label)| *label);
+        for (picker, title, selection, choices, overridden) in [
+            (
+                TargetPicker::Platform,
+                "OS",
+                os,
+                PLATFORMS.map(|(_, label)| label),
+                state.platform.is_some(),
+            ),
+            (
+                TargetPicker::Shell,
+                "Shell",
+                shell,
+                SHELLS.map(|(_, label)| label),
+                state.shell.is_some(),
+            ),
+        ] {
+            let key = match picker {
+                TargetPicker::Platform => "snippet-target-os",
+                TargetPicker::Shell => "snippet-target-shell",
+            };
+            let open = state.picker == Some(picker);
+            settings = settings.child(
+                command_button(
+                    key,
+                    if open {
+                        ActionIcon::Up
+                    } else {
+                        ActionIcon::Down
+                    }
+                    .render(),
+                    format!(
+                        "{title}: {selection}{}",
+                        if overridden { " (manual)" } else { "" }
+                    ),
+                    ButtonVariant::Ghost,
+                    open,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Some(state) = app.snippet_settings_for_current_pane(id) {
+                        state.picker = if state.picker == Some(picker) {
+                            None
+                        } else {
+                            Some(picker)
+                        };
+                        cx.notify();
+                    }
+                })),
+            );
+            if !open {
+                continue;
+            }
+            for (choice, name) in std::iter::once("Automatic").chain(choices).enumerate() {
+                let selected = if choice == 0 {
+                    !overridden
+                } else {
+                    overridden && selection == name
+                };
+                settings = settings.child(
+                    command_button(
+                        (key, choice),
+                        if selected {
+                            ActionIcon::Confirm
+                        } else {
+                            ActionIcon::Right
+                        }
+                        .render(),
+                        name,
+                        ButtonVariant::Ghost,
+                        selected,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(state) = app.snippet_settings_for_current_pane(id) {
+                            let index = choice.checked_sub(1);
+                            match picker {
+                                TargetPicker::Platform => {
+                                    state.platform = index.map(|index| PLATFORMS[index].0)
+                                }
+                                TargetPicker::Shell => {
+                                    state.shell = index.map(|index| SHELLS[index].0)
+                                }
+                            }
+                            state.picker = None;
+                            cx.notify();
+                        }
+                    })),
+                );
+            }
+        }
+        settings
+    }
+
     fn terminal_snippets(&self, pane: &TerminalPane, cx: &mut Context<Self>) -> Div {
         let can_run = pane.session.is_some()
             && !pane.protects_interactive_input()
             && !matches!(pane.kind, SessionKind::Telnet);
         let pane_id = pane.id;
-        let mut list = div().flex().flex_col().gap_2();
+        let target = self.snippet_terminal_context(pane);
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(self.snippet_target_settings(pane, target, cx));
+        let mut shown = 0;
         for snippet in &self.snippets {
+            let package_name = snippet_package_name(&snippet.tags);
+            let package = package_name.as_ref().and_then(|name| {
+                self.snippet_package_specs
+                    .iter()
+                    .find(|package| &package.name == name)
+            });
+            if !pane.snippet_context.show_all
+                && !package.is_some_and(|package| package.compatibility.matches(target))
+            {
+                continue;
+            }
+            shown += 1;
             let id = snippet.id;
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(div().flex_1().min_w_0().child(label(snippet.name.clone())));
+            let mut row = div().flex().items_center().gap_1().child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(label(snippet.name.clone()))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child(package_name.unwrap_or_else(|| "Unpackaged".to_owned())),
+                    ),
+            );
             row = row.child(
                 AppButton::compact_toolbar(
                     ("terminal-snippet-copy", id as usize),
@@ -347,6 +646,11 @@ impl Shellumi {
                 );
             }
             list = list.child(row);
+        }
+        if shown == 0 {
+            list = list.child(hint(
+                "No matching snippets. Set the OS or shell, or show all packages.",
+            ));
         }
         list
     }
@@ -526,4 +830,48 @@ fn history_row(command: String) -> Div {
         .font_family(MONOSPACE_FONT)
         .text_xs()
         .child(command)
+}
+
+#[cfg(test)]
+mod snippet_context_tests {
+    use super::*;
+
+    #[test]
+    fn classification_uses_the_launched_local_program_not_remote_ssh_or_wrappers() {
+        assert_eq!(
+            PaneSnippetContext::for_launch(SessionKind::Local, Some("/usr/bin/zsh")).launched_shell,
+            Some(SnippetShell::Zsh)
+        );
+        assert_eq!(
+            PaneSnippetContext::for_launch(
+                SessionKind::Local,
+                Some(r"C:\Windows\System32\WindowsPowerShell\v1.0\PoWerShell.Exe")
+            )
+            .launched_shell,
+            Some(SnippetShell::PowerShell)
+        );
+        assert_eq!(
+            PaneSnippetContext::for_launch(SessionKind::Local, Some("/usr/bin/env")).launched_shell,
+            None
+        );
+        assert_eq!(
+            PaneSnippetContext::for_launch(SessionKind::Ssh, Some("/usr/bin/zsh")).launched_shell,
+            None
+        );
+    }
+
+    #[test]
+    fn os_hints_are_explicit_and_generic_cisco_cannot_identify_the_dialect() {
+        assert_eq!(platform_for_logo("os_ubuntu"), Some(SnippetPlatform::Linux));
+        assert_eq!(
+            platform_for_logo("os_cisco_ios"),
+            Some(SnippetPlatform::CiscoIos)
+        );
+        assert_eq!(
+            platform_for_logo("os_cisco_nxos"),
+            Some(SnippetPlatform::CiscoNxOs)
+        );
+        assert_eq!(platform_for_logo("os_cisco_switch"), None);
+        assert_eq!(platform_for_logo("ubuntu-prod"), None);
+    }
 }

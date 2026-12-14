@@ -153,3 +153,8 @@ A complete Cisco report with no recognized counters keeps the dedicated
 channel open for a later retry. An incomplete or oversized frame drops only
 the background child; neither path closes the foreground PTY. The switch
 can still close its own foreground session independently.
+
+
+### Terminal snippet targeting
+
+The desktop terminal panel matches package OS and shell metadata against its selected pane. Local profile classification uses the executable actually launched. Saved host OS hints and the existing Cisco monitoring dialect are advisory; exact monitor results take precedence over artwork. Optional prompt hooks report allowlisted shell names via `OSC 133;A;shell=…`, and a generic prompt clears the previous hook report. This targeting neither sends input nor opens a network connection. The per-pane OS/shell override and All packages toggle affect only display; they do not authorize or execute commands.

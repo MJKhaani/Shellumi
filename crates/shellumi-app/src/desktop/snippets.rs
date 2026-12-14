@@ -2,7 +2,10 @@
 use super::*;
 use crate::ui::icon::{Icon, IconName};
 use crate::ui::inspector::InspectorMode;
-use shellumi_core::snippet::{export_snippet_package, snippet_package_name, visible_snippet_tags};
+use shellumi_core::snippet::{
+    export_snippet_package, export_typed_snippet_package, snippet_package_name,
+    visible_snippet_tags,
+};
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 use shellumi_ui::components::empty_state::{empty_state, empty_state_with_action};
 
@@ -25,11 +28,23 @@ impl Shellumi {
         };
         let list_mode = self.desktop.snippets_list;
         let query = self.desktop.search.read(cx).value().trim().to_lowercase();
-        let mut packages = std::collections::BTreeMap::<String, (usize, bool)>::new();
+        let specs: std::collections::BTreeMap<_, _> = self
+            .snippet_package_specs
+            .iter()
+            .map(|package| (package.name.as_str(), package))
+            .collect();
+        let mut packages: std::collections::BTreeMap<_, _> = self
+            .snippet_package_specs
+            .iter()
+            .map(|record| (record.name.clone(), (0usize, true)))
+            .collect();
         for snippet in &self.snippets {
             let explicit_package = snippet_package_name(&snippet.tags);
             for group in snippet_package_groups(&snippet.tags) {
                 let is_named = explicit_package.as_deref() == Some(group.as_str());
+                if specs.contains_key(group.as_str()) && !is_named {
+                    continue;
+                }
                 let (count, named) = packages.entry(group).or_default();
                 *count += 1;
                 *named |= is_named;
@@ -62,8 +77,7 @@ impl Shellumi {
                 .on_click(cx.listener(move |app, _, _, cx| app.save_snippet_package(&name, cx))),
             );
         }
-        let action_bar = inventory_toolbar(
-            "snippets-action-bar",
+        let mut actions = action_group().child(
             AppButton::responsive_toolbar(
                 "new-snippet",
                 Icon::new(IconName::Snippets).size(20.0),
@@ -75,6 +89,42 @@ impl Shellumi {
             .on_click(cx.listener(|app, _, _, cx| {
                 app.open_snippet_inspector_mode(None, InspectorMode::Create, cx);
             })),
+        );
+        if !self.is_active_vault_remote()
+            && self.unlock_vault_modal.is_none()
+            && self.active_vault_keys.contains_key(&self.active_vault_id)
+        {
+            actions = actions.child(
+                AppButton::responsive_toolbar(
+                    "new-snippet-package",
+                    Icon::new(IconName::Groups).size(17.0),
+                    "New package",
+                    ButtonVariant::Secondary,
+                    false,
+                    false,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.open_package_editor(None, cx))),
+            );
+            if let Some(name) =
+                active_package.filter(|name| packages.get(*name).is_some_and(|(_, named)| *named))
+            {
+                let name = name.to_owned();
+                actions = actions.child(
+                    AppButton::with_icon(
+                        "snippet-package-compatibility",
+                        "Package compatibility",
+                        ButtonVariant::Secondary,
+                        shellumi_ui::components::action_icon::ActionIcon::Edit,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.open_package_editor(Some(name.clone()), cx)
+                    })),
+                );
+            }
+        }
+        let action_bar = inventory_toolbar(
+            "snippets-action-bar",
+            actions,
             action_right.child(inventory_view_toggle(
                 "snippets-view-toggle",
                 list_mode,
@@ -92,23 +142,27 @@ impl Shellumi {
         for snippet in &self.snippets {
             let package = snippet_package_name(&snippet.tags);
             let tags = visible_snippet_tags(&snippet.tags).join(" · ");
-            if active_package
-                .is_some_and(|active| !snippet_package_groups(&snippet.tags).contains(active))
-                || (!query.is_empty()
-                    && !snippet.name.to_lowercase().contains(&query)
-                    && !snippet.command.to_lowercase().contains(&query)
-                    && !snippet
-                        .description
-                        .as_deref()
-                        .unwrap_or_default()
-                        .to_lowercase()
-                        .contains(&query)
-                    && !package
-                        .as_deref()
-                        .unwrap_or_default()
-                        .to_lowercase()
-                        .contains(&query)
-                    && !tags.to_lowercase().contains(&query))
+            if active_package.is_some_and(|active| {
+                if specs.contains_key(active) {
+                    package.as_deref() != Some(active)
+                } else {
+                    !snippet_package_groups(&snippet.tags).contains(active)
+                }
+            }) || (!query.is_empty()
+                && !snippet.name.to_lowercase().contains(&query)
+                && !snippet.command.to_lowercase().contains(&query)
+                && !snippet
+                    .description
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&query)
+                && !package
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&query)
+                && !tags.to_lowercase().contains(&query))
             {
                 continue;
             }
@@ -131,7 +185,9 @@ impl Shellumi {
                         .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
                         .on_click(open)
                         .child(inventory_name_cell("snippets", name))
-                        .child(inventory_text_cell(package.unwrap_or_else(|| "—".into())))
+                        .child(inventory_text_cell(
+                            package.unwrap_or_else(|| "Unassigned".into()),
+                        ))
                         .child(inventory_text_cell(tags)),
                 );
             } else {
@@ -153,7 +209,10 @@ impl Shellumi {
                 );
             }
         }
-        let content = if self.can_import_starter_snippets() {
+        let content = if self.can_import_starter_snippets()
+            && packages.is_empty()
+            && self.desktop.package_editor.is_none()
+        {
             let importing =
                 self.desktop.starter_snippets_import_generation == Some(self.vault_load_generation);
             let action = if importing {
@@ -176,7 +235,10 @@ impl Shellumi {
                 "Start with 12 read-only commands for PowerShell, CMD, Bash, and Zsh. Importing won’t run them.",
                 Some(action),
             )
-        } else if self.snippets.is_empty() {
+        } else if self.snippets.is_empty()
+            && packages.is_empty()
+            && self.desktop.package_editor.is_none()
+        {
             self.vault_inventory_empty(
                 IconName::Snippets,
                 "No snippets yet",
@@ -189,6 +251,9 @@ impl Shellumi {
                 .gap_4()
                 .min_w_0()
                 .child(heading("Packages"));
+            if let Some(editor) = self.render_package_editor(cx) {
+                inventory = inventory.child(editor);
+            }
             if packages.is_empty() {
                 inventory = inventory.child(muted(
                     "Assign a package or tag in the snippet Inspector, or import a package.",
@@ -214,7 +279,12 @@ impl Shellumi {
                     } else {
                         format!("{count} snippets")
                     };
-                    if !named {
+                    if let Some(spec) = specs.get(name.as_str()) {
+                        detail.push_str(" · ");
+                        detail.push_str(&super::snippet_package_editor::compatibility_summary(
+                            spec.compatibility,
+                        ));
+                    } else if !named {
                         detail.push_str(" · Tag group");
                     }
                     tiles = tiles.child(
@@ -360,28 +430,45 @@ impl Shellumi {
                     {
                         return None;
                     }
-                    Some(
-                        app.snippets
-                            .iter()
-                            .filter(|snippet| snippet_package_groups(&snippet.tags).contains(&name))
-                            .map(|snippet| shellumi_core::Snippet {
-                                name: snippet.name.clone(),
-                                command: snippet.command.clone(),
-                                description: snippet.description.clone(),
-                                tags: snippet.tags.clone(),
-                                variables: snippet.variables.clone(),
-                            })
-                            .collect::<Vec<_>>(),
-                    )
+                    let spec = app
+                        .snippet_package_specs
+                        .iter()
+                        .find(|package| package.name == name)
+                        .cloned();
+                    let snippets = app
+                        .snippets
+                        .iter()
+                        .filter(|snippet| {
+                            if spec.is_some() {
+                                snippet_package_name(&snippet.tags).as_deref()
+                                    == Some(name.as_str())
+                            } else {
+                                snippet_package_groups(&snippet.tags).contains(&name)
+                            }
+                        })
+                        .map(|snippet| shellumi_core::Snippet {
+                            name: snippet.name.clone(),
+                            command: snippet.command.clone(),
+                            description: snippet.description.clone(),
+                            tags: snippet.tags.clone(),
+                            variables: snippet.variables.clone(),
+                        })
+                        .collect::<Vec<_>>();
+                    Some((spec, snippets))
                 })
                 .ok()
                 .flatten();
-            let Some(package) = package else { return };
+            let Some((spec, package)) = package else {
+                return;
+            };
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let json =
-                        export_snippet_package(&name, &package).map_err(|e| e.to_string())?;
+                    let json = match spec {
+                        Some(spec) => export_typed_snippet_package(&spec, &package),
+                        None => export_snippet_package(&name, &package),
+                    }
+                    .map_err(|e| e.to_string())?;
                     let mut file = tempfile::NamedTempFile::new_in(
                         path.parent().unwrap_or(std::path::Path::new(".")),
                     )

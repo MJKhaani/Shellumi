@@ -409,6 +409,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn encrypted_schema_38_upgrade_preserves_snippets_and_keeps_recovery_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("vault.db");
+        let path = db_path.to_str().unwrap();
+        let key = VaultKey::generate().unwrap();
+        let mut old = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        let snippet =
+            shellumi_core::Snippet::new("Existing", "pwd", None, &["legacy".into()]).unwrap();
+        let id = old.add_snippet(&snippet).await.unwrap();
+        old.connection
+            .execute("DROP TABLE snippet_packages", ())
+            .await
+            .unwrap();
+        old.connection
+            .execute("PRAGMA user_version = 38", ())
+            .await
+            .unwrap();
+        drop(old);
+        for _ in 0..2 {
+            let new = HostStore::open_existing_with_key(path, Some(&key))
+                .await
+                .unwrap();
+            assert_eq!(version(&new.connection).await.unwrap(), SCHEMA_VERSION);
+            let saved = new.get_snippet(id).await.unwrap().unwrap();
+            assert_eq!(saved.name, snippet.name);
+            assert_eq!(saved.tags, snippet.tags);
+            assert!(new.list_snippet_packages().await.unwrap().is_empty());
+        }
+        let backups: Vec<_> = fs::read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir())
+            .collect();
+        assert_eq!(backups.len(), 1);
+        let backup = backups[0].join("vault.db");
+        let source = open_database(backup.to_str().unwrap(), Some(&key))
+            .await
+            .unwrap();
+        assert_eq!(version(&source.connect().unwrap()).await.unwrap(), 38);
+    }
+
+    #[tokio::test]
     async fn encrypted_schema_37_upgrade_preserves_identities_and_creates_password_tables() {
         let temp = tempfile::tempdir().unwrap();
         let db_path = temp.path().join("vault.db");

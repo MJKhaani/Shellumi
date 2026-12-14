@@ -21,8 +21,8 @@ browse its contents, or select **All snippets** to clear the filter. Existing ta
 when there is no named package with the same name. No migration or re-import
 is needed. Named packages and tags remain separate fields.
 
-1. Create or edit a snippet and enter a **Package** name. Matching names group
-   snippets together; a package exists once it contains at least one snippet.
+1. Select **New package** and choose its name, **OS or platform**, and **Shell or device CLI**. A package can be empty. Choose **Any** for a dimension your snippets do not require. Select an existing named package and use **Package compatibility** to edit its requirements.
+   Assign new snippets to a saved package in the Inspector. If you do not choose one, the personal vault uses **General** (unrestricted by default).
 2. Select a package and use **Export selected package as JSON** in the toolbar.
    Review your scripts for hard-coded credentials before exporting: the file
    is not encrypted. Shellumi excludes vault/host references and declared
@@ -30,10 +30,18 @@ is needed. Named packages and tags remain separate fields.
 3. Use **Import snippet package** and select a Shellumi package JSON file.
    Import does not run commands or overwrite existing snippets. It is not a
    Termius-account transfer and does not import your credentials.
-4. Packages and their membership are carried by the same encrypted personal
-   vault snapshot as snippets when Google Drive sync is enabled. No separate
-   package sync switch is required. Shared Server vault support depends on its
-   snippet sync capabilities; this is not cross-device acceptance of Server.
+4. Package definitions, compatibility, and membership are carried by the same encrypted personal vault snapshot as snippets when Google Drive sync is enabled. No separate package sync switch is required. Typed package editing and sync are supported for personal vaults. Existing vaults are not cleared or reclassified during upgrade.
+
+## Match packages to the active terminal
+
+The terminal **Snippets** panel defaults to compatible packages for that pane. A Linux/Zsh pane can show **General**, a **Linux / Any shell** package, and a **Linux / Zsh** package. It does not show Bash-only or Cisco CLI packages. Cisco IOS, IOS XE, and NX-OS are separate selections. Unknown platform or shell information matches only **Any** for that field; Shellumi does not guess the shell from a login preference.
+
+Use the **OS** and **Shell** controls in the terminal’s **Snippets** panel to
+override detection for that pane, or select **All packages** to show
+incompatible and older unclassified snippets. Remote shell auto-detection
+requires the current optional Shell Integration hook; it does not infer the
+shell from your remote account’s default. Filtering does not connect to hosts
+or execute anything.
 
 ## Save targets
 
@@ -48,7 +56,7 @@ unlocked personal vaults. They are not included in JSON packages or synced.
 
 When an unlocked personal vault has no snippets, open **Snippets → Import starter snippets**. The optional collection adds three read-only commands each for **PowerShell**, **CMD**, **Bash**, and **Zsh**. None run on import. Choose the entry for the shell you are actually using; the pack is not filtered by operating system.
 
-Imported commands are ordinary editable snippets in the active vault, grouped in **Starter commands** and tagged by shell. The button hides when the vault has snippets (even if a search finds none). Import does not overwrite existing snippets and is not offered in Shellumi Server vaults.
+Imported commands are ordinary editable snippets in the active vault, grouped into packages for Bash, Zsh, PowerShell, and Windows Command Prompt. The button hides when the vault has snippets (even if a search finds none). Import does not overwrite existing snippets and is not offered in Shellumi Server vaults.
 
 ## Step-by-Step: Creating & Parameterizing Snippets
 

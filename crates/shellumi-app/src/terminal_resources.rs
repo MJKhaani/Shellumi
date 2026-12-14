@@ -298,6 +298,7 @@ struct PaneMonitor {
     last_sample: Option<Instant>,
     status: Option<&'static str>,
     failures: u32,
+    cisco_os: Option<CiscoOs>,
 }
 
 impl PaneMonitor {
@@ -310,6 +311,7 @@ impl PaneMonitor {
             last_sample: None,
             status: None,
             failures: 0,
+            cisco_os: None,
         }
     }
 }
@@ -1362,6 +1364,22 @@ impl Shellumi {
         }
     }
 
+    pub(crate) fn monitored_snippet_platform(
+        &self,
+        pane_id: u64,
+    ) -> Option<shellumi_core::snippet::SnippetPlatform> {
+        use shellumi_core::snippet::SnippetPlatform;
+        let monitor = self.terminal_resources.panes.get(&pane_id)?;
+        if self.terminal_resources_scope(pane_id).as_ref() != Some(&monitor.scope) {
+            return None;
+        }
+        Some(match monitor.cisco_os? {
+            CiscoOs::Ios => SnippetPlatform::CiscoIos,
+            CiscoOs::IosXe => SnippetPlatform::CiscoIosXe,
+            CiscoOs::NxOs => SnippetPlatform::CiscoNxOs,
+        })
+    }
+
     fn start_pane_monitor(&mut self, pane_id: u64, scope: Scope, cx: &mut Context<Self>) {
         let mut monitor = PaneMonitor::new(scope.clone());
         let setup_error = match &scope.background {
@@ -1399,23 +1417,28 @@ impl Shellumi {
                 let background = background_monitor.clone();
                 let adjunct = scope.adjunct.clone();
                 let request_cancel = cancel.clone();
-                let result = cx
+                let (cisco_os, result) = cx
                     .background_executor()
                     .spawn(async move {
                         if let Some(background) = background {
-                            let background = background?;
+                            let background = match background {
+                                Ok(background) => background,
+                                Err(error) => return (None, Err(error)),
+                            };
                             // If the foreground has a private control socket, wait until
                             // the interactive SSH connection has authenticated first.
                             if args
                                 .as_ref()
                                 .is_ok_and(|args| !multiplex_socket_ready(args))
                             {
-                                return Err(CollectError::AwaitingSsh);
+                                return (None, Err(CollectError::AwaitingSsh));
                             }
                             background.sample(&request_cancel)
                         } else {
-                            let args = args?;
-                            adjunct.run(&request_cancel, || collect(&args, &request_cancel))
+                            let result = args.and_then(|args| {
+                                adjunct.run(&request_cancel, || collect(&args, &request_cancel))
+                            });
+                            (None, result)
                         }
                     })
                     .await;
@@ -1425,6 +1448,9 @@ impl Shellumi {
                     if !request_current(&scope, current.as_ref(), &cancel, monitor.cancel.as_ref())
                     {
                         return None;
+                    }
+                    if let Some(os) = cisco_os {
+                        monitor.cisco_os = Some(os);
                     }
                     match result {
                         Ok((now, counters)) => {

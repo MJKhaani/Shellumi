@@ -31,7 +31,7 @@ The session title is in the tab bar. The inventory sidebar stays hidden in live 
 **Terminal tools** has four tabs:
 
 - **Commands:** Split, record, save a multi-pane workspace, search scrollback, and manage the selected pane. Broadcast is explicit and its status remains visible when the sidebar is closed.
-- **Snippets:** Copy or run a saved snippet in the selected pane, subject to the active vault and session permissions. Create snippets in the main Snippets view.
+- **Snippets:** Shows packages compatible with the selected pane. For example, on Linux with Zsh it shows Linux-common and Zsh packages, plus general packages. Use **All packages** to browse without the compatibility filter. Use the **OS** and **Shell** controls if Shellumi cannot identify the target or you have switched to a shell it cannot detect. A manual selection affects only that pane until it closes or reconnects. Copy or run remains explicit and is subject to active vault and session permissions. Create packages and snippets in the main Snippets view.
 - **History:** For a saved SSH host opened from macOS or Linux, choose **Load host history** to read up to 100 recent lines from the account's default Bash or Zsh history file. This can include commands from previous sessions. The host decides when commands are written to disk; this does not read an in-memory history list or a custom history location. It uses a separate channel on the existing connection, with no terminal input or second login. Commands are display-only and may contain secrets. Shellumi does not save, record, or sync the loaded list. When saved history is unavailable, commands explicitly reported by the selected shell integration can still appear under **Reported in this session**.
 - **Visual:** Pick terminal font, font size, or a theme from its terminal-color preview card. Adjust idle resource-graph opacity here too. Changes apply to terminals on this device, not the app theme.
 
@@ -75,7 +75,7 @@ For a trusted direct SSH host, select a Cisco icon or use a Cisco host imported 
 ## Shell Integration, Autocomplete & Session Recording (Implemented vs. Planned)
 
 - **Implemented:**
-  - In **Settings → Shell Integration**, preview Bash, Zsh, and Fish hooks or copy the setup line for the machine running that shell. The app does not modify local or remote shell configuration. To see live prompt markers from a pane, open **Open Shell Integration Settings** from the Command Palette while the terminal is active. The CLI also offers `shellumi-cli shell-hook powershell`.
+  - In **Settings → Shell Integration**, preview Bash, Zsh, and Fish hooks or copy the setup line for the machine running that shell. The app does not modify local or remote shell configuration. To see live prompt markers from a pane, open **Open Shell Integration Settings** from the Command Palette while the terminal is active. The CLI also offers `shellumi-cli shell-hook powershell`. The current hooks report the shell on each prompt for snippet filtering. Replace an older installed hook to add this signal, or choose a shell manually in the panel. Remote login-shell preferences are not used to infer the active shell.
   - `AutocompleteEngine` (`shellumi-cli complete`) and `PasswordPromptDetector` (`shellumi-cli prompt-detect`).
   - Session recording/playback/redaction (`.cast` format) in [Session Recording](session-recording.md).
 - **Planned:** Full inline GUI autocomplete popup integration and optional AI command assistant (`REQ-AI-001`..`003`).

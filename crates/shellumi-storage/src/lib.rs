@@ -29,6 +29,7 @@ pub use server_sync::{
     PendingMutationRecord, ServerSyncEngine, ServerSyncReport, VaultServerConnectionRecord,
     VaultSyncStateRecord,
 };
+use shellumi_core::snippet::SnippetPackageRecord;
 use shellumi_core::{
     resolve_effective_tags, validate_jump_host, AuditAction, AuthorizedRecipientDevice,
     CollaborationError, DestinationError, EnrolledDevice, EnrollmentStatus, ForwardingType,
@@ -43,7 +44,7 @@ use std::str::FromStr;
 use turso::Builder;
 use turso::{transaction::TransactionBehavior, Connection, Database};
 
-const SCHEMA_VERSION: i64 = 38;
+const SCHEMA_VERSION: i64 = 39;
 mod host_password;
 mod managed_discovery;
 pub use host_password::{VaultHostPasswordEdit, VAULT_HOST_PASSWORD_MARKER};
@@ -4048,6 +4049,27 @@ impl HostStore {
                 }
                 tx.execute("PRAGMA user_version = 38", ()).await?;
             }
+            if version < 39 {
+                tx.execute(
+                    "CREATE TABLE IF NOT EXISTS snippet_packages (
+                        vault_id TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        compatibility TEXT NOT NULL,
+                        PRIMARY KEY (vault_id, name)
+                    )",
+                    (),
+                )
+                .await?;
+                {
+                    let mut rows = tx.query("SELECT vault_id, name, compatibility FROM snippet_packages LIMIT 1", ()).await?;
+                    if rows.next().await?.is_some() {
+                        return Err(StorageError::SchemaContentConflict(
+                            "Snippet package table is not empty under a pre-39 schema",
+                        ));
+                    }
+                }
+                tx.execute("PRAGMA user_version = 39", ()).await?;
+            }
                 let applied = schema_upgrade::version(&tx).await?;
                 if applied != SCHEMA_VERSION {
                     tracing::error!(
@@ -7445,6 +7467,48 @@ impl HostStore {
         Ok(rows as usize)
     }
 
+    /// Returns package records only from the current vault.
+    pub async fn list_snippet_packages(&self) -> Result<Vec<SnippetPackageRecord>, StorageError> {
+        let mut rows = self.connection.query(
+            "SELECT name, compatibility FROM snippet_packages WHERE vault_id = ?1 ORDER BY name COLLATE NOCASE, name",
+            (self.host_vault_id.as_str(),),
+        ).await?;
+        let mut packages = Vec::new();
+        while let Some(row) = rows.next().await? {
+            packages.push(SnippetPackageRecord {
+                name: row.get(0)?,
+                compatibility: serde_json::from_str(&row.get::<String>(1)?).map_err(|_| {
+                    StorageError::Serialization(
+                        "Invalid saved snippet package compatibility.".into(),
+                    )
+                })?,
+            });
+        }
+        Ok(packages)
+    }
+
+    /// Creates an empty package or updates compatibility without changing membership.
+    pub async fn save_snippet_package(
+        &mut self,
+        package: &SnippetPackageRecord,
+    ) -> Result<(), StorageError> {
+        let name = package
+            .validated_name()
+            .map_err(StorageError::InvalidSnippet)?;
+        let compatibility = serde_json::to_string(&package.compatibility).map_err(|_| {
+            StorageError::Serialization("Could not encode snippet package compatibility.".into())
+        })?;
+        self.connection
+            .execute(
+                "INSERT INTO snippet_packages (vault_id, name, compatibility) VALUES (?1, ?2, ?3)
+             ON CONFLICT(vault_id, name) DO UPDATE SET compatibility = excluded.compatibility",
+                (self.host_vault_id.as_str(), name, compatibility.as_str()),
+            )
+            .await?;
+        tracing::debug!("Saved snippet package compatibility");
+        Ok(())
+    }
+
     /// Validate and import a snippet package without overwriting existing snippets.
     pub async fn import_snippet_package(&mut self, json: &str) -> Result<usize, StorageError> {
         Ok(self.import_snippet_transfer(json).await?.len())
@@ -7458,6 +7522,37 @@ impl HostStore {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .await?;
+        if !json.trim_start().starts_with('[') {
+            let package = shellumi_core::snippet::parse_snippet_package(json)
+                .map_err(StorageError::InvalidSnippet)?;
+            let compatibility = serde_json::to_string(&package.compatibility.unwrap_or_default())
+                .map_err(|_| {
+                StorageError::Serialization(
+                    "Could not encode snippet package compatibility.".into(),
+                )
+            })?;
+            let mut existing = tx
+                .query(
+                    "SELECT compatibility FROM snippet_packages WHERE vault_id = ?1 AND name = ?2",
+                    (vault, package.name.as_str()),
+                )
+                .await?;
+            if let Some(row) = existing.next().await? {
+                if package.compatibility.is_some() && row.get::<String>(0)? != compatibility {
+                    tracing::debug!("Rejected package import with conflicting compatibility");
+                    return Err(StorageError::Serialization(
+                        "A package with this name and different compatibility already exists in this vault.".into(),
+                    ));
+                }
+            }
+            drop(existing);
+            tx.execute(
+                "INSERT INTO snippet_packages (vault_id, name, compatibility) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(vault_id, name) DO NOTHING",
+                (vault, package.name.as_str(), compatibility.as_str()),
+            )
+            .await?;
+        }
         for snippet in &snippets {
             let mut rows = tx
                 .query(
@@ -9741,6 +9836,25 @@ impl HostStore {
             ));
         }
 
+        // Export package metadata separately so empty packages are portable too.
+        for package in self.list_snippet_packages().await? {
+            let envelope = shellumi_core::encrypt_entity_with_iterations(
+                passphrase,
+                "snippet_package",
+                &package.name,
+                &package,
+                iterations,
+            )?;
+            vault.records.push(shellumi_core::SyncRecord::new(
+                package.name,
+                shellumi_core::SyncEntityType::SnippetPackage,
+                1,
+                device_id,
+                now,
+                envelope,
+            ));
+        }
+
         // Export workspaces
         let workspaces = self.list_workspaces().await?;
         for ws in workspaces {
@@ -9913,6 +10027,22 @@ impl HostStore {
             };
             let raw =
                 shellumi_core::decrypt_entity::<serde_json::Value>(payload_password, envelope)?;
+            if record.entity_type == shellumi_core::SyncEntityType::SnippetPackage {
+                let package: SnippetPackageRecord =
+                    serde_json::from_value(raw.clone()).map_err(|_| {
+                        StorageError::Serialization("Invalid snapshot snippet package.".into())
+                    })?;
+                if package
+                    .validated_name()
+                    .map_err(StorageError::InvalidSnippet)?
+                    != record.object_id
+                    || package.name != record.object_id
+                {
+                    return Err(StorageError::Serialization(
+                        "Snapshot snippet package does not match its object identifier.".into(),
+                    ));
+                }
+            }
             if record.entity_type == shellumi_core::SyncEntityType::Group {
                 let has = |field| raw.get(field).is_some_and(|value| !value.is_null());
                 if has("parent_id")
@@ -10109,6 +10239,12 @@ impl HostStore {
                             .errors
                             .push(format!("Tunnel {}: {e}", record.object_id)),
                     }
+                }
+                shellumi_core::SyncEntityType::SnippetPackage => {
+                    let package = shellumi_core::decrypt_entity::<SnippetPackageRecord>(
+                        passphrase, envelope,
+                    )?;
+                    self.save_snippet_package(&package).await?;
                 }
                 shellumi_core::SyncEntityType::Snippet => {
                     match shellumi_core::decrypt_entity::<SyncSnippetPayload>(passphrase, envelope)
@@ -12676,6 +12812,38 @@ mod tests {
             snippet_package_name(&snippets[0].tags).as_deref(),
             Some("Linux, Ops")
         );
+    }
+
+    #[tokio::test]
+    async fn typed_empty_snippet_package_survives_backup_restore() {
+        use shellumi_core::snippet::{
+            export_typed_snippet_package, SnippetCompatibility, SnippetPlatform, SnippetShell,
+        };
+        let mut source = HostStore::open(":memory:").await.unwrap();
+        let package = SnippetPackageRecord {
+            name: "Switch tools".into(),
+            compatibility: SnippetCompatibility {
+                platform: SnippetPlatform::CiscoIos,
+                shell: SnippetShell::CiscoCli,
+            },
+        };
+        let json = export_typed_snippet_package(&package, &[]).unwrap();
+        assert_eq!(source.import_snippet_package(&json).await.unwrap(), 0);
+        assert_eq!(
+            source.list_snippet_packages().await.unwrap().as_slice(),
+            std::slice::from_ref(&package)
+        );
+        let encrypted = source
+            .export_vault_with_iterations("fixture-vault-passphrase", "fixture", 1000)
+            .await
+            .unwrap();
+        let mut received = HostStore::open(":memory:").await.unwrap();
+        received
+            .import_vault("fixture-vault-passphrase", &encrypted)
+            .await
+            .unwrap();
+        assert_eq!(received.list_snippet_packages().await.unwrap(), [package]);
+        assert!(received.list_snippets().await.unwrap().is_empty());
     }
 
     #[tokio::test]
