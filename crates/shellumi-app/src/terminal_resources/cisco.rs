@@ -13,6 +13,7 @@ pub(super) enum CiscoOs {
 // The pager setting is scoped to the dedicated CLI session.
 pub(super) const VERSION: &[u8] = b"show version\n";
 const IOS_METRICS: &[u8] = b"show processes cpu | include CPU utilization\nshow memory\nshow interfaces | include line protocol|packets input|packets output\n";
+const IOS_XE_METRICS: &[u8] = b"show processes cpu | include CPU utilization\nshow memory | include Processor\nshow interfaces counters\n";
 const NXOS_METRICS: &[u8] = b"show system resources\nshow interface counters\n";
 
 impl CiscoOs {
@@ -43,7 +44,8 @@ impl CiscoOs {
 
     pub(super) fn script(self) -> &'static [u8] {
         match self {
-            Self::Ios | Self::IosXe => IOS_METRICS,
+            Self::Ios => IOS_METRICS,
+            Self::IosXe => IOS_XE_METRICS,
             Self::NxOs => NXOS_METRICS,
         }
     }
@@ -63,7 +65,14 @@ impl CiscoOs {
                     percent(rest.trim().split_once('%')?.0)
                 }),
                 output.lines().find_map(ios_memory),
-                ios_interfaces(&output),
+                {
+                    let counters = table_interfaces(&output);
+                    if counters.is_empty() {
+                        ios_interfaces(&output)
+                    } else {
+                        counters
+                    }
+                },
             ),
             Self::NxOs => (
                 output.lines().find_map(|line| {
@@ -78,7 +87,7 @@ impl CiscoOs {
                     })
                 }),
                 output.lines().find_map(nx_memory),
-                nx_interfaces(&output),
+                table_interfaces(&output),
             ),
         };
         if cpu.is_none() && memory.is_none() && interfaces.is_empty() {
@@ -179,6 +188,17 @@ fn physical_port(port: &str) -> bool {
     let (kind, address) = port.split_at(index);
     [
         "Eth",
+        "Et",
+        "Fa",
+        "Gi",
+        "Te",
+        "Twe",
+        "Two",
+        "Fi",
+        "Fo",
+        "Fifty",
+        "Hu",
+        "FourHu",
         "Ethernet",
         "FastEthernet",
         "GigabitEthernet",
@@ -200,6 +220,40 @@ fn physical_port(port: &str) -> bool {
 }
 
 type Ports = BTreeMap<String, (Option<u64>, Option<u64>)>;
+
+/// Keep only report fields used by the collector, not the surrounding PTY
+/// output. In particular, a verbose interface report cannot crowd out CPU
+/// and memory just because the device ignored a CLI output filter.
+pub(super) fn report_line_relevant(line: &[u8]) -> bool {
+    let line = line.trim_ascii();
+    let first = line
+        .split(|byte| byte.is_ascii_whitespace())
+        .next()
+        .unwrap_or_default();
+    if std::str::from_utf8(first).is_ok_and(physical_port) {
+        return true;
+    }
+    [
+        b"Cisco ".as_slice(),
+        b"CPU ",
+        b"Memory usage",
+        b"Processor ",
+        b"Port ",
+        b"% ",
+    ]
+    .iter()
+    .any(|prefix| line.starts_with(prefix))
+        || [
+            b" packets input, ".as_slice(),
+            b" packets output, ",
+            b"permission denied",
+        ]
+        .iter()
+        .any(|field| {
+            line.windows(field.len())
+                .any(|part| part.eq_ignore_ascii_case(field))
+        })
+}
 
 fn paired(ports: Ports) -> BTreeMap<String, (u64, u64)> {
     ports
@@ -239,7 +293,7 @@ fn ios_interfaces(output: &str) -> BTreeMap<String, (u64, u64)> {
     paired(ports)
 }
 
-fn nx_interfaces(output: &str) -> BTreeMap<String, (u64, u64)> {
+fn table_interfaces(output: &str) -> BTreeMap<String, (u64, u64)> {
     let mut column = None;
     let mut ports = Ports::new();
     for line in output.lines() {

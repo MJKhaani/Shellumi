@@ -138,6 +138,11 @@ or pane changes cancel the probe; an unsupported dialect stops collection.
 The probe uses the same trust and approved authentication policy as the existing
 separate SSH monitor and does not send SNMP requests.
 
+IOS XE uses the compact interface-counter table. The reader retains only
+recognized report lines, discards unrelated lines as they arrive, and enforces
+separate wire, line, retained-output, and command-time limits. Limit diagnostics
+identify the fixed command and byte counts without storing remote output.
+
 A complete Cisco report with no recognized counters keeps the dedicated
 channel open for a later retry. An incomplete or oversized frame drops only
 the background child; neither path closes the foreground PTY. The switch

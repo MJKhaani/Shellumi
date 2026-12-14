@@ -70,14 +70,21 @@ while IFS= read -r line; do
     fi
     case "$line" in
         'terminal length 0') :;;
-        'show version') printf '%s\n' "Cisco Nexus Operating System (NX-OS) Software";;
-        'show system resources')
+        'show version') printf '%s\n' "Cisco IOS XE Software, Version 16.12";;
+        'show processes cpu | include CPU utilization')
             if [ ! -f "${0%/*}/empty-cisco-sample" ]; then
-                printf '%s\n' "CPU states : 10% user, 5% kernel, 85% idle" "Memory usage: 8192K total, 2048K used, 6144K free"
+                printf '%s\n' "CPU utilization for five seconds: 15%/2%; one minute: 9%; five minutes: 8%"
             fi;;
-        'show interface counters')
+        'show memory | include Processor')
             if [ ! -f "${0%/*}/empty-cisco-sample" ]; then
-                printf '%s\n' "Port InOctets InUcastPkts" "Eth1/1 900 12" "Port OutOctets OutUcastPkts" "Eth1/1 700 9"
+                printf '%s\n' "Processor Pool Total: 8388608 Used: 2097152 Free: 6291456"
+            fi;;
+        'show interfaces counters')
+            if [ ! -f "${0%/*}/empty-cisco-sample" ]; then
+                if [ -f "${0%/*}/verbose-cisco-sample" ]; then
+                    awk 'BEGIN { for (i=0; i<12000; i++) printf "%0100d\n", i }'
+                fi
+                printf '%s\n' "Port InOctets InUcastPkts" "Gi1/0/1 900 12" "Port OutOctets OutUcastPkts" "Gi1/0/1 700 9"
             fi;;
         *) exit 5;;
     esac
@@ -335,13 +342,24 @@ done
             .expect("persistent Cisco shell while foreground channel is full");
         assert_eq!(cisco_sample.cpu_percent, Some(15.0));
         assert_eq!(cisco_sample.total_memory, 8192 * 1024);
-        assert_eq!(cisco_sample.interfaces["Eth1/1"], (900, 700));
+        assert_eq!(cisco_sample.interfaces["Gi1/0/1"], (900, 700));
     }
     assert_eq!(
         logins() - before,
         2,
         "each monitor must authenticate only once"
     );
+    let verbose = root.path().join("verbose-cisco-sample");
+    fs::write(&verbose, "").unwrap();
+    let (_, sample) = cisco
+        .sample(&dedicated_cancel)
+        .expect("ignore more than one MiB of irrelevant CLI output");
+    assert_eq!(sample.cpu_percent, Some(15.0));
+    assert_eq!(sample.total_memory, 8192 * 1024);
+    assert_eq!(sample.interfaces["Gi1/0/1"], (900, 700));
+    fs::remove_file(verbose).unwrap();
+    assert_eq!(logins() - before, 2);
+    println!("CISCO_3850_VERBOSE_REPORT_RECOVERS");
     let empty = root.path().join("empty-cisco-sample");
     fs::write(&empty, "").unwrap();
     assert!(matches!(

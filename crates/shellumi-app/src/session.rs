@@ -31,6 +31,70 @@ impl std::fmt::Display for SessionInputError {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SshExitReason {
+    RemoteClosed,
+    RemoteDisconnect,
+    NetworkReset,
+    TimedOut,
+    AuthenticationRejected,
+    HostKeyRejected,
+    Unknown,
+}
+
+/// A bounded tail from the merged PTY stream is only a diagnostic hint:
+/// a remote program can print text indistinguishable from OpenSSH stderr.
+fn ssh_exit_reason(tail: &[u8]) -> SshExitReason {
+    let tail = String::from_utf8_lossy(tail);
+    for line in tail
+        .lines()
+        .rev()
+        .filter(|line| !line.trim().is_empty())
+        .take(3)
+    {
+        let line = line.trim_end();
+        if (line.contains("Connection to ") && line.ends_with(" closed by remote host."))
+            || (line.starts_with("Connection closed by ") && line.contains(" port "))
+        {
+            return SshExitReason::RemoteClosed;
+        }
+        if line.starts_with("Received disconnect from ") {
+            return SshExitReason::RemoteDisconnect;
+        }
+        if ["Connection reset by peer", "Broken pipe"]
+            .iter()
+            .any(|reason| line.ends_with(reason))
+        {
+            return SshExitReason::NetworkReset;
+        }
+        if ["Connection timed out", "Operation timed out"]
+            .iter()
+            .any(|reason| line.ends_with(reason))
+        {
+            return SshExitReason::TimedOut;
+        }
+        if line.ends_with("Host key verification failed.") {
+            return SshExitReason::HostKeyRejected;
+        }
+        if line.contains("Permission denied (") && line.ends_with(").") {
+            return SshExitReason::AuthenticationRejected;
+        }
+    }
+    SshExitReason::Unknown
+}
+
+fn extend_ssh_tail(tail: &mut Vec<u8>, bytes: &[u8]) {
+    const LIMIT: usize = 1024;
+    if bytes.len() >= LIMIT {
+        tail.clear();
+        tail.extend_from_slice(&bytes[bytes.len() - LIMIT..]);
+    } else {
+        let dropped = (tail.len() + bytes.len()).saturating_sub(LIMIT);
+        tail.drain(..dropped);
+        tail.extend_from_slice(bytes);
+    }
+}
+
 pub enum SessionEvent {
     Output(Vec<u8>),
     Error(String),
@@ -77,13 +141,25 @@ impl Session {
                     return;
                 }
             };
+            let ssh = std::path::Path::new(&command.program)
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|name| {
+                    name.eq_ignore_ascii_case("ssh") || name.eq_ignore_ascii_case("ssh.exe")
+                });
+            let (read_finished, read_result) = mpsc::sync_channel(1);
             let reader_events = outgoing.clone();
             thread::spawn(move || {
+                let mut ssh_tail =
+                    zeroize::Zeroizing::new(Vec::with_capacity(if ssh { 1024 } else { 0 }));
                 let mut buffer = [0; 8192];
                 loop {
                     match reader.read(&mut buffer) {
                         Ok(0) => break,
                         Ok(count) => {
+                            if ssh {
+                                extend_ssh_tail(&mut ssh_tail, &buffer[..count]);
+                            }
                             if reader_events
                                 .send_blocking(SessionEvent::Output(buffer[..count].to_vec()))
                                 .is_err()
@@ -95,9 +171,12 @@ impl Session {
                         Err(_) => break,
                     }
                 }
+                if ssh {
+                    let _ = read_finished.send(ssh_exit_reason(&ssh_tail));
+                }
                 let _ = reader_events.send_blocking(SessionEvent::Closed);
             });
-            loop {
+            let exit_code = loop {
                 match incoming.recv_timeout(std::time::Duration::from_millis(50)) {
                     Ok(command) => match command {
                         SessionCommand::Input(bytes) => {
@@ -109,7 +188,7 @@ impl Session {
                             if let Err(error) = pty.write_all(&bytes) {
                                 let _ =
                                     outgoing.send_blocking(SessionEvent::Error(error.to_string()));
-                                break;
+                                break None;
                             }
                         }
                         SessionCommand::Resize(rows, cols) => {
@@ -118,16 +197,29 @@ impl Session {
                                     outgoing.send_blocking(SessionEvent::Error(error.to_string()));
                             }
                         }
-                        SessionCommand::Close => break,
+                        SessionCommand::Close => break None,
                     },
                     Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if matches!(pty.try_wait(), Ok(Some(_))) {
-                            // Dropping `pty` after child exit closes ConPTY/master pipes cleanly on Windows.
-                            break;
+                        if let Ok(Some(status)) = pty.try_wait() {
+                            break Some(status.exit_code());
                         }
                     }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break None,
                 }
+            };
+            // A reader-side EOF can notify the UI before the next worker poll.
+            let exit_code = exit_code.or_else(|| {
+                pty.try_wait()
+                    .ok()
+                    .flatten()
+                    .map(|status| status.exit_code())
+            });
+            drop(pty); // Close ConPTY/master pipes before waiting for reader diagnostics.
+            if ssh {
+                let reason = read_result
+                    .recv_timeout(Duration::from_millis(200))
+                    .unwrap_or(SshExitReason::Unknown);
+                tracing::info!(?reason, ?exit_code, "Foreground OpenSSH process ended");
             }
         });
         Self {
@@ -410,6 +502,61 @@ mod serial_pump_tests {
 
         events.close();
         assert!(pump_serial(&mut device, &incoming, &queued, &outgoing).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod ssh_exit_tests {
+    use super::*;
+
+    #[test]
+    fn classifies_split_openssh_disconnect_without_retaining_the_transcript() {
+        let mut tail = Vec::new();
+        extend_ssh_tail(&mut tail, &[b'x'; 4096]);
+        extend_ssh_tail(
+            &mut tail,
+            b"switch#Connection to 192.0.2.1 closed by remote ",
+        );
+        extend_ssh_tail(&mut tail, b"host.\r\nConnection to 192.0.2.1 closed.\r\n");
+        assert_eq!(tail.len(), 1024);
+        assert_eq!(ssh_exit_reason(&tail), SshExitReason::RemoteClosed);
+        assert_eq!(
+            ssh_exit_reason(b"Connection closed by 192.0.2.1 port 22\n"),
+            SshExitReason::RemoteClosed
+        );
+    }
+
+    #[test]
+    fn classifies_only_known_diagnostics_and_leaves_other_exits_unknown() {
+        for (output, expected) in [
+            (
+                "Received disconnect from 192.0.2.1 port 22: 11: private reason",
+                SshExitReason::RemoteDisconnect,
+            ),
+            (
+                "Read from remote host 192.0.2.1: Connection reset by peer",
+                SshExitReason::NetworkReset,
+            ),
+            (
+                "ssh: connect to host 192.0.2.1 port 22: Connection timed out",
+                SshExitReason::TimedOut,
+            ),
+            (
+                "Host key verification failed.",
+                SshExitReason::HostKeyRejected,
+            ),
+            (
+                "operator@192.0.2.1: Permission denied (publickey,password).",
+                SshExitReason::AuthenticationRejected,
+            ),
+            (
+                "Last login: note mentioning a closed connection",
+                SshExitReason::Unknown,
+            ),
+            ("Connection to 192.0.2.1 closed.", SshExitReason::Unknown),
+        ] {
+            assert_eq!(ssh_exit_reason(output.as_bytes()), expected);
+        }
     }
 }
 

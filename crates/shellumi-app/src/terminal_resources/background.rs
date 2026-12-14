@@ -8,6 +8,9 @@ use std::{
 
 const CHECK_INTERVAL: Duration = Duration::from_millis(50);
 const DIAGNOSTIC_LIMIT: usize = 4096;
+const CISCO_LINE_LIMIT: usize = 4096;
+const CISCO_WIRE_LIMIT: usize = 8 * 1024 * 1024;
+
 type Sample = Result<(Instant, Counters), CollectError>;
 
 #[derive(Clone)]
@@ -179,13 +182,8 @@ impl Session {
     fn sample(&mut self, cancel: &AtomicBool) -> Sample {
         if self.cisco {
             if self.prompt.is_empty() {
-                let deadline = Instant::now() + CISCO_PROBE_TIMEOUT;
-                let banner = self.frame(deadline, CISCO_MAX_OUTPUT, cancel, |bytes| {
-                    cisco_prompt(bytes).is_some()
-                })?;
-                self.prompt = cisco_prompt(&banner)
-                    .ok_or(CollectError::CiscoVersionUnknown)?
-                    .to_vec();
+                let (_, prompt) = self.cisco_frame(None, CISCO_MAX_OUTPUT, "login", cancel)?;
+                self.prompt = prompt;
                 self.credentials = None;
                 let report = self.cisco_report(b"terminal length 0\n", cancel)?;
                 if cisco_command_denied(&report) {
@@ -238,25 +236,46 @@ impl Session {
         script: &'static [u8],
         cancel: &AtomicBool,
     ) -> Result<Vec<u8>, CollectError> {
-        let deadline = Instant::now() + CISCO_PROBE_TIMEOUT;
         let mut report = Vec::new();
         for command in script.split_inclusive(|&byte| byte == b'\n') {
             self.write(command, cancel)?;
             let prompt = self.prompt.clone();
-            let mut output = self.frame(
-                deadline,
+            // All command text is an allowlisted static string.
+            let phase = std::str::from_utf8(command)
+                .unwrap_or("unknown")
+                .trim_ascii();
+            let (mut output, _) = self.cisco_frame(
+                Some(&prompt),
                 CISCO_MAX_OUTPUT.saturating_sub(report.len()),
+                phase,
                 cancel,
-                |bytes| tail_line(bytes) == prompt,
             )?;
-            let end = output
-                .iter()
-                .rposition(|&byte| byte == b'\n')
-                .map_or(0, |index| index + 1);
-            output.truncate(end);
             report.append(&mut output);
         }
         Ok(report)
+    }
+
+    fn cisco_frame(
+        &mut self,
+        expected: Option<&[u8]>,
+        retain_limit: usize,
+        phase: &str,
+        cancel: &AtomicBool,
+    ) -> Result<(Vec<u8>, Vec<u8>), CollectError> {
+        let mut frame = CiscoFrame::default();
+        let result = self.read_frame(Instant::now() + CISCO_PROBE_TIMEOUT, cancel, |bytes| {
+            frame.push(bytes, expected, retain_limit)
+        });
+        if let Err(reason) = &result {
+            tracing::debug!(
+                phase,
+                ?reason,
+                wire_bytes = frame.wire_bytes,
+                retained_bytes = frame.report.len(),
+                "Dedicated Cisco SSH command did not finish"
+            );
+        }
+        result
     }
 
     fn write(&mut self, script: &[u8], cancel: &AtomicBool) -> Result<(), CollectError> {
@@ -279,6 +298,21 @@ impl Session {
         complete: impl Fn(&[u8]) -> bool,
     ) -> Result<Vec<u8>, CollectError> {
         let mut output = Vec::new();
+        self.read_frame(deadline, cancel, |data| {
+            if data.len() > limit.saturating_sub(output.len()) {
+                return Err(CollectError::BackgroundOutputLimit);
+            }
+            output.extend(data);
+            Ok(complete(&output).then(|| std::mem::take(&mut output)))
+        })
+    }
+
+    fn read_frame<T>(
+        &mut self,
+        deadline: Instant,
+        cancel: &AtomicBool,
+        mut push: impl FnMut(&[u8]) -> Result<Option<T>, CollectError>,
+    ) -> Result<T, CollectError> {
         loop {
             if cancel.load(Ordering::Acquire) {
                 return Err(CollectError::Cancelled);
@@ -292,12 +326,8 @@ impl Session {
             }
             match self.events.recv_timeout(CHECK_INTERVAL.min(remaining)) {
                 Ok(Event::Data(data)) => {
-                    if data.len() > limit.saturating_sub(output.len()) {
-                        return Err(CollectError::BackgroundOutputLimit);
-                    }
-                    output.extend(data);
-                    if complete(&output) {
-                        return Ok(output);
+                    if let Some(frame) = push(&data)? {
+                        return Ok(frame);
                     }
                 }
                 Ok(Event::Diagnostic(data)) => {
@@ -367,6 +397,59 @@ fn cisco_prompt(bytes: &[u8]) -> Option<&[u8]> {
     .then_some(line)
 }
 
+type CompletedCiscoFrame = (Vec<u8>, Vec<u8>);
+
+#[derive(Default)]
+struct CiscoFrame {
+    report: Vec<u8>,
+    line: Vec<u8>,
+    overlong: bool,
+    wire_bytes: usize,
+}
+
+impl CiscoFrame {
+    fn push(
+        &mut self,
+        input: &[u8],
+        expected: Option<&[u8]>,
+        retain_limit: usize,
+    ) -> Result<Option<CompletedCiscoFrame>, CollectError> {
+        self.wire_bytes = self.wire_bytes.saturating_add(input.len());
+        if self.wire_bytes > CISCO_WIRE_LIMIT {
+            return Err(CollectError::BackgroundOutputLimit);
+        }
+        for piece in input.split_inclusive(|&byte| byte == b'\n') {
+            let complete = piece.last() == Some(&b'\n');
+            if !self.overlong {
+                if piece.len() > CISCO_LINE_LIMIT.saturating_sub(self.line.len()) {
+                    self.overlong = true;
+                    self.line.clear();
+                } else {
+                    self.line.extend_from_slice(piece);
+                }
+            }
+            if complete {
+                if !self.overlong && cisco::report_line_relevant(&self.line) {
+                    if self.line.len() > retain_limit.saturating_sub(self.report.len()) {
+                        return Err(CollectError::BackgroundOutputLimit);
+                    }
+                    self.report.extend_from_slice(&self.line);
+                }
+                self.line.clear();
+                self.overlong = false;
+            }
+        }
+        let prompt = if self.overlong {
+            None
+        } else if let Some(expected) = expected {
+            (self.line.trim_ascii_end() == expected).then_some(expected)
+        } else {
+            cisco_prompt(&self.line)
+        };
+        Ok(prompt.map(|prompt| (std::mem::take(&mut self.report), prompt.to_vec())))
+    }
+}
+
 fn cisco_command_denied(report: &[u8]) -> bool {
     String::from_utf8_lossy(report).lines().any(|line| {
         let line = line.trim().to_ascii_lowercase();
@@ -380,6 +463,32 @@ fn cisco_command_denied(report: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cisco_frame_bounds_retained_lines_and_matches_a_split_prompt() {
+        let mut frame = CiscoFrame::default();
+        let prompt = b"switch#";
+        let junk = [b'x'; CISCO_LINE_LIMIT];
+        for _ in 0..270 {
+            assert_eq!(frame.push(&junk, Some(prompt), 256).unwrap(), None);
+        }
+        assert!(frame.wire_bytes > 1024 * 1024);
+        let head = b"\r\nPort InOctets InUcastPkts\r\nGi1/0/1 55 2\r\nswit";
+        assert_eq!(frame.push(head, Some(prompt), 256).unwrap(), None);
+        let (report, parsed_prompt) = frame.push(b"ch# ", Some(prompt), 256).unwrap().unwrap();
+        assert_eq!(report, b"Port InOctets InUcastPkts\r\nGi1/0/1 55 2\r\n");
+        assert_eq!(parsed_prompt, prompt);
+        let mut frame = CiscoFrame::default();
+        assert_eq!(
+            frame.push(b"Port OutOctets OutUcastPkts\n", Some(prompt), 1),
+            Err(CollectError::BackgroundOutputLimit)
+        );
+        frame.wire_bytes = CISCO_WIRE_LIMIT;
+        assert_eq!(
+            frame.push(b"x", Some(prompt), 256),
+            Err(CollectError::BackgroundOutputLimit)
+        );
+    }
 
     #[test]
     fn cisco_prompt_recognizes_an_unterminated_prompt_not_a_report_line() {

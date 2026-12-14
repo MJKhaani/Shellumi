@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Use compact IOS XE port counters and stream past unrelated Cisco CLI output without filling the monitor buffer.
 - Keep Cisco background SSH connected when a resource sample is unrecognized, and distinguish output limits from parser failures.
 - Check Google Drive before creating a default vault, verify older restores locally before publishing an upgrade, and keep fresh backups in a separate Drive history.
 - Reuse one dedicated background SSH connection across monitoring polls rather than signing in for every sample.

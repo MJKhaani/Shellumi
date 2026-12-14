@@ -77,6 +77,9 @@ Shellumi resolves user logging settings in this order:
 3. **Desktop preference:** In **Settings → Diagnostics → Log level**, select a level to save it and update the running desktop filter without restarting. The level is stored locally, outside the encrypted vault, and read before the desktop starts logging. It does not configure the CLI, migration worker or credential helper. Both environment variables retain precedence over the saved level, and the dependency/secret-field filter stays enforced.
 4. **Fallback:** Error on all builds if nothing valid is configured.
 
+### Foreground SSH disconnects
+At Info level, look for **Foreground OpenSSH process ended**. It reports the local OpenSSH exit code when available and a fixed reason inferred from common disconnect diagnostics. The foreground terminal merges remote output and client diagnostics, so the reason is a hint, not proof of the switch’s internal cause. The event includes no raw terminal output, supplied credentials, or peer-supplied reason text. Background monitoring reports its own failures separately.
+
 **Programmatic configuration (internal):**
    Using [`shellumi_core::logging::LoggingConfig`]:
    ```rust

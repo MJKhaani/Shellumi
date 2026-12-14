@@ -292,9 +292,6 @@ impl Shellumi {
                                         }
                                     }
                                     SessionEvent::Closed => {
-                                        if pane.kind == SessionKind::Ssh {
-                                            tracing::debug!(pane_id, "Foreground SSH terminal process ended");
-                                        }
                                         pane.message = Some("Session ended.".into());
                                         pane.session = None;
                                         pane.imported_ssh_key = None;
