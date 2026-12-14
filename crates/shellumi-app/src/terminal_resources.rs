@@ -26,6 +26,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 const CISCO_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const CISCO_MAX_OUTPUT: usize = 1024 * 1024;
 const CISCO_MIN_INTERVAL: Duration = Duration::from_secs(30);
+const SSH_READINESS_RECHECK: Duration = Duration::from_millis(500);
 const HOST_PROBE: &str = concat!(
     r#"LC_ALL=C; export LC_ALL; case "$(uname -s)" in "#,
     r#"Linux) printf 'shellumi-linux-v1\n'; cat /proc/stat && printf '\n--memory--\n' && cat /proc/meminfo && printf '\n--network--\n' && cat /proc/net/dev;; "#,
@@ -310,6 +311,14 @@ impl PaneMonitor {
             status: None,
             failures: 0,
         }
+    }
+}
+
+fn monitor_next_poll(interval: Duration, status: Option<CollectError>, failures: u32) -> Duration {
+    if status == Some(CollectError::AwaitingSsh) {
+        SSH_READINESS_RECHECK
+    } else {
+        interval.saturating_mul(1 << failures.min(4))
     }
 }
 
@@ -1374,6 +1383,7 @@ impl Shellumi {
         monitor.cancel = Some(cancel.clone());
         self.terminal_resources.panes.insert(pane_id, monitor);
         cx.spawn(async move |weak, cx| {
+            let started = Instant::now();
             let background_monitor = scope.background.as_ref().map(|plan| {
                 BackgroundMonitor::start(
                     plan.as_ref().map_err(|reason| *reason)?.clone(),
@@ -1420,6 +1430,17 @@ impl Shellumi {
                         Ok((now, counters)) => {
                             let reading =
                                 Reading::between(monitor.previous.as_ref(), now, &counters);
+                            if monitor.last_sample.is_none() {
+                                tracing::debug!(
+                                    pane_id,
+                                    cisco = scope.cisco,
+                                    elapsed_ms = started.elapsed().as_millis() as u64,
+                                    cpu = reading.cpu.is_some(),
+                                    memory = reading.memory_total > 0,
+                                    interface_counters = !counters.interfaces.is_empty(),
+                                    "Received first terminal resource sample"
+                                );
+                            }
                             monitor.previous = Some((now, counters));
                             monitor.last_sample = Some(now);
                             monitor.status = None;
@@ -1432,9 +1453,16 @@ impl Shellumi {
                         Err(CollectError::Cancelled) => return None,
                         Err(CollectError::AdjunctBusy) => return Some(Duration::from_millis(200)),
                         Err(CollectError::AwaitingSsh) => {
-                            monitor.status = Some(CollectError::AwaitingSsh.message());
+                            let waiting = CollectError::AwaitingSsh;
+                            if monitor.status != Some(waiting.message()) {
+                                monitor.status = Some(waiting.message());
+                                cx.notify();
+                            }
                             monitor.previous = None;
                             monitor.failures = 0;
+                            // The authentication readiness check is not a metrics
+                            // poll. Do not defer the first sample for 30–300 seconds.
+                            return Some(monitor_next_poll(scope.interval, Some(waiting), 0));
                         }
 
                         Err(err) => {
@@ -1460,7 +1488,7 @@ impl Shellumi {
                         }
                     }
                     cx.notify();
-                    Some(scope.interval.saturating_mul(1 << monitor.failures.min(4)))
+                    Some(monitor_next_poll(scope.interval, None, monitor.failures))
                 });
                 let Ok(Some(delay)) = delay else { return };
                 cx.background_executor().timer(delay).await;
@@ -1838,6 +1866,22 @@ pub(crate) fn terminal_resources_preview() -> Div {
 #[cfg(test)]
 mod resource_bar_tests {
     use super::*;
+
+    #[test]
+    fn first_sample_rechecks_login_without_changing_the_metrics_interval() {
+        for interval in [
+            Duration::from_secs(5),
+            CISCO_MIN_INTERVAL,
+            Duration::from_secs(300),
+        ] {
+            assert_eq!(
+                monitor_next_poll(interval, Some(CollectError::AwaitingSsh), 0),
+                Duration::from_millis(500)
+            );
+            assert_eq!(monitor_next_poll(interval, None, 0), interval);
+            assert_eq!(monitor_next_poll(interval, None, 2), interval * 4);
+        }
+    }
 
     #[test]
     fn split_monitors_keep_separate_histories_and_cancel_only_removed_panes() {
