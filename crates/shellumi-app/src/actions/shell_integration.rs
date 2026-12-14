@@ -5,7 +5,6 @@ impl Default for ShellIntegrationSettingsState {
     fn default() -> Self {
         Self {
             source_pane: None,
-            active_tab: ShellIntegrationTab::Hooks,
             selected_shell: "zsh".to_string(),
             show_hook_preview: false,
             setup_command_copied: false,
@@ -19,15 +18,6 @@ impl Default for ShellIntegrationSettingsState {
 }
 
 impl Shellumi {
-    pub(crate) fn set_shell_integration_tab(
-        &mut self,
-        tab: ShellIntegrationTab,
-        cx: &mut Context<Self>,
-    ) {
-        self.shell_integration_settings.active_tab = tab;
-        cx.notify();
-    }
-
     pub(crate) fn set_shell_integration_shell(&mut self, shell: &str, cx: &mut Context<Self>) {
         self.shell_integration_settings.selected_shell = shell.to_string();
         self.shell_integration_settings.setup_command_copied = false;

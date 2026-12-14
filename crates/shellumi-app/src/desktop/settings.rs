@@ -906,7 +906,8 @@ impl Shellumi {
     }
 
     fn about_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
-        use shellumi_ui::components::form::{combo_box_option, combo_box_trigger, inline_picker};
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+        const LICENSE_PICKER_WIDTH: f32 = 280.0;
         let mut licenses: Vec<(&'static str, &'static str)> = vec![
             ("Shellumi — MIT", include_str!("../../../../LICENSE")),
             (
@@ -945,6 +946,20 @@ impl Shellumi {
             menu
         });
         let (_, license) = licenses[selected];
+        let license_text = div()
+            .id(("about-license-text", selected))
+            .w_full()
+            .min_w_0()
+            .max_h(px(240.0))
+            .overflow_y_scroll()
+            .p_3()
+            .rounded_md()
+            .bg(rgb(MacTheme::CONTENT_BG))
+            .font_family(crate::MONOSPACE_FONT)
+            .text_xs()
+            .child(license);
+        #[cfg(feature = "monitoring-acceptance")]
+        let license_text = license_text.track_scroll(&self.desktop.about_license_layout);
         div()
             .w_full()
             .min_w_0()
@@ -1045,9 +1060,9 @@ impl Shellumi {
                             .gap_2()
                             .child(
                                 div()
-                                    .w(px(280.0))
+                                    .w(px(LICENSE_PICKER_WIDTH))
                                     .max_w_full()
-                                    .child(inline_picker(trigger, menu)),
+                                    .child(combo_box(trigger, menu, LICENSE_PICKER_WIDTH)),
                             )
                             .child(
                                 AppButton::new(
@@ -1062,19 +1077,7 @@ impl Shellumi {
                                 }),
                             ),
                     )
-                    .child(
-                        div()
-                            .id(("about-license-text", selected))
-                            .min_w_0()
-                            .max_h(px(240.0))
-                            .overflow_y_scroll()
-                            .p_3()
-                            .rounded_md()
-                            .bg(rgb(MacTheme::CONTENT_BG))
-                            .font_family(crate::MONOSPACE_FONT)
-                            .text_xs()
-                            .child(license),
-                    ),
+                    .child(license_text),
             )
     }
 

@@ -771,18 +771,9 @@ struct MobileSimulatorModalState {
 
 const SHELL_INTEGRATION_SETTINGS: &str = "Shell Integration";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ShellIntegrationTab {
-    Hooks,
-    OscMarkers,
-    PasswordDetection,
-    Autocomplete,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 struct ShellIntegrationSettingsState {
     source_pane: Option<(u64, u64, u64)>,
-    active_tab: ShellIntegrationTab,
     selected_shell: String,
     show_hook_preview: bool,
     setup_command_copied: bool,

@@ -30,9 +30,9 @@ Full workspace tests and native/live-server tests remain required before release
 
 ## About and Shell Integration settings
 
-- At minimum window size and in Light and Graphite Dark, open **About Shellumi** from Settings and the application menu. Select a bundled license, scroll its text, and confirm **Copy license** matches the selection. Open **What's New**, click **Done**, and verify the same Settings category returns.
-- Switch Zsh, Bash, and Fish in **Shell Integration → Shell Hooks**. Confirm **Copy setup command** matches the chosen shell, **Preview script** opens and closes without running a command, and the page remains scrollable. From an active terminal, open the category through the Command Palette and check **Prompt Markers**. Check the password prompt and autocomplete examples without transmitting input to the terminal.
-- The graphical harness renders the compact routes with a license selector and hook preview open. Native interaction and clipboard acceptance: **NOT TESTED**.
+- At minimum window size and in Light and Graphite Dark, open **About Shellumi** from Settings and the application menu. Open the license dropdown and confirm the text and Copy button stay in place. Select a bundled license, scroll its text, and confirm **Copy license** matches the selection. Open **What's New**, click **Done**, and verify the same Settings category returns.
+- Switch Zsh, Bash, and Fish in **Shell Integration → Set up a shell hook**. Confirm **Copy setup command** matches the chosen shell, **Preview script** opens and closes without running a command, and the page remains scrollable. From an active terminal, open the category through the Command Palette and check **Prompt Markers**. Scroll to the password prompt and autocomplete sections on the same page without transmitting input to the terminal.
+- The graphical harness checks that opening the license menu leaves the license text bounds unchanged and renders the compact Shell Integration page with a hook preview open. Native interaction and clipboard acceptance: **NOT TESTED**.
 
 ## Notification and update settings regression checks
 

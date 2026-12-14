@@ -1517,7 +1517,6 @@ fn verifies_shell_integration_settings_and_autocomplete_integration() {
     // 2. Verify settings defaults
     let settings = ShellIntegrationSettingsState::default();
 
-    assert_eq!(settings.active_tab, ShellIntegrationTab::Hooks);
     assert_eq!(settings.selected_shell, "zsh");
 
     // 3. Verify hook generation for all supported shells

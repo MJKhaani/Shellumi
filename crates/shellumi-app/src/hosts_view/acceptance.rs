@@ -590,12 +590,7 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
                 crate::SHELL_INTEGRATION_SETTINGS
             );
             assert!(app.command_palette.is_none());
-            assert_eq!(
-                app.shell_integration_settings.active_tab,
-                crate::ShellIntegrationTab::Hooks
-            );
             app.set_shell_integration_shell("fish", cx);
-            app.set_shell_integration_tab(crate::ShellIntegrationTab::PasswordDetection, cx);
             app.update_test_prompt_input("ready for input", cx);
             assert!(app
                 .shell_integration_settings
@@ -613,10 +608,6 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
         .update(cx, |app, window, _| {
             assert_eq!(app.page, Some("Settings"));
             assert_eq!(app.shell_integration_settings.selected_shell, "fish");
-            assert_eq!(
-                app.shell_integration_settings.active_tab,
-                crate::ShellIntegrationTab::PasswordDetection
-            );
             println!("SHELL_INTEGRATION_RENDERED_IN_SETTINGS");
             window.remove_window();
         })
@@ -643,7 +634,17 @@ fn verify_compact_settings_pages(cx: &mut App) {
         .update(cx, |app, window, cx| {
             app.navigate_page("About", Some(window), cx);
             app.desktop.about_license_index = 2;
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    let closed_layout = handle
+        .update(cx, |app, _, cx| {
+            let bounds = app.desktop.about_license_layout.bounds();
+            assert!(bounds.size.width > px(100.0) && bounds.size.height > px(30.0));
             app.desktop.about_license_menu = true;
+            cx.notify();
+            bounds
         })
         .unwrap();
     cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
@@ -652,6 +653,12 @@ fn verify_compact_settings_pages(cx: &mut App) {
         .update(cx, |app, window, cx| {
             assert_eq!(app.page, Some("Settings"));
             assert_eq!(app.desktop.settings_section, "About Shellumi");
+            assert_eq!(
+                app.desktop.about_license_layout.bounds(),
+                closed_layout,
+                "opening the license menu must not move or resize the license text"
+            );
+            println!("ABOUT_LICENSE_MENU_DOES_NOT_REFLOW_SETTINGS");
             app.navigate_page("What's New", Some(window), cx);
         })
         .unwrap();
@@ -678,6 +685,15 @@ fn verify_compact_settings_pages(cx: &mut App) {
             );
             assert_eq!(app.shell_integration_settings.selected_shell, "bash");
             assert!(app.shell_integration_settings.show_hook_preview);
+            let suggestions = app.desktop.shell_completion_layout.bounds();
+            let rows = app.shell_integration_settings.autocomplete_results.len();
+            assert!(rows > 1);
+            assert!(
+                suggestions.size.width > px(170.0)
+                    && suggestions.size.height > px(30.0)
+                    && suggestions.size.height <= px(100.0 * rows as f32),
+                "autocomplete must render below the hook preview with readable rows: {suggestions:?}"
+            );
             println!("ABOUT_AND_SHELL_INTEGRATION_RENDER_AT_NARROW_WIDTH");
             window.remove_window();
         })

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Keep Shell Integration on one scrollable Settings page and open the About license dropdown without moving the page.
 - Add opt-in personal Google Drive sync at startup and at a configurable interval.
 - Integrate About Shellumi into Settings and give Shell Integration a clearer setup flow with an optional script preview.
 - Let eligible SSH panes start separate resource monitoring without reconnecting when the desktop client cannot share the foreground connection.
