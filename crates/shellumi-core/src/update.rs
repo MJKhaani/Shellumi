@@ -6,6 +6,8 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 const RELEASE_API: &str = "https://api.github.com/repos/MJKhaani/Shellumi/releases?per_page=100";
 const RELEASE_BASE: &str = "https://github.com/MJKhaani/Shellumi/releases";
@@ -44,6 +46,8 @@ pub struct AvailableUpdate {
     pub release_url: String,
     pub package_url: String,
     pub package_name: String,
+    pub release_notes: Vec<String>,
+    pub advertised_size: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -52,16 +56,35 @@ struct Release {
     draft: bool,
     prerelease: bool,
     assets: Vec<Asset>,
+    body: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Asset {
     name: String,
     browser_download_url: String,
+    size: Option<u64>,
 }
 
 fn version(tag: &str) -> Option<Version> {
     Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
+}
+
+fn release_note_lines(body: &str) -> Vec<String> {
+    body.lines()
+        .take(40)
+        .filter_map(|line| {
+            let safe: String = line
+                .trim()
+                .trim_start_matches(['#', '-', '*', ' '])
+                .chars()
+                .filter(|ch| !ch.is_control() && !matches!(*ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+                .take(200)
+                .collect();
+            (!safe.trim().is_empty()).then_some(safe)
+        })
+        .take(8)
+        .collect()
 }
 
 /// Choose the normal distribution package, not an arbitrary executable.
@@ -100,18 +123,19 @@ pub fn select_update(
             }
             let name = package_name(&candidate, os, arch)?;
             let package_url = format!("{RELEASE_BASE}/download/{}/{name}", release.tag_name);
-            if !release
+            let asset = release
                 .assets
                 .iter()
-                .any(|asset| asset.name == name && asset.browser_download_url == package_url)
-            {
-                return None;
-            }
+                .find(|asset| asset.name == name && asset.browser_download_url == package_url)?;
             Some(AvailableUpdate {
                 version: candidate,
                 release_url: format!("{RELEASE_BASE}/tag/{}", release.tag_name),
                 package_url,
                 package_name: name,
+                release_notes: release_note_lines(release.body.as_deref().unwrap_or_default()),
+                advertised_size: asset
+                    .size
+                    .filter(|size| (1..=MAX_PACKAGE_BYTES).contains(size)),
             })
         })
         .max_by(|a, b| a.version.cmp_precedence(&b.version)))
@@ -246,11 +270,70 @@ pub fn verify_package(
     verify_contents(&metadata, package)
 }
 
+/// Shared, non-blocking progress and cancellation for one verified transfer.
+/// The total is set only after authenticating the signed manifest.
+#[derive(Default)]
+pub struct UpdateTransfer {
+    cancelled: AtomicBool,
+    received: AtomicU64,
+    total: AtomicU64,
+}
+
+impl UpdateTransfer {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    pub fn progress(&self) -> Option<(u64, u64)> {
+        let total = self.total.load(Ordering::Acquire);
+        (total > 0).then(|| (self.received.load(Ordering::Acquire).min(total), total))
+    }
+
+    fn ensure_active(&self) -> Result<(), String> {
+        if self.is_cancelled() {
+            return Err("Update download canceled.".into());
+        }
+        Ok(())
+    }
+}
+
+struct ProgressWriter<'a> {
+    output: &'a mut dyn Write,
+    transfer: &'a UpdateTransfer,
+}
+
+impl Write for ProgressWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.transfer.is_cancelled() {
+            return Err(std::io::Error::other("Update download canceled."));
+        }
+        let written = self.output.write(bytes)?;
+        self.transfer
+            .received
+            .fetch_add(written as u64, Ordering::Release);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.output.flush()
+    }
+}
+
 /// A bounded streaming HTTPS transfer. No shell is invoked; curl redirects
 /// cannot change protocol. Never put an unverified asset on an executable path.
-fn download_bounded(url: &str, limit: u64, output: &mut dyn Write) -> Result<(), String> {
+fn download_bounded(
+    url: &str,
+    limit: u64,
+    output: &mut dyn Write,
+    transfer: &UpdateTransfer,
+) -> Result<(), String> {
     use std::process::Stdio;
 
+    transfer.ensure_active()?;
     let mut child = crate::process::background_command("curl")
         .args([
             "-q",
@@ -277,23 +360,49 @@ fn download_bounded(url: &str, limit: u64, output: &mut dyn Write) -> Result<(),
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "Could not start HTTPS download.".to_string())?;
-    let transfer = match child.stdout.take() {
-        Some(stdout) => std::io::copy(&mut stdout.take(limit + 1), output)
-            .map_err(|_| "Could not write staged update.".to_string())
+    let stdout = child.stdout.take();
+    let abort = AtomicBool::new(false);
+    // The worker owns the process while the copy drains stdout. Cancellation
+    // kills curl even when no bytes are arriving, then the worker reaps it.
+    let (copied, status) = std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| loop {
+            if transfer.is_cancelled() || abort.load(Ordering::Acquire) {
+                let _ = child.kill();
+                break child.wait();
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(error);
+                }
+            }
+        });
+        let copied = stdout
+            .ok_or_else(|| "Update download has no output stream.".to_owned())
+            .and_then(|stdout| {
+                std::io::copy(&mut stdout.take(limit + 1), output)
+                    .map_err(|_| "Could not write staged update.".to_owned())
+            })
             .and_then(|bytes| {
                 if bytes > limit {
                     Err("Update download exceeded its size limit.".into())
                 } else {
                     Ok(())
                 }
-            }),
-        None => Err("Update download has no output stream.".into()),
-    };
-    if transfer.is_err() {
-        let _ = child.kill();
-    }
-    let status = child.wait().map_err(|e| e.to_string())?;
-    transfer?;
+            });
+        if copied.is_err() {
+            abort.store(true, Ordering::Release);
+        }
+        (copied, waiter.join())
+    });
+    transfer.ensure_active()?;
+    copied?;
+    let status = status
+        .map_err(|_| "Update download worker stopped.".to_owned())?
+        .map_err(|_| "Could not wait for update download.".to_owned())?;
     if !status.success() {
         return Err("Update download failed.".into());
     }
@@ -304,6 +413,7 @@ fn stage_with(
     update: &AvailableUpdate,
     key: &[u8; 32],
     root: &Path,
+    transfer: &UpdateTransfer,
     mut download: impl FnMut(&str, u64, &mut dyn Write) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
     // All destinations are constructed from the already selected official
@@ -318,6 +428,7 @@ fn stage_with(
     if update.package_name != name || update.package_url != canonical {
         return Err("Untrusted update package destination.".into());
     }
+    transfer.ensure_active()?;
     let mut manifest = Vec::new();
     let mut signature = Vec::new();
     download(
@@ -338,7 +449,17 @@ fn stage_with(
         .write(true)
         .open(&path)
         .map_err(|e| e.to_string())?;
-    download(&canonical, metadata.size, &mut file)?;
+    transfer.ensure_active()?;
+    transfer.total.store(metadata.size, Ordering::Release);
+    download(
+        &canonical,
+        metadata.size,
+        &mut ProgressWriter {
+            output: &mut file,
+            transfer,
+        },
+    )?;
+    transfer.ensure_active()?;
     file.sync_all().map_err(|e| e.to_string())?;
     drop(file);
     verify_contents(
@@ -356,6 +477,7 @@ fn stage_with(
         file.write_all(bytes).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
     }
+    transfer.ensure_active()?;
     let directory = staging.keep();
     tracing::info!(version = %update.version, "Verified update package staged");
     Ok(directory.join(name))
@@ -364,8 +486,84 @@ fn stage_with(
 /// Download only when the executable has an embedded trusted signing key.
 /// The staged package is not executed; installation is a separate operation.
 pub fn stage_verified_update(update: &AvailableUpdate, root: &Path) -> Result<PathBuf, String> {
+    stage_verified_update_with_progress(update, root, &UpdateTransfer::default())
+}
+
+pub fn stage_verified_update_with_progress(
+    update: &AvailableUpdate,
+    root: &Path,
+    transfer: &UpdateTransfer,
+) -> Result<PathBuf, String> {
     let key = pinned_update_key().ok_or("This build has no trusted update signing key.")?;
-    stage_with(update, &key, root, download_bounded)
+    stage_with(update, &key, root, transfer, |url, limit, output| {
+        download_bounded(url, limit, output, transfer)
+    })
+}
+
+/// Recover a previously downloaded package without requiring Internet access.
+/// Only a bounded number of app-owned stage directories and signed, newer
+/// packages for the selected channel can be considered.
+pub fn recover_staged_update(
+    root: &Path,
+    channel: UpdateChannel,
+) -> Option<(AvailableUpdate, PathBuf)> {
+    pinned_update_key()?;
+    if !std::fs::symlink_metadata(root).ok()?.is_dir() {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    for dir in std::fs::read_dir(root).ok()?.take(128).flatten() {
+        if !dir
+            .file_name()
+            .to_string_lossy()
+            .starts_with("shellumi-update-")
+            || !dir.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(dir.path()) else {
+            continue;
+        };
+        for file in files.take(12).flatten() {
+            let name = file.file_name();
+            if !name.to_string_lossy().ends_with(".manifest.json")
+                || !file.file_type().is_ok_and(|kind| kind.is_file())
+            {
+                continue;
+            }
+            let Ok(input) = std::fs::File::open(file.path()) else {
+                continue;
+            };
+            let mut raw = Vec::new();
+            if input
+                .take(MAX_MANIFEST_BYTES + 1)
+                .read_to_end(&mut raw)
+                .is_err()
+                || raw.len() as u64 > MAX_MANIFEST_BYTES
+            {
+                continue;
+            }
+            let Ok(metadata) = serde_json::from_slice::<SignedPackage>(&raw) else {
+                continue;
+            };
+            let Ok(update) = update_for_version(&metadata.version) else {
+                continue;
+            };
+            if channel == UpdateChannel::Stable && !update.version.pre.is_empty() {
+                continue;
+            }
+            if name != format!("{}.manifest.json", update.package_name).as_str() {
+                continue;
+            }
+            let path = dir.path().join(&update.package_name);
+            candidates.push((update, path));
+        }
+    }
+    candidates.sort_by(|(a, _), (b, _)| b.version.cmp_precedence(&a.version));
+    candidates
+        .into_iter()
+        .take(8)
+        .find(|(update, path)| reverify_staged_update(update, path).is_ok())
 }
 
 /// Construct an official package selection from a version supplied to the
@@ -380,6 +578,8 @@ pub fn update_for_version(version: &str) -> Result<AvailableUpdate, String> {
         package_url: format!("{RELEASE_BASE}/download/v{version}/{package_name}"),
         package_name,
         version,
+        release_notes: Vec::new(),
+        advertised_size: None,
     })
 }
 
@@ -530,6 +730,8 @@ mod tests {
             release_url: format!("{RELEASE_BASE}/tag/v1.0.0"),
             package_url: format!("{RELEASE_BASE}/download/v1.0.0/{name}"),
             package_name: name,
+            release_notes: Vec::new(),
+            advertised_size: None,
         };
         let rng = ring::rand::SystemRandom::new();
         let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
@@ -561,9 +763,38 @@ mod tests {
                 writer.write_all(bytes).map_err(|e| e.to_string())
             }
         };
-        assert!(stage_with(&update, &public, root.path(), fake(true)).is_err());
+        assert!(stage_with(
+            &update,
+            &public,
+            root.path(),
+            &UpdateTransfer::default(),
+            fake(true)
+        )
+        .is_err());
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
-        let staged = stage_with(&update, &public, root.path(), fake(false)).unwrap();
+        let cancelled = UpdateTransfer::default();
+        let download = fake(false);
+        let result = stage_with(
+            &update,
+            &public,
+            root.path(),
+            &cancelled,
+            |url, size, output| {
+                if url == update.package_url {
+                    cancelled.cancel();
+                }
+                download(url, size, output)
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+
+        let transfer = UpdateTransfer::default();
+        let staged = stage_with(&update, &public, root.path(), &transfer, fake(false)).unwrap();
+        assert_eq!(
+            transfer.progress(),
+            Some((package.len() as u64, package.len() as u64))
+        );
         assert_eq!(std::fs::read(staged).unwrap(), package);
     }
 

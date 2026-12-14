@@ -6,6 +6,9 @@
 
 Open **Settings** from the bottom of the left navigation rail (or `Cmd+,` on macOS) to inspect and adjust Shellumi's preferences, security status, and synchronization configuration.
 
+
+**Updating Shellumi:** In **Settings → Updates**, check the release notes, then choose **Download update** where signed packages are supported. **Keep working** dismisses the download dialog without canceling. **Restart later** keeps the verified package without installing it. Eligible experimental Windows portable builds can **Install & restart** after open sessions and other windows are closed. Other installs open the system installer or verified download folder. See [update verification](../development/update-signing.md).
+
 ## Persisted Desktop Preferences (`Preferences`)
 
 The following preferences are stored per vault database in `database.with_extension("preferences.json")` (e.g., `default.preferences.json`, never containing secrets; see [Configuration Reference](../reference/configuration.md)):

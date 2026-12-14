@@ -85,7 +85,7 @@ The release notes heading and version could wrap one character at a time and pus
 
 ### `UPDATE-001` — Verified updates and installation (open)
 
-Release discovery, persisted channels, opt-in startup checks and bounded signed download staging are implemented on next-release. An explicitly opt-in experimental Windows side-by-side installer waits for normal exit and launches a separately installed bundle; production activation, native acceptance, health confirmation, automatic rollback, shortcut switching and macOS/Linux installation remain open. Official signing requires a provisioned Ed25519 key and a matching build-time public key. See [Update signing](../development/update-signing.md).
+Settings → Updates provides persisted channels, signed download progress and cancellation, and verified staged recovery after postponement. An explicitly opt-in experimental Windows side-by-side installer requires an authorized normal exit and launches a separately installed bundle. macOS and Linux use the system installer handoff; production activation, native acceptance, health confirmation, automatic rollback, shortcut switching and macOS/Linux installation remain open. Official signing requires a provisioned Ed25519 key and a matching build-time public key. See [Update signing](../development/update-signing.md).
 
 ### `DRIVE-UI-001` — Drive synchronization live acceptance is still pending
 

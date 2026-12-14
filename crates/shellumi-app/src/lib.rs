@@ -2616,11 +2616,13 @@ impl Shellumi {
         #[cfg(target_os = "windows")]
         ui::window_chrome::set_windows_app_icon(window);
         cx.on_release(|app, _| {
+            app.cancel_update_transfer();
             app.invalidate_invitation_scope();
             app.drive_auto.cancel();
         })
         .detach();
         cx.on_app_quit(|app, cx| {
+            app.cancel_update_transfer();
             app.drive_auto.cancel();
             app.finalize_all_active_recordings("Application quit", cx);
             app.invalidate_invitation_scope();

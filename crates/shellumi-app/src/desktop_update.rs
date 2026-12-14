@@ -58,7 +58,14 @@ fn validated_stage(package: &Path) -> Result<PathBuf, String> {
     Ok(parent.join(name))
 }
 
-pub(crate) fn schedule(update: &AvailableUpdate, package: &Path) -> Result<(), String> {
+pub(crate) fn eligible_to_restart() -> bool {
+    enabled() && std::env::args_os().len() == 1
+}
+
+pub(crate) fn prepare_restart(
+    update: &AvailableUpdate,
+    package: &Path,
+) -> Result<std::process::ChildStdin, String> {
     if !enabled() {
         return Err("Experimental portable updates are disabled.".into());
     }
@@ -68,17 +75,33 @@ pub(crate) fn schedule(update: &AvailableUpdate, package: &Path) -> Result<(), S
     let package = validated_stage(package)?;
     reverify_staged_update(update, &package)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    shellumi_core::process::background_command(exe)
+    let mut child = shellumi_core::process::background_command(exe)
         .arg(HELPER)
         .arg(std::process::id().to_string())
         .arg(update.version.to_string())
         .arg(package)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("Could not start the portable updater: {e}"))?;
-    Ok(())
+    let input = child
+        .stdin
+        .take()
+        .ok_or("Missing update authorization channel.")?;
+    // Reap the helper in the original process if an update is declined.
+    std::thread::spawn(move || {
+        if child.wait().is_err() {
+            tracing::warn!("Failed to reap the portable update helper");
+        }
+    });
+    Ok(input)
+}
+
+pub(crate) fn authorize_restart(mut input: std::process::ChildStdin) -> Result<(), String> {
+    input
+        .write_all(b"R")
+        .map_err(|_| "Could not authorize the update helper.".into())
 }
 
 fn wait_for_parent(pid: u32) -> Result<(), String> {
@@ -276,6 +299,10 @@ pub fn maybe_run_update_helper() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() != Some(std::ffi::OsStr::new(HELPER)) {
         return None;
+    }
+    let mut permit = [0];
+    if std::io::stdin().read_exact(&mut permit).is_err() || permit != *b"R" {
+        return Some(1);
     }
     let result = (|| {
         let pid = args

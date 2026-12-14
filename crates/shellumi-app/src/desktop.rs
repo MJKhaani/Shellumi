@@ -13,6 +13,7 @@ mod sessions;
 mod settings;
 mod settings_drive;
 mod snippets;
+mod updater;
 #[cfg(feature = "monitoring-acceptance")]
 pub(crate) use snippets::verify_snippet_card_labels;
 mod whats_new;
@@ -80,8 +81,12 @@ pub(super) struct DesktopUi {
     pub update_downloading: bool,
     pub update_staged: Option<Result<std::path::PathBuf, String>>,
     pub update_opening: bool,
+    pub update_dialog_open: bool,
+    update_dialog_focus: gpui::FocusHandle,
+    update_transfer: Option<std::sync::Arc<shellumi_core::update::UpdateTransfer>>,
+    update_notice: Option<String>,
     #[cfg(target_os = "windows")]
-    pub update_install_scheduled: bool,
+    update_restart_request: u64,
 }
 pub(super) struct Editor {
     pub kind: EditorKind,
@@ -189,8 +194,12 @@ impl DesktopUi {
             update_downloading: false,
             update_staged: None,
             update_opening: false,
+            update_dialog_open: false,
+            update_dialog_focus: cx.focus_handle(),
+            update_transfer: None,
+            update_notice: None,
             #[cfg(target_os = "windows")]
-            update_install_scheduled: false,
+            update_restart_request: 0,
         }
     }
 }
@@ -328,143 +337,6 @@ impl Shellumi {
                 cx.notify();
             });
         }).detach();
-    }
-
-    pub(crate) fn check_application_update(&mut self, cx: &mut Context<Self>) {
-        self.check_application_update_impl(false, cx);
-    }
-
-    fn check_application_update_impl(&mut self, startup: bool, cx: &mut Context<Self>) {
-        if self.desktop.update_checking
-            || self.desktop.update_downloading
-            || self.desktop.update_opening
-        {
-            return;
-        }
-        self.desktop.update_checking = true;
-        self.desktop.update_result = None;
-        self.desktop.update_staged = None;
-        let channel = self.desktop.preferences.update_channel;
-        cx.notify();
-        let task = cx.background_executor().spawn(async move {
-            shellumi_core::update::check_release_on_channel(
-                &shellumi_core::SystemHttpTransport::default(),
-                env!("CARGO_PKG_VERSION"),
-                channel,
-            )
-        });
-        cx.spawn(async move |app, cx| {
-            let result = task.await;
-            let _ = app.update(cx, |app, cx| {
-                app.desktop.update_checking = false;
-                if app.desktop.preferences.update_channel == channel {
-                    if startup {
-                        if let Ok(Some(update)) = &result {
-                            app.send_native_notification(
-                                "Shellumi update available".into(),
-                                format!(
-                                    "Version {} is available. Open Settings → Updates.",
-                                    update.version
-                                ),
-                                false,
-                                cx,
-                            );
-                        }
-                    }
-                    app.desktop.update_result = Some(result);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn check_application_update_at_startup(&mut self, cx: &mut Context<Self>) {
-        static CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if self.desktop.preferences.automatic_update_check
-            && !CHECKED.swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            self.check_application_update_impl(true, cx);
-        }
-    }
-
-    pub(super) fn open_verified_update_folder(&mut self, cx: &mut Context<Self>) {
-        if self.desktop.update_opening
-            || self.desktop.update_downloading
-            || self.desktop.update_checking
-        {
-            return;
-        }
-        let (Some(Ok(Some(update))), Some(Ok(path))) =
-            (&self.desktop.update_result, &self.desktop.update_staged)
-        else {
-            return;
-        };
-        let update = update.clone();
-        let path = path.clone();
-        self.desktop.update_opening = true;
-        cx.notify();
-        let task = cx.background_executor().spawn(async move {
-            shellumi_core::update::reverify_staged_update(&update, &path)?;
-            let directory = path.parent().ok_or("Missing update directory.")?;
-            let program = match std::env::consts::OS {
-                "windows" => "explorer.exe",
-                "macos" => "open",
-                "linux" => "xdg-open",
-                _ => return Err("Unsupported update platform.".to_string()),
-            };
-            shellumi_core::process::background_command(program)
-                .arg(directory)
-                .spawn()
-                .map_err(|e| format!("Could not open update folder: {e}"))?;
-            Ok::<(), String>(())
-        });
-        cx.spawn(async move |app, cx| {
-            let result = task.await;
-            let _ = app.update(cx, |app, cx| {
-                app.desktop.update_opening = false;
-                if let Err(error) = result {
-                    app.desktop.update_staged = Some(Err(error));
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    #[cfg(target_os = "windows")]
-    pub(super) fn schedule_portable_update(&mut self, cx: &mut Context<Self>) {
-        if self.desktop.update_install_scheduled
-            || self.desktop.update_opening
-            || self.desktop.update_downloading
-            || self.desktop.update_checking
-        {
-            return;
-        }
-        let (Some(Ok(Some(update))), Some(Ok(path))) =
-            (&self.desktop.update_result, &self.desktop.update_staged)
-        else {
-            return;
-        };
-        let update = update.clone();
-        let path = path.clone();
-        self.desktop.update_opening = true;
-        cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { crate::desktop_update::schedule(&update, &path) });
-        cx.spawn(async move |app, cx| {
-            let result = task.await;
-            let _ = app.update(cx, |app, cx| {
-                app.desktop.update_opening = false;
-                match result {
-                    Ok(()) => app.desktop.update_install_scheduled = true,
-                    Err(error) => app.desktop.update_staged = Some(Err(error)),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub(super) fn apply_loaded_preferences(&mut self, saving_preferences: bool) {
@@ -1031,6 +903,7 @@ impl Shellumi {
                 };
                 self.desktop.update_result = None;
                 self.desktop.update_staged = None;
+                self.desktop.update_notice = None;
             }
             "automatic_update_check" => {
                 preferences.automatic_update_check = !preferences.automatic_update_check;

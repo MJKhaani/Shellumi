@@ -560,6 +560,13 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.desktop.update_dialog_open {
+            if event.keystroke.key == "escape" {
+                self.dismiss_update_dialog(window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.handle_open_palette_key(event, window, cx)
             || (event.keystroke.key == "escape"
                 && (self.dismiss_top_dialog(cx) || self.return_to_recordings(cx)))

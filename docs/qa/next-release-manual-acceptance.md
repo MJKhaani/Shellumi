@@ -22,11 +22,16 @@ These are development-branch scenarios, not a passed acceptance report. Use a di
 | Wizard | Restore a disposable cloud snapshot with the correct password, then a damaged snapshot | Correct snapshot restores; failed import does not retry writes with another password; inspect file/keychain recovery separately |
 | Updater | Select Stable/Preview in Settings → Updates, restart, enable startup checks, restart | Channel and opt-in persist; discovery does not install automatically |
 | Signed staging | Use a disposable Ed25519 key and signed newer package; tamper with staged package or signature | Valid download stages; altered metadata/package fails reverification |
-| Windows experiment | Enable `SHELLUMI_EXPERIMENTAL_PORTABLE_UPDATE=1`, download a signed newer Windows bundle, schedule install and close all Shellumi windows normally | New installation launches from a distinct user-local directory; old executable and shortcuts retained; inspect `updates/last-installation.txt` |
-| Windows refusal | Leave Shellumi running after scheduling; try an unsigned or modified package | Helper times out without killing Shellumi; invalid package is not executed |
+| Windows experiment | Enable `SHELLUMI_EXPERIMENTAL_PORTABLE_UPDATE=1`, download a signed newer Windows bundle, finish transfers, close sessions and extra windows, then choose Install & restart | New installation launches from a distinct user-local directory; old executable and shortcuts retained; inspect `updates/last-installation.txt` |
+| Windows refusal | Postpone restart, close the initiating dialog during preparation, and try an unsigned or modified package | Postponement never authorizes the helper; invalid package is not executed |
 | macOS / Linux | Verify signed package download and open staged folder | Manual DMG/DEB installation only; no unattended elevation |
 
 Full workspace tests and native/live-server tests remain required before release. See [Update signing](../development/update-signing.md), [known issues](../project/known-issues.md), and the [roadmap](../project/roadmap.md).
+
+## Updater dialog
+
+- Download a disposable signed fixture, hide and reopen the progress view, cancel during a stalled transfer, and verify incomplete staging is removed. Select **Restart later**, quit and relaunch without network, and reopen Updates; verify no install ran and the authenticated package is still offered. Tampering must never reach Ready.
+- Check the Windows restart refusal with another window, an unsaved editor, active sessions and transfers, or insufficient supporting configuration. Verify the process exits normally only after explicit approval. On macOS/Linux verify installer handoff, not in-place restart. Native acceptance: **NOT TESTED**.
 
 ## About and Shell Integration settings
 

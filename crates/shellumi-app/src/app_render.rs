@@ -272,7 +272,11 @@ impl Render for Shellumi {
             if let Some(confirm) = self.render_delete_confirm_dialog(cx) {
                 result = result.child(confirm);
             }
-            return self.desktop_overlays(result, cx);
+            let mut result = self.desktop_overlays(result, cx);
+            if let Some(dialog) = self.render_update_dialog(cx) {
+                result = result.child(dialog);
+            }
+            return result;
         }
 
         if let Some(active_idx) = self.active_tab_idx {

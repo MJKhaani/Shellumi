@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Add an update dialog with release notes, cancellable verified downloads, deferred restart, and platform-specific installer handoff.
 - Move the sidebar toggle before the Shellumi logo and restore native title-bar double-click behavior.
 - Require a choice for every Drive conflict and show safe changed-field labels for hosts and identities.
 - Keep Shell Integration on one scrollable Settings page and open the About license dropdown without moving the page.

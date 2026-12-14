@@ -75,9 +75,15 @@ impl Shellumi {
                 panel()
                     .flex_1()
                     .child(heading(format!("Shellumi {} available", update.version)))
-                    .child(muted(
-                        "Open Settings → About to review and download the update.",
-                    )),
+                    .child(
+                        button(
+                            "overview-review-update",
+                            self.update_settings_action_label(),
+                        )
+                        .on_click(
+                            cx.listener(|app, _, window, cx| app.open_update_dialog(window, cx)),
+                        ),
+                    ),
             );
         }
         let mut host_list = panel()

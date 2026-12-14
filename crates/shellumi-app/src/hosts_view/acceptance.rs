@@ -685,7 +685,7 @@ fn verify_compact_settings_pages(cx: &mut App) {
     cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
         .unwrap();
     handle
-        .update(cx, |app, window, _| {
+        .update(cx, |app, _window, _| {
             assert_eq!(app.page, Some("Settings"));
             assert_eq!(
                 app.desktop.settings_section,
@@ -703,6 +703,39 @@ fn verify_compact_settings_pages(cx: &mut App) {
                 "autocomplete must render below the hook preview with readable rows: {suggestions:?}"
             );
             println!("ABOUT_AND_SHELL_INTEGRATION_RENDER_AT_NARROW_WIDTH");
+        })
+        .unwrap();
+
+    handle
+        .update(cx, |app, window, cx| {
+            let update =
+                shellumi_core::update::update_for_version("9.0.0").expect("supported CI package");
+            app.desktop.settings_section = "Updates";
+            app.desktop.update_result = Some(Ok(Some(update)));
+            app.open_update_dialog(window, cx);
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            assert!(app.desktop.update_dialog_open);
+            // This fixture exercises rendering and postponement only. The
+            // actual installation entry points must reverify any staged path.
+            app.desktop.update_staged = Some(Ok(std::path::PathBuf::from("fixture-only")));
+            app.dismiss_update_dialog(window, cx);
+            assert!(!app.desktop.update_dialog_open);
+            assert!(matches!(app.desktop.update_staged, Some(Ok(_))));
+            app.open_update_dialog(window, cx);
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, _| {
+            assert!(app.desktop.update_dialog_open);
+            assert!(matches!(app.desktop.update_staged, Some(Ok(_))));
+            println!("UPDATER_READY_DIALOG_REOPENS_WITH_STAGED_PACKAGE");
             window.remove_window();
         })
         .unwrap();
