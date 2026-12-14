@@ -1079,6 +1079,8 @@ struct Shellumi {
     unlock_vault_modal: Option<UnlockVaultModalState>,
     pub(crate) setup_wizard_modal: Option<SetupWizardModalState>,
     sidebar_visible: bool,
+    #[cfg(target_os = "linux")]
+    chrome_drag_start: Option<gpui::Point<gpui::Pixels>>,
     sidebar_collapsed: bool,
     sidebar_save_pending: bool,
     vault_dropdown_open: bool,
@@ -2752,6 +2754,8 @@ impl Shellumi {
             unlock_vault_modal: None,
             setup_wizard_modal: None,
             sidebar_visible: true,
+            #[cfg(target_os = "linux")]
+            chrome_drag_start: None,
             sidebar_collapsed,
             sidebar_save_pending: false,
             vault_dropdown_open: false,
@@ -3194,14 +3198,6 @@ impl Shellumi {
                 .items_center()
                 .py_3()
                 .gap_3()
-                .child(
-                    crate::ui::components::IconButton::new(
-                        "expand-sidebar-btn",
-                        div().child("»").into_any_element(),
-                        "Expand sidebar",
-                    )
-                    .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar_collapsed(cx))),
-                )
                 .child(rail_links)
                 .child(
                     div()
@@ -3344,30 +3340,6 @@ impl Shellumi {
             .bg(rgb(MacTheme::SIDEBAR_BG))
             .border_r_1()
             .border_color(rgb(MacTheme::SEPARATOR))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .px_2()
-                    .pb_2()
-                    .child(
-                        div()
-                            .id("collapse-sidebar-btn")
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded_md()
-                            .text_xs()
-                            .cursor_pointer()
-                            .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                            .hover(|s| {
-                                s.bg(rgb(MacTheme::SURFACE_HOVER))
-                                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            })
-                            .on_click(cx.listener(|app, _, _, cx| app.toggle_sidebar_collapsed(cx)))
-                            .child("«"),
-                    ),
-            )
             .child(nav_links)
             .child(
                 div()
@@ -3457,6 +3429,26 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let chrome = ui::window_chrome::ChromeMetrics::for_workspace(window);
+
+        let sidebar_toggle = self.workspace_sidebar_is_available().then(|| {
+            shellumi_ui::components::button::AppButton::compact_toolbar(
+                "titlebar-sidebar-toggle",
+                ui::icon::Icon::new(ui::icon::IconName::SidebarToggle)
+                    .size(22.0)
+                    .hover_switch(true),
+                if self.sidebar_visible {
+                    "Hide sidebar"
+                } else {
+                    "Show sidebar"
+                },
+                shellumi_ui::components::button::ButtonVariant::Ghost,
+                self.sidebar_visible,
+            )
+            .w(px(30.0))
+            .flex_shrink_0()
+            .on_click(cx.listener(|app, _, _, cx| app.toggle_workspace_sidebar(cx)))
+        });
+        let sidebar_toggle_width = if sidebar_toggle.is_some() { 38.0 } else { 0.0 };
 
         let logo_element = if let Some(logo_path) = resolve_logo_path() {
             div()
@@ -3786,7 +3778,7 @@ impl Shellumi {
             window_w,
             total_tabs,
             false,
-            chrome.total_reserved_width() + 110.0,
+            chrome.total_reserved_width() + 110.0 + sidebar_toggle_width,
         );
         let max_visible_tabs = topbar_geom.max_visible_tabs.clamp(1, 10);
         let active_idx = self.active_tab_idx;
@@ -4073,14 +4065,15 @@ impl Shellumi {
                     .min_w_0()
                     .overflow_x_hidden()
                     .children(traffic_spacer)
+                    .children(sidebar_toggle)
                     .child(ui::window_chrome::configure_topbar_drag(
-                        branding,
-                        chrome.mode,
+                        branding, chrome, cx,
                     ))
                     .child(tabs_row)
                     .child(ui::window_chrome::configure_topbar_drag(
                         div().id("titlebar-drag-grip").h_full().flex_1(),
-                        chrome.mode,
+                        chrome,
+                        cx,
                     )),
             )
             .child(

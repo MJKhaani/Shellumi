@@ -443,8 +443,7 @@ impl Shellumi {
 
         // 23. Toggle Sidebar: Cmd+\ / Ctrl+\
         if is_primary && !alt && (k == "\\" || k == "|") {
-            self.sidebar_visible = !self.sidebar_visible;
-            cx.notify();
+            self.toggle_workspace_sidebar(cx);
             return true;
         }
 

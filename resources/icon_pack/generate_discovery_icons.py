@@ -171,6 +171,20 @@ SNIPPET_PACKAGE = """
       fill="none" stroke="#8de7ff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
 """
 
+SIDEBAR_TOGGLE = """
+<ellipse cx="64" cy="100" rx="51" ry="5" fill="#10283b" opacity=".23"/>
+<rect x="9" y="25" width="110" height="75" rx="14" fill="url(#steel)"
+      stroke="#233b59" stroke-width="3.5"/>
+<rect x="15" y="31" width="98" height="63" rx="9" fill="url(#panel)"
+      stroke="#e6f1ff" stroke-width="2"/>
+<path d="M26 34h20v57H26a8 8 0 0 1-8-8V42a8 8 0 0 1 8-8z" fill="url(#blue)"/>
+<path d="M47 35v55" stroke="#b2d8fb" stroke-width="3.5"/>
+<path d="M25 49h12m-12 11h12m-12 11h12" stroke="#d4f1ff"
+      stroke-width="3.5" stroke-linecap="round"/>
+<path d="M56 39h47" stroke="#a4c6ec" stroke-opacity=".5" stroke-width="2"
+      stroke-linecap="round"/>
+"""
+
 ARTWORK = {
     "discovery": DISCOVERY,
     "os_cisco_switch": CISCO_SWITCH,
@@ -179,6 +193,7 @@ ARTWORK = {
     "os_vmware_esxi": ESXI,
     "os_proxmox": PROXMOX,
     "snippet_package": SNIPPET_PACKAGE,
+    "sidebar_toggle": SIDEBAR_TOGGLE,
 }
 
 

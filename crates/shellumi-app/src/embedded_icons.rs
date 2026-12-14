@@ -1,4 +1,4 @@
-//! Generated embedded icon asset fallback for all 175 Shellumi icons across all resolutions.
+//! Generated embedded icon asset fallback for all 176 Shellumi icons across all resolutions.
 //! Automatically generated from resources/icon_pack/manifest.json.
 
 pub fn get_embedded_icon(name: &str, is_hover: bool, size_px: u32) -> Option<&'static [u8]> {
@@ -11,6 +11,36 @@ pub fn get_embedded_icon(name: &str, is_hover: bool, size_px: u32) -> Option<&'s
         _ => 256,
     };
     match (name, state, size_folder) {
+        ("sidebar_toggle", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/sidebar_toggle.png"
+        )),
+        ("sidebar_toggle", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/sidebar_toggle.png"
+        )),
+        ("sidebar_toggle", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/sidebar_toggle.png"
+        )),
+        ("sidebar_toggle", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/sidebar_toggle.png"
+        )),
+        ("sidebar_toggle", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/sidebar_toggle.png"
+        )),
+        ("sidebar_toggle", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/sidebar_toggle.png"
+        )),
+        ("sidebar_toggle", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/sidebar_toggle.png"
+        )),
+        ("sidebar_toggle", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/sidebar_toggle.png"
+        )),
+        ("sidebar_toggle", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/sidebar_toggle.png"
+        )),
+        ("sidebar_toggle", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/sidebar_toggle.png"
+        )),
         ("hosts", "regular", 32) => Some(include_bytes!(
             "../../../resources/icon_pack/icons/32/regular/hosts.png"
         )),

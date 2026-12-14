@@ -38,3 +38,10 @@ In Hosts, Keychain, Port Forwarding, Snippets, Workspaces, Known Hosts and Sessi
 
 - Keyboard navigation, focus indicators, high-contrast themes, and Escape/Enter Inspector controls are supported (`INS-020`).
 - **Limitation:** GPUI `0.2.2` has limited native OS screen-reader tree exposure ([Accessibility](../design/accessibility.md)). Windows and Linux native window chrome and interactive DPI/menu behavior remain `NOT TESTED` (`PLAT-001`, `PLAT-002`).
+
+
+### Sidebar and title bar
+
+Use the sidebar icon before the Shellumi logo to show or hide navigation. macOS keeps its native traffic lights to the left of the toggle. The toggle shares the Show/Hide Sidebar shortcut; expanding or collapsing the visible rail remains a separate shortcut. Session canvases and SFTP stay full-width.
+
+Double-click the branding or unused title-bar space to maximize or restore on Windows and client-decorated Linux. On macOS the system’s title-bar double-click preference applies. Buttons, tabs, and the vault picker are not drag handles.

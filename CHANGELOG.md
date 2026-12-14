@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Move the sidebar toggle before the Shellumi logo and restore native title-bar double-click behavior.
 - Require a choice for every Drive conflict and show safe changed-field labels for hosts and identities.
 - Keep Shell Integration on one scrollable Settings page and open the About license dropdown without moving the page.
 - Add opt-in personal Google Drive sync at startup and at a configurable interval.

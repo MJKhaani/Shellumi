@@ -58,6 +58,7 @@ Full workspace tests and native/live-server tests remain required before release
 
 ## Desktop layout regression checks
 
+- Check that the sidebar toggle sits immediately before the logo, restores navigation after hiding it, and agrees with the keyboard shortcut. On Windows and client-decorated Linux, double-click the logo area and empty title-bar space to maximize and restore, then check dragging and each interactive button. On macOS verify the native double-click preference and traffic lights. Check Linux desktop-provided title bars separately. Native interaction remains untested until recorded.
 - On Windows at 100%, 125%, 150% and 200% display scaling, switch among Connections, Terminal, Security and Synchronization. Read-only values and interactive controls must stay inside their own rows; shrink and maximize the window and test scrolling.
 - Switch Keychain and Known Hosts between list and grid modes. Verify compact cards, aligned icons and labels, long names, sorting and identity editing. Check both dark and midnight themes.
 - Open the default local-shell combo box, choose an available shell, restart, and launch a local terminal. Verify the selector persists independently of shell process execution.

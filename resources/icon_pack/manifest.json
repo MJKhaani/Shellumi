@@ -1,7 +1,7 @@
 {
   "name": "Shellumi GPUI Icon Pack",
   "version": "v10_subject_segmented",
-  "icon_count": 175,
+  "icon_count": 176,
   "pixel_sizes": [
     32,
     48,
@@ -2537,6 +2537,21 @@
       "priority": "P2",
       "description": "A stack of silver and sapphire code panels for a collection of snippets.",
       "group": "snippets",
+      "source_sheet": "",
+      "cell": "",
+      "column": "",
+      "row": "",
+      "grid": ""
+    },
+    {
+      "index": 176,
+      "name": "sidebar_toggle",
+      "label": "Sidebar toggle",
+      "regular_256": "icons/256/regular/sidebar_toggle.png",
+      "hover_256": "icons/256/hover/sidebar_toggle.png",
+      "priority": "P2",
+      "description": "A silver window frame with a sapphire left sidebar.",
+      "group": "window_chrome",
       "source_sheet": "",
       "cell": "",
       "column": "",

@@ -633,6 +633,14 @@ fn verify_compact_settings_pages(cx: &mut App) {
     handle
         .update(cx, |app, window, cx| {
             app.navigate_page("About", Some(window), cx);
+            assert!(app.workspace_sidebar_is_available());
+            let collapsed = app.sidebar_collapsed;
+            app.toggle_workspace_sidebar(cx);
+            assert!(!app.sidebar_visible);
+            app.toggle_workspace_sidebar(cx);
+            assert!(app.sidebar_visible);
+            assert_eq!(app.sidebar_collapsed, collapsed);
+            println!("CHROME_SIDEBAR_VISIBILITY_RESTORES_PREVIOUS_MODE");
             app.desktop.about_license_index = 2;
         })
         .unwrap();

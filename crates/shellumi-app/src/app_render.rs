@@ -164,8 +164,7 @@ impl Render for Shellumi {
                 app.reconnect_active_session(window, cx);
             }))
             .on_action(cx.listener(|app, _: &ToggleSidebar, _, cx| {
-                app.sidebar_visible = !app.sidebar_visible;
-                cx.notify();
+                app.toggle_workspace_sidebar(cx);
             }))
             .on_action(cx.listener(|app, _: &GoToHosts, window, cx| {
                 app.page = None;
@@ -250,7 +249,7 @@ impl Render for Shellumi {
                     .is_some_and(|state| state.active_tab == SessionReplayTab::ReplayPlayer);
             let body = self.inventory_route_entrance(body, page, replay_canvas);
             let mut container = div().flex().flex_1().min_h_0().overflow_hidden();
-            let show_sidebar = self.sidebar_visible && page != "SFTP Files";
+            let show_sidebar = self.sidebar_visible && self.workspace_sidebar_is_available();
             if show_sidebar {
                 container = container.child(self.workspace_sidebar(page, cx));
             }

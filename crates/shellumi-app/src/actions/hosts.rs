@@ -495,6 +495,19 @@ impl Shellumi {
         }
     }
 
+    pub(crate) fn workspace_sidebar_is_available(&self) -> bool {
+        self.page.is_some_and(|page| page != "SFTP Files")
+    }
+
+    pub(crate) fn toggle_workspace_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.workspace_sidebar_is_available() {
+            self.sidebar_visible = !self.sidebar_visible;
+            self.measured_workspace_width = None;
+            self.invalidate_layout();
+            cx.notify();
+        }
+    }
+
     pub(crate) fn toggle_sidebar_collapsed(&mut self, cx: &mut Context<Self>) {
         if self.sidebar_save_pending {
             return;

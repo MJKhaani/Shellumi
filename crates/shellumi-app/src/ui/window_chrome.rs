@@ -277,34 +277,6 @@ pub(crate) fn render_client_window_controls(
     Some(row)
 }
 
-/// GPUI 0.2.2 does not implement start_window_move on Windows. Queue the
-/// native move command from a client-area grip rather than rely on that no-op
-/// or re-enter GPUI's window procedure from a mouse event.
-#[cfg(target_os = "windows")]
-fn start_windows_move(window: &Window) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::ReleaseCapture,
-        WindowsAndMessaging::{PostMessageW, HTCAPTION, SC_MOVE, WM_SYSCOMMAND},
-    };
-
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return;
-    };
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return;
-    };
-    let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-    // The borrowed HWND belongs to the current GPUI window. Posting rather
-    // than sending avoids entering the native modal move loop inside GPUI.
-    unsafe {
-        ReleaseCapture();
-        if PostMessageW(hwnd, WM_SYSCOMMAND, (SC_MOVE | HTCAPTION) as usize, 0) == 0 {
-            tracing::warn!("Unable to queue native window move");
-        }
-    }
-}
-
 /// Client-area titlebar gestures don't use the Windows native caption button.
 /// GPUI's Windows zoom_window() only maximizes, so choose the native system
 /// command explicitly and let Windows restore its original placement.
@@ -373,33 +345,73 @@ pub(crate) fn set_windows_app_icon(window: &Window) {
     }
 }
 
-/// Attach drag/double-click behavior to the topbar background when using transparent or CSD chrome.
+/// Only noninteractive grips are caption hit areas. In particular, Windows
+/// handles the first press as a native caption press, not a queued SC_MOVE.
 pub(crate) fn configure_topbar_drag(
     bar: gpui::Stateful<gpui::Div>,
-    mode: ChromeMode,
+    chrome: ChromeMetrics,
+    cx: &mut Context<Shellumi>,
 ) -> gpui::Stateful<gpui::Div> {
-    #[cfg(target_os = "windows")]
-    if mode == ChromeMode::ClientFallback {
-        return bar.on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count >= 2 {
-                toggle_windows_workspace_size(window);
-            } else {
-                start_windows_move(window);
-            }
-        });
+    #[cfg(not(target_os = "linux"))]
+    let _ = cx;
+    if chrome.is_fullscreen || chrome.mode == ChromeMode::NativeDecorated {
+        return bar;
     }
-    match mode {
-        ChromeMode::MacTransparent | ChromeMode::ClientFallback => bar
-            .window_control_area(WindowControlArea::Drag)
-            .on_mouse_down(MouseButton::Left, |event, window, _| {
-                if event.click_count >= 2 {
+
+    let bar = bar.window_control_area(WindowControlArea::Drag);
+    #[cfg(target_os = "windows")]
+    let bar = bar.on_mouse_down(MouseButton::Left, |event, window, _| {
+        if event.click_count == 2 {
+            window.prevent_default();
+            toggle_windows_workspace_size(window);
+        }
+    });
+    #[cfg(target_os = "macos")]
+    let bar = bar.on_mouse_down(MouseButton::Left, |event, window, _| {
+        if event.click_count == 2 {
+            window.titlebar_double_click();
+        }
+    });
+    #[cfg(target_os = "linux")]
+    let bar = bar
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|app, event: &gpui::MouseDownEvent, window, _| {
+                app.chrome_drag_start = None;
+                if event.click_count == 2 {
                     window.zoom_window();
-                } else if !cfg!(target_os = "macos") {
-                    window.start_window_move();
+                } else if event.click_count == 1 {
+                    app.chrome_drag_start = Some(event.position);
                 }
             }),
-        ChromeMode::NativeDecorated => bar,
-    }
+        )
+        .on_mouse_move(cx.listener(|app, event: &gpui::MouseMoveEvent, window, _| {
+            if event.pressed_button != Some(MouseButton::Left) {
+                app.chrome_drag_start = None;
+            } else if app
+                .chrome_drag_start
+                .is_some_and(|start| caption_drag_threshold_reached(start, event.position))
+            {
+                app.chrome_drag_start = None;
+                window.start_window_move();
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|app, _, _, _| app.chrome_drag_start = None),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|app, _, _, _| app.chrome_drag_start = None),
+        );
+    bar
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn caption_drag_threshold_reached(start: gpui::Point<Pixels>, now: gpui::Point<Pixels>) -> bool {
+    // Starting a compositor move on mouse-down consumes a plain click. Leave
+    // stationary clicks for double-click detection on both X11 and Wayland.
+    (now.x - start.x).abs().max((now.y - start.y).abs()) >= px(4.0)
 }
 
 #[cfg(test)]
@@ -427,6 +439,20 @@ mod tests {
             workspace_traffic_light_inset(ChromeMode::ClientFallback, false),
             0.0
         );
+    }
+
+    #[test]
+    fn caption_drag_needs_motion_so_clicks_remain_available() {
+        let start = point(px(40.0), px(20.0));
+        assert!(!caption_drag_threshold_reached(start, start));
+        assert!(!caption_drag_threshold_reached(
+            start,
+            point(px(43.0), px(22.0))
+        ));
+        assert!(caption_drag_threshold_reached(
+            start,
+            point(px(40.0), px(16.0))
+        ));
     }
 
     #[cfg(target_os = "windows")]

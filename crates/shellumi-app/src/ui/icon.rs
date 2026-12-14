@@ -42,6 +42,7 @@ pub enum IconName {
     Serial,
     /// Split View (`split_view`)
     SplitView,
+    SidebarToggle,
     /// Grid View (`grid_view`)
     GridView,
     /// List View (`list_view`)
@@ -380,6 +381,7 @@ impl IconName {
         IconName::Terminal,
         IconName::Serial,
         IconName::SplitView,
+        IconName::SidebarToggle,
         IconName::GridView,
         IconName::ListView,
         IconName::Groups,
@@ -559,6 +561,7 @@ impl IconName {
             IconName::Terminal => "terminal",
             IconName::Serial => "serial",
             IconName::SplitView => "split_view",
+            IconName::SidebarToggle => "sidebar_toggle",
             IconName::GridView => "grid_view",
             IconName::ListView => "list_view",
             IconName::Groups => "groups",
@@ -739,6 +742,7 @@ impl IconName {
             IconName::Terminal => "SSH Terminal",
             IconName::Serial => "Serial Connection",
             IconName::SplitView => "Split View",
+            IconName::SidebarToggle => "Sidebar Toggle",
             IconName::GridView => "Grid View",
             IconName::ListView => "List View",
             IconName::Groups => "Groups",
@@ -919,6 +923,7 @@ impl IconName {
             "terminal" => Some(IconName::Terminal),
             "serial" => Some(IconName::Serial),
             "split_view" => Some(IconName::SplitView),
+            "sidebar_toggle" => Some(IconName::SidebarToggle),
             "grid_view" => Some(IconName::GridView),
             "list_view" => Some(IconName::ListView),
             "groups" => Some(IconName::Groups),

@@ -32,6 +32,9 @@ To regenerate only these icon families, run `python3 resources/icon_pack/generat
 ## Snippet package addition
 The package icon layers silver and sapphire code panels to distinguish collections from the original Snippets icon. The standard five sizes have standalone regular artwork and the dark hover tile. Regenerate with `python3 resources/icon_pack/generate_discovery_icons.py snippet_package`.
 
+## Sidebar toggle addition
+The silver window bezel and sapphire left pane match the icon pack. Regenerate all five regular and hover sizes with `python3 resources/icon_pack/generate_discovery_icons.py sidebar_toggle`.
+
 ## QC disclaimer
 Generated art is not guaranteed to match brand identity perfectly or remain legible at the smallest sizes. This repair validates the **source-to-icon names and extraction geometry** against the supplied catalog. Branding and icon semantics should still receive a human review before shipping.
 
