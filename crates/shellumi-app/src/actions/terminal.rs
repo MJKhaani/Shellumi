@@ -186,7 +186,7 @@ impl Shellumi {
                                         let follow = pane.scroll.max_offset().height
                                             + pane.scroll.offset().y
                                             <= px(24.0);
-                                        pane.terminal.process_bytes(&bytes);
+                                        let output = pane.terminal.process_output(&bytes);
                                         let term_events = pane.terminal.drain_events();
                                         for ev in term_events {
                                             match ev {
@@ -287,12 +287,15 @@ impl Shellumi {
                                             }
                                         }
                                         let unflushed = pane.terminal.recording_unflushed_bytes();
-                                        app.broadcast_collab_output(tab_id, &bytes, cx);
+                                        if !output.is_empty() {
+                                            app.broadcast_collab_output(tab_id, &output, cx);
+                                        }
                                         if unflushed >= 64 * 1024 {
                                             app.flush_pane_recording_chunk(pane_id, cx);
                                         }
                                     }
                                     SessionEvent::Error(error) => {
+                                        pane.terminal.shell_integration_mut().clear_live_history();
                                         pane.message = Some(format!("Session error: {error}"));
                                         pane.session = None;
                                         pane.imported_ssh_key = None;
@@ -305,6 +308,7 @@ impl Shellumi {
                                         }
                                     }
                                     SessionEvent::Closed => {
+                                        pane.terminal.shell_integration_mut().clear_live_history();
                                         pane.message = Some("Session ended.".into());
                                         pane.session = None;
                                         pane.imported_ssh_key = None;

@@ -56,12 +56,12 @@ Desktop personal vaults store login passwords in the owning encrypted vault. Ord
 
 ### `HISTORY-001` — Saved history and session command reporting differ
 
-A shell can report its prompt and working directory without reporting any
-command text. History now offers a separate, explicitly loaded saved history
-view for supported SSH sessions. Custom history files, unsaved shell history,
-SSH jump hosts, imported-key SSH sessions, and Windows clients cannot use this
-reader. Servers that reject extra SSH channels cannot use it either. Native and
-external SSH acceptance are pending.
+A shell can report its prompt without supplying command text. The current Bash
+and Zsh hooks can report the running shell’s native history, including unflushed
+commands. Other shells and older hooks do not provide a native snapshot. The
+separate saved-history reader still requires a supported SSH command channel
+and reads only the default Bash or Zsh history file. Native GUI acceptance
+against real local and remote shells remains pending.
 
 ### `MON-001` — Terminal resource platform limits (native acceptance pending)
 

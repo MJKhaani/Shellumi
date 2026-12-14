@@ -7,6 +7,7 @@ pub mod cell;
 pub mod color;
 pub mod events;
 pub mod grid;
+mod live_history;
 pub mod parser;
 pub mod pty;
 pub mod recording;
@@ -34,6 +35,7 @@ pub struct Terminal {
     parser: Parser,
     title: Option<String>,
     shell_integration: ShellIntegrationState,
+    history_frames: live_history::HistoryFrames,
     recorder: Option<SessionRecorder>,
     events: Vec<TerminalEvent>,
     foreground: Color,
@@ -49,6 +51,7 @@ impl Terminal {
             parser: Parser::new(),
             title: None,
             shell_integration: ShellIntegrationState::new(),
+            history_frames: live_history::HistoryFrames::default(),
             recorder: None,
             events: Vec::new(),
             foreground: Color::Default,
@@ -59,20 +62,33 @@ impl Terminal {
 
     /// Feeds incoming raw bytes (from PTY or SSH stream) into the VT parser.
     pub fn process_bytes(&mut self, bytes: &[u8]) {
+        self.process_output(bytes);
+    }
+
+    /// Processes output and returns the bytes safe to forward to collaborators.
+    /// Private shell history frames are not rendered, recorded or forwarded.
+    pub fn process_output<'a>(&mut self, bytes: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+        let (output, history) = self.history_frames.separate(bytes);
         if let Some(ref mut rec) = self.recorder {
-            rec.record_output(bytes);
+            if !output.is_empty() {
+                rec.record_output(&output);
+            }
         }
         let mut handler = TerminalHandler::new(&mut self.grid, &mut self.title, &mut self.events)
             .with_shell_integration(&mut self.shell_integration);
         handler.fg = self.foreground;
         handler.bg = self.background;
         handler.attrs = self.attributes;
-        for &byte in bytes {
+        for &byte in output.iter() {
             self.parser.advance(&mut handler, byte);
         }
         self.foreground = handler.fg;
         self.background = handler.bg;
         self.attributes = handler.attrs;
+        if let Some(history) = history {
+            self.shell_integration.update_live_history(&history);
+        }
+        output
     }
 
     /// Drains all typed terminal events emitted since the last drain.
@@ -541,6 +557,42 @@ mod tests {
         );
         second.process_str("\x1b]133;A\x07");
         assert_eq!(second.shell_integration().reported_shell, None);
+    }
+
+    #[test]
+    fn native_history_is_pane_scoped_and_not_recorded_or_forwarded() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let mut first = Terminal::new(24, 80);
+        let mut other = Terminal::new(24, 80);
+        first.start_recording(None);
+        first.process_str("\x1b]133;A;shell=bash;history-scope=12\x07");
+        other.process_str("\x1b]133;A;shell=zsh;history-scope=13\x07");
+        let encoded = STANDARD.encode("  1  unflushed-command\n");
+        let frame = format!("\x1b]133;ShellumiHistory;12;{encoded}\x07");
+        for chunk in frame.as_bytes().chunks(7) {
+            assert!(first.process_output(chunk).is_empty(), "not forwarded");
+            assert!(
+                other.process_output(chunk).is_empty(),
+                "not forwarded cross-pane"
+            );
+        }
+        first.process_str("ordinary output");
+        let saved = first.stop_recording().unwrap();
+        assert!(saved
+            .events
+            .iter()
+            .all(|event| !event.data.contains("ShellumiHistory")));
+        assert!(saved
+            .events
+            .iter()
+            .any(|event| event.data.contains("ordinary output")));
+        assert_eq!(
+            first.shell_integration().live_history().unwrap(),
+            ["unflushed-command"]
+        );
+        assert!(other.shell_integration().live_history().is_none());
+        first.process_str("\x1b]133;A;shell=zsh;history-scope=14\x07");
+        assert!(first.shell_integration().live_history().is_none());
     }
 
     #[test]

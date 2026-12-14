@@ -2323,9 +2323,15 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
         handle
             .update(cx, |app, _, cx| {
                 if index == 0 {
-                    app.tabs[app.active_tab_idx.unwrap()].panes[0]
-                        .terminal
-                        .process_str("\x1b]133;P;cl=printf fixture\x07\x1b]133;C\x07");
+                    let terminal = &mut app.tabs[app.active_tab_idx.unwrap()].panes[0].terminal;
+                    terminal.process_str(concat!(
+                        "\x1b]133;A;shell=bash;history-scope=12\x07",
+                        "\x1b]133;ShellumiHistory;12;ICAgIDEgIHByaW50ZiBsaXZlLWZpeHR1cmUK\x07",
+                    ));
+                    assert_eq!(
+                        terminal.shell_integration().live_history().unwrap(),
+                        ["printf live-fixture"]
+                    );
                 }
                 app.open_terminal_tool(tool, cx);
             })

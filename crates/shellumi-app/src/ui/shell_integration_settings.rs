@@ -112,6 +112,9 @@ impl Shellumi {
                             }),
                     ))
                     .child(detail("Hook preview. Shellumi does not edit your shell configuration."))
+                    .when(settings.selected_shell != "fish", |section| {
+                        section.child(detail("Current shell history is off by default. Set SHELLUMI_LIVE_HISTORY=1 before the hook in your shell config to refresh History at each prompt, or run shellumi-history manually to load once. Commands can contain secrets."))
+                    })
                     .child(div().id("shell-hook-preview").max_h(px(220.0)).overflow_y_scroll()
                         .p_2().rounded_md().bg(rgb(MacTheme::CONTENT_BG))
                         .text_xs().font_family(crate::MONOSPACE_FONT).child(script))

@@ -69,6 +69,8 @@ pub struct ShellIntegrationState {
     pub current_command_line: Option<String>,
     /// Recent command history captured via semantic shell integration marks.
     pub command_history: Vec<String>,
+    history_scope: Option<u64>,
+    live_history: Option<Vec<String>>,
 }
 
 impl ShellIntegrationState {
@@ -93,10 +95,30 @@ impl ShellIntegrationState {
 
         match action {
             "A" => {
+                let previous_history_context = self.reported_shell.zip(self.history_scope);
                 // A prompt without a declaration does not inherit the previous shell.
                 self.reported_shell = params[1..]
                     .iter()
                     .find_map(ReportedShell::from_prompt_property);
+                let scope = self.reported_shell.and_then(|shell| match shell {
+                    ReportedShell::Bash | ReportedShell::Zsh => params[1..]
+                        .iter()
+                        .find_map(|value| {
+                            std::str::from_utf8(value)
+                                .ok()?
+                                .strip_prefix("history-scope=")?
+                                .parse::<u64>()
+                                .ok()
+                                .filter(|pid| *pid > 0)
+                        })
+                        .map(|pid| (shell, pid)),
+                    _ => None,
+                });
+                // A different interactive shell must not inherit the previous snapshot.
+                if previous_history_context != scope {
+                    self.live_history = None;
+                }
+                self.history_scope = scope.map(|(_, pid)| pid);
                 // Prompt Start
                 self.current_mark = Some(PromptSemanticMark::PromptStart);
             }
@@ -144,6 +166,31 @@ impl ShellIntegrationState {
             }
             _ => {}
         }
+    }
+
+    /// Whether the latest prompt advertised the current Bash or Zsh history hook.
+    pub fn supports_live_history(&self) -> bool {
+        self.history_scope.is_some()
+    }
+
+    /// A bounded snapshot of this interactive shell's native history, oldest first.
+    pub fn live_history(&self) -> Option<&[String]> {
+        self.live_history.as_deref()
+    }
+
+    pub(super) fn update_live_history(&mut self, frame: &[u8]) {
+        if let Some(history) = self
+            .history_scope
+            .and_then(|scope| super::live_history::decode_history(frame, scope))
+        {
+            self.live_history = Some(history);
+        }
+    }
+
+    /// Release private history for a closed or replaced session.
+    pub fn clear_live_history(&mut self) {
+        self.live_history = None;
+        self.history_scope = None;
     }
 
     /// Handles OSC 7 Current Working Directory sequences (`7;file://[hostname]/path`).

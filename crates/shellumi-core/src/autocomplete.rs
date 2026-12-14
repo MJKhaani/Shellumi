@@ -709,30 +709,71 @@ impl PasswordPromptDetector {
     }
 }
 
+// The native reader is a shell builtin. Its inherited history is the active
+// shell's list, not a file or a second login. Keep the wire frame ASCII and
+// bounded even when a single history entry spans many lines.
+macro_rules! live_history_hook {
+    ($reader:literal) => {
+        concat!(r#"
+if [ -z "${__shellumi_history_scope:-}" ]; then
+    __shellumi_history_scope=$(( ($$ << 30) | (RANDOM << 15) | RANDOM ))
+fi
+shellumi-history() {
+    local __shellumi_encoded
+    __shellumi_encoded="$(
+        "#, $reader, r#" 2>/dev/null |
+            command tail -c 32768 |
+            command base64 |
+            command tr -d '\r\n'
+    )"
+    printf '\033]133;ShellumiHistory;%s;%s\007' "$__shellumi_history_scope" "$__shellumi_encoded"
+}
+"#)
+    };
+}
+
 /// Generates reversible shell integration hook scripts for Bash.
 pub fn generate_bash_hook() -> &'static str {
-    r#"# Shellumi Semantic Shell Integration for Bash
-# Emits OSC 133 semantic prompt demarcation and OSC 7 CWD reporting
+    concat!(
+        r#"# Shellumi Semantic Shell Integration for Bash
+# Set SHELLUMI_LIVE_HISTORY=1 to opt into automatic history snapshots.
+"#,
+        live_history_hook!("HISTTIMEFORMAT= builtin history 100"),
+        r#"
 __shellumi_prompt_start() {
-    printf "\033]133;A;shell=bash\007\033]7;file://%s%s\007" "$HOSTNAME" "$PWD"
+    local exit_code=$?
+    printf "\033]133;A;shell=bash;history-scope=%s\007\033]7;file://%s%s\007" "$__shellumi_history_scope" "$HOSTNAME" "$PWD"
+    if [ "${SHELLUMI_LIVE_HISTORY:-}" = 1 ]; then shellumi-history; fi
+    return "$exit_code"
 }
 __shellumi_preexec() {
     printf "\033]133;C\007"
 }
-PROMPT_COMMAND="__shellumi_prompt_start; ${PROMPT_COMMAND:-}"
+if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a "* ]]; then
+    PROMPT_COMMAND=(__shellumi_prompt_start "${PROMPT_COMMAND[@]}")
+else
+    PROMPT_COMMAND="__shellumi_prompt_start; ${PROMPT_COMMAND:-}"
+fi
 PS1="\[\033]133;B\007\]${PS1:-}"
 "#
+    )
 }
 
 /// Generates reversible shell integration hook scripts for Zsh.
 pub fn generate_zsh_hook() -> &'static str {
-    r#"# Shellumi Semantic Shell Integration for Zsh
-# Emits OSC 133 semantic prompt demarcation and OSC 7 CWD reporting
+    concat!(
+        r#"# Shellumi Semantic Shell Integration for Zsh
+# Set SHELLUMI_LIVE_HISTORY=1 to opt into automatic history snapshots.
+"#,
+        live_history_hook!("builtin fc -l -100"),
+        r#"
 autoload -Uz add-zsh-hook
 __shellumi_precmd() {
     local exit_code=$?
     printf "\033]133;D;%d\007" "$exit_code"
-    printf "\033]133;A;shell=zsh\007\033]7;file://%s%s\007" "$HOST" "$PWD"
+    printf "\033]133;A;shell=zsh;history-scope=%s\007\033]7;file://%s%s\007" "$__shellumi_history_scope" "$HOST" "$PWD"
+    if [ "${SHELLUMI_LIVE_HISTORY:-}" = 1 ]; then shellumi-history; fi
+    return 0
 }
 __shellumi_preexec() {
     printf "\033]133;C\007\033]133;P;cl=%s\007" "$1"
@@ -741,6 +782,7 @@ add-zsh-hook precmd __shellumi_precmd
 add-zsh-hook preexec __shellumi_preexec
 PS1="%{\033]133;B\007%}${PS1:-}"
 "#
+    )
 }
 
 /// Generates reversible shell integration hook scripts for Fish.
@@ -778,6 +820,85 @@ function global:prompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn bash_hook_reports_native_unflushed_history_only_when_requested() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let home = tempfile::tempdir().unwrap();
+        let script = format!(
+            "{}\n{}",
+            generate_bash_hook(),
+            r#"
+set -o history
+unset HISTFILE SHELLUMI_LIVE_HISTORY
+history -s 'printf shellumi-memory-fixture'
+__shellumi_prompt_start
+printf '\nMANUAL\n'
+shellumi-history
+SHELLUMI_LIVE_HISTORY=1
+printf '\nAUTO\n'
+__shellumi_prompt_start
+"#
+        );
+        let out = std::process::Command::new("bash")
+            .args(["--noprofile", "--norc", "-c", &script])
+            .env("HOME", home.path())
+            .env_remove("BASH_ENV")
+            .output()
+            .expect("Bash is required by Unix CI");
+        assert!(out.status.success());
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let (before, after) = stdout.split_once("\nMANUAL\n").unwrap();
+        assert!(!before.contains("ShellumiHistory"));
+        let (manual, automatic) = after.split_once("\nAUTO\n").unwrap();
+        for segment in [manual, automatic] {
+            let payload = segment
+                .split_once("ShellumiHistory;")
+                .unwrap()
+                .1
+                .split_once(';')
+                .unwrap()
+                .1
+                .split('\x07')
+                .next()
+                .unwrap();
+            let history = String::from_utf8(STANDARD.decode(payload).unwrap()).unwrap();
+            assert!(history.contains("printf shellumi-memory-fixture"));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn zsh_hook_reports_native_unflushed_history() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let home = tempfile::tempdir().unwrap();
+        let script = format!(
+            "{}\n{}",
+            generate_zsh_hook(),
+            "unset HISTFILE\nprint -s 'printf zsh-memory-fixture'\nSHELLUMI_LIVE_HISTORY=1\n__shellumi_precmd"
+        );
+        let out = std::process::Command::new("/bin/zsh")
+            .args(["-fic", &script])
+            .env("HOME", home.path())
+            .env("ZDOTDIR", home.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let payload = stdout
+            .split_once("ShellumiHistory;")
+            .unwrap()
+            .1
+            .split_once(';')
+            .unwrap()
+            .1
+            .split('\x07')
+            .next()
+            .unwrap();
+        let history = String::from_utf8(STANDARD.decode(payload).unwrap()).unwrap();
+        assert!(history.contains("printf zsh-memory-fixture"));
+    }
 
     #[test]
     fn completes_first_word_command_names() {

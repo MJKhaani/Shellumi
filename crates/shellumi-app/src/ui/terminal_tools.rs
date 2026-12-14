@@ -759,6 +759,35 @@ impl Shellumi {
         {
             return list.child(hint("Unlock this session’s vault to view history."));
         }
+        let integration = pane.terminal.shell_integration();
+        if let Some(entries) = integration.live_history() {
+            list = list.child(hint("Current shell history · newest first"));
+            if entries.is_empty() {
+                return list.child(hint("The current shell’s history is empty."));
+            }
+            return list.children(entries.iter().rev().map(|entry| history_row(entry.clone())));
+        }
+        if integration.supports_live_history() {
+            list = list
+                .child(hint("Run shellumi-history in this pane to load the current list, or opt into updates at every prompt."))
+                .child(
+                    command_button(
+                        "copy-live-shell-history-command",
+                        Icon::new(IconName::History).size(14.0),
+                        "Copy history command",
+                        ButtonVariant::Ghost,
+                        false,
+                    )
+                    .on_click(|_, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string("shellumi-history".into()));
+                    }),
+                );
+        } else {
+            list = list.child(hint(
+                "Live history needs the current Bash or Zsh hook in Settings → Shell Integration.",
+            ));
+        }
+
         let pane_id = pane.id;
         let result = self.host_history_result(pane_id);
         if self.can_read_host_history(pane_id) {
@@ -773,9 +802,9 @@ impl Shellumi {
                         "terminal-read-host-history",
                         Icon::new(IconName::History).size(14.0),
                         if result.is_some() {
-                            "Reload host history"
+                            "Reload saved host history"
                         } else {
-                            "Load host history"
+                            "Load saved host history"
                         },
                         ButtonVariant::Ghost,
                         false,
@@ -802,7 +831,7 @@ impl Shellumi {
                 return list.child(tools_empty(
                     IconName::History,
                     "No command history",
-                    "Saved host history requires a supported SSH session. This pane has not reported any commands.",
+                    "The current shell hasn’t supplied any history yet.",
                 ));
             }
         } else {

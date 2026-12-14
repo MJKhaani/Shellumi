@@ -61,9 +61,21 @@ secrets to the terminal or logs. Imported/synchronized host settings cannot
 turn on this override. Cisco classification chooses only the UI default;
 Cisco metrics remain disabled.
 
+## Reading live shell history
+
+The current Bash and Zsh hooks can send a bounded snapshot of their in-memory
+history only on the user's explicit `shellumi-history` command or when the
+shell's `SHELLUMI_LIVE_HISTORY` variable equals `1`. A snapshot may contain
+secrets. These private frames are stripped before Shellumi's terminal recording
+and collaboration output, and the contents are display-only pane state, not
+vault data. The shell still sends them over its normal terminal stream; avoid
+enabling the hook in third-party terminals or other environments that capture
+raw output. Prompt and history frames are advisory, not proof of shell identity
+and never authorize command execution.
+
 ## Reading saved SSH shell history
 
-**Load host history** is explicit and display-only. The reader checks the
+**Load saved host history** is explicit and display-only. The reader checks the
 active pane and unlocked vault and reuses only that pane’s authenticated SSH
 connection. It neither starts a new authentication flow nor sends keystrokes
 to an interactive shell. Its fixed command reads a bounded tail of the default
