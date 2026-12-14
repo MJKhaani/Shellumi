@@ -137,3 +137,8 @@ PTY, command history, and recording never receive this input or output. Vault
 or pane changes cancel the probe; an unsupported dialect stops collection.
 The probe uses the same trust and approved authentication policy as the existing
 separate SSH monitor and does not send SNMP requests.
+
+A complete Cisco report with no recognized counters keeps the dedicated
+channel open for a later retry. An incomplete or oversized frame drops only
+the background child; neither path closes the foreground PTY. The switch
+can still close its own foreground session independently.

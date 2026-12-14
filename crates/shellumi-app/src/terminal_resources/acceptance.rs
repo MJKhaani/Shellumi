@@ -72,9 +72,13 @@ while IFS= read -r line; do
         'terminal length 0') :;;
         'show version') printf '%s\n' "Cisco Nexus Operating System (NX-OS) Software";;
         'show system resources')
-            printf '%s\n' "CPU states : 10% user, 5% kernel, 85% idle" "Memory usage: 8192K total, 2048K used, 6144K free";;
+            if [ ! -f "${0%/*}/empty-cisco-sample" ]; then
+                printf '%s\n' "CPU states : 10% user, 5% kernel, 85% idle" "Memory usage: 8192K total, 2048K used, 6144K free"
+            fi;;
         'show interface counters')
-            printf '%s\n' "Port InOctets InUcastPkts" "Eth1/1 900 12" "Port OutOctets OutUcastPkts" "Eth1/1 700 9";;
+            if [ ! -f "${0%/*}/empty-cisco-sample" ]; then
+                printf '%s\n' "Port InOctets InUcastPkts" "Eth1/1 900 12" "Port OutOctets OutUcastPkts" "Eth1/1 700 9"
+            fi;;
         *) exit 5;;
     esac
     printf "fixture-switch# "
@@ -337,6 +341,27 @@ done
         logins() - before,
         2,
         "each monitor must authenticate only once"
+    );
+    let empty = root.path().join("empty-cisco-sample");
+    fs::write(&empty, "").unwrap();
+    assert!(matches!(
+        cisco.sample(&dedicated_cancel),
+        Err(CollectError::InvalidMetrics)
+    ));
+    fs::remove_file(empty).unwrap();
+    assert!(cisco.sample(&dedicated_cancel).is_ok());
+    assert_eq!(
+        logins() - before,
+        2,
+        "a malformed report must not create another login"
+    );
+    assert!(
+        occupied.0.try_wait().unwrap().is_none(),
+        "the foreground channel stays open"
+    );
+    assert!(
+        master.0.try_wait().unwrap().is_none(),
+        "the foreground transport stays open"
     );
     fs::write(root.path().join("drop-cisco"), "").unwrap();
     assert!(matches!(

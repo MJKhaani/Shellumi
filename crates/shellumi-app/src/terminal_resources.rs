@@ -385,6 +385,7 @@ enum CollectError {
     Unsupported,
     Connection,
     InvalidMetrics,
+    BackgroundOutputLimit,
     RemoteCommand,
     AdjunctRefused,
     AdjunctBusy,
@@ -409,7 +410,8 @@ impl CollectError {
             Self::Connection => {
                 "Metrics could not open an SSH channel. Check that the terminal is connected and host trust is established."
             }
-            Self::InvalidMetrics => "The host did not return recognized resource counters.",
+            Self::InvalidMetrics => "The host did not return recognized resource counters. Retrying.",
+            Self::BackgroundOutputLimit => "The SSH monitor received too much output. Monitoring stopped for this terminal.",
             Self::RemoteCommand => "The host did not accept a noninteractive SSH command channel.",
             Self::AdjunctRefused => "This SSH session refused an extra channel. Monitoring stopped for this terminal.",
             Self::AdjunctBusy => "Waiting for the other SSH probe.",
@@ -960,15 +962,23 @@ fn collect(args: &[String], cancel: &AtomicBool) -> Result<(Instant, Counters), 
 }
 
 fn collect_cisco_from(
-    detected: Option<CiscoOs>,
+    detected: &mut Option<CiscoOs>,
     mut execute: impl FnMut(&'static [u8]) -> Result<Vec<u8>, CollectError>,
-) -> Result<(Instant, Counters, Option<CiscoOs>), CollectError> {
-    let os = match detected {
+) -> Result<(Instant, Counters), CollectError> {
+    let os = match *detected {
         Some(os) => os,
-        None => CiscoOs::detect(&execute(cisco::VERSION)?)?,
+        None => {
+            let os = CiscoOs::detect(&execute(cisco::VERSION)?)?;
+            *detected = Some(os);
+            tracing::debug!(?os, "Detected Cisco monitoring command dialect");
+            os
+        }
     };
     let report = execute(os.script())?;
-    Ok((Instant::now(), os.parse(&report)?, Some(os)))
+    let counters = os.parse(&report).inspect_err(|error| {
+        tracing::debug!(?os, reason = ?error, report_bytes = report.len(), "Cisco resource report could not be parsed");
+    })?;
+    Ok((Instant::now(), counters))
 }
 
 fn parse_host_logo(output: &[u8]) -> Option<&'static str> {
@@ -1442,8 +1452,8 @@ impl Shellumi {
                                     | CollectError::CiscoCommandsUnavailable
                                     | CollectError::BackgroundAuthentication
                                     | CollectError::BackgroundRouteUnsupported
-                            ) || (scope.cisco && err == CollectError::InvalidMetrics)
-                            {
+                                    | CollectError::BackgroundOutputLimit
+                            ) {
                                 cx.notify();
                                 return None;
                             }

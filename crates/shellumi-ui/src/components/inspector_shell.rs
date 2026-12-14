@@ -205,23 +205,34 @@ impl InspectorShell {
         secondary_action: Option<impl IntoElement>,
         extra_left: Option<AnyElement>,
     ) -> Div {
+        Self::footer_actions(
+            secondary_action
+                .map(IntoElement::into_any_element)
+                .into_iter()
+                .chain(std::iter::once(primary_action.into_any_element())),
+            extra_left,
+        )
+    }
+
+    /// Lay out each control as its own flex item in the sticky footer.
+    pub fn footer_actions(
+        actions: impl IntoIterator<Item = AnyElement>,
+        extra_left: Option<AnyElement>,
+    ) -> Div {
         let mut left = div().flex().items_center().gap_2();
         if let Some(el) = extra_left {
             left = left.child(el);
         }
 
-        let mut right = div()
+        let right = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_wrap()
             .justify_end()
             .items_center()
-            .gap_1p5();
-        if let Some(sec) = secondary_action {
-            right = right.child(sec);
-        }
-        right = right.child(primary_action);
+            .gap_1p5()
+            .children(actions);
 
         Self::footer_surface()
             .flex()

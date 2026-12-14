@@ -114,7 +114,106 @@ impl Render for InventoryToolbarFixture {
     }
 }
 
+#[derive(Default)]
+struct InspectorFooterFixture {
+    bounds: std::rc::Rc<std::cell::RefCell<[Option<Bounds<gpui::Pixels>>; 6]>>,
+}
+
+impl Render for InspectorFooterFixture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use crate::ui::components::inspector_shell::InspectorShell;
+        use shellumi_ui::components::action_icon::ActionIcon;
+        let mut root = div().size_full().flex().flex_col().gap_2();
+        for (row, width) in [400.0, 220.0].into_iter().enumerate() {
+            let probe = |index, button: gpui::AnyElement| {
+                let recorded = self.bounds.clone();
+                div()
+                    .flex_shrink_0()
+                    .child(button)
+                    .on_children_prepainted(move |children, _, _| {
+                        recorded.borrow_mut()[row * 3 + index] = children.first().copied();
+                    })
+                    .into_any_element()
+            };
+            let edit = probe(
+                0,
+                AppButton::with_icon(
+                    "fixture-edit",
+                    "Edit",
+                    ButtonVariant::Secondary,
+                    ActionIcon::Edit,
+                )
+                .into_any_element(),
+            );
+            let connect = probe(
+                1,
+                AppButton::with_icon(
+                    "fixture-connect",
+                    "Connect Desktop",
+                    ButtonVariant::Primary,
+                    ActionIcon::Play,
+                )
+                .into_any_element(),
+            );
+            let recorded = self.bounds.clone();
+            root = root.child(
+                div()
+                    .w(px(width))
+                    .child(InspectorShell::footer_actions(
+                        [edit, connect],
+                        Some(
+                            InspectorShell::trash("fixture-trash", "Delete Host")
+                                .into_any_element(),
+                        ),
+                    ))
+                    .on_children_prepainted(move |children, _, _| {
+                        recorded.borrow_mut()[row * 3 + 2] = children.first().copied();
+                    }),
+            );
+        }
+        root
+    }
+}
+
+fn verify_remote_desktop_inspector_footer(cx: &mut App) {
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(600.0), px(240.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| InspectorFooterFixture::default()),
+        )
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |fixture, window, _| {
+            let [edit, connect, footer, narrow_edit, narrow_connect, narrow_footer] =
+                fixture.bounds.borrow().map(Option::unwrap);
+            for (edit, connect, footer) in [
+                (edit, connect, footer),
+                (narrow_edit, narrow_connect, narrow_footer),
+            ] {
+                for button in [edit, connect] {
+                    assert!(button.left() >= footer.left() && button.right() <= footer.right());
+                    assert!(button.top() >= footer.top() && button.bottom() <= footer.bottom());
+                    assert!(button.size.width > px(0.0) && button.size.height > px(0.0));
+                }
+                assert!(edit.right() <= connect.left() || edit.bottom() <= connect.top());
+            }
+            println!("REMOTE_DESKTOP_INSPECTOR_EDIT_VISIBLE");
+            window.remove_window();
+        })
+        .unwrap();
+}
+
 pub fn verify_inventory_toolbar_layout(cx: &mut App) {
+    verify_remote_desktop_inspector_footer(cx);
     let handle = cx
         .open_window(
             WindowOptions {

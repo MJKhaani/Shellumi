@@ -69,6 +69,14 @@ impl Shellumi {
         let host_name = host.name.clone();
         let id_val = host.id;
         let supports_sftp = host.protocol().supports_sftp();
+        let is_remote_desktop = host.protocol().is_graphical();
+        let detail_row = |label, value| {
+            if is_remote_desktop {
+                Self::remote_desktop_detail_row(label, value)
+            } else {
+                self.render_detail_row(label, value)
+            }
+        };
         let protocol_display = host.protocol().display_name().to_string();
 
         let badge = div()
@@ -127,30 +135,24 @@ impl Shellumi {
             );
         }
 
-        // Action buttons row
-        let mut actions_row = div().flex().flex_wrap().gap_2();
-
-        // Connect button
-        let connect_label = if host.protocol().is_graphical() {
-            "Connect Desktop"
-        } else {
-            "Connect"
-        };
-        actions_row = actions_row.child(
-            AppButton::with_icon(
-                "inspector-connect-btn",
-                connect_label,
-                ButtonVariant::Primary,
-                ActionIcon::Play,
-            )
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.connect(&host_clone, window, cx);
-            })),
-        );
+        let connect_btn = AppButton::with_icon(
+            "inspector-connect-btn",
+            if is_remote_desktop {
+                "Connect Desktop"
+            } else {
+                "Connect"
+            },
+            ButtonVariant::Primary,
+            ActionIcon::Play,
+        )
+        .on_click(cx.listener(move |app, _, window, cx| {
+            app.connect(&host_clone, window, cx);
+        }));
+        let mut footer_actions = vec![edit_btn.into_any_element()];
 
         if host.protocol() == ConnectionProtocol::Ssh && self.desktop.preferences.allow_ssh_v1 {
             let legacy_host = host.clone();
-            actions_row = actions_row.child(
+            footer_actions.push(
                 AppButton::with_icon(
                     "inspector-ssh-v1-btn",
                     "Connect SSHv1",
@@ -159,13 +161,14 @@ impl Shellumi {
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     app.launch_ssh_v1(&legacy_host, window, cx);
-                })),
+                }))
+                .into_any_element(),
             );
         }
 
         // SFTP button (if supported)
         if supports_sftp {
-            actions_row = actions_row.child(
+            footer_actions.push(
                 AppButton::with_icon(
                     "inspector-sftp-btn",
                     "SFTP",
@@ -174,14 +177,15 @@ impl Shellumi {
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     app.connect_sftp(&sftp_host, window, cx);
-                })),
+                }))
+                .into_any_element(),
             );
         }
 
         // Connection section
         let mut conn_items = div().flex().flex_col().gap_1();
         conn_items = conn_items
-            .child(self.render_detail_row(
+            .child(detail_row(
                 "Destination",
                 format_endpoint(
                     host.destination.username(),
@@ -189,11 +193,13 @@ impl Shellumi {
                     host.destination.port().get(),
                 ),
             ))
-            .child(self.render_detail_row("Protocol", protocol_display))
-            .child(self.render_detail_row("Port", host.destination.port().to_string()));
-        if !host.destination.username().is_empty() {
-            conn_items = conn_items
-                .child(self.render_detail_row("Username", host.destination.username().to_string()));
+            .child(detail_row("Protocol", protocol_display))
+            .child(detail_row("Port", host.destination.port().to_string()));
+        if !is_remote_desktop && !host.destination.username().is_empty() {
+            conn_items = conn_items.child(detail_row(
+                "Username",
+                host.destination.username().to_string(),
+            ));
         }
         body = body.child(simple_section("Connection Details", conn_items));
         if host.protocol() == ConnectionProtocol::WinRm {
@@ -250,27 +256,31 @@ impl Shellumi {
         let group_name_str = host.group_name.clone().unwrap_or_else(|| "— (Root)".into());
         let group_for_nav = host.group_name.clone();
 
-        let group_row = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .py_1()
-            .child(div().text_xs().text_color(text_secondary()).child("Group"))
-            .child(
-                div()
-                    .id("inspector-host-group-link")
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(accent_blue())
-                    .cursor_pointer()
-                    .hover(|s| s.underline())
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        if let Some(ref g_name) = group_for_nav {
-                            app.inspector_select_group(g_name, cx);
-                        }
-                    }))
-                    .child(group_name_str),
-            );
+        let group_value = div()
+            .id("inspector-host-group-link")
+            .min_w_0()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(accent_blue())
+            .cursor_pointer()
+            .hover(|s| s.underline())
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if let Some(ref g_name) = group_for_nav {
+                    app.inspector_select_group(g_name, cx);
+                }
+            }))
+            .child(group_name_str);
+        let group_row = if is_remote_desktop {
+            Self::remote_desktop_detail_layout("Group", group_value)
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .py_1()
+                .child(div().text_xs().text_color(text_secondary()).child("Group"))
+                .child(group_value)
+        };
 
         let tags_str = if host.tags.is_empty() {
             "—".into()
@@ -283,7 +293,7 @@ impl Shellumi {
                 .flex_col()
                 .gap_1()
                 .child(group_row)
-                .child(self.render_detail_row("Tags", tags_str)),
+                .child(detail_row("Tags", tags_str)),
         );
 
         // Authentication & Security (protocol-aware)
@@ -348,22 +358,23 @@ impl Shellumi {
             .flex()
             .flex_col()
             .gap_1()
-            .child(self.render_detail_row(auth_label, auth_value));
+            .child(detail_row(auth_label, auth_value));
         if caps.supports_username
             && !matches!(
                 host.destination.username(),
                 "" | "-" | shellumi_core::group::INHERITED_USERNAME
             )
         {
-            auth_items = auth_items
-                .child(self.render_detail_row("Username", host.destination.username().to_string()));
+            auth_items = auth_items.child(detail_row(
+                "Username",
+                host.destination.username().to_string(),
+            ));
         }
         if host.is_rdp() {
             if let Some(cfg) = host.rdp_config() {
                 if let Some(ref dom) = cfg.domain {
                     if !dom.is_empty() {
-                        auth_items =
-                            auth_items.child(self.render_detail_row("Domain", dom.clone()));
+                        auth_items = auth_items.child(detail_row("Domain", dom.clone()));
                     }
                 }
             }
@@ -377,7 +388,7 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(self.render_detail_row("Jump Host", jump.clone()));
+                    .child(detail_row("Jump Host", jump.clone()));
                 body = body.child(simple_section("Proxy", proxy_items));
             }
         }
@@ -389,28 +400,27 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(self.render_detail_row(
+                    .child(detail_row(
                         "Resolution",
                         format!("{}x{}", cfg.screen_width, cfg.screen_height),
                     ))
-                    .child(
-                        self.render_detail_row("Color Depth", format!("{} bit", cfg.color_depth)),
-                    )
-                    .child(self.render_detail_row(
+                    .child(detail_row(
+                        "Color Depth",
+                        format!("{} bit", cfg.color_depth),
+                    ))
+                    .child(detail_row(
                         "View Only",
                         if cfg.view_only { "Yes" } else { "No" }.to_string(),
                     ))
-                    .child(
-                        self.render_detail_row(
-                            "TLS Strict",
-                            if cfg.tls_strict {
-                                "Enabled"
-                            } else {
-                                "Disabled"
-                            }
-                            .to_string(),
-                        ),
-                    );
+                    .child(detail_row(
+                        "TLS Strict",
+                        if cfg.tls_strict {
+                            "Enabled"
+                        } else {
+                            "Disabled"
+                        }
+                        .to_string(),
+                    ));
                 body = body.child(simple_section("RDP Options", rdp_items));
             }
         } else if host.is_vnc() {
@@ -419,16 +429,15 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        self.render_detail_row(
-                            "Resolution",
-                            format!("{}x{}", cfg.width, cfg.height),
-                        ),
-                    )
-                    .child(
-                        self.render_detail_row("Color Depth", format!("{} bit", cfg.color_depth)),
-                    )
-                    .child(self.render_detail_row(
+                    .child(detail_row(
+                        "Resolution",
+                        format!("{}x{}", cfg.width, cfg.height),
+                    ))
+                    .child(detail_row(
+                        "Color Depth",
+                        format!("{} bit", cfg.color_depth),
+                    ))
+                    .child(detail_row(
                         "View Only",
                         if cfg.view_only { "Yes" } else { "No" }.to_string(),
                     ));
@@ -445,12 +454,40 @@ impl Shellumi {
         InspectorShell::new(
             header,
             body,
-            Some(InspectorShell::footer(
-                actions_row.child(edit_btn),
-                None::<Div>,
+            Some(InspectorShell::footer_actions(
+                footer_actions
+                    .into_iter()
+                    .chain(std::iter::once(connect_btn.into_any_element())),
                 Some(delete.into_any_element()),
             )),
             self.active_inspector_width(),
+        )
+    }
+
+    fn remote_desktop_detail_layout(label: &str, value: impl IntoElement) -> Div {
+        div()
+            .flex()
+            .items_start()
+            .gap_2()
+            .py_1()
+            .text_xs()
+            .child(
+                div()
+                    .w(px(92.0))
+                    .flex_shrink_0()
+                    .text_color(text_secondary())
+                    .child(label.to_string()),
+            )
+            .child(div().flex_1().min_w_0().child(value))
+    }
+
+    fn remote_desktop_detail_row(label: &str, value: String) -> Div {
+        Self::remote_desktop_detail_layout(
+            label,
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(text_primary())
+                .child(value),
         )
     }
 

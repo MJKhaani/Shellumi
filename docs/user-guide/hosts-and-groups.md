@@ -55,6 +55,8 @@ To invite someone to a server-backed team vault, use **Team and profile options 
    - **Ask when connecting:** Prompt at connection time without storing secrets.
 6. Click **Save** in the Inspector footer.
 
+To update a saved RDP or VNC host, select its card, then choose **Edit** beside **Connect Desktop** in the Inspector footer. The connection details, sign-in account, and display options are shown in the scrollable details area above.
+
 ### Fictional Protocol Examples
 
 - **SSH:** Label `edge-gw`, Protocol `SSH`, Host `203.0.113.42`, Port `2222`, Username `ops`, Jump Host `bastion-eu`.

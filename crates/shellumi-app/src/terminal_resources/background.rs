@@ -36,9 +36,13 @@ impl BackgroundMonitor {
                         }
                         session.as_mut().expect("session opened").sample(&cancel)
                     })();
-                    // An incomplete frame cannot be reused. Normal polls keep
-                    // both the SSH connection and its remote channel open.
-                    if sample.is_err() {
+                    // A complete report with unrecognized counters remains
+                    // synchronized at the shell prompt. Keep the transport to
+                    // avoid re-authenticating or consuming another device login.
+                    if sample
+                        .as_ref()
+                        .is_err_and(|error| *error != CollectError::InvalidMetrics)
+                    {
                         session = None;
                     }
                     if reply.send(sample).is_err() {
@@ -188,10 +192,11 @@ impl Session {
                     return Err(CollectError::CiscoCommandsUnavailable);
                 }
             }
-            let (when, counters, os) =
-                collect_cisco_from(self.os, |script| self.cisco_report(script, cancel))?;
+            // Preserve the already verified platform even if this sample is empty.
+            let mut os = self.os;
+            let sample = collect_cisco_from(&mut os, |script| self.cisco_report(script, cancel));
             self.os = os;
-            Ok((when, counters))
+            sample
         } else {
             collect_from(|command| self.posix_report(command, cancel))
         }
@@ -288,7 +293,7 @@ impl Session {
             match self.events.recv_timeout(CHECK_INTERVAL.min(remaining)) {
                 Ok(Event::Data(data)) => {
                     if data.len() > limit.saturating_sub(output.len()) {
-                        return Err(CollectError::InvalidMetrics);
+                        return Err(CollectError::BackgroundOutputLimit);
                     }
                     output.extend(data);
                     if complete(&output) {

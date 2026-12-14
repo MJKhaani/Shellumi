@@ -17,7 +17,9 @@ const NXOS_METRICS: &[u8] = b"show system resources\nshow interface counters\n";
 
 impl CiscoOs {
     pub(super) fn detect(output: &[u8]) -> Result<Self, CollectError> {
-        let output = std::str::from_utf8(output).map_err(|_| CollectError::CiscoVersionUnknown)?;
+        // Banners may use a legacy encoding. Keep ASCII report lines usable
+        // without interpreting or displaying untrusted terminal data.
+        let output = String::from_utf8_lossy(output);
         let mut os = None;
         for line in output.lines().map(str::trim) {
             if line.starts_with("Cisco Nexus Operating System (NX-OS) Software")
@@ -47,17 +49,21 @@ impl CiscoOs {
     }
 
     pub(super) fn parse(self, output: &[u8]) -> Result<Counters, CollectError> {
-        let output = std::str::from_utf8(output).map_err(|_| CollectError::InvalidMetrics)?;
+        let output = String::from_utf8_lossy(output);
         let (cpu, memory, interfaces) = match self {
             Self::Ios | Self::IosXe => (
                 output.lines().find_map(|line| {
-                    let rest = line
+                    let (label, rest) = line.split_once(':')?;
+                    if !label
                         .trim()
-                        .strip_prefix("CPU utilization for five seconds:")?;
+                        .eq_ignore_ascii_case("CPU utilization for five seconds")
+                    {
+                        return None;
+                    }
                     percent(rest.trim().split_once('%')?.0)
                 }),
                 output.lines().find_map(ios_memory),
-                ios_interfaces(output),
+                ios_interfaces(&output),
             ),
             Self::NxOs => (
                 output.lines().find_map(|line| {
@@ -72,7 +78,7 @@ impl CiscoOs {
                     })
                 }),
                 output.lines().find_map(nx_memory),
-                nx_interfaces(output),
+                nx_interfaces(&output),
             ),
         };
         if cpu.is_none() && memory.is_none() && interfaces.is_empty() {
@@ -302,7 +308,8 @@ mod tests {
     #[test]
     fn cisco_collector_identifies_before_metrics_and_reuses_only_the_typed_dialect() {
         let mut commands = Vec::new();
-        let (_, reading, detected) = super::super::collect_cisco_from(None, |script| {
+        let mut detected = None;
+        let (_, reading) = super::super::collect_cisco_from(&mut detected, |script| {
             commands.push(script);
             Ok(if script == VERSION {
                 b"Cisco Nexus Operating System (NX-OS) Software".to_vec()
@@ -314,19 +321,31 @@ mod tests {
         assert_eq!(commands, [VERSION, NXOS_METRICS]);
         assert_eq!(reading.cpu_percent, Some(4.0));
         commands.clear();
-        super::super::collect_cisco_from(detected, |script| {
+        super::super::collect_cisco_from(&mut detected, |script| {
             commands.push(script);
             Ok(b"CPU states: 3% user, 1% kernel, 96% idle".to_vec())
         })
         .unwrap();
         assert_eq!(commands, [NXOS_METRICS]);
         commands.clear();
-        assert!(super::super::collect_cisco_from(None, |script| {
+        assert!(super::super::collect_cisco_from(&mut None, |script| {
             commands.push(script);
             Ok(b"Unrecognized software".to_vec())
         })
         .is_err());
         assert_eq!(commands, [VERSION]);
+    }
+
+    #[test]
+    fn ios_xe_reads_ascii_metrics_alongside_legacy_encoded_output() {
+        assert_eq!(
+            CiscoOs::detect(b"Banner \xff\r\nCisco IOS XE Software, Version 16.12\r\n"),
+            Ok(CiscoOs::IosXe),
+        );
+        let counters = CiscoOs::IosXe
+            .parse(b"Switch output \xff\r\nCPU Utilization for five seconds : 11%/1%; one minute: 5%\r\n")
+            .unwrap();
+        assert_eq!(counters.cpu_percent, Some(11.0));
     }
 
     #[test]
