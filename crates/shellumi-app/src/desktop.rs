@@ -587,8 +587,13 @@ impl Shellumi {
         } else {
             None
         };
-        let page = if page == SHELL_INTEGRATION_SETTINGS {
-            self.desktop.settings_section = SHELL_INTEGRATION_SETTINGS;
+        let settings_destination = match page {
+            SHELL_INTEGRATION_SETTINGS => Some(SHELL_INTEGRATION_SETTINGS),
+            "About" => Some(settings::ABOUT_SETTINGS),
+            _ => None,
+        };
+        let page = if let Some(section) = settings_destination {
+            self.desktop.settings_section = section;
             self.desktop
                 .settings_search
                 .update(cx, |input, cx| input.set_value("", cx));
@@ -1209,7 +1214,6 @@ impl Shellumi {
             "Keychain" | "Known Hosts" => (self.public_inventory_page(page, cx), true),
             "Snippets" => (self.snippets_page(cx), true),
             "Settings" => (self.settings_page(cx), true),
-            "About" => (self.about_page(cx), false),
             "What's New" => (self.whats_new_page(cx), true),
             "Workspaces" => (self.workspaces_page(cx), true),
             "Port Forwarding" => (self.tools_page(page, cx), true),

@@ -850,7 +850,7 @@ impl Render for Shellumi {
                                 }
                             }));
 
-                    let resources = self.render_terminal_resources(pane_id);
+                    let resources = self.render_terminal_resources(pane_id, cx);
                     let has_pane_status = tab.panes.len() > 1
                         || pane.terminal.current_working_directory().is_some()
                         || pane.terminal.last_exit_code().is_some()

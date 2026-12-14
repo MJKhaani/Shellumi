@@ -327,13 +327,14 @@ done
             .count()
     };
     let before = logins();
+    // The live-pane action prepares a probe only after consent, and reuses
+    // that exact route even when no foreground socket is available.
+    let mut separate = SeparateMonitorOptIn::new(&dedicated_plan, true, false, false, 9).unwrap();
+    assert!(separate.accept(8).is_none());
+    assert_eq!(logins(), before, "no extra login before pane authorization");
+    let probe = separate.accept(9).unwrap().unwrap();
     let dedicated_cancel = Arc::new(AtomicBool::new(false));
-    let dedicated = BackgroundMonitor::start(
-        background_probe(&dedicated_plan).unwrap(),
-        false,
-        dedicated_cancel.clone(),
-    )
-    .unwrap();
+    let dedicated = BackgroundMonitor::start(probe, false, dedicated_cancel.clone()).unwrap();
     let cisco =
         BackgroundMonitor::start(cisco_probe.clone(), true, dedicated_cancel.clone()).unwrap();
     for _ in 0..2 {

@@ -52,14 +52,16 @@ in the local helper; output is bounded and not added to recordings.
 
 ## Separate SSH resource monitoring
 
-This device-local host setting permits a fresh SSH login per sample for a
-supported direct SSH target. Unknown or changed host keys fail closed. The
-process cannot forward the agent, modify host trust, prompt in the terminal, or
-reuse user SSH routing configuration. It may use the existing targeted
-credential helper for an eligible saved credential, but never sends those
-secrets to the terminal or logs. Imported/synchronized host settings cannot
-turn on this override. Cisco classification chooses only the UI default;
-Cisco metrics remain disabled.
+The host's device-local setting or an explicit in-pane action can authorize
+one persistent monitoring login for an eligible direct SSH target. An
+in-pane authorization only applies to the current pane and unlocked vault
+generation and is not saved with the host. Monitoring reuses only the
+validated connection plan that launched the pane. Unknown or changed host
+keys fail closed. The process cannot forward the agent, modify host trust,
+prompt in the terminal, or reuse user SSH routing configuration. It may
+use the targeted credential helper for an eligible saved credential, but
+never sends those secrets to the terminal or logs. Cisco monitoring runs
+fixed read-only CLI commands when the separate route is enabled.
 
 ## Reading live shell history
 

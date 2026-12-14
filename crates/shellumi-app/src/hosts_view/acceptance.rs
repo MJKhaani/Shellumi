@@ -621,6 +621,67 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
             window.remove_window();
         })
         .unwrap();
+
+    verify_compact_settings_pages(cx);
+}
+
+fn verify_compact_settings_pages(cx: &mut App) {
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(700.0), px(490.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+        )
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            app.navigate_page("About", Some(window), cx);
+            app.desktop.about_license_index = 2;
+            app.desktop.about_license_menu = true;
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            assert_eq!(app.page, Some("Settings"));
+            assert_eq!(app.desktop.settings_section, "About Shellumi");
+            app.navigate_page("What's New", Some(window), cx);
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            app.navigate_page("About", Some(window), cx);
+            assert_eq!(app.desktop.settings_section, "About Shellumi");
+            assert!(!app.desktop.about_license_menu);
+            app.navigate_page(crate::SHELL_INTEGRATION_SETTINGS, Some(window), cx);
+            app.set_shell_integration_shell("bash", cx);
+            app.shell_integration_settings.show_hook_preview = true;
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, window, _| {
+            assert_eq!(app.page, Some("Settings"));
+            assert_eq!(
+                app.desktop.settings_section,
+                crate::SHELL_INTEGRATION_SETTINGS
+            );
+            assert_eq!(app.shell_integration_settings.selected_shell, "bash");
+            assert!(app.shell_integration_settings.show_hook_preview);
+            println!("ABOUT_AND_SHELL_INTEGRATION_RENDER_AT_NARROW_WIDTH");
+            window.remove_window();
+        })
+        .unwrap();
 }
 
 /// Exercise the production Session Logs route at a narrow width with a

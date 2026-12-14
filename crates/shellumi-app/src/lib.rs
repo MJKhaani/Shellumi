@@ -784,6 +784,8 @@ struct ShellIntegrationSettingsState {
     source_pane: Option<(u64, u64, u64)>,
     active_tab: ShellIntegrationTab,
     selected_shell: String,
+    show_hook_preview: bool,
+    setup_command_copied: bool,
     test_prompt_input: String,
     detected_prompt_kind: Option<PasswordPromptKind>,
     test_query_input: String,

@@ -7,6 +7,8 @@ impl Default for ShellIntegrationSettingsState {
             source_pane: None,
             active_tab: ShellIntegrationTab::Hooks,
             selected_shell: "zsh".to_string(),
+            show_hook_preview: false,
+            setup_command_copied: false,
             test_prompt_input: "[sudo] password for admin:".to_string(),
             detected_prompt_kind: Some(PasswordPromptKind::Sudo),
             test_query_input: "git ".to_string(),
@@ -28,6 +30,7 @@ impl Shellumi {
 
     pub(crate) fn set_shell_integration_shell(&mut self, shell: &str, cx: &mut Context<Self>) {
         self.shell_integration_settings.selected_shell = shell.to_string();
+        self.shell_integration_settings.setup_command_copied = false;
         cx.notify();
     }
 

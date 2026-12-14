@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Integrate About Shellumi into Settings and give Shell Integration a clearer setup flow with an optional script preview.
+- Let eligible SSH panes start separate resource monitoring without reconnecting when the desktop client cannot share the foreground connection.
 - Fix the starter import layout, add a package Inspector for creation and editing, and use a searchable package picker in snippet forms.
 - Remove legacy snippets on demand in a personal vault without deleting any saved snippet packages.
 - Add vault-owned OS and shell requirements for snippet packages, with active-pane filtering and manual terminal context when detection is unavailable.

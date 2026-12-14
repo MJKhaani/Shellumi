@@ -1,5 +1,11 @@
 //! Desktop settings page.
 use super::*;
+use shellumi_ui::components::{
+    action_icon::ActionIcon,
+    button::{AppButton, ButtonSize, ButtonVariant},
+};
+
+pub(super) const ABOUT_SETTINGS: &str = "About Shellumi";
 
 impl Shellumi {
     pub(super) fn settings_page(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -26,6 +32,7 @@ impl Shellumi {
             ("Updates", "settings", "SYSTEM"),
             ("Notifications", "bell", ""),
             ("Diagnostics", "diagnostics", ""),
+            (ABOUT_SETTINGS, "shellumi_logo", ""),
         ] {
             if !query.is_empty() && !settings_keywords(section).contains(&query) {
                 continue;
@@ -35,10 +42,10 @@ impl Shellumi {
             }
             let selected = self.desktop.settings_section == section;
             categories = categories.child(
-                shellumi_ui::components::button::AppButton::control(
+                AppButton::control(
                     gpui::SharedString::from(format!("setting-section-{section}")),
-                    shellumi_ui::components::button::ButtonVariant::Ghost,
-                    shellumi_ui::components::button::ButtonSize::Md,
+                    ButtonVariant::Ghost,
+                    ButtonSize::Md,
                     selected,
                 )
                 .w_full()
@@ -56,15 +63,11 @@ impl Shellumi {
                     app.desktop.settings_scheme_menu = false;
                     app.desktop.settings_log_level_menu = false;
                     app.desktop.settings_shell_menu = false;
+                    app.desktop.about_license_menu = false;
                     cx.notify();
                 })),
             );
         }
-        categories = categories.child(div().pt_3().child(
-            button("settings-about", "About Shellumi").on_click(
-                cx.listener(|app, _, window, cx| app.navigate_page("About", Some(window), cx)),
-            ),
-        ));
         let prefs = &self.desktop.preferences;
         let stack_controls = self
             .last_window_geometry
@@ -87,22 +90,30 @@ impl Shellumi {
                     .when(
                         matches!(
                             self.desktop.settings_section,
-                            "General" | "Appearance" | "Terminal" | "Files" | "Connections" | "Security" | "Session Recording" | "Monitoring"
+                            "General"
+                                | "Appearance"
+                                | "Terminal"
+                                | "Files"
+                                | "Connections"
+                                | "Security"
+                                | "Session Recording"
+                                | "Monitoring"
                         ),
                         |header| {
-                            header.child(shellumi_ui::components::button::AppButton::new(
-                                "reset-prefs", "Reset category", shellumi_ui::components::button::ButtonVariant::Ghost,
-                            ).on_click(
-                                cx.listener(|app, _, _, cx| app.change_preference("reset", 0, cx)),
-                            ))
+                            header.child(
+                                shellumi_ui::components::button::AppButton::new(
+                                    "reset-prefs",
+                                    "Reset category",
+                                    shellumi_ui::components::button::ButtonVariant::Ghost,
+                                )
+                                .on_click(cx.listener(
+                                    |app, _, _, cx| app.change_preference("reset", 0, cx),
+                                )),
+                            )
                         },
                     ),
             )
-            .child(muted(if self.desktop.settings_section == SHELL_INTEGRATION_SETTINGS {
-                "Set up shell hooks and explore how Shellumi understands terminal prompts."
-            } else {
-                "Application preferences are device-local. Security, recording consent and synchronization policy remain vault-specific."
-            }));
+            .child(muted(settings_description(self.desktop.settings_section)));
         // Give both columns a definite width. Intrinsic-width flex-wrap rows
         // can collapse read-only text controls and overlap neighboring rows.
         let row = |title: &'static str, description: String, control: gpui::AnyElement| {
@@ -727,6 +738,9 @@ impl Shellumi {
             "Updates" => {
                 content = content.child(self.updates_page(cx));
             }
+            ABOUT_SETTINGS => {
+                content = content.child(self.about_settings(cx));
+            }
             "Keyboard Shortcuts" => {
                 for (name, key) in [
                     ("Command palette", "Cmd/Ctrl+K"),
@@ -834,8 +848,8 @@ impl Shellumi {
             )
     }
 
-    pub(super) fn about_page(&self, cx: &mut Context<Self>) -> gpui::Div {
-        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+    fn about_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use shellumi_ui::components::form::{combo_box_option, combo_box_trigger, inline_picker};
         let mut licenses: Vec<(&'static str, &'static str)> = vec![
             ("Shellumi — MIT", include_str!("../../../../LICENSE")),
             (
@@ -873,51 +887,88 @@ impl Shellumi {
             }
             menu
         });
-        let (name, license) = licenses[selected];
+        let (_, license) = licenses[selected];
         div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .child(
                 panel()
                     .flex()
                     .flex_col()
-                    .items_center()
                     .gap_3()
-                    .p_6()
-                    .child(crate::ui::icon::render_icon("shellumi_logo", true, 80.0))
-                    .child(heading("Shellumi"))
-                    .child(muted(format!(
-                        "Version {} · MIT license",
-                        env!("CARGO_PKG_VERSION")
-                    )))
-                    .child(muted(format!(
-                        "Build {}",
-                        option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown")
-                    )))
-                    .child(muted("Open-source remote infrastructure manager"))
                     .child(
                         div()
                             .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(div().flex_shrink_0().child(crate::ui::icon::render_icon(
+                                "shellumi_logo",
+                                false,
+                                52.0,
+                            )))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(heading("Shellumi").text_lg())
+                                    .child(muted("Open-source remote infrastructure manager"))
+                                    .child(muted(format!(
+                                        "Version {} · Build {} · MIT",
+                                        env!("CARGO_PKG_VERSION"),
+                                        option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown"),
+                                    ))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
                             .gap_2()
                             .child(
-                                button("about-repository", "Source code").on_click(cx.listener(
-                                    |_, _, _, cx| {
-                                        cx.open_url("https://github.com/MJKhaani/Shellumi")
-                                    },
-                                )),
-                            )
-                            .child(
-                                button("about-whats-new", "What's New").on_click(cx.listener(
+                                AppButton::with_icon(
+                                    "about-whats-new",
+                                    "What's New",
+                                    ButtonVariant::Secondary,
+                                    ActionIcon::Show,
+                                )
+                                .on_click(cx.listener(
                                     |app, _, window, cx| {
                                         app.desktop.whats_new_return_page = "About";
                                         app.navigate_page("What's New", Some(window), cx);
                                     },
                                 )),
                             )
-                            .child(button("about-website", "Website").on_click(cx.listener(
-                                |_, _, _, cx| cx.open_url("https://mjkhaani.github.io/Shellumi/"),
-                            ))),
+                            .child(
+                                AppButton::with_icon(
+                                    "about-website",
+                                    "Website",
+                                    ButtonVariant::Ghost,
+                                    ActionIcon::Link,
+                                )
+                                .on_click(cx.listener(
+                                    |_, _, _, cx| {
+                                        cx.open_url("https://mjkhaani.github.io/Shellumi/");
+                                    },
+                                )),
+                            )
+                            .child(
+                                AppButton::with_icon(
+                                    "about-repository",
+                                    "Source code",
+                                    ButtonVariant::Ghost,
+                                    ActionIcon::Terminal,
+                                )
+                                .on_click(cx.listener(
+                                    |_, _, _, cx| {
+                                        cx.open_url("https://github.com/MJKhaani/Shellumi");
+                                    },
+                                )),
+                            ),
                     ),
             )
             .child(
@@ -925,40 +976,46 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .p_4()
                     .child(heading("Licenses and notices"))
                     .child(muted(
-                        "View the application license and bundled third-party license texts.",
+                        "Read the application license and credits for bundled libraries and fonts.",
                     ))
                     .child(
                         div()
-                            .w(px(300.0))
-                            .max_w_full()
-                            .child(combo_box(trigger, menu, 300.0)),
-                    )
-                    .child(
-                        div()
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(heading(name))
-                            .child(button("about-copy-license", "Copy license").on_click(
-                                move |_, _, cx| {
+                            .flex_wrap()
+                            .items_start()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(px(280.0))
+                                    .max_w_full()
+                                    .child(inline_picker(trigger, menu)),
+                            )
+                            .child(
+                                AppButton::new(
+                                    "about-copy-license",
+                                    "Copy license",
+                                    ButtonVariant::Secondary,
+                                )
+                                .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                         license.to_owned(),
-                                    ))
-                                },
-                            )),
+                                    ));
+                                }),
+                            ),
                     )
                     .child(
                         div()
-                            .id("about-license-text")
-                            .h(px(360.0))
+                            .id(("about-license-text", selected))
+                            .min_w_0()
+                            .max_h(px(240.0))
                             .overflow_y_scroll()
                             .p_3()
                             .rounded_md()
                             .bg(rgb(MacTheme::CONTENT_BG))
-                            .text_sm()
+                            .font_family(crate::MONOSPACE_FONT)
+                            .text_xs()
                             .child(license),
                     ),
             )
@@ -1305,6 +1362,14 @@ impl Shellumi {
     }
 }
 
+fn settings_description(section: &str) -> &'static str {
+    match section {
+        SHELL_INTEGRATION_SETTINGS => "Set up prompt detection and optional shell features.",
+        ABOUT_SETTINGS => "Build information, release notes, and open-source credits.",
+        _ => "Application preferences are device-local. Security, recording consent and synchronization policy remain vault-specific.",
+    }
+}
+
 fn settings_keywords(section: &str) -> &'static str {
     match section {
         "Notifications" => "notifications native os test alerts permissions",
@@ -1321,6 +1386,7 @@ fn settings_keywords(section: &str) -> &'static str {
         "Keyboard Shortcuts" => "keyboard shortcuts command palette refresh hosts paste terminal control",
         "Updates" => "updates software release stable preview download install startup check",
         "Diagnostics" => "diagnostics log level logs error warn info debug trace report",
+        ABOUT_SETTINGS => "about shellumi version build licenses notices credits website source code what's new release notes",
         _ => "",
     }
 }

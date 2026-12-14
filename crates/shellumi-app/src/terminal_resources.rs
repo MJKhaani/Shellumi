@@ -8,7 +8,13 @@ use cisco::CiscoOs;
 use gpui::{div, px, Context, Div, ParentElement, SharedString, Styled};
 pub(crate) use host_history::HostHistoryResult;
 use shellumi_core::{connection::ConnectionPlan, SshDestination};
-use shellumi_ui::{components::button::AppTooltip, theme};
+use shellumi_ui::{
+    components::{
+        action_icon::ActionIcon,
+        button::{AppButton, AppTooltip, ButtonSize, ButtonVariant},
+    },
+    theme,
+};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     io::Read,
@@ -192,10 +198,57 @@ struct TerminalPlan {
     adjunct: AdjunctGate,
     args: Result<Arc<[String]>, CollectError>,
     background: Option<Result<BackgroundProbe, CollectError>>,
+    separate_opt_in: Option<SeparateMonitorOptIn>,
     saved_destination: SshDestination,
     host_revision: u64,
     socket: Option<MonitorSocket>,
     vault: String,
+}
+
+/// A launch snapshot for this pane only. An explicit click is required to
+/// construct its unattended probe; disabling monitoring never starts a login.
+#[derive(Clone)]
+struct SeparateMonitorOptIn {
+    pending_plan: Option<Box<ConnectionPlan>>,
+    vault_generation: u64,
+}
+
+impl SeparateMonitorOptIn {
+    fn new(
+        plan: &ConnectionPlan,
+        monitoring_enabled: bool,
+        has_shared_socket: bool,
+        separate_configured: bool,
+        vault_generation: u64,
+    ) -> Option<Self> {
+        if !monitoring_enabled
+            || has_shared_socket
+            || separate_configured
+            || plan.jump_host.is_some()
+            || plan.authentication_options.iter().any(|(key, value)| {
+                key == "PreferredAuthentications"
+                    && value != "publickey"
+                    && !plan.uses_vault_password()
+            })
+        {
+            return None;
+        }
+        Some(Self {
+            pending_plan: Some(Box::new(plan.clone())),
+            vault_generation,
+        })
+    }
+
+    fn can_accept(&self, vault_generation: u64) -> bool {
+        self.vault_generation == vault_generation && self.pending_plan.is_some()
+    }
+
+    fn accept(&mut self, vault_generation: u64) -> Option<Result<BackgroundProbe, CollectError>> {
+        if !self.can_accept(vault_generation) {
+            return None;
+        }
+        self.pending_plan.take().map(|plan| background_probe(&plan))
+    }
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -1057,7 +1110,11 @@ impl Shellumi {
         if scope.cisco {
             scope.interval = scope.interval.max(CISCO_MIN_INTERVAL);
         }
-        if plan.background.is_some() {
+        let separate_still_authorized = plan
+            .separate_opt_in
+            .as_ref()
+            .is_none_or(|opt_in| opt_in.vault_generation == scope.vault_generation);
+        if plan.background.is_some() && separate_still_authorized {
             scope.background = plan.background.clone();
         } else if scope.cisco {
             scope.args = Err(CollectError::CiscoNeedsSeparateSession);
@@ -1144,18 +1201,26 @@ impl Shellumi {
             None if plan.uses_vault_password() => Err(CollectError::BackgroundAuthentication),
             None => probe_arguments(plan).map(Arc::from),
         };
-        let background = shellumi_core::host_logo::separate_ssh_monitor(
+        let separate_configured = shellumi_core::host_logo::separate_ssh_monitor(
             host.protocol_config.as_deref(),
             self.monitor_host_is_cisco(host)
                 .then_some("os_cisco_switch"),
-        )
-        .then(|| background_probe(plan));
+        );
+        let separate_opt_in = SeparateMonitorOptIn::new(
+            plan,
+            self.terminal_resources_enabled(),
+            socket.is_some(),
+            separate_configured,
+            self.vault_load_generation,
+        );
+        let background = separate_configured.then(|| background_probe(plan));
         self.terminal_resources.plans.insert(
             pane_id,
             TerminalPlan {
                 adjunct: AdjunctGate::default(),
                 args,
                 background,
+                separate_opt_in,
                 saved_destination: host.destination.clone(),
                 host_revision: self
                     .connection_ops
@@ -1523,9 +1588,82 @@ impl Shellumi {
         .detach();
     }
 
-    pub(crate) fn render_terminal_resources(&self, pane_id: u64) -> Option<Div> {
+    fn can_offer_separate_monitor(&self, pane_id: u64) -> bool {
+        let Some(scope) = self.terminal_resources_scope(pane_id) else {
+            return false;
+        };
+        scope.args == Err(CollectError::SharedChannelUnavailable)
+            && self
+                .terminal_resources
+                .plans
+                .get(&pane_id)
+                .and_then(|plan| plan.separate_opt_in.as_ref())
+                .is_some_and(|opt_in| opt_in.can_accept(scope.vault_generation))
+    }
+
+    fn start_separate_monitor_for_pane(&mut self, pane_id: u64, cx: &mut Context<Self>) {
+        if !self.can_offer_separate_monitor(pane_id) {
+            tracing::debug!(pane_id, "Ignored stale separate SSH monitor action");
+            return;
+        }
+        let Some(plan) = self.terminal_resources.plans.get_mut(&pane_id) else {
+            return;
+        };
+        let Some(probe) = plan
+            .separate_opt_in
+            .as_mut()
+            .and_then(|opt_in| opt_in.accept(self.vault_load_generation))
+        else {
+            return;
+        };
+        plan.background = Some(probe);
+        tracing::debug!(pane_id, "Authorized one separate SSH monitor for pane");
+        self.sync_terminal_resources(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn render_terminal_resources(
+        &self,
+        pane_id: u64,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         use gpui::prelude::*;
         let monitor = self.terminal_resources.panes.get(&pane_id)?;
+        if monitor.status == Some(CollectError::SharedChannelUnavailable.message())
+            && self.can_offer_separate_monitor(pane_id)
+        {
+            return Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .h(px(RESOURCE_LANE_HEIGHT))
+                    .px_2()
+                    .child(
+                        AppButton::with_icon_sized(
+                            ("start-separate-ssh-monitor", pane_id),
+                            "Start separate SSH monitor",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                            ActionIcon::Play,
+                        )
+                        .h(px(22.0))
+                        .flex_shrink_0()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.start_separate_monitor_for_pane(pane_id, cx);
+                        })),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme::text_secondary())
+                            .child("This SSH client cannot share the terminal connection."),
+                    ),
+            );
+        }
         let status = monitor.status.map(|error| match monitor.last_sample {
             Some(at) => format!("Stale · {}s ago · {error}", at.elapsed().as_secs()),
             None => error.to_owned(),
@@ -1993,6 +2131,44 @@ mod tests {
     use super::*;
 
     const FIXTURE: &str = "shellumi-linux-v1\ncpu 100 0 20 800 5 1 2 3 10 5\ncpu0 100 0 20 800\n\n--memory--\nMemTotal: 4096 kB\nMemAvailable: 2048 kB\n\n--network--\n lo: 500 0 0 0 0 0 0 0 800\n eth0: 100 0 0 0 0 0 0 0 200\n";
+
+    #[test]
+    fn separate_monitor_offer_is_explicit_direct_and_bound_to_the_pane_vault_generation() {
+        let destination = SshDestination::new("test.example", "tester", 2222).unwrap();
+        let mut plan = ConnectionPlan::new(destination.clone(), None, None).unwrap();
+        let mut opt_in = SeparateMonitorOptIn::new(&plan, true, false, false, 9).unwrap();
+        assert!(opt_in.can_accept(9));
+        assert!(!opt_in.can_accept(10));
+        assert!(opt_in.accept(10).is_none());
+        let probe = opt_in.accept(9).unwrap().unwrap();
+        assert!(probe
+            .args
+            .iter()
+            .any(|arg| arg == "StrictHostKeyChecking=yes"));
+        assert!(opt_in.accept(9).is_none());
+
+        for (enabled, can_share, configured) in [
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            assert!(SeparateMonitorOptIn::new(&plan, enabled, can_share, configured, 9).is_none());
+        }
+        plan.authentication_options.push((
+            "PreferredAuthentications".into(),
+            "keyboard-interactive,password".into(),
+        ));
+        assert!(SeparateMonitorOptIn::new(&plan, true, false, false, 9).is_none());
+        let plan = ConnectionPlan::new(destination.clone(), None, Some("jumphost")).unwrap();
+        assert!(SeparateMonitorOptIn::new(&plan, true, false, false, 9).is_none());
+        let plan = ConnectionPlan::new_vault_password(
+            destination,
+            None,
+            shellumi_core::SecretString::new("test-fixture-only".to_owned()),
+        )
+        .unwrap();
+        assert!(SeparateMonitorOptIn::new(&plan, true, false, false, 9).is_some());
+    }
 
     #[test]
     fn separate_monitor_never_uses_mux_or_allows_unknown_host_keys() {
