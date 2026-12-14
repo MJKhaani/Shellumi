@@ -426,7 +426,7 @@ private fun VaultWorkspace(token: Long, foreground: Boolean, onPicking: (Boolean
             } else TextButton(onClick = onLock) { Text("Lock") }
         }
         if (active != null) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.weight(1f).fillMaxWidth()) {
                 key(active.id) {
                     val status = statuses[active.id] ?: SessionStatus("connecting", "Negotiating SSH")
                     if (active.sftp) SftpScreen(active.id, status, onPicking) else TerminalScreen(active.id, status)
