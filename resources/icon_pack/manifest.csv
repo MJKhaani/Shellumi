@@ -173,3 +173,4 @@ index,name,label,priority,description,group,source_sheet,cell,column,row,grid,re
 172,os_cisco_nxos,Cisco NX-OS,P2,A switch with a faceted sapphire X badge.,discovery,,,,,,icons/256/regular/os_cisco_nxos.png,icons/256/hover/os_cisco_nxos.png
 173,os_vmware_esxi,VMware ESXi,P2,A sapphire-front server cabinet with silver hardware and blue status lights.,discovery,,,,,,icons/256/regular/os_vmware_esxi.png,icons/256/hover/os_vmware_esxi.png
 174,os_proxmox,Proxmox VE,P2,A silver-edged appliance with an orange cross and blue status lights.,discovery,,,,,,icons/256/regular/os_proxmox.png,icons/256/hover/os_proxmox.png
+175,snippet_package,Snippet package,P2,A stack of silver and sapphire code panels for a collection of snippets.,snippets,,,,,,icons/256/regular/snippet_package.png,icons/256/hover/snippet_package.png

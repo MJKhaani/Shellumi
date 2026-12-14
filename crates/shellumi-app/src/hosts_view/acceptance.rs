@@ -279,6 +279,7 @@ fn verify_snippet_empty_action(cx: &mut App) {
 pub fn verify_inventory_toolbar_layout(cx: &mut App) {
     verify_remote_desktop_inspector_footer(cx);
     verify_snippet_empty_action(cx);
+    crate::desktop::verify_snippet_card_labels(cx);
     let handle = cx
         .open_window(
             WindowOptions {

@@ -1,7 +1,7 @@
 {
   "name": "Shellumi GPUI Icon Pack",
   "version": "v10_subject_segmented",
-  "icon_count": 174,
+  "icon_count": 175,
   "pixel_sizes": [
     32,
     48,
@@ -2522,6 +2522,21 @@
       "priority": "P2",
       "description": "A silver-edged appliance with an orange cross and blue status lights.",
       "group": "discovery",
+      "source_sheet": "",
+      "cell": "",
+      "column": "",
+      "row": "",
+      "grid": ""
+    },
+    {
+      "index": 175,
+      "name": "snippet_package",
+      "label": "Snippet package",
+      "regular_256": "icons/256/regular/snippet_package.png",
+      "hover_256": "icons/256/hover/snippet_package.png",
+      "priority": "P2",
+      "description": "A stack of silver and sapphire code panels for a collection of snippets.",
+      "group": "snippets",
       "source_sheet": "",
       "cell": "",
       "column": "",

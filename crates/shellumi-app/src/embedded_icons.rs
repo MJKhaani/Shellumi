@@ -1,4 +1,4 @@
-//! Generated embedded icon asset fallback for all 174 Shellumi icons across all resolutions.
+//! Generated embedded icon asset fallback for all 175 Shellumi icons across all resolutions.
 //! Automatically generated from resources/icon_pack/manifest.json.
 
 pub fn get_embedded_icon(name: &str, is_hover: bool, size_px: u32) -> Option<&'static [u8]> {
@@ -130,6 +130,36 @@ pub fn get_embedded_icon(name: &str, is_hover: bool, size_px: u32) -> Option<&'s
         )),
         ("snippets", "hover", 256) => Some(include_bytes!(
             "../../../resources/icon_pack/icons/256/hover/snippets.png"
+        )),
+        ("snippet_package", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/snippet_package.png"
+        )),
+        ("snippet_package", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/snippet_package.png"
+        )),
+        ("snippet_package", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/snippet_package.png"
+        )),
+        ("snippet_package", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/snippet_package.png"
+        )),
+        ("snippet_package", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/snippet_package.png"
+        )),
+        ("snippet_package", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/snippet_package.png"
+        )),
+        ("snippet_package", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/snippet_package.png"
+        )),
+        ("snippet_package", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/snippet_package.png"
+        )),
+        ("snippet_package", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/snippet_package.png"
+        )),
+        ("snippet_package", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/snippet_package.png"
         )),
         ("history", "regular", 32) => Some(include_bytes!(
             "../../../resources/icon_pack/icons/32/regular/history.png"

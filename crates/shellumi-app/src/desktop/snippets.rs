@@ -7,7 +7,9 @@ use shellumi_core::snippet::{
     visible_snippet_tags,
 };
 use shellumi_ui::components::action_icon::ActionIcon;
-use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant, IconButton};
+use shellumi_ui::components::button::{
+    AppButton, AppTooltip, ButtonSize, ButtonVariant, IconButton,
+};
 use shellumi_ui::components::empty_state::{empty_state, empty_state_with_action};
 
 /// Assigned snippets appear only in their named package. Ordinary tags
@@ -119,7 +121,7 @@ impl Shellumi {
             actions = actions.child(
                 AppButton::responsive_toolbar(
                     "new-snippet-package",
-                    Icon::new(IconName::Groups).size(17.0),
+                    Icon::new(IconName::SnippetPackage).size(17.0),
                     "New package",
                     ButtonVariant::Secondary,
                     false,
@@ -209,8 +211,7 @@ impl Shellumi {
                     snippet_tile(
                         ("snippet-tile", id as u64),
                         IconName::Snippets,
-                        name,
-                        detail,
+                        SnippetCardText::new(name, detail),
                         selected,
                     )
                     .on_click(open),
@@ -262,8 +263,10 @@ impl Shellumi {
                     snippet_tile(
                         "all-snippet-packages",
                         IconName::Snippets,
-                        "All snippets".into(),
-                        format!("{} snippets", self.snippets.len()),
+                        SnippetCardText::new(
+                            "All snippets".into(),
+                            format!("{} snippets", self.snippets.len()),
+                        ),
                         active_package.is_none(),
                     )
                     .on_click(cx.listener(|app, _, _, cx| {
@@ -292,9 +295,8 @@ impl Shellumi {
                     tiles = tiles.child(
                         snippet_tile(
                             ("snippet-package", index),
-                            IconName::Groups,
-                            name.clone(),
-                            detail,
+                            IconName::SnippetPackage,
+                            SnippetCardText::new(name.clone(), detail),
                             selected,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
@@ -515,11 +517,31 @@ impl Shellumi {
     }
 }
 
+struct SnippetCardText {
+    name: gpui::StyledText,
+    detail: gpui::StyledText,
+    tooltip: gpui::SharedString,
+}
+
+impl SnippetCardText {
+    fn new(name: String, detail: String) -> Self {
+        let tooltip = if detail.is_empty() {
+            name.clone()
+        } else {
+            format!("{name}\n{detail}")
+        };
+        Self {
+            name: gpui::StyledText::new(name),
+            detail: gpui::StyledText::new(detail),
+            tooltip: tooltip.into(),
+        }
+    }
+}
+
 fn snippet_tile(
     id: impl Into<gpui::ElementId>,
     icon: IconName,
-    name: String,
-    detail: String,
+    labels: SnippetCardText,
     selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
     div()
@@ -546,7 +568,9 @@ fn snippet_tile(
         .items_center()
         .gap_3()
         .cursor_pointer()
+        .group("snippet-card")
         .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+        .tooltip(move |_, cx| cx.new(|_| AppTooltip(labels.tooltip.clone())).into())
         .child(
             div()
                 .size(px(34.0))
@@ -554,9 +578,12 @@ fn snippet_tile(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_md()
-                .bg(rgb(MacTheme::SURFACE_ACTIVE))
-                .child(Icon::new(icon).size(20.0)),
+                .child(
+                    Icon::new(icon)
+                        .size(30.0)
+                        .active(selected)
+                        .parent_group("snippet-card"),
+                ),
         )
         .child(
             div()
@@ -571,8 +598,12 @@ fn snippet_tile(
                         .min_w_0()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .truncate()
-                        .child(name),
+                        .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                        // GPUI can cache a zero-width ellipsis during flex measurement.
+                        // Shape the full text and clip against the final label bounds instead.
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(labels.name),
                 )
                 .child(
                     div()
@@ -580,10 +611,102 @@ fn snippet_tile(
                         .min_w_0()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                        .truncate()
-                        .child(detail),
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(labels.detail),
                 ),
         )
+}
+
+#[cfg(feature = "monitoring-acceptance")]
+pub(crate) fn verify_snippet_card_labels(cx: &mut gpui::App) {
+    use gpui::{size, Bounds, TextLayout, WindowBounds, WindowOptions};
+
+    const FIXTURES: [(IconName, &str, &str); 2] = [
+        (IconName::SnippetPackage, "CMD starter", "3 snippets"),
+        (
+            IconName::Snippets,
+            "CMD: Windows version",
+            "Print the Windows version.",
+        ),
+    ];
+
+    struct Fixture {
+        width: f32,
+        measured: Vec<(TextLayout, usize)>,
+    }
+
+    impl Render for Fixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.measured.clear();
+            div().w(px(self.width)).child(
+                super::public_inventory::inventory_grid().children(
+                    FIXTURES
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, (icon, title, detail))| {
+                            let labels = SnippetCardText::new(title.into(), detail.into());
+                            self.measured
+                                .push((labels.name.layout().clone(), title.len()));
+                            self.measured
+                                .push((labels.detail.layout().clone(), detail.len()));
+                            snippet_tile(("snippet-card-fixture", idx), icon, labels, idx == 1)
+                        }),
+                ),
+            )
+        }
+    }
+
+    for width in [230., 850.] {
+        let handle = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                        None,
+                        size(px(width + 24.), px(240.)),
+                        cx,
+                    ))),
+                    ..Default::default()
+                },
+                |_, cx| {
+                    cx.new(|_| Fixture {
+                        width,
+                        measured: Vec::new(),
+                    })
+                },
+            )
+            .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+        handle
+            .update(cx, |fixture, window, _| {
+                assert_eq!(fixture.measured.len(), 4);
+                for (layout, len) in &fixture.measured {
+                    let first = layout
+                        .position_for_index(0)
+                        .expect("first card label glyph");
+                    let last = layout
+                        .position_for_index(len - 1)
+                        .expect("last card label glyph, not only an ellipsis");
+                    assert!(last.x > first.x && last.x < layout.bounds().right());
+                    assert_eq!(first.y, last.y);
+                }
+                window.remove_window();
+            })
+            .unwrap();
+    }
+
+    for (icon, _, _) in FIXTURES {
+        for hovered in [false, true] {
+            for size in [32, 48, 64, 128, 256] {
+                assert!(
+                    crate::embedded_icons::get_embedded_icon(icon.as_str(), hovered, size)
+                        .is_some_and(|bytes| bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+                );
+            }
+        }
+    }
+    println!("SNIPPET_CARD_LABELS_VISIBLE_AND_ICONS_BUNDLED");
 }
 
 #[cfg(test)]

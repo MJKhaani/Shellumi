@@ -16,7 +16,9 @@ Snippets are reusable, parameterized command templates stored inside your encryp
 ## Browse and share packages
 
 Snippets uses the same grid/list switch, search, and right-hand Inspector as the
-other vault views. Package cards appear above the snippets. Select one to
+other vault views. Package cards use stacked code panels, while individual snippets
+use the code-braces icon. Hover over a grid card to read its full title and description.
+Package cards appear above the snippets. Select one to
 browse its contents and open its Inspector, or select **All snippets** to clear the
 filter. Unassigned older snippets can appear together as a **Tag group**.
 For a snippet assigned to a named package, tags remain searchable without

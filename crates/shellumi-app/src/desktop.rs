@@ -13,6 +13,8 @@ mod sessions;
 mod settings;
 mod settings_drive;
 mod snippets;
+#[cfg(feature = "monitoring-acceptance")]
+pub(crate) use snippets::verify_snippet_card_labels;
 mod whats_new;
 mod workspaces;
 

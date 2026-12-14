@@ -1,5 +1,5 @@
 //! Shellumi Unified Icon System
-//! Provides type-safe GPUI elements and asset resolution for all 174 icons across 5 resolutions and 2 visual states.
+//! Provides type-safe GPUI elements and asset resolution for all 175 icons across 5 resolutions and 2 visual states.
 
 use gpui::prelude::*;
 use gpui::{div, img, px, AnyElement, AssetSource, SharedString};
@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// All 174 official Shellumi icons.
+/// All 175 official Shellumi icons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IconName {
     /// Hosts / Servers (`hosts`)
@@ -18,6 +18,8 @@ pub enum IconName {
     Sftp,
     /// Snippets / Scripts (`snippets`)
     Snippets,
+    /// Snippet package (`snippet_package`)
+    SnippetPackage,
     /// History (`history`)
     History,
     /// SSH Keychain (`keychain`)
@@ -366,6 +368,7 @@ impl IconName {
         IconName::Connect,
         IconName::Sftp,
         IconName::Snippets,
+        IconName::SnippetPackage,
         IconName::History,
         IconName::Keychain,
         IconName::Vaults,
@@ -544,6 +547,7 @@ impl IconName {
             IconName::Connect => "connect",
             IconName::Sftp => "sftp",
             IconName::Snippets => "snippets",
+            IconName::SnippetPackage => "snippet_package",
             IconName::History => "history",
             IconName::Keychain => "keychain",
             IconName::Vaults => "vaults",
@@ -723,6 +727,7 @@ impl IconName {
             IconName::Connect => "Connect",
             IconName::Sftp => "SFTP / Files",
             IconName::Snippets => "Snippets / Scripts",
+            IconName::SnippetPackage => "Snippet package",
             IconName::History => "History",
             IconName::Keychain => "SSH Keychain",
             IconName::Vaults => "Vaults",
@@ -902,6 +907,7 @@ impl IconName {
             "connect" => Some(IconName::Connect),
             "sftp" => Some(IconName::Sftp),
             "snippets" => Some(IconName::Snippets),
+            "snippet_package" => Some(IconName::SnippetPackage),
             "history" => Some(IconName::History),
             "keychain" => Some(IconName::Keychain),
             "vaults" => Some(IconName::Vaults),

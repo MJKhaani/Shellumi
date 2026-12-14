@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Render the native Discovery artwork; requires Inkscape and ImageMagick 7."""
+"""Render authored Shellumi icons; requires Inkscape and ImageMagick 7."""
 
+import argparse
 from pathlib import Path
 import shutil
 import subprocess
@@ -154,6 +155,22 @@ DISCOVERY = f'''
 <path d="M96 91l15 15" stroke="url(#steel)" stroke-width="7" stroke-linecap="round"/>
 '''
 
+SNIPPET_PACKAGE = """
+<ellipse cx="64" cy="110" rx="49" ry="6" fill="#142437" opacity=".22"/>
+<rect x="18" y="18" width="80" height="64" rx="11" fill="url(#steel)"
+      stroke="#253c56" stroke-width="3"/>
+<rect x="23" y="23" width="70" height="54" rx="7" fill="url(#panel)"/>
+<rect x="28" y="30" width="80" height="64" rx="11" fill="url(#steel)"
+      stroke="#253c56" stroke-width="3"/>
+<rect x="33" y="35" width="70" height="54" rx="7" fill="url(#panel)"/>
+<rect x="39" y="44" width="76" height="61" rx="11" fill="url(#blue)"
+      stroke="#24476a" stroke-width="3"/>
+<rect x="45" y="50" width="64" height="49" rx="6" fill="url(#panel)"
+      stroke="#a0d5f8" stroke-width="1.6"/>
+<path d="M64 64 54 74l10 10m25-20 10 10-10 10m-9-23-7 26"
+      fill="none" stroke="#8de7ff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+"""
+
 ARTWORK = {
     "discovery": DISCOVERY,
     "os_cisco_switch": CISCO_SWITCH,
@@ -161,6 +178,7 @@ ARTWORK = {
     "os_cisco_nxos": CISCO_NXOS,
     "os_vmware_esxi": ESXI,
     "os_proxmox": PROXMOX,
+    "snippet_package": SNIPPET_PACKAGE,
 }
 
 
@@ -170,13 +188,21 @@ def source(art, hovered):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("icons", nargs="*", metavar="ICON", help="Only regenerate these icons.")
+    args = parser.parse_args()
+    names = args.icons or ARTWORK
+    for name in names:
+        if name not in ARTWORK:
+            parser.error(f"unknown icon: {name}")
     inkscape = shutil.which("inkscape")
     magick = shutil.which("magick")
     if not inkscape or not magick:
         raise SystemExit("Regeneration needs Inkscape and ImageMagick 7 in PATH.")
     with tempfile.TemporaryDirectory() as temporary:
         master = Path(temporary) / "master.png"
-        for name, art in ARTWORK.items():
+        for name in names:
+            art = ARTWORK[name]
             for state in ("regular", "hover"):
                 subprocess.run(
                     [inkscape, "--pipe", "--export-width=512", "--export-type=png",
