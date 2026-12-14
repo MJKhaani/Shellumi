@@ -123,6 +123,7 @@ fn verifies_conflict_modal_state_and_resolution_flow() {
             remote_summary: "Web Prod (bob@web1:2222)".into(),
             local_raw_json: None,
             remote_raw_json: None,
+            changed_fields: Vec::new(),
             revision_context: None,
         },
         ConflictItemView {
@@ -136,6 +137,7 @@ fn verifies_conflict_modal_state_and_resolution_flow() {
             remote_summary: "Restart (service restart)".into(),
             local_raw_json: None,
             remote_raw_json: None,
+            changed_fields: Vec::new(),
             revision_context: None,
         },
     ];
@@ -144,26 +146,29 @@ fn verifies_conflict_modal_state_and_resolution_flow() {
         vault_id: "test-vault".into(),
         items,
         selected_index: 0,
-        resolutions: vec![
-            ConflictResolutionChoice::KeepLocal,
-            ConflictResolutionChoice::KeepLocal,
-        ],
+        resolutions: vec![None, None],
         file_id: "vault_file_123".into(),
     };
 
-    assert_eq!(modal.selected_index, 0);
-    assert_eq!(modal.resolutions[0], ConflictResolutionChoice::KeepLocal);
-    assert_eq!(modal.resolutions[1], ConflictResolutionChoice::KeepLocal);
+    assert_eq!(modal.unreviewed(), 2);
+    assert!(modal.reviewed_resolutions().is_none());
 
-    // Select second item and change resolution to AcceptRemote
     modal.selected_index = 1;
-    modal.resolutions[1] = ConflictResolutionChoice::AcceptRemote;
+    modal.resolutions[1] = Some(ConflictResolutionChoice::AcceptRemote);
+    assert_eq!(modal.unreviewed(), 1);
+    assert!(modal.reviewed_resolutions().is_none());
 
-    assert_eq!(modal.selected_index, 1);
-    assert_eq!(modal.resolutions[0], ConflictResolutionChoice::KeepLocal);
-    assert_eq!(modal.resolutions[1], ConflictResolutionChoice::AcceptRemote);
-    assert_eq!(modal.resolutions[0].to_string(), "Keep Local");
-    assert_eq!(modal.resolutions[1].to_string(), "Accept Remote");
+    modal.resolutions[0] = Some(ConflictResolutionChoice::KeepLocal);
+    assert_eq!(modal.unreviewed(), 0);
+    assert_eq!(
+        modal.reviewed_resolutions(),
+        Some(vec![
+            ConflictResolutionChoice::KeepLocal,
+            ConflictResolutionChoice::AcceptRemote,
+        ])
+    );
+    modal.resolutions.pop();
+    assert!(modal.reviewed_resolutions().is_none());
 }
 
 #[test]
@@ -354,6 +359,7 @@ fn verifies_snippet_conflict_model_parsing_and_fallback() {
         remote_summary: "Snippet Restart".into(),
         local_raw_json: Some(local_json),
         remote_raw_json: Some(remote_json),
+        changed_fields: Vec::new(),
         revision_context: None,
     };
 
@@ -385,6 +391,7 @@ fn verifies_snippet_conflict_model_parsing_and_fallback() {
         remote_summary: "Backup (`tar -czvf backup.tar.gz /data`)".into(),
         local_raw_json: None,
         remote_raw_json: None,
+        changed_fields: Vec::new(),
         revision_context: None,
     };
 
@@ -438,6 +445,7 @@ fn verifies_tunnel_conflict_model_and_cli_flag_generation() {
         remote_summary: "Tunnel Remote 5433".into(),
         local_raw_json: Some(local_json),
         remote_raw_json: Some(remote_json),
+        changed_fields: Vec::new(),
         revision_context: None,
     };
 
@@ -477,6 +485,7 @@ fn verifies_tunnel_conflict_model_and_cli_flag_generation() {
         remote_summary: "Dynamic Proxy".into(),
         local_raw_json: Some(dynamic_json.clone()),
         remote_raw_json: Some(dynamic_json),
+        changed_fields: Vec::new(),
         revision_context: None,
     };
 

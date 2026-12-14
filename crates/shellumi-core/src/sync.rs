@@ -1776,8 +1776,8 @@ pub fn format_record_summary(passphrase: Option<&str>, record: &SyncRecord) -> S
                             .and_then(|v| v.as_str())
                             .unwrap_or(&record.object_id);
                         let cmd = obj.get("command").and_then(|v| v.as_str()).unwrap_or("");
-                        let short_cmd = if cmd.len() > 30 {
-                            format!("{}…", &cmd[..27])
+                        let short_cmd = if cmd.chars().take(31).count() > 30 {
+                            format!("{}…", cmd.chars().take(27).collect::<String>())
                         } else {
                             cmd.to_string()
                         };
@@ -1874,6 +1874,9 @@ pub struct ConflictItemView {
     pub local_raw_json: Option<String>,
     #[serde(default)]
     pub remote_raw_json: Option<String>,
+    /// Fixed field labels only. Never include credential values or envelopes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed_fields: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision_context: Option<String>,
 }
@@ -1901,6 +1904,7 @@ impl ConflictItemView {
             remote_summary: remote_summary.into(),
             local_raw_json: None,
             remote_raw_json: None,
+            changed_fields: Vec::new(),
             revision_context: None,
         }
     }
@@ -1914,6 +1918,74 @@ impl ConflictItemView {
         self.remote_raw_json = remote_raw_json;
         self
     }
+}
+
+fn conflict_changed_fields(
+    kind: SyncEntityType,
+    local: Option<&serde_json::Value>,
+    remote: Option<&serde_json::Value>,
+    deleted_changed: bool,
+) -> Vec<String> {
+    let fields: &[(&str, &[&str])] = match kind {
+        SyncEntityType::Host => &[
+            ("name", &["name"]),
+            ("address or port", &["hostname", "port"]),
+            ("username", &["username"]),
+            ("protocol", &["protocol"]),
+            ("group", &["group_name", "group_sync_id"]),
+            ("tags", &["tags"]),
+            ("jump host", &["jump_host"]),
+            (
+                "startup snippet",
+                &["startup_snippet_name", "startup_snippet_sync_id"],
+            ),
+            (
+                "identity assignment",
+                &[
+                    "identity_name",
+                    "identity_sync_id",
+                    "auth_dependency_unresolved",
+                ],
+            ),
+            ("connection settings", &["protocol_config"]),
+            ("saved password", &["vault_password", "password_secret_ref"]),
+        ],
+        SyncEntityType::Identity => &[
+            ("name", &["name"]),
+            ("username", &["username"]),
+            (
+                "sign-in method or key settings",
+                &[
+                    "auth_method",
+                    "ssh_key_path",
+                    "key_path",
+                    "certificate_path",
+                ],
+            ),
+            ("saved password", &["vault_password", "password_secret_ref"]),
+        ],
+        _ => return Vec::new(),
+    };
+    if deleted_changed {
+        return vec!["deleted on one side".into()];
+    }
+    let (Some(local), Some(remote)) = (local, remote) else {
+        return Vec::new();
+    };
+    let mut changes: Vec<String> = fields
+        .iter()
+        .filter(|(_, keys)| keys.iter().any(|key| local.get(*key) != remote.get(*key)))
+        .map(|(label, _)| (*label).to_string())
+        .collect();
+    if let (Some(local), Some(remote)) = (local.as_object(), remote.as_object()) {
+        if local.keys().chain(remote.keys()).any(|key| {
+            !fields.iter().any(|(_, keys)| keys.contains(&key.as_str()))
+                && local.get(key) != remote.get(key)
+        }) {
+            changes.push("other settings".into());
+        }
+    }
+    changes
 }
 
 /// Builds human-readable `ConflictItemView` models for all conflicting items between local and remote records.
@@ -1933,20 +2005,33 @@ pub fn build_conflict_item_views(
                 .find(|r| r.object_id == diff.object_id);
 
             if let (Some(loc), Some(rem)) = (local, remote) {
-                let local_raw_json = passphrase.and_then(|pw| {
-                    loc.envelope.as_ref().and_then(|env| {
-                        decrypt_entity::<serde_json::Value>(pw, env)
-                            .ok()
-                            .and_then(|v| serde_json::to_string(&v).ok())
+                let decode = |record: &SyncRecord| {
+                    passphrase.and_then(|pw| {
+                        let envelope = record.envelope.as_ref()?;
+                        decrypt_entity::<serde_json::Value>(pw, envelope).ok()
                     })
-                });
-                let remote_raw_json = passphrase.and_then(|pw| {
-                    rem.envelope.as_ref().and_then(|env| {
-                        decrypt_entity::<serde_json::Value>(pw, env)
-                            .ok()
-                            .and_then(|v| serde_json::to_string(&v).ok())
-                    })
-                });
+                };
+                let local_payload = decode(loc);
+                let remote_payload = decode(rem);
+                let changed_fields = conflict_changed_fields(
+                    diff.entity_type,
+                    local_payload.as_ref(),
+                    remote_payload.as_ref(),
+                    loc.deleted != rem.deleted,
+                );
+                // Only the snippet and tunnel renderers consume structured payloads.
+                // Never put a host or identity credential envelope in the UI model.
+                let raw_for_diff = |payload: Option<serde_json::Value>| {
+                    matches!(
+                        diff.entity_type,
+                        SyncEntityType::Snippet | SyncEntityType::Tunnel
+                    )
+                    .then_some(payload)
+                    .flatten()
+                    .and_then(|value| serde_json::to_string(&value).ok())
+                };
+                let local_raw_json = raw_for_diff(local_payload);
+                let remote_raw_json = raw_for_diff(remote_payload);
 
                 views.push(ConflictItemView {
                     object_id: diff.object_id.clone(),
@@ -1959,6 +2044,7 @@ pub fn build_conflict_item_views(
                     remote_summary: format_record_summary(passphrase, rem),
                     local_raw_json,
                     remote_raw_json,
+                    changed_fields,
                     revision_context: None,
                 });
             }

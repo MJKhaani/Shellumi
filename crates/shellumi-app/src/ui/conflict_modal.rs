@@ -1,5 +1,6 @@
 //! Conflict modal rendering.
 use super::*;
+use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 
 impl Shellumi {
     pub(crate) fn render_conflict_modal(
@@ -10,11 +11,7 @@ impl Shellumi {
         let total = modal.items.len();
         let selected_idx = modal.selected_index.min(total.saturating_sub(1));
         let selected_item = modal.items.get(selected_idx);
-        let current_choice = modal
-            .resolutions
-            .get(selected_idx)
-            .copied()
-            .unwrap_or(ConflictResolutionChoice::KeepLocal);
+        let current_choice = modal.resolutions.get(selected_idx).copied().flatten();
 
         let overlay = div()
             .id("conflict-modal-overlay")
@@ -93,14 +90,11 @@ impl Shellumi {
             .overflow_y_scroll();
         for (i, item) in modal.items.iter().enumerate() {
             let is_sel = i == selected_idx;
-            let choice = modal
-                .resolutions
-                .get(i)
-                .copied()
-                .unwrap_or(ConflictResolutionChoice::KeepLocal);
+            let choice = modal.resolutions.get(i).copied().flatten();
             let pill_color = match choice {
-                ConflictResolutionChoice::KeepLocal => rgb(MacTheme::ACCENT_BLUE),
-                ConflictResolutionChoice::AcceptRemote => rgb(MacTheme::SUCCESS),
+                Some(ConflictResolutionChoice::KeepLocal) => rgb(MacTheme::ACCENT_BLUE),
+                Some(ConflictResolutionChoice::AcceptRemote) => rgb(MacTheme::SUCCESS),
+                None => rgb(MacTheme::INPUT_BG),
             };
 
             items_col = items_col.child(
@@ -144,8 +138,15 @@ impl Shellumi {
                                     .rounded_sm()
                                     .bg(pill_color)
                                     .text_xs()
-                                    .text_color(rgb(0xffffff))
-                                    .child(choice.to_string()),
+                                    .text_color(if choice.is_some() {
+                                        rgb(0xffffff)
+                                    } else {
+                                        rgb(MacTheme::TEXT_SECONDARY)
+                                    })
+                                    .child(choice.map_or_else(
+                                        || "Not reviewed".to_owned(),
+                                        |choice| choice.to_string(),
+                                    )),
                             ),
                     )
                     .child(
@@ -172,13 +173,34 @@ impl Shellumi {
                     .render_tunnel_conflict_diff(item, current_choice, cx)
                     .into_any_element(),
                 _ => {
-                    let mut detail_col = div().flex_1().flex().flex_col().gap_3();
+                    let mut detail_col = div()
+                        .id("conflict-details")
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_3();
+                    if !item.changed_fields.is_empty() {
+                        detail_col = detail_col.child(
+                            div()
+                                .w_full()
+                                .text_sm()
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child(format!(
+                                    "Changed: {}. Credential values are hidden.",
+                                    item.changed_fields.join(", ")
+                                )),
+                        );
+                    }
 
                     // Local vs Remote comparison cards
-                    let mut comp_cards = div().flex().gap_3();
+                    let mut comp_cards = div().w_full().min_w_0().flex().gap_3();
 
                     // Local card
-                    let is_local_chosen = current_choice == ConflictResolutionChoice::KeepLocal;
+                    let is_local_chosen =
+                        current_choice == Some(ConflictResolutionChoice::KeepLocal);
                     let local_card = div()
                         .flex_1()
                         .flex()
@@ -264,7 +286,8 @@ impl Shellumi {
                     comp_cards = comp_cards.child(local_card);
 
                     // Remote card
-                    let is_remote_chosen = current_choice == ConflictResolutionChoice::AcceptRemote;
+                    let is_remote_chosen =
+                        current_choice == Some(ConflictResolutionChoice::AcceptRemote);
                     let remote_card = div()
                         .flex_1()
                         .flex()
@@ -359,15 +382,33 @@ impl Shellumi {
         modal_box = modal_box.child(list_row);
 
         // Footer buttons
+        let remaining = modal.unreviewed();
+        let apply_label = format!("Apply All Resolutions ({total})");
+        let apply = if remaining == 0 && !self.drive_sync_in_progress {
+            AppButton::new("apply-resolutions-btn", apply_label, ButtonVariant::Primary)
+                .on_click(cx.listener(|app, _, _, cx| app.apply_conflict_resolutions(cx)))
+                .into_any_element()
+        } else {
+            AppButton::disabled(apply_label, ButtonSize::Md).into_any_element()
+        };
         let footer = div()
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_end()
             .gap_3()
+            .flex_wrap()
             .pt_3()
             .border_t_1()
             .border_color(rgb(MacTheme::SEPARATOR))
+            .when(remaining > 0, |footer| {
+                footer.child(
+                    div()
+                        .mr_auto()
+                        .text_sm()
+                        .child(format!("Choose a version for {remaining} remaining.")),
+                )
+            })
             .child(
                 div()
                     .id("cancel-resolutions-btn")
@@ -384,23 +425,7 @@ impl Shellumi {
                     .on_click(cx.listener(|app, _, _, cx| app.dismiss_conflict_modal(cx)))
                     .child("Cancel"),
             )
-            .child(
-                div()
-                    .id("apply-resolutions-btn")
-                    .px_4()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(MacTheme::ACCENT_BLUE))
-                    .bg(rgb(MacTheme::ACCENT_BLUE))
-                    .text_color(rgb(0xffffff))
-                    .font_weight(FontWeight::BOLD)
-                    .text_xs()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
-                    .on_click(cx.listener(|app, _, _, cx| app.apply_conflict_resolutions(cx)))
-                    .child(format!("Apply All Resolutions ({total})")),
-            );
+            .child(apply);
         modal_box = modal_box.child(footer);
 
         overlay.child(modal_box)

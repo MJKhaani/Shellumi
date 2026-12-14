@@ -63,6 +63,10 @@ Sync exchanges encrypted records, not a copy of a live SQLite database. Recordin
 
 **Automatic sync** is off by default. After granting consent, enable it under **Settings → Synchronization** for the active personal vault and choose **5, 15, 30, or 60 minutes** (15 by default). Shellumi starts a background run once that vault and its default registry are unlocked, then waits the selected interval between runs while Shellumi is open. It does not run while the app is closed, start a sync for inactive vaults, or sync after every edit. **Sync with Google Drive now** remains available. Conflicts pause the timer until reviewed; errors are shown without retrying faster than the selected interval. Unlock-envelope changes require manual sync.
 
+When sync reports a conflict, **Keep Local** keeps the copy on this device and **Accept Remote** takes the Drive copy. Nothing is selected by default. **Apply All Resolutions** is enabled only after you explicitly choose a version for each conflicting record. Host and identity conflicts identify changed fields, including a changed saved password, without displaying credential values. Cancel leaves records unchanged and automatic sync paused; run **Sync with Google Drive now** to review again.
+
+Record comparison is version-based. Independent edits to the same record can go unreported when one version is higher than the other. The review dialog only handles conflicts reported by sync; it does not detect all offline divergences.
+
 Locking the required vault, switching away, or turning off automatic sync stops new steps for that window. A request already sent can still finish on Drive. Before applying a scheduled result, Shellumi checks that the local inventory has not changed since export, preserving any concurrent edits. Live account and cross-device acceptance remain **NOT TESTED**. See [Known Issues](../project/known-issues.md) and [Release Candidate Checklist](../qa/release-candidate-checklist.md).
 
 ## Authenticated Revision Protocol & Cryptography

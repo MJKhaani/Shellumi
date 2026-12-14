@@ -150,7 +150,7 @@ impl Shellumi {
         if let Some(modal) = &mut self.conflict_modal {
             let idx = modal.selected_index;
             if idx < modal.resolutions.len() {
-                modal.resolutions[idx] = choice;
+                modal.resolutions[idx] = Some(choice);
                 cx.notify();
             }
         }
@@ -165,6 +165,13 @@ impl Shellumi {
         if self.drive_sync_in_progress {
             return;
         }
+        let Some(resolutions) = self
+            .conflict_modal
+            .as_ref()
+            .and_then(ConflictModalState::reviewed_resolutions)
+        else {
+            return;
+        };
         let Some(modal) = self.conflict_modal.take() else {
             return;
         };
@@ -212,7 +219,6 @@ impl Shellumi {
         let active_key = self.active_vault_key();
         let default_key = self.vault_key_for(shellumi_storage::LEGACY_LOCAL_VAULT_ID);
 
-        let resolutions = modal.resolutions;
         let sync_scope = self.current_vault_scope();
         self.drive_sync_in_progress = true;
         self.sync_status = AppSyncStatus::Syncing;
@@ -687,8 +693,7 @@ impl Shellumi {
                 match res {
                     Ok((Some(conflict_items), _)) => {
                         let total_conflicts = conflict_items.len();
-                        let default_resolutions =
-                            vec![ConflictResolutionChoice::KeepLocal; total_conflicts];
+                        let default_resolutions = vec![None; total_conflicts];
                         app.conflict_modal = Some(ConflictModalState {
                             items: conflict_items,
                             selected_index: 0,

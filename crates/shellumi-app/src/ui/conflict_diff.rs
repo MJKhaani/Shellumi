@@ -379,12 +379,12 @@ impl Shellumi {
     pub(crate) fn render_snippet_conflict_diff(
         &self,
         item: &ConflictItemView,
-        current_choice: ConflictResolutionChoice,
+        current_choice: Option<ConflictResolutionChoice>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let model = SnippetConflictModel::from_conflict_item(item);
-        let is_local_chosen = current_choice == ConflictResolutionChoice::KeepLocal;
-        let is_remote_chosen = current_choice == ConflictResolutionChoice::AcceptRemote;
+        let is_local_chosen = current_choice == Some(ConflictResolutionChoice::KeepLocal);
+        let is_remote_chosen = current_choice == Some(ConflictResolutionChoice::AcceptRemote);
 
         let mut container = div().flex().flex_col().gap_3().flex_1();
 
@@ -907,12 +907,12 @@ impl Shellumi {
     pub(crate) fn render_tunnel_conflict_diff(
         &self,
         item: &ConflictItemView,
-        current_choice: ConflictResolutionChoice,
+        current_choice: Option<ConflictResolutionChoice>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let model = TunnelConflictModel::from_conflict_item(item);
-        let is_local_chosen = current_choice == ConflictResolutionChoice::KeepLocal;
-        let is_remote_chosen = current_choice == ConflictResolutionChoice::AcceptRemote;
+        let is_local_chosen = current_choice == Some(ConflictResolutionChoice::KeepLocal);
+        let is_remote_chosen = current_choice == Some(ConflictResolutionChoice::AcceptRemote);
 
         let mut container = div().flex().flex_col().gap_3().flex_1();
 

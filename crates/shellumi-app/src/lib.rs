@@ -472,9 +472,24 @@ struct ConflictModalState {
     vault_id: String,
     items: Vec<ConflictItemView>,
     selected_index: usize,
-    resolutions: Vec<ConflictResolutionChoice>,
+    resolutions: Vec<Option<ConflictResolutionChoice>>,
     #[allow(dead_code)]
     file_id: String,
+}
+
+impl ConflictModalState {
+    fn unreviewed(&self) -> usize {
+        self.items
+            .len()
+            .saturating_sub(self.resolutions.iter().flatten().count())
+    }
+
+    fn reviewed_resolutions(&self) -> Option<Vec<ConflictResolutionChoice>> {
+        if self.items.is_empty() || self.items.len() != self.resolutions.len() {
+            return None;
+        }
+        self.resolutions.iter().copied().collect()
+    }
 }
 
 struct SnippetModalVariable {

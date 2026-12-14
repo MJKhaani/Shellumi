@@ -45,6 +45,7 @@ Full workspace tests and native/live-server tests remain required before release
 
 ## Synchronization regression checks
 
+- On two disposable installations, create multiple same-version Drive conflicts, including a changed saved password. Verify no choice is selected, Apply stays disabled until every item is reviewed, field labels never show credential values, Cancel writes nothing, and a manual sync reopens review. Revalidate reviewed choices if either copy changes before Apply.
 - Verify server pull/push and cursor-expiry recovery with the store explicitly scoped to the registered vault.
 - Replay an incoming identity whose name collides with an unrelated local identity. Preserve both identities and their separate stable IDs; do not bind credentials by the colliding name.
 - Restore an authenticated snapshot containing legacy encrypted records. Verify its original publication before normalization, then authenticate the transformed local snapshot without claiming it is the original publication.

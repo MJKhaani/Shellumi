@@ -351,3 +351,57 @@ fn verifies_build_conflict_item_views() {
         "Server A Remote (ubuntu@srv-a.internal:22)"
     );
 }
+
+#[test]
+fn drive_host_and_identity_conflicts_show_safe_field_labels_without_raw_credentials() {
+    let pass = "synthetic-conflict-test";
+    for (kind, object_type) in [
+        (SyncEntityType::Host, "host"),
+        (SyncEntityType::Identity, "identity"),
+    ] {
+        let record = |device: &str, password: &str| {
+            let payload = serde_json::json!({
+                "name": "Fixture",
+                "username": "user",
+                "hostname": "example.test",
+                "vault_password": {"ciphertext": password},
+                "unknown_sensitive_field": password,
+            });
+            let envelope =
+                encrypt_entity_with_iterations(pass, object_type, "fixture", &payload, 1000)
+                    .unwrap();
+            SyncRecord::new("fixture", kind, 5, device, 1, envelope)
+        };
+        let views = build_conflict_item_views(
+            &[record("device-a", "secret-one")],
+            &[record("device-b", "secret-two")],
+            Some(pass),
+        );
+        let [view] = views.as_slice() else {
+            panic!("expected one conflict");
+        };
+        assert_eq!(view.changed_fields, ["saved password", "other settings"]);
+        assert!(view.local_raw_json.is_none() && view.remote_raw_json.is_none());
+        let model = serde_json::to_string(view).unwrap();
+        assert!(!model.contains("secret-one") && !model.contains("secret-two"));
+        assert!(!model.contains("unknown_sensitive_field"));
+    }
+}
+
+#[test]
+fn drive_snippet_conflict_summary_handles_multibyte_commands() {
+    let pass = "synthetic-conflict-test";
+    let payload = serde_json::json!({"name": "Fixture", "command": "ا".repeat(45)});
+    let envelope =
+        encrypt_entity_with_iterations(pass, "snippet", "fixture", &payload, 1000).unwrap();
+    let record = SyncRecord::new(
+        "fixture",
+        SyncEntityType::Snippet,
+        5,
+        "device-a",
+        1,
+        envelope,
+    );
+    let summary = format_record_summary(Some(pass), &record);
+    assert!(summary.contains("…"));
+}
