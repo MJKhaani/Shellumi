@@ -3,7 +3,7 @@
 mod actions;
 pub use actions::setup_wizard_controller::inspect_onboarding;
 #[cfg(feature = "monitoring-acceptance")]
-pub use app_render::verify_compact_terminal_layout;
+pub use app_render::{verify_compact_terminal_layout, verify_workspace_divider_drag};
 #[cfg(feature = "monitoring-acceptance")]
 pub use host_reachability::acceptance::verify_host_logo_heartbeat;
 #[cfg(feature = "monitoring-acceptance")]
@@ -1684,21 +1684,28 @@ pub(crate) enum SplitNode {
 
 impl SplitNode {
     pub(crate) fn from_panes(pane_ids: &[u64], direction: Option<SplitDirection>) -> Option<Self> {
+        if direction == Some(SplitDirection::Grid) {
+            // Match the two-column preset with real split nodes so each
+            // divider can be resized and later captured as a custom tree.
+            let side_by_side = |row: &[u64]| Self::from_panes(row, Some(SplitDirection::Vertical));
+            let mut rows = pane_ids.chunks(2).rev().filter_map(side_by_side);
+            let mut root = rows.next()?;
+            for (rows_below, row) in rows.enumerate() {
+                root = Self::Split {
+                    direction: SplitDirection::Horizontal,
+                    ratio: 1. / (rows_below + 2) as f32,
+                    first: Box::new(row),
+                    second: Box::new(root),
+                };
+            }
+            return Some(root);
+        }
         let (&first_id, rest) = pane_ids.split_first()?;
         let mut root = Self::Leaf(first_id);
         let dir = direction.unwrap_or(SplitDirection::Vertical);
         for (idx, &pane_id) in rest.iter().enumerate() {
-            let split_dir = if dir == SplitDirection::Grid {
-                if idx % 2 == 0 {
-                    SplitDirection::Vertical
-                } else {
-                    SplitDirection::Horizontal
-                }
-            } else {
-                dir
-            };
             let target = *pane_ids.get(idx).unwrap_or(&first_id);
-            root.split_leaf(target, pane_id, split_dir);
+            root.split_leaf(target, pane_id, dir);
         }
         Some(root)
     }

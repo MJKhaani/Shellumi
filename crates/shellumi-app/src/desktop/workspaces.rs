@@ -192,32 +192,24 @@ fn workspace_preview(layout: &str, sessions: &[WorkspaceSession]) -> gpui::Div {
             let mut ordered: Vec<_> = sessions.iter().collect();
             ordered.sort_by_key(|session| session.pane_index);
             let preset = WorkspaceLayout::parse(layout);
-            if preset == Some(WorkspaceLayout::DualGrid) {
-                let mut preview = div().size_full().gap_1().grid().grid_cols(2).grid_rows(2);
-                for session in ordered {
-                    preview = preview.child(workspace_preview_pane(&session.name));
-                }
-                preview
-            } else {
-                // Older presets reconstruct the same split tree as terminal launch.
-                let ids: Vec<_> = (0..sessions.len() as u64).collect();
-                let direction = match preset {
-                    Some(WorkspaceLayout::SplitVertical) => Some(SplitDirection::Vertical),
-                    Some(WorkspaceLayout::SplitHorizontal) => Some(SplitDirection::Horizontal),
-                    _ => None,
-                };
-                let Some(tree) = SplitNode::from_panes(&ids, direction).and_then(|tree| {
-                    crate::actions::workspaces::capture_split_tree(&tree, &ids).ok()
-                }) else {
-                    return frame.child(muted("Layout preview unavailable"));
-                };
-                let panes: Vec<_> = ordered
-                    .into_iter()
-                    .map(|session| session.name.as_str())
-                    .enumerate()
-                    .collect();
-                render_workspace_tree(&tree, &panes)
-            }
+            let ids: Vec<_> = (0..sessions.len() as u64).collect();
+            let direction = match preset {
+                Some(WorkspaceLayout::SplitVertical) => Some(SplitDirection::Vertical),
+                Some(WorkspaceLayout::SplitHorizontal) => Some(SplitDirection::Horizontal),
+                Some(WorkspaceLayout::DualGrid) => Some(SplitDirection::Grid),
+                _ => None,
+            };
+            let Some(tree) = SplitNode::from_panes(&ids, direction)
+                .and_then(|tree| crate::actions::workspaces::capture_split_tree(&tree, &ids).ok())
+            else {
+                return frame.child(muted("Layout preview unavailable"));
+            };
+            let panes: Vec<_> = ordered
+                .into_iter()
+                .map(|session| session.name.as_str())
+                .enumerate()
+                .collect();
+            render_workspace_tree(&tree, &panes)
         }
     };
     frame.child(preview)

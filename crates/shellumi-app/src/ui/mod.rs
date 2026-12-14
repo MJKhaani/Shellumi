@@ -37,3 +37,5 @@ mod tunnel_modal;
 mod unlock_vault_modal;
 
 pub(crate) mod winrm_session;
+
+pub(crate) mod workspace_divider;

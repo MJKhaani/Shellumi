@@ -800,8 +800,7 @@ impl Render for Shellumi {
                     );
                 }
 
-                let use_layout_tree =
-                    tab.split != Some(SplitDirection::Grid) && tab.layout_tree.is_some();
+                let use_layout_tree = tab.layout_tree.is_some();
                 let mut panes_container = if use_layout_tree {
                     div().min_h_0().min_w_0().flex().flex_1()
                 } else {
@@ -1692,7 +1691,12 @@ impl Render for Shellumi {
                 if use_layout_tree {
                     if let Some(ref tree) = tab.layout_tree {
                         panes_container =
-                            panes_container.child(assemble_split_node(tree, &mut rendered_panes));
+                            panes_container.child(crate::ui::workspace_divider::render_split_tree(
+                                tab.id,
+                                tree,
+                                &mut rendered_panes,
+                                &cx.entity().downgrade(),
+                            ));
                     }
                 } else {
                     for pane in &tab.panes {
@@ -2096,7 +2100,10 @@ fn handle_terminal_mouse_up(
     let mut copied_text: Option<String> = None;
     if let Some(tab) = app.active_tab_idx.and_then(|i| app.tabs.get_mut(i)) {
         if let Some(p) = tab.panes.iter_mut().find(|p| p.id == pane_id) {
-            p.pressed_mouse_button = None;
+            let paired_press = p.pressed_mouse_button == Some(button_code);
+            if paired_press {
+                p.pressed_mouse_button = None;
+            }
             if p.is_selecting && button_code == 0 {
                 p.is_selecting = false;
                 if let Some(sel) = p.selection {
@@ -2109,7 +2116,7 @@ fn handle_terminal_mouse_up(
                         }
                     }
                 }
-            } else {
+            } else if paired_press {
                 send_mouse_to_pane(p, button_code, position, false, false, modifiers);
             }
         }
@@ -2150,93 +2157,6 @@ fn selection_range_for_abs_row(
     let start = start.min(cols.saturating_sub(1));
     let end_exclusive = (end_inclusive + 1).min(cols);
     (start < end_exclusive).then_some(start..end_exclusive)
-}
-
-fn assemble_split_node(
-    node: &SplitNode,
-    rendered_panes: &mut std::collections::HashMap<u64, gpui::AnyElement>,
-) -> gpui::AnyElement {
-    match node {
-        SplitNode::Leaf(pane_id) => rendered_panes
-            .remove(pane_id)
-            .unwrap_or_else(|| div().flex_1().into_any_element()),
-        SplitNode::Split {
-            direction,
-            ratio,
-            first,
-            second,
-        } => {
-            let r = ratio.clamp(0.15, 0.85);
-            let first_el = assemble_split_node(first, rendered_panes);
-            let second_el = assemble_split_node(second, rendered_panes);
-            match direction {
-                SplitDirection::Horizontal => div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .h(gpui::relative(r))
-                            .w_full()
-                            .min_h_0()
-                            .min_w_0()
-                            .flex()
-                            .child(first_el),
-                    )
-                    .child(
-                        div()
-                            .h(px(2.0))
-                            .w_full()
-                            .bg(rgb(MacTheme::BORDER))
-                            .flex_shrink_0(),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .w_full()
-                            .min_h_0()
-                            .min_w_0()
-                            .flex()
-                            .child(second_el),
-                    )
-                    .into_any_element(),
-                SplitDirection::Vertical | SplitDirection::Grid => div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .w(gpui::relative(r))
-                            .h_full()
-                            .min_h_0()
-                            .min_w_0()
-                            .flex()
-                            .child(first_el),
-                    )
-                    .child(
-                        div()
-                            .w(px(2.0))
-                            .h_full()
-                            .bg(rgb(MacTheme::BORDER))
-                            .flex_shrink_0(),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .min_h_0()
-                            .min_w_0()
-                            .flex()
-                            .child(second_el),
-                    )
-                    .into_any_element(),
-            }
-        }
-    }
 }
 
 /// Exercise the real local-terminal layout, without reaching any remote host.
@@ -2402,6 +2322,115 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
             window.remove_window();
         })
         .unwrap();
+}
+
+/// Verify split layout changes against measured, live local-terminal viewports.
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub fn verify_workspace_divider_drag(cx: &mut gpui::App) {
+    let handle = cx
+        .open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
+                    None,
+                    size(px(860.), px(640.)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+        )
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            app.hosts = HostState::Loaded(Vec::new());
+            app.open_local_terminal(window, cx);
+            app.desktop.message = None;
+            app.desktop.notice_exiting = None;
+            app.desktop.preferences.animations_enabled = false;
+            for direction in [SplitDirection::Vertical, SplitDirection::Horizontal] {
+                let tab = &app.tabs[app.active_tab_idx.unwrap()];
+                let request = TerminalSplitRequest {
+                    tab_id: tab.id,
+                    pane_id: tab.panes[tab.active_pane_idx].id,
+                    direction,
+                    vault_id: app.active_vault_id.clone(),
+                    vault_generation: app.vault_load_generation,
+                };
+                app.complete_terminal_split(
+                    request,
+                    None,
+                    "Divider fixture".into(),
+                    SessionKind::Local,
+                    TerminalCommand::configured_local_shell(&app.desktop.preferences.local_shell),
+                    None,
+                    window,
+                    cx,
+                );
+            }
+            assert_eq!(app.tabs[app.active_tab_idx.unwrap()].panes.len(), 3);
+        })
+        .unwrap();
+
+    let draw = |cx: &mut gpui::App| {
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+    };
+    let geometry = |cx: &mut gpui::App| {
+        draw(cx);
+        handle
+            .update(cx, |app, _, _| {
+                let tab = &app.tabs[app.active_tab_idx.unwrap()];
+                std::array::from_fn::<_, 3, _>(|i| {
+                    tab.panes[i].viewport_geometry.expect("measured terminal")
+                })
+            })
+            .unwrap()
+    };
+    let resize = |cx: &mut gpui::App, leading, direction, ratio| {
+        handle
+            .update(cx, |app, _, cx| {
+                crate::ui::workspace_divider::resize_fixture_divider(
+                    app, leading, direction, ratio, cx,
+                );
+            })
+            .unwrap();
+    };
+
+    let original = geometry(cx);
+    resize(cx, [0, 1], SplitDirection::Vertical, 0.63);
+    let wider = geometry(cx);
+    assert!(wider[0].width > original[0].width + 60.);
+    assert!(wider[1].width < original[1].width - 60.);
+    resize(cx, [1, 2], SplitDirection::Horizontal, 0.65);
+    let resized = geometry(cx);
+    assert!(resized[1].height > wider[1].height + 40.);
+    assert!(resized[2].height < wider[2].height - 40.);
+    assert!((resized[0].width - wider[0].width).abs() <= 1.);
+    handle
+        .update(cx, |app, window, cx| {
+            let tab = &app.tabs[app.active_tab_idx.unwrap()];
+            let ids: Vec<_> = tab.panes.iter().map(|pane| pane.id).collect();
+            assert!(tab
+                .panes
+                .iter()
+                .all(|pane| pane.session.is_some() && pane.selection.is_none()));
+            let captured = crate::actions::workspaces::capture_split_tree(
+                tab.layout_tree.as_ref().unwrap(),
+                &ids,
+            )
+            .unwrap();
+            let encoded = captured.encode(ids.len()).unwrap();
+            assert_eq!(
+                shellumi_core::workspace::WorkspaceSplitTree::decode(&encoded, ids.len()).unwrap(),
+                Some(captured)
+            );
+            let id = tab.id;
+            app.close_tab(id, window, cx);
+            window.remove_window();
+        })
+        .unwrap();
+    println!("WORKSPACE_NESTED_DIVIDERS_DRAG_AND_CAPTURE");
 }
 
 #[cfg(test)]
