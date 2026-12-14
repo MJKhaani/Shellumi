@@ -105,3 +105,8 @@ For Windows visual acceptance, open the Command Palette in light and dark themes
 
 - **NOT TESTED on live Drive:** Starting on a clean device, confirm that **Check Google Drive** lists backups without creating `default.db` or a new Keychain vault entry. Check a wrong password, a supported older backup, and an unsupported backup. Verify the supported backup opens under the current schema with credentials and data intact before the upgraded revision appears.
 - **NOT TESTED on live Drive:** Interrupt the upgrade upload and verify that the restored local vault and original Drive revision remain usable. Start fresh from the failure screen, enable sync, and confirm an independent backup history appears without changing the old one.
+
+
+### Scheduled Google Drive sync (live: NOT TESTED)
+
+With an isolated personal vault and test Drive account, grant Drive consent, enable **Automatic sync**, and choose **5 min**. Relaunch with the vault locked: no upload should start before unlock. After unlock, observe one background run and another at the selected interval. Confirm changing the interval reschedules and manual sync does not overlap the timer. Turn automatic off, switch vaults, lock the registry, and revoke consent in separate trials; verify no further steps start for the old run, allowing already-sent HTTP requests to complete. Edit a host during a delayed sync and verify it remains unchanged by the older response. Test conflicting edits on two devices and verify scheduled sync stops until review.

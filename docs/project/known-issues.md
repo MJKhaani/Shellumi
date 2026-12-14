@@ -87,9 +87,10 @@ The release notes heading and version could wrap one character at a time and pus
 
 Release discovery, persisted channels, opt-in startup checks and bounded signed download staging are implemented on next-release. An explicitly opt-in experimental Windows side-by-side installer waits for normal exit and launches a separately installed bundle; production activation, native acceptance, health confirmation, automatic rollback, shortcut switching and macOS/Linux installation remain open. Official signing requires a provisioned Ed25519 key and a matching build-time public key. See [Update signing](../development/update-signing.md).
 
-### `DRIVE-UI-001` — Drive synchronization is not ready for unattended operation
+### `DRIVE-UI-001` — Drive synchronization live acceptance is still pending
 
-The Settings and backup pages contain manual sync actions, but OAuth configuration/token refresh occurs synchronously on the UI thread before checking persisted consent. The core `SyncScheduler` is initialized and notified of some mutations, but no production scheduler polling or completion integration was found in the indexed app source. The proposed patch moves token refresh to the worker after consent, adds an in-process single-flight gate, preserves status across registry refresh, and rejects stale UI completions. In-flight cancellation, atomic local reconciliation, persisted per-vault scheduling and cross-process exclusion remain open. Implement visible manual and automatic modes only with explicit per-vault consent, single-flight execution, safe retry, persistent installation ID, cross-device conflict handling and native/live acceptance. Resolve relevant `SYNC-001`–`SYNC-006` risks before enabling unattended writes.
+Manual and optional startup/interval Drive synchronization share the same authenticated worker. The scheduled path checks consent and unlock state, skips overlapping in-process work, pauses on conflicts, and rejects applying a result over newer local edits. A sent HTTP request cannot be revoked, independent Shellumi processes do not share the in-process guard, and live two-device verification is still outstanding. Leave automatic sync off for vaults until those workflows have been validated for the intended deployment.
+
 
 ### `SEC-LOG-001` — Diagnostic content needs end-to-end secret redaction
 

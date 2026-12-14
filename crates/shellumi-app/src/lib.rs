@@ -1054,6 +1054,7 @@ struct Shellumi {
     broadcast_warning: Option<String>,
     sync_status: AppSyncStatus,
     drive_sync_in_progress: bool,
+    drive_auto: actions::drive_auto::DriveAutoState,
     drive_consent: Option<(String, bool)>,
     conflict_modal: Option<ConflictModalState>,
     snippet_modal: Option<SnippetModalState>,
@@ -2606,9 +2607,13 @@ impl Shellumi {
     ) -> Self {
         #[cfg(target_os = "windows")]
         ui::window_chrome::set_windows_app_icon(window);
-        cx.on_release(|app, _| app.invalidate_invitation_scope())
-            .detach();
+        cx.on_release(|app, _| {
+            app.invalidate_invitation_scope();
+            app.drive_auto.cancel();
+        })
+        .detach();
         cx.on_app_quit(|app, cx| {
+            app.drive_auto.cancel();
             app.finalize_all_active_recordings("Application quit", cx);
             app.invalidate_invitation_scope();
             app.inspector_coordinator.invalidate_scope();
@@ -2722,6 +2727,7 @@ impl Shellumi {
             broadcast_warning: None,
             sync_status: AppSyncStatus::LocalOnly,
             drive_sync_in_progress: false,
+            drive_auto: Default::default(),
             drive_consent: None,
             conflict_modal: None,
             snippet_modal: None,

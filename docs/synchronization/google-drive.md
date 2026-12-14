@@ -61,7 +61,9 @@ For a personal vault, open **Settings → Synchronization**, connect Google Driv
 
 Sync exchanges encrypted records, not a copy of a live SQLite database. Recordings, device-local settings, and imported SSH keys are not covered by this Drive path. CLI coverage and real two-device Drive acceptance are tracked separately.
 
-Automatic synchronization is not currently enabled. The core debounce/periodic scheduler is not integrated into a safe per-vault production coordinator. See [Known Issues](../project/known-issues.md) and [Release Candidate Checklist](../qa/release-candidate-checklist.md).
+**Automatic sync** is off by default. After granting consent, enable it under **Settings → Synchronization** for the active personal vault and choose **5, 15, 30, or 60 minutes** (15 by default). Shellumi starts a background run once that vault and its default registry are unlocked, then waits the selected interval between runs while Shellumi is open. It does not run while the app is closed, start a sync for inactive vaults, or sync after every edit. **Sync with Google Drive now** remains available. Conflicts pause the timer until reviewed; errors are shown without retrying faster than the selected interval. Unlock-envelope changes require manual sync.
+
+Locking the required vault, switching away, or turning off automatic sync stops new steps for that window. A request already sent can still finish on Drive. Before applying a scheduled result, Shellumi checks that the local inventory has not changed since export, preserving any concurrent edits. Live account and cross-device acceptance remain **NOT TESTED**. See [Known Issues](../project/known-issues.md) and [Release Candidate Checklist](../qa/release-candidate-checklist.md).
 
 ## Authenticated Revision Protocol & Cryptography
 

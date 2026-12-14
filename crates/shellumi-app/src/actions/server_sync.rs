@@ -173,6 +173,7 @@ impl Shellumi {
                     app.available_vaults = summaries;
                     if app.current_vault_scope() == scope {
                         app.drive_consent = consent.map(|enabled| (consent_vault.clone(), enabled));
+                        app.ensure_drive_auto_timer(cx);
                     }
                     if app.is_active_vault_remote()
                         && matches!(app.sync_status, AppSyncStatus::LocalOnly)
@@ -233,6 +234,7 @@ impl Shellumi {
             self.close_winrm_tabs(&old_vault, cx);
         }
         self.invalidate_invitation_scope();
+        self.drive_auto.cancel();
         self.active_vault_id = vault_id;
         self.drive_consent = None;
         self.selected_group = None;

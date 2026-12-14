@@ -271,6 +271,11 @@ impl Shellumi {
         };
         let vid_clone = vault_id.clone();
         let is_active = self.active_vault_id == vault_id;
+        let locking_registry = vault_id == shellumi_storage::LEGACY_LOCAL_VAULT_ID;
+        self.stop_automatic_drive_in_windows(&vault_id, locking_registry);
+        if is_active || locking_registry {
+            self.drive_auto.cancel();
+        }
         let vname = self.active_vault.clone();
 
         // 0. Finalize any active recordings for this vault before evicting keys.

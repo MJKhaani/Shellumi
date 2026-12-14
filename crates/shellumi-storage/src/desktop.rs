@@ -91,6 +91,7 @@ pub struct Preferences {
     pub font_ligatures: bool,
     pub allow_legacy_ssh_algorithms: bool,
     pub allow_ssh_v1: bool,
+    pub drive_auto_sync_minutes: std::collections::BTreeMap<String, u16>,
     pub terminal_resources_enabled: bool,
     pub terminal_resources_seconds: u16,
     pub terminal_resources_opacity_percent: u8,
@@ -123,6 +124,7 @@ impl Default for Preferences {
             font_ligatures: false,
             allow_legacy_ssh_algorithms: false,
             allow_ssh_v1: false,
+            drive_auto_sync_minutes: Default::default(),
             terminal_resources_enabled: false,
             terminal_resources_seconds: 5,
             terminal_resources_opacity_percent: 65,
@@ -132,10 +134,20 @@ impl Default for Preferences {
         }
     }
 }
+pub const DRIVE_AUTO_SYNC_INTERVALS: [u16; 4] = [5, 15, 30, 60];
+pub const DRIVE_AUTO_SYNC_DEFAULT_MINUTES: u16 = 15;
+
 pub const TERMINAL_RESOURCES_INTERVAL: std::ops::RangeInclusive<u16> = 5..=300;
 pub const HOST_REACHABILITY_INTERVAL: std::ops::RangeInclusive<u16> = 15..=600;
 
 impl Preferences {
+    pub fn drive_auto_sync_interval(&self, vault: &str) -> Option<u16> {
+        self.drive_auto_sync_minutes
+            .get(vault)
+            .copied()
+            .filter(|minutes| DRIVE_AUTO_SYNC_INTERVALS.contains(minutes))
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !matches!(
             self.local_shell.as_str(),

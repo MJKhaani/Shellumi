@@ -65,6 +65,7 @@ pub(super) struct DesktopUi {
     pub drive_client_id: Entity<TextInput>,
     pub drive_client_secret: Entity<TextInput>,
     pub drive_advanced: bool,
+    drive_interval_focus: [gpui::FocusHandle; 4],
     pub drive_backup_password: Entity<TextInput>,
     pub drive_backup_busy: bool,
     pub drive_backup_code: Option<String>,
@@ -168,6 +169,7 @@ impl DesktopUi {
             drive_client_id: cx.new(|cx| TextInput::new(cx, "", "Google Desktop OAuth client ID")),
             drive_client_secret: cx.new(|cx| TextInput::new(cx, "", "Client secret").masked()),
             drive_advanced: false,
+            drive_interval_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             drive_backup_password: cx
                 .new(|cx| TextInput::new(cx, "", "New backup password").masked()),
             drive_backup_busy: false,
@@ -1090,6 +1092,46 @@ impl Shellumi {
 
     fn save_device_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
         self.save_device_preferences_and_apply(preferences, true, cx);
+    }
+
+    pub(crate) fn set_drive_auto_sync(&mut self, minutes: Option<u16>, cx: &mut Context<Self>) {
+        if self.desktop.busy || !self.eligible_drive_auto_vault() {
+            return;
+        }
+        let Some(database) = self.database.clone() else {
+            return;
+        };
+        let vault = self.active_vault_id.clone();
+        if minutes.is_none() {
+            self.drive_auto.cancel();
+            self.stop_automatic_drive_in_windows(&vault, false);
+        }
+        self.desktop.busy = true;
+        let task = cx.background_executor().spawn(async move {
+            crate::app_appearance::save_drive_auto_preference(&database, vault, minutes)
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                app.desktop.busy = false;
+                match result {
+                    Ok(saved) => {
+                        app.desktop.preferences.drive_auto_sync_minutes = saved;
+                        app.desktop.message =
+                            Some("Automatic Google Drive sync setting saved.".into());
+                        app.ensure_drive_auto_timer(cx);
+                    }
+                    Err(_) => {
+                        tracing::warn!("Could not save automatic Google Drive sync preference");
+                        app.desktop.message =
+                            Some("Could not save the automatic sync setting.".into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn save_device_preferences_and_apply(

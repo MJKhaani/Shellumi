@@ -3,6 +3,7 @@ use super::*;
 
 mod batch;
 mod diagnostics;
+pub(crate) mod drive_auto;
 mod groups;
 mod hosts;
 mod identities;

@@ -565,8 +565,15 @@ impl Shellumi {
                     .as_ref()
                     .filter(|(id, _)| id == &self.active_vault_id)
                     .map(|(_, enabled)| *enabled);
+                let automatic_interval = self
+                    .desktop
+                    .preferences
+                    .drive_auto_sync_interval(&self.active_vault_id);
                 let status_label = match &self.sync_status {
                     AppSyncStatus::LocalOnly => match drive_enabled {
+                        Some(true) if automatic_interval.is_some() => {
+                            "Google Drive enabled · automatic sync".to_string()
+                        }
                         Some(true) => "Google Drive enabled · awaiting manual sync".to_string(),
                         Some(false) => "Google Drive disabled".to_string(),
                         None => "Synchronization policy unavailable or loading".to_string(),
@@ -697,7 +704,7 @@ impl Shellumi {
                 }
                 if !is_remote {
                     let (kind, label) = match drive_enabled {
-                        Some(true) => (StatusKind::Online, "Enabled · Manual sync"),
+                        Some(true) => (StatusKind::Online, "Enabled"),
                         Some(false) => (StatusKind::Offline, "Disabled"),
                         None => (StatusKind::Warning, "Unknown · unlock registry or refresh"),
                     };
@@ -727,11 +734,61 @@ impl Shellumi {
                                 ));
                     }
                     content = content.child(
-                        panel().flex().flex_col().gap_3()
+                        panel()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
                             .child(heading("Google Drive consent for this vault"))
-                            .child(muted("Allows encrypted uploads for this vault only. Automatic synchronization is not available yet."))
+                            .child(muted("Allows encrypted uploads for this vault only."))
                             .child(controls),
                     );
+                    if drive_enabled == Some(true) {
+                        use shellumi_storage::desktop::{
+                            DRIVE_AUTO_SYNC_DEFAULT_MINUTES, DRIVE_AUTO_SYNC_INTERVALS,
+                        };
+                        use shellumi_ui::components::{
+                            form::toggle_switch,
+                            segmented_control::{segment, segmented_group, SegmentSize},
+                        };
+                        let automatic = automatic_interval.is_some();
+                        let toggle =
+                            toggle_switch("drive-auto-toggle", automatic, "Automatic sync")
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.set_drive_auto_sync(
+                                        (!automatic).then_some(DRIVE_AUTO_SYNC_DEFAULT_MINUTES),
+                                        cx,
+                                    );
+                                }));
+                        let mut card = panel().flex().flex_col().gap_3().child(toggle)
+                            .child(muted("Syncs in the background at startup once this vault is unlocked, then at the selected interval while Shellumi is open. This setting is for this vault on this device."));
+                        if let Some(selected) = automatic_interval {
+                            let mut segments =
+                                segmented_group("drive-auto-interval", SegmentSize::Standard)
+                                    .max_w_full();
+                            for (index, minutes) in
+                                DRIVE_AUTO_SYNC_INTERVALS.into_iter().enumerate()
+                            {
+                                segments = segments.child(
+                                    segment(
+                                        ("drive-auto-minutes", usize::from(minutes)),
+                                        format!("{minutes} min"),
+                                        SegmentSize::Standard,
+                                        minutes == selected,
+                                        index == 0,
+                                        !self.desktop.busy,
+                                        &self.desktop.drive_interval_focus[index],
+                                    )
+                                    .on_click(cx.listener(
+                                        move |app, _, _, cx| {
+                                            app.set_drive_auto_sync(Some(minutes), cx);
+                                        },
+                                    )),
+                                );
+                            }
+                            card = card.child(heading("Sync interval")).child(segments);
+                        }
+                        content = content.child(card);
+                    }
                     content = content.child(self.encrypted_backup_controls(cx));
                 }
             }

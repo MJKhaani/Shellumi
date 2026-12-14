@@ -188,10 +188,12 @@ pub(crate) fn load_device_preferences(database: &str) -> Result<Preferences, Str
         Ok(bytes) => serde_json::from_slice::<Preferences>(&bytes).map_err(|e| e.to_string())?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             // Deterministic migration from the default vault, never the selected vault.
-            Preferences::load(&crate::data_path::resolve_vault_db_file(
+            let mut legacy = Preferences::load(&crate::data_path::resolve_vault_db_file(
                 Path::new(database),
                 "legacy-local",
-            ))?
+            ))?;
+            legacy.drive_auto_sync_minutes.clear();
+            legacy
         }
         Err(e) => return Err(e.to_string()),
     };
@@ -202,8 +204,50 @@ pub(crate) fn load_device_preferences(database: &str) -> Result<Preferences, Str
     Ok(prefs)
 }
 
+static DEVICE_PREFERENCES_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) fn save_device_preferences(database: &str, prefs: &Preferences) -> Result<(), String> {
+    let _guard = DEVICE_PREFERENCES_WRITE
+        .lock()
+        .map_err(|_| "Device preferences write lock is unavailable.")?;
     let mut prefs = prefs.clone();
+    // An unrelated Settings edit from another window must not restore stale
+    // permission for unattended writes.
+    prefs.drive_auto_sync_minutes = load_device_preferences(database)
+        .unwrap_or_else(|_| {
+            tracing::warn!("Ignoring unreadable automatic Drive preferences during Settings save");
+            Preferences::default()
+        })
+        .drive_auto_sync_minutes;
+    write_device_preferences(database, prefs)
+}
+
+pub(crate) fn save_drive_auto_preference(
+    database: &str,
+    vault: String,
+    minutes: Option<u16>,
+) -> Result<std::collections::BTreeMap<String, u16>, String> {
+    let _guard = DEVICE_PREFERENCES_WRITE
+        .lock()
+        .map_err(|_| "Device preferences write lock is unavailable.")?;
+    let mut prefs = load_device_preferences(database)?;
+    match minutes {
+        Some(minutes)
+            if shellumi_storage::desktop::DRIVE_AUTO_SYNC_INTERVALS.contains(&minutes) =>
+        {
+            prefs.drive_auto_sync_minutes.insert(vault, minutes);
+        }
+        Some(_) => return Err("Unsupported Google Drive interval.".into()),
+        None => {
+            prefs.drive_auto_sync_minutes.remove(&vault);
+        }
+    }
+    let saved = prefs.drive_auto_sync_minutes.clone();
+    write_device_preferences(database, prefs)?;
+    Ok(saved)
+}
+
+fn write_device_preferences(database: &str, mut prefs: Preferences) -> Result<(), String> {
     prefs.record_input_enabled = false;
     prefs.osc52_policy = "deny".into();
     prefs.validate()?;
@@ -376,6 +420,22 @@ mod tests {
                 .unwrap()
                 .allow_legacy_ssh_algorithms
         );
+    }
+
+    #[test]
+    fn stale_window_preferences_cannot_reenable_automatic_drive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vaults/default.db");
+        let root = path.to_str().unwrap();
+        save_drive_auto_preference(root, "personal".into(), Some(15)).unwrap();
+        save_drive_auto_preference(root, "work".into(), Some(60)).unwrap();
+        let stale = load_device_preferences(root).unwrap();
+        assert_eq!(stale.drive_auto_sync_interval("personal"), Some(15));
+        save_drive_auto_preference(root, "personal".into(), None).unwrap();
+        save_device_preferences(root, &stale).unwrap();
+        let actual = load_device_preferences(root).unwrap();
+        assert_eq!(actual.drive_auto_sync_interval("personal"), None);
+        assert_eq!(actual.drive_auto_sync_interval("work"), Some(60));
     }
 
     #[test]

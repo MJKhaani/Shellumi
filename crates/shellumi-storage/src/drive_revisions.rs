@@ -53,6 +53,56 @@ fn error(message: &str) -> StorageError {
 }
 
 impl HostStore {
+    /// Check and apply under one write transaction so an unattended sync
+    /// cannot replace edits committed during its outbound network round trip.
+    pub async fn apply_automatic_drive_snapshot(
+        &mut self,
+        pass: &str,
+        device_id: &str,
+        key: &shellumi_core::VaultKey,
+        baseline: &shellumi_core::SyncVault,
+        incoming: &shellumi_core::SyncVault,
+        still_enabled: impl Fn() -> Result<(), shellumi_core::SyncError>,
+    ) -> Result<ImportVaultSummary, StorageError> {
+        still_enabled()?;
+        if incoming.key_envelope != baseline.key_envelope
+            || incoming.cloud_state.as_ref().map(|state| &state.key)
+                != baseline.cloud_state.as_ref().map(|state| &state.key)
+        {
+            return Err(error("Drive contains a different vault unlock revision. Run manual sync to review that change."));
+        }
+        self.connection.execute("BEGIN IMMEDIATE", ()).await?;
+        let result = async {
+            let observed = self.export_vault_with_passwords(pass, device_id, key).await?;
+            let digests = |vault: &shellumi_core::SyncVault| {
+                vault.records.iter().map(|record| {
+                    Ok((record_id(record), payload_digest(record, pass, key)?))
+                }).collect::<Result<BTreeMap<_, _>, StorageError>>()
+            };
+            if baseline.vault_id != observed.vault_id
+                || baseline.key_envelope != observed.key_envelope
+                || baseline.encrypted_directory != observed.encrypted_directory
+                || digests(baseline)? != digests(&observed)?
+            {
+                return Err(error("Local vault changed during automatic sync. Local edits were kept; retry synchronization."));
+            }
+            still_enabled()?;
+            let summary = self.import_vault_in_transaction(pass, incoming).await?;
+            if !summary.errors.is_empty() {
+                return Err(error("Automatic Drive import had unresolved records. Run manual sync to review."));
+            }
+            still_enabled()?;
+            self.connection.execute("COMMIT", ()).await?;
+            Ok(summary)
+        }.await;
+        if result.is_err() {
+            if let Err(rollback) = self.connection.execute("ROLLBACK", ()).await {
+                tracing::warn!(%rollback, "Automatic Drive import rollback did not complete");
+            }
+        }
+        result
+    }
+
     async fn drive_cache(&self) -> Result<Option<Cache>, StorageError> {
         self.get_encrypted_vault_directory(&cache_id(self.vault_id().as_str()))
             .await?

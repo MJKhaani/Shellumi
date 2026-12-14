@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Add opt-in personal Google Drive sync at startup and at a configurable interval.
 - Integrate About Shellumi into Settings and give Shell Integration a clearer setup flow with an optional script preview.
 - Let eligible SSH panes start separate resource monitoring without reconnecting when the desktop client cannot share the foreground connection.
 - Fix the starter import layout, add a package Inspector for creation and editing, and use a searchable package picker in snippet forms.

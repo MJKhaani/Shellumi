@@ -300,6 +300,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn scheduled_drive_import_preserves_edits_made_during_transfer() {
+        let key = VaultKey::generate().unwrap();
+        let pass = hex::encode(key.expose_bytes());
+        let mut store = HostStore::open_with_key(":memory:", Some(&key))
+            .await
+            .unwrap();
+        let baseline = store
+            .export_vault_with_passwords(&pass, "fixture", &key)
+            .await
+            .unwrap();
+        let mut incoming = baseline.clone();
+        incoming.sign_publication(&key, vec![]).unwrap();
+        let group =
+            shellumi_core::HostGroup::new("Edited during transfer", None, None, &[]).unwrap();
+        store.add_group(&group).await.unwrap();
+        let result = store
+            .apply_automatic_drive_snapshot(&pass, "fixture", &key, &baseline, &incoming, || Ok(()))
+            .await;
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Local vault changed"));
+        assert!(store
+            .get_group("Edited during transfer")
+            .await
+            .unwrap()
+            .is_some());
+        assert!(store.connection.is_autocommit().unwrap());
+    }
+
+    #[tokio::test]
     async fn secondary_personal_vault_passwords_restore_without_the_default_vault() {
         let key = VaultKey::generate().unwrap();
         let pass = hex::encode(key.expose_bytes());
