@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Redesign Snippets as a searchable inventory with a compact Inspector and reusable, vault-synced JSON packages.
 - Read IOS XE platform memory without walking IOS pools, and keep CPU and network samples if the optional RAM probe stalls.
 - Use compact IOS XE port counters and stream past unrelated Cisco CLI output without filling the monitor buffer.
 - Keep Cisco background SSH connected when a resource sample is unrecognized, and distinguish output limits from parser failures.

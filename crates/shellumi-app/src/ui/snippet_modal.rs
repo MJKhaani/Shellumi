@@ -93,7 +93,9 @@ impl Shellumi {
                     .text_color(rgb(MacTheme::TEXT_PRIMARY))
                     .child(format!("Template: {}", modal.command_template)),
             );
-        modal_box = modal_box.child(template_card);
+        modal_box = modal_box
+            .child(template_card)
+            .child(self.render_live_snippet_targets(cx));
 
         // Variables fields
         let mut vars_list = div()
@@ -195,28 +197,6 @@ impl Shellumi {
             )
             .child(
                 div()
-                    .id("batch-from-snippet-modal-btn")
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(MacTheme::SEPARATOR))
-                    .bg(rgb(0x323236))
-                    .text_sm()
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                    .on_click(cx.listener({
-                        let snip_id = modal.snippet_id;
-                        move |app, _, _, cx| {
-                            app.dismiss_snippet_modal(cx);
-                            app.open_batch_modal(snip_id, cx);
-                        }
-                    }))
-                    .child("⚡ Multi-Host"),
-            )
-            .child(
-                div()
                     .id("apply-snippet-btn")
                     .px_4()
                     .py_1()
@@ -229,7 +209,7 @@ impl Shellumi {
                     .text_color(rgb(0xffffff))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(MacTheme::ACCENT_BLUE_HOVER)))
-                    .on_click(cx.listener(|app, _, _, cx| app.apply_snippet_modal(cx)))
+                    .on_click(cx.listener(|app, _, window, cx| app.apply_snippet_modal(window, cx)))
                     .child(if modal.execute {
                         "Run (↵)"
                     } else {

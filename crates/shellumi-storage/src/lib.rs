@@ -7445,6 +7445,48 @@ impl HostStore {
         Ok(rows as usize)
     }
 
+    /// Validate and import a snippet package without overwriting existing snippets.
+    pub async fn import_snippet_package(&mut self, json: &str) -> Result<usize, StorageError> {
+        Ok(self.import_snippet_transfer(json).await?.len())
+    }
+
+    async fn import_snippet_transfer(&mut self, json: &str) -> Result<Vec<Snippet>, StorageError> {
+        let snippets = shellumi_core::snippet::parse_snippet_transfer(json)
+            .map_err(StorageError::InvalidSnippet)?;
+        let vault = self.host_vault_id.as_str();
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .await?;
+        for snippet in &snippets {
+            let mut rows = tx
+                .query(
+                    "SELECT 1 FROM snippets WHERE vault_id = ?1 AND name = ?2 COLLATE NOCASE",
+                    (vault, snippet.name.as_str()),
+                )
+                .await?;
+            if rows.next().await?.is_some() {
+                tracing::debug!("Rejected snippet package with an existing snippet name");
+                return Err(StorageError::Serialization(
+                    "A snippet with an imported name already exists in this vault.".into(),
+                ));
+            }
+            drop(rows);
+            let name = validated_name(&snippet.name)?;
+            let tags = snippet.tags.join(",");
+            let vars = serde_json::to_string(&snippet.variables).map_err(|_| {
+                StorageError::Serialization("Unable to serialize snippet variables.".into())
+            })?;
+            tx.execute(
+                "INSERT INTO snippets (name, command, description, tags, variables, vault_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                (name, snippet.command.trim(), snippet.description.as_deref(), tags.as_str(), vars.as_str(), vault),
+            ).await?;
+        }
+        tx.commit().await?;
+        tracing::debug!(count = snippets.len(), "Imported validated snippet package");
+        Ok(snippets)
+    }
+
     pub async fn add_snippet(&mut self, snippet: &Snippet) -> Result<i64, StorageError> {
         let name = validated_name(&snippet.name)?;
         let command = snippet.command.trim();
@@ -12611,6 +12653,29 @@ mod tests {
         // Rollback unknown snapshot fails with SnapshotNotFound
         let err = store.rollback_snapshot("non-existent-id", "pass").await;
         assert!(matches!(err, Err(StorageError::SnapshotNotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn encrypted_vault_sync_keeps_named_snippet_package_membership() {
+        use shellumi_core::snippet::{export_snippet_package, snippet_package_name};
+        let mut source = HostStore::open(":memory:").await.unwrap();
+        let snippet = Snippet::new("Show path", "pwd", None, &["system".into()]).unwrap();
+        let json = export_snippet_package("Linux, Ops", &[snippet]).unwrap();
+        assert_eq!(source.import_snippet_package(&json).await.unwrap(), 1);
+        let encrypted = source
+            .export_vault_with_iterations("fixture-vault-passphrase", "fixture", 1000)
+            .await
+            .unwrap();
+        let mut received = HostStore::open(":memory:").await.unwrap();
+        received
+            .import_vault("fixture-vault-passphrase", &encrypted)
+            .await
+            .unwrap();
+        let snippets = received.list_snippets().await.unwrap();
+        assert_eq!(
+            snippet_package_name(&snippets[0].tags).as_deref(),
+            Some("Linux, Ops")
+        );
     }
 
     #[tokio::test]

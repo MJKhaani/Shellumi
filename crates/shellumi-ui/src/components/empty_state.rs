@@ -1,15 +1,32 @@
 //! Centered, reusable empty inventory state.
 use crate::theme::{rgb, text_primary, text_secondary, ShellumiTheme};
-use gpui::{div, prelude::*, px, Div, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, AnyElement, Div, FontWeight, SharedString};
 
 pub fn empty_state(
     icon: impl IntoElement,
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
 ) -> Div {
+    empty_state_content(icon, title, detail, None).h_full()
+}
+
+pub fn empty_state_with_action(
+    icon: impl IntoElement,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    action: Option<AnyElement>,
+) -> Div {
+    empty_state_content(icon, title, detail, action).flex_1()
+}
+
+fn empty_state_content(
+    icon: impl IntoElement,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    action: Option<AnyElement>,
+) -> Div {
     div()
         .w_full()
-        .h_full()
         .min_h(px(120.0))
         .flex()
         .flex_col()
@@ -42,8 +59,10 @@ pub fn empty_state(
             div()
                 .w_full()
                 .max_w(px(300.0))
+                .flex_shrink_0()
                 .text_xs()
                 .text_color(text_secondary())
                 .child(detail.into()),
         )
+        .children(action.map(|action| div().flex_shrink_0().mt_1().child(action)))
 }

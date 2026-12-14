@@ -2436,10 +2436,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     };
 
                     for s in snippets {
-                        let tags = if s.tags.is_empty() {
+                        let visible_tags = shellumi_core::snippet::visible_snippet_tags(&s.tags);
+                        let tags = if visible_tags.is_empty() {
                             "-".to_string()
                         } else {
-                            s.tags.join(",")
+                            visible_tags.join(",")
                         };
                         let var_count = s.variables.len();
                         let desc = s.description.as_deref().unwrap_or("-");
@@ -2471,12 +2472,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
                             "Description: {}",
                             s.description.as_deref().unwrap_or("(none)")
                         );
+                        let visible_tags = shellumi_core::snippet::visible_snippet_tags(&s.tags);
+                        if let Some(package) = shellumi_core::snippet::snippet_package_name(&s.tags)
+                        {
+                            println!("Package:     {package}");
+                        }
                         println!(
                             "Tags:        {}",
-                            if s.tags.is_empty() {
+                            if visible_tags.is_empty() {
                                 "(none)".to_string()
                             } else {
-                                s.tags.join(", ")
+                                visible_tags.join(", ")
                             }
                         );
                         println!("Command:     {}", s.command);

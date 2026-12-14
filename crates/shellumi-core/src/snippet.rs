@@ -277,9 +277,216 @@ pub fn parse_snippets_json(json_str: &str) -> Result<Vec<Snippet>, SnippetError>
     serde_json::from_str(json_str).map_err(|e| SnippetError::Deserialization(e.to_string()))
 }
 
+const SNIPPET_METADATA_PREFIX: &str = "__shellumi_";
+const SNIPPET_PACKAGE_PREFIX: &str = "__shellumi_package_v1:";
+const PACKAGE_FILE_LIMIT: usize = 4 * 1024 * 1024;
+const PACKAGE_SNIPPET_LIMIT: usize = 512;
+
+fn package_name(name: &str) -> Result<&str, SnippetError> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+        return Err(SnippetError::InvalidName);
+    }
+    Ok(name)
+}
+
+pub fn snippet_package_name(tags: &[String]) -> Option<String> {
+    tags.iter().find_map(|tag| {
+        let suffix = tag.strip_prefix(SNIPPET_PACKAGE_PREFIX)?;
+        if suffix.len() > 256 {
+            return None;
+        }
+        let name = String::from_utf8(hex::decode(suffix).ok()?).ok()?;
+        Some(package_name(&name).ok()?.to_owned())
+    })
+}
+
+pub fn visible_snippet_tags(tags: &[String]) -> Vec<String> {
+    tags.iter()
+        .filter(|tag| !tag.starts_with(SNIPPET_METADATA_PREFIX))
+        .cloned()
+        .collect()
+}
+
+pub fn assign_snippet_package(
+    tags: &mut Vec<String>,
+    name: Option<&str>,
+) -> Result<(), SnippetError> {
+    let name = name.map(package_name).transpose()?;
+    tags.retain(|tag| !tag.starts_with(SNIPPET_PACKAGE_PREFIX));
+    if let Some(name) = name {
+        tags.push(format!("{SNIPPET_PACKAGE_PREFIX}{}", hex::encode(name)));
+    }
+    Ok(())
+}
+
+/// A portable package does not contain vault references or execution targets.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnippetPackage {
+    version: u32,
+    pub name: String,
+    pub snippets: Vec<Snippet>,
+}
+
+fn validated_package(mut package: SnippetPackage) -> Result<SnippetPackage, SnippetError> {
+    if package.version != 1 {
+        return Err(SnippetError::Deserialization(
+            "unsupported snippet package version".into(),
+        ));
+    }
+    package.name = package_name(&package.name)?.to_owned();
+    if package.snippets.is_empty() || package.snippets.len() > PACKAGE_SNIPPET_LIMIT {
+        return Err(SnippetError::Deserialization(
+            "snippet packages must contain 1–512 snippets".into(),
+        ));
+    }
+    let mut names = std::collections::HashSet::new();
+    for original in &mut package.snippets {
+        if original.command.len() > 64 * 1024
+            || original.name.len() > 256
+            || original
+                .command
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            || original.tags.len() > 64
+            || original.tags.iter().any(|tag| {
+                tag.len() > 256 || tag.contains(',') || tag.chars().any(char::is_control)
+            })
+        {
+            return Err(SnippetError::Deserialization(
+                "snippet exceeds package field limits".into(),
+            ));
+        }
+        let mut validated = Snippet::new(
+            &original.name,
+            &original.command,
+            original.description.clone(),
+            &visible_snippet_tags(&original.tags),
+        )
+        .map_err(|_| SnippetError::Deserialization("invalid snippet template in package".into()))?;
+        if !names.insert(validated.name.to_lowercase()) {
+            return Err(SnippetError::Deserialization(
+                "duplicate snippet name in package".into(),
+            ));
+        }
+        if original.variables.len() > 128 || validated.variables.len() > 128 {
+            return Err(SnippetError::Deserialization(
+                "too many snippet variables".into(),
+            ));
+        }
+        for variable in &mut validated.variables {
+            if let Some(saved) = original
+                .variables
+                .iter()
+                .find(|item| item.name == variable.name)
+            {
+                variable.is_secret |= saved.is_secret;
+                variable.description.clone_from(&saved.description);
+            }
+            if variable.is_secret {
+                // A default embedded in the shell template would still leak
+                // via command, so refuse to serialize/import that package.
+                if original
+                    .command
+                    .split("{{")
+                    .skip(1)
+                    .filter_map(|token| token.split_once("}}"))
+                    .any(|(token, _)| {
+                        token
+                            .split_once(":-")
+                            .is_some_and(|(name, _)| name.trim() == variable.name)
+                    })
+                {
+                    return Err(SnippetError::Serialization(
+                        "remove inline secret defaults before sharing a snippet package".into(),
+                    ));
+                }
+                variable.default_value = None;
+            }
+        }
+        *original = validated;
+    }
+    Ok(package)
+}
+
+pub fn export_snippet_package(name: &str, snippets: &[Snippet]) -> Result<String, SnippetError> {
+    let package = validated_package(SnippetPackage {
+        version: 1,
+        name: name.to_owned(),
+        snippets: snippets.to_vec(),
+    })?;
+    let json = serde_json::to_string_pretty(&package)
+        .map_err(|_| SnippetError::Serialization("unable to serialize package".into()))?;
+    if json.len() > PACKAGE_FILE_LIMIT {
+        return Err(SnippetError::Serialization(
+            "snippet package exceeds 4 MiB".into(),
+        ));
+    }
+    Ok(json)
+}
+
+pub fn parse_snippet_package(json: &str) -> Result<SnippetPackage, SnippetError> {
+    if json.len() > PACKAGE_FILE_LIMIT {
+        return Err(SnippetError::Deserialization(
+            "snippet package exceeds 4 MiB".into(),
+        ));
+    }
+    let package = serde_json::from_str(json)
+        .map_err(|_| SnippetError::Deserialization("invalid snippet package JSON".into()))?;
+    validated_package(package)
+}
+
+/// Validate both supported transfer formats and attach only local package metadata.
+pub fn parse_snippet_transfer(json: &str) -> Result<Vec<Snippet>, SnippetError> {
+    if json.len() > PACKAGE_FILE_LIMIT {
+        return Err(SnippetError::Deserialization(
+            "snippet package exceeds 4 MiB".into(),
+        ));
+    }
+    if json.trim_start().starts_with('[') {
+        let snippets = parse_snippets_json(json)
+            .map_err(|_| SnippetError::Deserialization("invalid legacy snippet JSON".into()))?;
+        if snippets.is_empty() {
+            return Ok(snippets);
+        }
+        return Ok(validated_package(SnippetPackage {
+            version: 1,
+            name: "Legacy import".into(),
+            snippets,
+        })?
+        .snippets);
+    }
+    let mut package = parse_snippet_package(json)?;
+    for snippet in &mut package.snippets {
+        assign_snippet_package(&mut snippet.tags, Some(&package.name))?;
+    }
+    Ok(package.snippets)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_package_strips_targets_and_secret_defaults() {
+        let mut snippet = Snippet::new("List", "printf {{token}}", None, &["safe".into()]).unwrap();
+        assign_snippet_package(&mut snippet.tags, Some("Réseau, Fleet")).unwrap();
+        snippet.tags.push("__shellumi_target_v1:private".into());
+        snippet.variables[0].default_value = Some("private-secret".into());
+        let json = export_snippet_package("Réseau, Fleet", &[snippet]).unwrap();
+        assert!(!json.contains("private"));
+        let imported = parse_snippet_transfer(&json).unwrap();
+        assert_eq!(
+            snippet_package_name(&imported[0].tags).as_deref(),
+            Some("Réseau, Fleet")
+        );
+        assert_eq!(visible_snippet_tags(&imported[0].tags), ["safe"]);
+        assert_eq!(imported[0].variables[0].default_value, None);
+        let unsafe_template =
+            Snippet::new("Unsafe", "printf {{token:-do_not_share}}", None, &[]).unwrap();
+        assert!(export_snippet_package("Fleet", &[unsafe_template]).is_err());
+    }
 
     #[test]
     fn validates_snippet_creation_and_rejections() {

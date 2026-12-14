@@ -328,6 +328,9 @@ impl Shellumi {
             self.inspector_coordinator.invalidate_scope();
             self.hosts = HostState::Loaded(Vec::new());
             self.snippets.clear();
+            self.desktop.snippet_package = None;
+            self.desktop.selected_snippet = None;
+            self.snippet_targets = Default::default();
             self.workspaces.clear();
             self.identities.clear();
         }

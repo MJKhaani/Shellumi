@@ -82,13 +82,19 @@ fn starters() -> Result<Vec<Snippet>, StorageError> {
     STARTER_COLLECTION
         .iter()
         .map(|(shell, name, command, description)| {
-            Snippet::new(
+            let mut snippet = Snippet::new(
                 format!("{shell}: {name}"),
                 *command,
                 Some((*description).into()),
                 &["Starter".into(), (*shell).into()],
             )
-            .map_err(StorageError::InvalidSnippet)
+            .map_err(StorageError::InvalidSnippet)?;
+            shellumi_core::snippet::assign_snippet_package(
+                &mut snippet.tags,
+                Some("Starter commands"),
+            )
+            .map_err(StorageError::InvalidSnippet)?;
+            Ok(snippet)
         })
         .collect()
 }

@@ -79,6 +79,8 @@ shellumi-cli <database-path> sftp queue <upload|download> <local-path> <remote-p
 
 ## 6. Snippets & Batch Execution
 
+`snippet show` lists the package name when set. Package import/export and target preferences are desktop workflows.
+
 ```text
 shellumi-cli <database-path> snippet list [--tag <tag>] [--search <query>]
 shellumi-cli <database-path> snippet add <name> <command> [--description <desc>] [--tags <tag1,tag2>]

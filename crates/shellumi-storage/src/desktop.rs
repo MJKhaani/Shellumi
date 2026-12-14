@@ -647,27 +647,8 @@ pub async fn execute_scoped_with_key(
         }
         Command::SavePreferences(prefs) => prefs.save(Path::new(database))?,
         Command::ImportSnippets(json) => {
-            let snippets: Vec<Snippet> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-            // Validate the entire package before mutating storage.
-            let snippets = snippets
-                .into_iter()
-                .map(|s| Snippet::new(s.name, s.command, s.description, &s.tags))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?;
-            store
-                .connection
-                .execute("BEGIN IMMEDIATE", ())
-                .await
-                .map_err(|e| e.to_string())?;
-            for snippet in &snippets {
-                if let Err(error) = store.add_snippet(snippet).await {
-                    let _ = store.connection.execute("ROLLBACK", ()).await;
-                    return Err(error.to_string());
-                }
-            }
-            store
-                .connection
-                .execute("COMMIT", ())
+            let snippets = store
+                .import_snippet_transfer(&json)
                 .await
                 .map_err(|e| e.to_string())?;
             if is_remote {
@@ -708,6 +689,33 @@ pub async fn execute_scoped_with_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn snippet_package_import_does_not_replace_an_existing_snippet() {
+        use shellumi_core::snippet::{export_snippet_package, snippet_package_name};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("packages.db");
+        let path = file.to_str().unwrap();
+        let first = Snippet::new("First", "pwd", None, &[]).unwrap();
+        let json = export_snippet_package("Tools", std::slice::from_ref(&first)).unwrap();
+        execute(path, Command::ImportSnippets(json)).await.unwrap();
+        let refreshed = execute(path, Command::Refresh).await.unwrap();
+        assert_eq!(
+            snippet_package_name(&refreshed.snippets[0].tags).as_deref(),
+            Some("Tools")
+        );
+        let second = Snippet::new("New", "uptime", None, &[]).unwrap();
+        let collision = export_snippet_package("Other", &[second, first]).unwrap();
+        assert!(execute(path, Command::ImportSnippets(collision))
+            .await
+            .is_err());
+        let refreshed = execute(path, Command::Refresh).await.unwrap();
+        assert_eq!(refreshed.snippets.len(), 1);
+        assert_eq!(
+            snippet_package_name(&refreshed.snippets[0].tags).as_deref(),
+            Some("Tools")
+        );
+    }
+
     #[tokio::test]
     async fn desktop_edits_survive_reopen_and_invalid_packages_do_not_partially_import() {
         let dir = tempfile::tempdir().unwrap();

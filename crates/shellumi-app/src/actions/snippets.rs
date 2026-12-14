@@ -56,7 +56,7 @@ impl Shellumi {
                         app.desktop.message = Some(if count == 0 {
                             "Starter snippets weren’t imported because this vault already has snippets.".into()
                         } else {
-                            app.desktop.snippet_tag = None;
+                            app.desktop.snippet_package = None;
                             if app.page == Some("Snippets") {
                                 app.desktop.search.update(cx, |input, cx| input.set_value("", cx));
                             }
@@ -91,7 +91,7 @@ impl Shellumi {
             return;
         };
 
-        if !snippet.variables.is_empty() {
+        if execute || !snippet.variables.is_empty() {
             self.open_snippet_modal(&snippet, execute, cx);
             return;
         }
@@ -106,6 +106,9 @@ impl Shellumi {
         let Some(pane) = tab.panes.get_mut(active_pane_idx) else {
             return;
         };
+        if pane.vault_id != self.active_vault_id || self.unlock_vault_modal.is_some() {
+            return;
+        }
         if pane.protects_interactive_input() {
             pane.message = Some("Snippets are disabled for this protected terminal.".into());
             cx.notify();
@@ -117,10 +120,10 @@ impl Shellumi {
 
         let params = std::collections::HashMap::new();
         if let Ok(cmd) = shellumi_core::render_command(&snippet.command, &params) {
-            let bytes = if execute {
-                format!("{cmd}\r").into_bytes()
-            } else {
-                cmd.into_bytes()
+            let Ok(bytes) = snippet_paste_bytes(&cmd) else {
+                pane.message = Some("Paste only accepts a single line without control characters. Use the preview to run scripts.".into());
+                cx.notify();
+                return;
             };
             match session.input(bytes) {
                 Ok(()) => {}
@@ -169,16 +172,9 @@ impl Shellumi {
             })
             .collect();
 
-        let (target_pane_id, target_session_generation) = self
-            .active_tab_idx
-            .and_then(|i| self.tabs.get(i))
-            .and_then(|tab| {
-                let idx = tab.active_pane_idx.min(tab.panes.len().saturating_sub(1));
-                tab.panes
-                    .get(idx)
-                    .map(|p| (Some(p.id), p.session_generation))
-            })
-            .unwrap_or((None, 0));
+        self.load_snippet_target_preferences(snippet.id, cx);
+        let (target_pane_id, target_session_generation) =
+            self.default_snippet_pane(snippet.id).unzip();
 
         self.snippet_modal = Some(SnippetModalState {
             snippet_id: snippet.id,
@@ -188,7 +184,8 @@ impl Shellumi {
             variables,
             error: None,
             target_pane_id,
-            target_session_generation,
+            target_session_generation: target_session_generation.unwrap_or_default(),
+            target_vault_generation: self.vault_load_generation,
             target_vault_id: self.active_vault_id.clone(),
         });
         cx.notify();
@@ -199,7 +196,7 @@ impl Shellumi {
         cx.notify();
     }
 
-    pub(crate) fn apply_snippet_modal(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn apply_snippet_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(modal) = &self.snippet_modal else {
             return;
         };
@@ -230,7 +227,10 @@ impl Shellumi {
                 };
                 let target_gen = modal.target_session_generation;
                 let target_vault = modal.target_vault_id.clone();
-                if self.active_vault_id != target_vault {
+                if self.active_vault_id != target_vault
+                    || self.vault_load_generation != modal.target_vault_generation
+                    || self.unlock_vault_modal.is_some()
+                {
                     if let Some(m) = &mut self.snippet_modal {
                         m.error =
                             Some("Active vault changed; snippet execution aborted.".to_string());
@@ -238,17 +238,25 @@ impl Shellumi {
                     cx.notify();
                     return;
                 }
-                let Some(pane) = self.tabs.iter_mut().flat_map(|t| &mut t.panes).find(|p| {
-                    p.id == target_pane_id
-                        && p.session_generation == target_gen
-                        && p.vault_id == target_vault
-                }) else {
+                let Some((tab_idx, pane_idx)) =
+                    self.tabs.iter().enumerate().find_map(|(idx, tab)| {
+                        tab.panes
+                            .iter()
+                            .position(|pane| {
+                                pane.id == target_pane_id
+                                    && pane.session_generation == target_gen
+                                    && pane.vault_id == target_vault
+                            })
+                            .map(|pane| (idx, pane))
+                    })
+                else {
                     if let Some(m) = &mut self.snippet_modal {
                         m.error = Some("Target terminal session is no longer active; snippet execution aborted.".to_string());
                     }
                     cx.notify();
                     return;
                 };
+                let pane = &mut self.tabs[tab_idx].panes[pane_idx];
                 if pane.protects_interactive_input() {
                     if let Some(modal) = &mut self.snippet_modal {
                         modal.error =
@@ -268,19 +276,39 @@ impl Shellumi {
                 let bytes = if execute {
                     format!("{cmd}\r").into_bytes()
                 } else {
-                    cmd.into_bytes()
+                    match snippet_paste_bytes(&cmd) {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            if let Some(m) = &mut self.snippet_modal {
+                                m.error = Some(error.into());
+                            }
+                            cx.notify();
+                            return;
+                        }
+                    }
                 };
-                match session.input(bytes) {
-                    Ok(()) => {}
+                let delivered = match session.input(bytes) {
+                    Ok(()) => true,
                     Err(crate::session::SessionInputError::Closed) => {
                         pane.message = Some("Session closed.".to_string());
                         pane.session = None;
+                        false
                     }
                     Err(error) => {
                         pane.message = Some(error.to_string());
+                        false
                     }
+                };
+                if delivered {
+                    self.snippet_modal = None;
+                    if execute {
+                        self.tabs[tab_idx].active_pane_idx = pane_idx;
+                        self.select_tab(Some(tab_idx), window, cx);
+                    }
+                } else if let Some(modal) = &mut self.snippet_modal {
+                    modal.error =
+                        Some("Could not deliver the snippet to the selected terminal.".into());
                 }
-                self.snippet_modal = None;
                 cx.notify();
             }
             Err(err) => {
@@ -289,6 +317,29 @@ impl Shellumi {
                     cx.notify();
                 }
             }
+        }
+    }
+}
+
+fn snippet_paste_bytes(command: &str) -> Result<Vec<u8>, &'static str> {
+    if command.chars().any(char::is_control) {
+        return Err("Paste only accepts a single line without control characters. Use the preview to run scripts.");
+    }
+    Ok(command.as_bytes().to_vec())
+}
+
+#[cfg(test)]
+mod snippet_paste_tests {
+    use super::snippet_paste_bytes;
+
+    #[test]
+    fn paste_only_never_sends_line_endings_or_terminal_controls() {
+        assert_eq!(
+            snippet_paste_bytes("echo سلام").unwrap(),
+            "echo سلام".as_bytes()
+        );
+        for command in ["echo a\necho b", "echo a\r", "echo a\t", "echo a\x1b[201~"] {
+            assert!(snippet_paste_bytes(command).is_err());
         }
     }
 }

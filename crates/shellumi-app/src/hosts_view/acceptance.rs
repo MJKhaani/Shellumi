@@ -212,8 +212,65 @@ fn verify_remote_desktop_inspector_footer(cx: &mut App) {
         .unwrap();
 }
 
+#[derive(Default)]
+struct SnippetEmptyActionFixture {
+    measured: std::rc::Rc<std::cell::RefCell<Vec<Bounds<gpui::Pixels>>>>,
+}
+
+impl Render for SnippetEmptyActionFixture {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let measured = self.measured.clone();
+        div().w(px(230.0)).h(px(210.0)).flex().flex_col().child(
+            shellumi_ui::components::empty_state::empty_state_with_action(
+                div().size(px(24.0)),
+                "No snippets yet",
+                "Start with 12 read-only commands for PowerShell, CMD, Bash, and Zsh. Importing won’t run them.",
+                Some(AppButton::new("fixture-starter-import", "Import starter snippets", ButtonVariant::Secondary).into_any_element()),
+            )
+            .on_children_prepainted(move |bounds, _, _| {
+                *measured.borrow_mut() = bounds.to_vec();
+            }),
+        )
+    }
+}
+
+fn verify_snippet_empty_action(cx: &mut App) {
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(310.0), px(240.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| SnippetEmptyActionFixture::default()),
+        )
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |fixture, window, _| {
+            let bounds = fixture.measured.borrow();
+            assert_eq!(bounds.len(), 4);
+            assert!(
+                bounds[2].size.height > px(20.0),
+                "fixture must actually wrap the copy"
+            );
+            assert!(
+                bounds[2].bottom() <= bounds[3].top(),
+                "action must not cover the description"
+            );
+            println!("SNIPPETS_EMPTY_ACTION_DOES_NOT_OVERLAP");
+            window.remove_window();
+        })
+        .unwrap();
+}
+
 pub fn verify_inventory_toolbar_layout(cx: &mut App) {
     verify_remote_desktop_inspector_footer(cx);
+    verify_snippet_empty_action(cx);
     let handle = cx
         .open_window(
             WindowOptions {

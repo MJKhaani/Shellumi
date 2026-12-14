@@ -4,7 +4,7 @@
 
 ---
 
-Snippets are reusable, parameterized command templates stored inside your encrypted vault (`SavedSnippet`). They can be run in an active terminal, pasted without executing, attached as a host **Startup Snippet**, or executed across multiple hosts via `BatchExecutionPlan`.
+Snippets are reusable, parameterized command templates stored inside your encrypted vault (`SavedSnippet`). Open an existing terminal and use **Review and run…** to check the command and its target before sending it.
 
 ## Prerequisites & Access
 
@@ -13,11 +13,41 @@ Snippets are reusable, parameterized command templates stored inside your encryp
 
 ---
 
+## Browse and share packages
+
+Snippets uses the same grid/list switch, search, and right-hand Inspector as the
+other vault views. Package cards appear above the snippets. Select one to
+browse its contents, or select **All snippets** to clear the filter. Ordinary
+tags remain separate from packages.
+
+1. Create or edit a snippet and enter a **Package** name. Matching names group
+   snippets together; a package exists once it contains at least one snippet.
+2. Select a package and use **Export selected package as JSON** in the toolbar.
+   Review your scripts for hard-coded credentials before exporting: the file
+   is not encrypted. Shellumi excludes vault/host references and declared
+   secret defaults, and refuses a package with inline secret defaults.
+3. Use **Import snippet package** and select a Shellumi package JSON file.
+   Import does not run commands or overwrite existing snippets. It is not a
+   Termius-account transfer and does not import your credentials.
+4. Packages and their membership are carried by the same encrypted personal
+   vault snapshot as snippets when Google Drive sync is enabled. No separate
+   package sync switch is required. Shared Server vault support depends on its
+   snippet sync capabilities; this is not cross-device acceptance of Server.
+
+## Save targets
+
+Open a saved snippet in **Snippets** and choose **Add targets** in the
+Inspector. Select saved terminal hosts and save. This does not connect to them
+or run anything. In **Review and run…**, choose one already-open terminal pane;
+matching saved targets appear first. Check both the command and selected pane
+before selecting **Run**. Targets are encrypted device-local preferences for
+unlocked personal vaults. They are not included in JSON packages or synced.
+
 ## Import the starter collection
 
 When an unlocked personal vault has no snippets, open **Snippets → Import starter snippets**. The optional collection adds three read-only commands each for **PowerShell**, **CMD**, **Bash**, and **Zsh**. None run on import. Choose the entry for the shell you are actually using; the pack is not filtered by operating system.
 
-Imported commands are ordinary editable snippets in the active vault, tagged **Starter** and by shell. The button hides when the vault has snippets (even if a search finds none). Import does not overwrite existing snippets and is not offered in Shellumi Server vaults.
+Imported commands are ordinary editable snippets in the active vault, grouped in **Starter commands** and tagged by shell. The button hides when the vault has snippets (even if a search finds none). Import does not overwrite existing snippets and is not offered in Shellumi Server vaults.
 
 ## Step-by-Step: Creating & Parameterizing Snippets
 

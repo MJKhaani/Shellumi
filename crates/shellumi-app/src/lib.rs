@@ -74,6 +74,7 @@ mod native_clipboard;
 pub mod session;
 mod sftp_controller;
 mod sftp_editor;
+mod snippet_targets;
 mod winrm_host_options;
 pub use sftp_editor::{
     byte_to_utf16, range_from_utf16, range_to_utf16, utf16_to_byte, CodeEditorView,
@@ -493,6 +494,7 @@ struct SnippetModalState {
     error: Option<String>,
     target_pane_id: Option<u64>,
     target_session_generation: u64,
+    target_vault_generation: u64,
     target_vault_id: String,
 }
 
@@ -897,6 +899,7 @@ pub(crate) struct SnippetFormState {
     pub(crate) description: Entity<TextInput>,
     pub(crate) command: Entity<TextInput>,
     pub(crate) tags: Entity<TextInput>,
+    pub(crate) package: Entity<TextInput>,
     pub(crate) error: Option<String>,
     pub(crate) saving: bool,
 }
@@ -1041,6 +1044,7 @@ struct Shellumi {
     drive_consent: Option<(String, bool)>,
     conflict_modal: Option<ConflictModalState>,
     snippet_modal: Option<SnippetModalState>,
+    snippet_targets: snippet_targets::SnippetTargetState,
     batch_modal: Option<BatchModalState>,
     command_palette: Option<CommandPaletteState>,
     sync_scheduler: shellumi_core::SyncScheduler,
@@ -2695,6 +2699,7 @@ impl Shellumi {
             drive_consent: None,
             conflict_modal: None,
             snippet_modal: None,
+            snippet_targets: Default::default(),
             batch_modal: None,
             command_palette: None,
             sync_scheduler: shellumi_core::SyncScheduler::default(),

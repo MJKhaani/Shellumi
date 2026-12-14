@@ -1,5 +1,10 @@
-//! Desktop snippets page.
+//! Desktop Snippets inventory. Editing and execution live in the Inspector.
 use super::*;
+use crate::ui::icon::{Icon, IconName};
+use crate::ui::inspector::InspectorMode;
+use shellumi_core::snippet::{export_snippet_package, snippet_package_name, visible_snippet_tags};
+use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use shellumi_ui::components::empty_state::{empty_state, empty_state_with_action};
 
 impl Shellumi {
     pub(super) fn snippets_page(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -8,9 +13,40 @@ impl Shellumi {
             inventory_text_cell,
         };
         let list_mode = self.desktop.snippets_list;
-        use crate::ui::icon::{Icon, IconName};
-        use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
-
+        let query = self.desktop.search.read(cx).value().trim().to_lowercase();
+        let mut packages = std::collections::BTreeMap::<String, usize>::new();
+        for snippet in &self.snippets {
+            if let Some(package) = snippet_package_name(&snippet.tags) {
+                *packages.entry(package).or_default() += 1;
+            }
+        }
+        let active_package = self
+            .desktop
+            .snippet_package
+            .as_deref()
+            .filter(|name| packages.contains_key(*name));
+        let mut action_right = action_group()
+            .child(
+                div()
+                    .w(px(220.0))
+                    .min_w_0()
+                    .child(self.desktop.search.clone()),
+            )
+            .child(
+                icon_button("import-snippets", "import", "Import snippet package")
+                    .on_click(cx.listener(|app, _, _, cx| app.pick_snippet_package(cx))),
+            );
+        if let Some(name) = active_package {
+            let name = name.to_owned();
+            action_right = action_right.child(
+                icon_button(
+                    "export-snippets",
+                    "export",
+                    "Export selected package as JSON",
+                )
+                .on_click(cx.listener(move |app, _, _, cx| app.save_snippet_package(&name, cx))),
+            );
+        }
         let action_bar = inventory_toolbar(
             "snippets-action-bar",
             AppButton::responsive_toolbar(
@@ -22,398 +58,165 @@ impl Shellumi {
                 false,
             )
             .on_click(cx.listener(|app, _, _, cx| {
-                app.open_snippet_inspector_mode(
-                    None,
-                    crate::ui::inspector::InspectorMode::Create,
-                    cx,
-                );
+                app.open_snippet_inspector_mode(None, InspectorMode::Create, cx);
             })),
-            action_group()
-                .child(
-                    icon_button("import-snippets", "import", "Import snippet package").on_click(
-                        cx.listener(|app, _, _, cx| {
-                            app.edit_library_item(EditorKind::Import, None, cx)
-                        }),
-                    ),
-                )
-                .child(inventory_view_toggle(
-                    "snippets-view-toggle",
-                    list_mode,
-                    crate::app_appearance::InventorySection::Snippets,
-                    cx,
-                )),
+            action_right.child(inventory_view_toggle(
+                "snippets-view-toggle",
+                list_mode,
+                crate::app_appearance::InventorySection::Snippets,
+                cx,
+            )),
         );
-        let mut packages = panel()
-            .w(px(150.0))
-            .min_w(px(110.0))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(
-                        if let Some(p) = crate::resolve_icon_path("tags", false, 32) {
-                            div()
-                                .w(px(14.0))
-                                .h(px(14.0))
-                                .child(gpui::img(p).size_full())
-                                .into_any_element()
-                        } else {
-                            div().into_any_element()
-                        },
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                            .child("PACKAGES"),
-                    ),
-            )
-            .child(
-                button("all-snippets", "All snippets")
-                    .bg(if self.desktop.snippet_tag.is_none() {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(MacTheme::INPUT_BG)
-                    })
-                    .text_color(if self.desktop.snippet_tag.is_none() {
-                        rgb(0xffffff)
-                    } else {
-                        rgb(MacTheme::TEXT_PRIMARY)
-                    })
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.desktop.snippet_tag = None;
-                        cx.notify();
-                    })),
-            );
-        let mut tags: Vec<_> = self.snippets.iter().flat_map(|s| s.tags.iter()).collect();
-        tags.sort();
-        tags.dedup();
-        for (index, tag) in tags.iter().enumerate() {
-            let tag = (*tag).clone();
-            let selected_tag = tag.clone();
-            let is_sel = self.desktop.snippet_tag.as_deref() == Some(&tag);
-            packages = packages.child(
-                button(("snippet-tag", index), tag)
-                    .bg(if is_sel {
-                        rgb(MacTheme::ACCENT_BLUE)
-                    } else {
-                        rgb(MacTheme::INPUT_BG)
-                    })
-                    .text_color(if is_sel {
-                        rgb(0xffffff)
-                    } else {
-                        rgb(MacTheme::TEXT_PRIMARY)
-                    })
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.desktop.snippet_tag = Some(selected_tag.clone());
-                        cx.notify();
-                    })),
-            );
-        }
-        let query = self.desktop.search.read(cx).value().trim().to_lowercase();
-        let snippets: Vec<_> = self
-            .snippets
-            .iter()
-            .filter(|s| {
-                self.desktop
-                    .snippet_tag
-                    .as_ref()
-                    .is_none_or(|tag| s.tags.contains(tag))
-                    && (query.is_empty()
-                        || s.name.to_lowercase().contains(&query)
-                        || s.command.to_lowercase().contains(&query))
-            })
-            .collect();
-        let selected = snippets
-            .iter()
-            .copied()
-            .find(|s| Some(s.id) == self.desktop.selected_snippet)
-            .or_else(|| snippets.first().copied());
+
         let mut collection = if list_mode {
-            inventory_table(&["NAME", "TAGS"])
+            inventory_table(&["NAME", "PACKAGE", "TAGS"])
         } else {
             inventory_grid()
         };
-        for snippet in snippets {
+        let mut matched = 0;
+        for snippet in &self.snippets {
+            let package = snippet_package_name(&snippet.tags);
+            let tags = visible_snippet_tags(&snippet.tags).join(" · ");
+            if active_package.is_some_and(|active| package.as_deref() != Some(active))
+                || (!query.is_empty()
+                    && !snippet.name.to_lowercase().contains(&query)
+                    && !snippet.command.to_lowercase().contains(&query)
+                    && !snippet
+                        .description
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_lowercase()
+                        .contains(&query)
+                    && !package
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_lowercase()
+                        .contains(&query)
+                    && !tags.to_lowercase().contains(&query))
+            {
+                continue;
+            }
+            matched += 1;
             let id = snippet.id;
-            let is_sel = selected.is_some_and(|s| s.id == id);
-            let tags = snippet.tags.join(" · ");
+            let selected = self.desktop.selected_snippet == Some(id);
+            let open = cx.listener(move |app, _, _, cx| {
+                app.open_snippet_inspector_mode(Some(id), InspectorMode::View, cx);
+                if app.inspector_coordinator.is_open() {
+                    app.desktop.selected_snippet = Some(id);
+                }
+                cx.notify();
+            });
+            let name = snippet.name.clone();
             if list_mode {
                 collection = collection.child(
-                    inventory_table_row(is_sel)
+                    inventory_table_row(selected)
                         .id(("snippet-table-row", id as u64))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.desktop.selected_snippet = Some(id);
-                            cx.notify();
-                        }))
-                        .child(inventory_name_cell("edit", snippet.name.clone()))
+                        .on_click(open)
+                        .child(inventory_name_cell("snippets", name))
+                        .child(inventory_text_cell(package.unwrap_or_else(|| "—".into())))
                         .child(inventory_text_cell(tags)),
                 );
             } else {
+                let detail = snippet
+                    .description
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .or(package)
+                    .unwrap_or(tags);
                 collection = collection.child(
-                    div()
-                        .id(("snippet-grid-card", id as u64))
-                        .w(px(230.0))
-                        .max_w_full()
-                        .min_w_0()
-                        .flex_shrink_0()
-                        .p_3()
-                        .rounded_xl()
-                        .border_1()
-                        .border_color(rgb(if is_sel {
-                            MacTheme::ACCENT_BLUE
-                        } else {
-                            MacTheme::BORDER
-                        }))
-                        .bg(rgb(if is_sel {
-                            MacTheme::SURFACE_ACTIVE
-                        } else {
-                            MacTheme::SURFACE
-                        }))
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.desktop.selected_snippet = Some(id);
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .w_full()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                                .truncate()
-                                .child(snippet.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .text_xs()
-                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .truncate()
-                                .child(tags),
-                        ),
+                    snippet_tile(
+                        ("snippet-tile", id as u64),
+                        IconName::Snippets,
+                        name,
+                        detail,
+                        selected,
+                    )
+                    .on_click(open),
                 );
             }
-        }
-        let list = panel()
-            .w(px(280.0))
-            .max_w_full()
-            .min_w_0()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(self.desktop.search.clone())
-            .child(collection);
-        let mut editor = panel().flex_1().min_w_0().flex().flex_col().gap_3();
-        if let Some(snippet) = selected {
-            let id = snippet.id;
-            let name = snippet.name.clone();
-            let command = snippet.command.clone();
-            let export = serde_json::to_string_pretty(&vec![shellumi_core::Snippet {
-                name: snippet.name.clone(),
-                command: snippet.command.clone(),
-                description: snippet.description.clone(),
-                tags: snippet.tags.clone(),
-                variables: snippet.variables.clone(),
-            }])
-            .unwrap_or_default();
-            editor =
-                editor
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .child(heading(snippet.name.clone()))
-                            .child(button_icon("edit-snippet", "edit", "Edit").on_click(
-                                cx.listener(move |app, _, _, cx| {
-                                    app.open_snippet_inspector_mode(
-                                        Some(id),
-                                        crate::ui::inspector::InspectorMode::Edit,
-                                        cx,
-                                    );
-                                }),
-                            )),
-                    )
-                    .child(muted(snippet.description.clone().unwrap_or_default()))
-                    .child(muted(snippet.tags.join(" · ")))
-                    .child(
-                        div()
-                            .min_h(px(260.0))
-                            .p_4()
-                            .rounded_lg()
-                            .bg(rgb(MacTheme::CODE_BG))
-                            .border_1()
-                            .border_color(rgb(MacTheme::BORDER))
-                            .font_family(MONOSPACE_FONT)
-                            .text_sm()
-                            .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                            .children(snippet.command.lines().enumerate().map(|(i, line)| {
-                                div()
-                                    .flex()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .w(px(28.0))
-                                            .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                                            .child(format!("{}", i + 1)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_color(if i == 0 && line.starts_with('#') {
-                                                rgb(MacTheme::SUCCESS)
-                                            } else {
-                                                rgb(MacTheme::TEXT_PRIMARY)
-                                            })
-                                            .child(line.to_owned()),
-                                    )
-                            })),
-                    )
-                    .child(muted(format!(
-                        "{} template parameters · execution always requires your action",
-                        snippet.variables.len()
-                    )))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(button("copy-snippet", "Copy").on_click(cx.listener(
-                                move |_, _, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        command.clone(),
-                                    ))
-                                },
-                            )))
-                            .child(button("export-snippet", "Copy JSON package").on_click(
-                                cx.listener(move |_, _, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        export.clone(),
-                                    ))
-                                }),
-                            ))
-                            .child(button("paste-snippet", "Paste into terminal").on_click(
-                                cx.listener(move |app, _, window, cx| {
-                                    if app.active_tab_idx.is_none() {
-                                        app.desktop.message =
-                                            Some("Open a terminal session first.".into());
-                                        cx.notify();
-                                    } else {
-                                        app.page = None;
-                                        app.insert_snippet(id, false, cx);
-                                        window.focus(&app.focus);
-                                    }
-                                }),
-                            ))
-                            .child(primary("run-snippet", "Run…").on_click(cx.listener(
-                                move |app, _, _, cx| {
-                                    if app.active_tab_idx.is_none() {
-                                        app.desktop.message = Some(
-                                            "Open a terminal session before running a snippet."
-                                                .into(),
-                                        );
-                                        cx.notify();
-                                    } else {
-                                        app.open_snippet_modal_for_run(id, cx);
-                                    }
-                                },
-                            )))
-                            .child(
-                                button("delete-snippet", "Delete")
-                                    .border_color(rgb(MacTheme::DANGER))
-                                    .text_color(rgb(MacTheme::DANGER))
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        app.desktop.confirm = Some((
-                                            format!("Delete snippet '{name}'?"),
-                                            Command::DeleteSnippet(id),
-                                        ));
-                                        cx.notify();
-                                    })),
-                            ),
-                    );
         }
         let content = if self.can_import_starter_snippets() {
             let importing =
                 self.desktop.starter_snippets_import_generation == Some(self.vault_load_generation);
-            self.vault_inventory_empty(
-                IconName::Snippets,
+            let action = if importing {
+                AppButton::disabled("Importing…", ButtonSize::Md).into_any_element()
+            } else {
+                AppButton::responsive_toolbar(
+                    "import-starter-snippets",
+                    Icon::new(IconName::Snippets).size(16.0),
+                    "Import starter snippets",
+                    ButtonVariant::Secondary,
+                    false,
+                    false,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.import_starter_snippets(cx)))
+                .into_any_element()
+            };
+            empty_state_with_action(
+                Icon::new(IconName::Snippets).size(28.0),
                 "No snippets yet",
-                "Start with 12 read-only commands for PowerShell, CMD, Bash, and Zsh. Importing won't run them.",
-            ).child(
-                if importing {
-                    AppButton::disabled("Importing…", ButtonSize::Md).into_any_element()
-                } else {
-                    AppButton::responsive_toolbar(
-                        "import-starter-snippets",
-                        Icon::new(IconName::Snippets).size(16.0),
-                        "Import starter snippets",
-                        ButtonVariant::Secondary,
-                        false,
-                        false,
-                    )
-                    .on_click(cx.listener(|app, _, _, cx| app.import_starter_snippets(cx)))
-                    .into_any_element()
-                },
+                "Start with 12 read-only commands for PowerShell, CMD, Bash, and Zsh. Importing won’t run them.",
+                Some(action),
             )
         } else if self.snippets.is_empty() {
             self.vault_inventory_empty(
                 IconName::Snippets,
                 "No snippets yet",
-                "Create a snippet to reuse commands, scripts, and templates.",
+                "Create a reusable command, or import a snippet package.",
             )
-        } else if selected.is_none() {
-            div()
-                .size_full()
-                .min_h_0()
-                .flex()
-                .gap_3()
-                .child(packages)
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(self.desktop.search.clone())
-                        .child(div().min_h_0().flex_1().child(
-                            shellumi_ui::components::empty_state::empty_state(
-                                Icon::new(IconName::Snippets).size(28.0),
-                                "No matching snippets",
-                                "Try a different search or select All snippets.",
-                            ),
-                        )),
-                )
         } else {
-            div()
-                .flex()
-                .items_start()
-                .flex_wrap()
-                .gap_3()
-                .child(packages)
-                .child(list)
-                .child(editor)
+            let mut inventory = div().flex().flex_col().gap_4().min_w_0();
+            if !packages.is_empty() {
+                let mut tiles = inventory_grid().child(
+                    snippet_tile(
+                        "all-snippet-packages",
+                        IconName::Snippets,
+                        "All snippets".into(),
+                        format!("{} snippets", self.snippets.len()),
+                        active_package.is_none(),
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.desktop.snippet_package = None;
+                        cx.notify();
+                    })),
+                );
+                for (index, (name, count)) in packages.into_iter().enumerate() {
+                    let selected = active_package == Some(name.as_str());
+                    let detail = if count == 1 {
+                        "1 snippet".into()
+                    } else {
+                        format!("{count} snippets")
+                    };
+                    tiles = tiles.child(
+                        snippet_tile(
+                            ("snippet-package", index),
+                            IconName::Groups,
+                            name.clone(),
+                            detail,
+                            selected,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.desktop.snippet_package = Some(name.clone());
+                            cx.notify();
+                        })),
+                    );
+                }
+                inventory = inventory.child(heading("Packages")).child(tiles);
+            }
+            inventory
+                .child(heading(active_package.unwrap_or("Snippets").to_owned()))
+                .child(if matched == 0 {
+                    div().min_h(px(180.0)).child(empty_state(
+                        Icon::new(IconName::Snippets).size(28.0),
+                        "No matching snippets",
+                        "Try a different search or select All snippets.",
+                    ))
+                } else {
+                    collection
+                })
         };
-        let content_scroll = div()
-            .id("snippets-content-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p_6()
-            .child(content);
 
         div()
             .flex_1()
@@ -423,13 +226,235 @@ impl Shellumi {
             .flex_col()
             .bg(rgb(MacTheme::CONTENT_BG))
             .child(action_bar)
-            .child(content_scroll)
+            .child(
+                div()
+                    .id("snippets-content-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_6()
+                    .flex()
+                    .flex_col()
+                    .child(content),
+            )
     }
-    pub(super) fn open_snippet_modal_for_run(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(snippet) = self.snippets.iter().find(|s| s.id == id).cloned() else {
+
+    fn pick_snippet_package(&mut self, cx: &mut Context<Self>) {
+        use std::io::Read;
+        if self.unlock_vault_modal.is_some()
+            || !self.active_vault_keys.contains_key(&self.active_vault_id)
+        {
+            self.desktop.message = Some("Unlock the active vault before importing.".into());
+            cx.notify();
             return;
-        };
-        self.page = None;
-        self.open_snippet_modal(&snippet, true, cx);
+        }
+        let vault = self.active_vault_id.clone();
+        let generation = self.vault_load_generation;
+        let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import Shellumi Snippet Package".into()),
+        });
+        cx.spawn(async move |app, cx| {
+            let Ok(Ok(Some(paths))) = picker.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let data = cx
+                .background_executor()
+                .spawn(async move {
+                    const LIMIT: u64 = 4 * 1024 * 1024;
+                    let file = std::fs::File::open(path)
+                        .map_err(|_| "Could not open the snippet package.")?;
+                    if !file
+                        .metadata()
+                        .map_err(|_| "Could not inspect the snippet package.")?
+                        .is_file()
+                    {
+                        return Err("Choose a regular snippet package file.");
+                    }
+                    let mut text = String::new();
+                    file.take(LIMIT + 1)
+                        .read_to_string(&mut text)
+                        .map_err(|_| "The snippet package must be a UTF-8 JSON file.")?;
+                    if text.len() as u64 > LIMIT {
+                        return Err("The snippet package is larger than 4 MiB.");
+                    }
+                    Ok(text)
+                })
+                .await;
+            let _ = app.update(cx, |app, cx| {
+                if app.active_vault_id != vault
+                    || app.vault_load_generation != generation
+                    || app.unlock_vault_modal.is_some()
+                    || !app.active_vault_keys.contains_key(&vault)
+                {
+                    return;
+                }
+                match data {
+                    Ok(json) => app.desktop_command(Command::ImportSnippets(json), cx),
+                    Err(error) => {
+                        tracing::warn!(reason = error, "Could not read selected snippet package");
+                        app.desktop.message = Some(error.into());
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
+
+    fn save_snippet_package(&mut self, name: &str, cx: &mut Context<Self>) {
+        use std::io::Write;
+        if self.unlock_vault_modal.is_some()
+            || !self.active_vault_keys.contains_key(&self.active_vault_id)
+        {
+            return;
+        }
+        let vault = self.active_vault_id.clone();
+        let generation = self.vault_load_generation;
+        let name = name.to_owned();
+        let base = std::env::current_dir().unwrap_or_else(|_| ".".into());
+        let picker = cx.prompt_for_new_path(&base, Some("package.shellumi-snippets.json"));
+        cx.spawn(async move |app, cx| {
+            let Ok(Ok(Some(path))) = picker.await else {
+                return;
+            };
+            let package = app
+                .update(cx, |app, _| {
+                    if app.active_vault_id != vault
+                        || app.vault_load_generation != generation
+                        || app.unlock_vault_modal.is_some()
+                        || !app.active_vault_keys.contains_key(&vault)
+                    {
+                        return None;
+                    }
+                    Some(
+                        app.snippets
+                            .iter()
+                            .filter(|snippet| {
+                                snippet_package_name(&snippet.tags).as_deref() == Some(&name)
+                            })
+                            .map(|snippet| shellumi_core::Snippet {
+                                name: snippet.name.clone(),
+                                command: snippet.command.clone(),
+                                description: snippet.description.clone(),
+                                tags: snippet.tags.clone(),
+                                variables: snippet.variables.clone(),
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .ok()
+                .flatten();
+            let Some(package) = package else { return };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let json =
+                        export_snippet_package(&name, &package).map_err(|e| e.to_string())?;
+                    let mut file = tempfile::NamedTempFile::new_in(
+                        path.parent().unwrap_or(std::path::Path::new(".")),
+                    )
+                    .map_err(|_| "Could not stage the export.".to_string())?;
+                    file.write_all(json.as_bytes())
+                        .and_then(|_| file.as_file().sync_all())
+                        .map_err(|_| "Could not write the export.".to_string())?;
+                    file.persist_noclobber(path).map_err(|e| {
+                        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+                            "That file already exists. Choose a different filename."
+                        } else {
+                            "Could not save the export."
+                        }
+                        .to_string()
+                    })?;
+                    Ok::<(), String>(())
+                })
+                .await;
+            let _ = app.update(cx, |app, cx| {
+                if app.active_vault_id != vault || app.vault_load_generation != generation {
+                    return;
+                }
+                app.desktop.message = Some(match result {
+                    Ok(()) => "Snippet package exported.".into(),
+                    Err(error) => {
+                        tracing::warn!("Snippet package export failed");
+                        error
+                    }
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+fn snippet_tile(
+    id: impl Into<gpui::ElementId>,
+    icon: IconName,
+    name: String,
+    detail: String,
+    selected: bool,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .w(px(260.0))
+        .max_w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .px_3()
+        .py_2()
+        .rounded_lg()
+        .border_1()
+        .border_color(rgb(if selected {
+            MacTheme::ACCENT_BLUE
+        } else {
+            MacTheme::BORDER
+        }))
+        .bg(rgb(if selected {
+            MacTheme::SURFACE_ACTIVE
+        } else {
+            MacTheme::SURFACE
+        }))
+        .flex()
+        .items_center()
+        .gap_3()
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(MacTheme::SURFACE_HOVER)))
+        .child(
+            div()
+                .size(px(34.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .bg(rgb(MacTheme::SURFACE_ACTIVE))
+                .child(Icon::new(icon).size(20.0)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .truncate()
+                        .child(detail),
+                ),
+        )
 }

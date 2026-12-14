@@ -56,11 +56,14 @@ impl Shellumi {
         let s_name = snippet.name.clone();
         let s_cmd = snippet.command.clone();
         let s_desc = snippet.description.clone().unwrap_or_else(|| "—".into());
-        let tags_str = if snippet.tags.is_empty() {
+        let tags = shellumi_core::snippet::visible_snippet_tags(&snippet.tags);
+        let tags_str = if tags.is_empty() {
             "—".into()
         } else {
-            snippet.tags.join(", ")
+            tags.join(", ")
         };
+        let package = shellumi_core::snippet::snippet_package_name(&snippet.tags)
+            .unwrap_or_else(|| "—".into());
 
         let badge = div()
             .px_2()
@@ -101,33 +104,17 @@ impl Shellumi {
 
         let mut body = div().flex().flex_col().gap_3();
 
-        // Action buttons
-        let actions_row = div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .child(
-                AppButton::with_icon(
-                    "snippet-view-run-btn",
-                    "Run Snippet",
-                    ButtonVariant::Primary,
-                    ActionIcon::Play,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.insert_snippet(id_val, true, cx);
-                })),
-            )
-            .child(
-                AppButton::with_icon(
-                    "snippet-view-paste-btn",
-                    "Paste",
-                    ButtonVariant::Secondary,
-                    ActionIcon::Paste,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.insert_snippet(id_val, false, cx);
-                })),
-            );
+        let run = AppButton::with_icon(
+            "snippet-view-run-btn",
+            "Review and run…",
+            ButtonVariant::Primary,
+            ActionIcon::Play,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| {
+            if let Some(snippet) = app.snippets.iter().find(|s| s.id == id_val).cloned() {
+                app.open_snippet_modal(&snippet, true, cx);
+            }
+        }));
         let delete = InspectorShell::trash("snippet-view-delete-btn", "Delete").on_click({
             let name_for_del = s_name.clone();
             cx.listener(move |app, _, _, cx| {
@@ -153,15 +140,16 @@ impl Shellumi {
         let mut meta_items = div().flex().flex_col().gap_1();
         meta_items = meta_items
             .child(self.render_detail_row("Description", s_desc))
+            .child(self.render_detail_row("Package", package))
             .child(self.render_detail_row("Tags", tags_str));
         body = body.child(simple_section("Properties", meta_items));
+        body = body.child(self.render_snippet_targets(snippet, cx));
 
         InspectorShell::new(
             header,
             body,
-            Some(InspectorShell::footer(
-                actions_row.child(edit_btn),
-                None::<Div>,
+            Some(InspectorShell::footer_actions(
+                [edit_btn.into_any_element(), run.into_any_element()],
                 Some(delete.into_any_element()),
             )),
             self.active_inspector_width(),
@@ -222,6 +210,8 @@ impl Shellumi {
                 "Command Script (e.g. docker ps)",
                 form.command.clone(),
             ))
+            .child(simple_field("Package (optional)", form.package.clone()))
+            .child(caption("Use an existing package name or type a new one."))
             .child(simple_field(
                 "Tags (comma-separated, e.g. docker, ops)",
                 form.tags.clone(),
@@ -290,18 +280,32 @@ impl Shellumi {
     ) {
         let vault_id = self.active_vault_id.clone();
         let target = InspectorTarget::Snippet(snippet_id);
-        if self
+        let opened = self
             .inspector_coordinator
-            .open(vault_id, target, mode, None)
-            && (mode == InspectorMode::Edit || mode == InspectorMode::Create)
-        {
+            .open(vault_id, target, mode, None);
+        if opened && mode == InspectorMode::View {
+            if let Some(id) = snippet_id {
+                self.load_snippet_target_preferences(id, cx);
+            }
+        }
+        if opened && (mode == InspectorMode::Edit || mode == InspectorMode::Create) {
             let existing = snippet_id.and_then(|id| self.snippets.iter().find(|s| s.id == id));
             let name_val = existing.map(|s| s.name.as_str()).unwrap_or("");
             let desc_val = existing
                 .and_then(|s| s.description.as_deref())
                 .unwrap_or("");
             let cmd_val = existing.map(|s| s.command.as_str()).unwrap_or("");
-            let tags_val = existing.map(|s| s.tags.join(", ")).unwrap_or_default();
+            let tags_val = existing
+                .map(|s| shellumi_core::snippet::visible_snippet_tags(&s.tags).join(", "))
+                .unwrap_or_default();
+            let package_val = existing
+                .and_then(|s| shellumi_core::snippet::snippet_package_name(&s.tags))
+                .or_else(|| {
+                    (mode == InspectorMode::Create)
+                        .then(|| self.desktop.snippet_package.clone())
+                        .flatten()
+                })
+                .unwrap_or_default();
 
             let name = cx.new(|cx| TextInput::new(cx, name_val, "Snippet title"));
             let description = cx.new(|cx| TextInput::new(cx, desc_val, "Description (optional)"));
@@ -309,7 +313,8 @@ impl Shellumi {
                 cx.new(|cx| TextInput::new(cx, cmd_val, "Command script (e.g. docker ps)"));
             let tags = cx.new(|cx| TextInput::new(cx, &tags_val, "Tags (comma-separated)"));
 
-            self.observe_inspector_inputs([&name, &description, &command, &tags], cx);
+            let package = cx.new(|cx| TextInput::new(cx, &package_val, "Package name"));
+            self.observe_inspector_inputs([&name, &description, &command, &tags, &package], cx);
 
             self.snippet_form = Some(SnippetFormState {
                 id: snippet_id,
@@ -317,6 +322,7 @@ impl Shellumi {
                 description,
                 command,
                 tags,
+                package,
                 error: None,
                 saving: false,
             });
@@ -350,6 +356,7 @@ impl Shellumi {
             .filter(|s| !s.is_empty())
             .collect();
         let id = form.id;
+        let package = form.package.read(cx).value().trim().to_string();
 
         if name.is_empty() || command.is_empty() {
             form.error = Some("Snippet title and command are required.".into());
@@ -366,8 +373,15 @@ impl Shellumi {
             name.clone(),
             command,
             if desc.is_empty() { None } else { Some(desc) },
-            &tags,
-        );
+            &shellumi_core::snippet::visible_snippet_tags(&tags),
+        )
+        .and_then(|mut snippet| {
+            shellumi_core::snippet::assign_snippet_package(
+                &mut snippet.tags,
+                (!package.is_empty()).then_some(package.as_str()),
+            )?;
+            Ok(snippet)
+        });
 
         let snippet = match snippet_res {
             Ok(s) => s,
