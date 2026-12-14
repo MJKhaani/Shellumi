@@ -7509,6 +7509,92 @@ impl HostStore {
         Ok(())
     }
 
+    /// Creates a unique package or edits its name and compatibility.
+    /// A rename changes memberships, not snippet IDs or host startup references.
+    pub async fn save_snippet_package_from_editor(
+        &mut self,
+        original_name: Option<&str>,
+        package: &SnippetPackageRecord,
+    ) -> Result<(), StorageError> {
+        let name = package
+            .validated_name()
+            .map_err(StorageError::InvalidSnippet)?;
+        let compatibility = serde_json::to_string(&package.compatibility).map_err(|_| {
+            StorageError::Serialization("Could not encode snippet package compatibility.".into())
+        })?;
+        let vault = self.host_vault_id.as_str();
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .await?;
+        let mut duplicates = tx
+            .query(
+                "SELECT 1 FROM snippet_packages WHERE vault_id = ?1 AND name = ?2 COLLATE NOCASE AND (?3 IS NULL OR name <> ?3) LIMIT 1",
+                (vault, name, original_name),
+            )
+            .await?;
+        if duplicates.next().await?.is_some() {
+            tracing::debug!("Rejected conflicting snippet package name");
+            return Err(StorageError::Serialization(
+                "A package with that name already exists.".into(),
+            ));
+        }
+        drop(duplicates);
+        if let Some(original) = original_name {
+            let affected = tx
+                .execute(
+                    "UPDATE snippet_packages SET name = ?1, compatibility = ?2 WHERE vault_id = ?3 AND name = ?4",
+                    (name, compatibility.as_str(), vault, original),
+                )
+                .await?;
+            if affected == 0 {
+                tracing::debug!("Snippet package no longer exists at its original name");
+                return Err(StorageError::Serialization(
+                    "This package is no longer in the vault.".into(),
+                ));
+            }
+            if original != name {
+                let mut rows = tx
+                    .query(
+                        "SELECT id, tags FROM snippets WHERE vault_id = ?1",
+                        (vault,),
+                    )
+                    .await?;
+                let mut rewritten = Vec::new();
+                while let Some(row) = rows.next().await? {
+                    let mut tags = parse_tags(&row.get::<String>(1)?);
+                    if shellumi_core::snippet::snippet_package_name(&tags).as_deref()
+                        == Some(original)
+                    {
+                        shellumi_core::snippet::assign_snippet_package(&mut tags, Some(name))
+                            .map_err(StorageError::InvalidSnippet)?;
+                        rewritten.push((row.get::<i64>(0)?, tags.join(",")));
+                    }
+                }
+                drop(rows);
+                for (id, tags) in rewritten {
+                    tx.execute(
+                        "UPDATE snippets SET tags = ?1, updated_at = datetime('now') WHERE id = ?2 AND vault_id = ?3",
+                        (tags.as_str(), id, vault),
+                    )
+                    .await?;
+                }
+            }
+        } else {
+            tx.execute(
+                "INSERT INTO snippet_packages (name, compatibility, vault_id) VALUES (?1, ?2, ?3)",
+                (name, compatibility.as_str(), vault),
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        tracing::debug!(
+            renamed = original_name.is_some_and(|old| old != name),
+            "Saved edited snippet package"
+        );
+        Ok(())
+    }
+
     /// Validate and import a snippet package without overwriting existing snippets.
     pub async fn import_snippet_package(&mut self, json: &str) -> Result<usize, StorageError> {
         Ok(self.import_snippet_transfer(json).await?.len())
@@ -12871,6 +12957,58 @@ mod tests {
             snippet_package_name(&snippets[0].tags).as_deref(),
             Some("Linux, Ops")
         );
+    }
+
+    #[tokio::test]
+    async fn snippet_package_rename_keeps_memberships_and_rejects_conflicts() {
+        use shellumi_core::snippet::{
+            assign_snippet_package, snippet_package_name, SnippetCompatibility, SnippetPlatform,
+            SnippetShell,
+        };
+        let mut store = HostStore::open(":memory:").await.unwrap();
+        let mut record = SnippetPackageRecord {
+            name: "Ops".into(),
+            compatibility: SnippetCompatibility::default(),
+        };
+        store
+            .save_snippet_package_from_editor(None, &record)
+            .await
+            .unwrap();
+        assert!(store
+            .save_snippet_package_from_editor(None, &record)
+            .await
+            .is_err());
+        let mut member = Snippet::new("path", "pwd", None, &["tag".into()]).unwrap();
+        assign_snippet_package(&mut member.tags, Some("Ops")).unwrap();
+        let id = store.add_snippet(&member).await.unwrap();
+        record.name = "Linux Ops".into();
+        record.compatibility = SnippetCompatibility {
+            platform: SnippetPlatform::Linux,
+            shell: SnippetShell::Zsh,
+        };
+        store
+            .save_snippet_package_from_editor(Some("Ops"), &record)
+            .await
+            .unwrap();
+        let saved = store.get_snippet(id).await.unwrap().unwrap();
+        assert!(saved.tags.iter().any(|tag| tag == "tag"));
+        assert_eq!(
+            snippet_package_name(&saved.tags).as_deref(),
+            Some("Linux Ops")
+        );
+        let collision = SnippetPackageRecord {
+            name: "linux ops".into(),
+            compatibility: SnippetCompatibility::default(),
+        };
+        assert!(store
+            .save_snippet_package_from_editor(None, &collision)
+            .await
+            .is_err());
+        assert!(store
+            .save_snippet_package_from_editor(Some("Ops"), &record)
+            .await
+            .is_err());
+        assert_eq!(store.list_snippet_packages().await.unwrap(), [record]);
     }
 
     #[tokio::test]

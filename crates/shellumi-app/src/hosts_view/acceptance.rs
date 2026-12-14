@@ -214,13 +214,14 @@ fn verify_remote_desktop_inspector_footer(cx: &mut App) {
 
 #[derive(Default)]
 struct SnippetEmptyActionFixture {
+    width: f32,
     measured: std::rc::Rc<std::cell::RefCell<Vec<Bounds<gpui::Pixels>>>>,
 }
 
 impl Render for SnippetEmptyActionFixture {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let measured = self.measured.clone();
-        div().w(px(230.0)).h(px(210.0)).flex().flex_col().child(
+        div().w(px(self.width)).h(px(240.0)).flex().flex_col().child(
             shellumi_ui::components::empty_state::empty_state_with_action(
                 div().size(px(24.0)),
                 "No snippets yet",
@@ -235,37 +236,44 @@ impl Render for SnippetEmptyActionFixture {
 }
 
 fn verify_snippet_empty_action(cx: &mut App) {
-    let handle = cx
-        .open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(310.0), px(240.0)),
-                    cx,
-                ))),
-                ..Default::default()
-            },
-            |_, cx| cx.new(|_| SnippetEmptyActionFixture::default()),
-        )
-        .unwrap();
-    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
-        .unwrap();
-    handle
-        .update(cx, |fixture, window, _| {
-            let bounds = fixture.measured.borrow();
-            assert_eq!(bounds.len(), 4);
-            assert!(
-                bounds[2].size.height > px(20.0),
-                "fixture must actually wrap the copy"
-            );
-            assert!(
-                bounds[2].bottom() <= bounds[3].top(),
-                "action must not cover the description"
-            );
-            println!("SNIPPETS_EMPTY_ACTION_DOES_NOT_OVERLAP");
-            window.remove_window();
-        })
-        .unwrap();
+    for width in [230.0, 1280.0] {
+        let handle = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                        None,
+                        size(px(width + 24.0), px(280.0)),
+                        cx,
+                    ))),
+                    ..Default::default()
+                },
+                |_, cx| {
+                    cx.new(|_| SnippetEmptyActionFixture {
+                        width,
+                        ..Default::default()
+                    })
+                },
+            )
+            .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+        handle
+            .update(cx, |fixture, window, _| {
+                let bounds = fixture.measured.borrow();
+                assert_eq!(bounds.len(), 4);
+                assert!(
+                    bounds[2].size.height >= px(32.0),
+                    "reserve both wrapped lines at {width}px"
+                );
+                assert!(
+                    bounds[2].bottom() + px(8.0) <= bounds[3].top(),
+                    "CTA must clear the description at {width}px"
+                );
+                window.remove_window();
+            })
+            .unwrap();
+    }
+    println!("SNIPPETS_EMPTY_ACTION_DOES_NOT_OVERLAP");
 }
 
 pub fn verify_inventory_toolbar_layout(cx: &mut App) {
@@ -904,7 +912,15 @@ pub fn verify_inventory_editor_discard(cx: &mut gpui::AsyncApp) {
         })
         .unwrap();
     type Field = fn(&Shellumi) -> gpui::Entity<crate::TextInput>;
-    let forms: [(InspectorTarget, Field); 8] = [
+    handle
+        .update(cx, |app, _, _| {
+            app.active_vault_keys.insert(
+                app.active_vault_id.clone(),
+                shellumi_core::VaultKey::from_bytes([17; 32]),
+            );
+        })
+        .unwrap();
+    let forms: [(InspectorTarget, Field); 9] = [
         (InspectorTarget::Host(None), |app| {
             app.form.as_ref().unwrap().name.clone()
         }),
@@ -913,6 +929,9 @@ pub fn verify_inventory_editor_discard(cx: &mut gpui::AsyncApp) {
         }),
         (InspectorTarget::Snippet(None), |app| {
             app.snippet_form.as_ref().unwrap().name.clone()
+        }),
+        (InspectorTarget::SnippetPackage(None), |app| {
+            app.desktop.package_editor.as_ref().unwrap().name.clone()
         }),
         (InspectorTarget::Tunnel(None), |app| {
             app.tunnel_form.as_ref().unwrap().name.clone()
@@ -999,6 +1018,40 @@ pub fn verify_inventory_editor_discard(cx: &mut gpui::AsyncApp) {
     }
     handle
         .update(cx, |app, window, cx| {
+            use shellumi_core::snippet::{SnippetCompatibility, SnippetPackageRecord};
+            let name = "Fixture package".to_owned();
+            app.snippet_package_specs.push(SnippetPackageRecord {
+                name: name.clone(),
+                compatibility: SnippetCompatibility::default(),
+            });
+            app.open_package_inspector(Some(name.clone()), InspectorMode::View, cx);
+            assert_eq!(
+                app.inspector_coordinator.active().unwrap().mode,
+                InspectorMode::View
+            );
+            assert_eq!(app.desktop.snippet_package.as_deref(), Some(name.as_str()));
+            app.open_package_inspector(Some(name.clone()), InspectorMode::Edit, cx);
+            assert_eq!(
+                app.inspector_coordinator.active().unwrap().mode,
+                InspectorMode::Edit
+            );
+            assert_eq!(
+                app.desktop
+                    .package_editor
+                    .as_ref()
+                    .unwrap()
+                    .name
+                    .read(cx)
+                    .value(),
+                name
+            );
+            app.inspector_back(cx);
+            assert_eq!(
+                app.inspector_coordinator.active().unwrap().mode,
+                InspectorMode::View
+            );
+            app.inspector_back(cx);
+            println!("SNIPPET_PACKAGE_INSPECTOR_CREATE_EDIT");
             app.inspector_new_child_group("Fixture parent", cx);
             assert_eq!(
                 app.group_inspector

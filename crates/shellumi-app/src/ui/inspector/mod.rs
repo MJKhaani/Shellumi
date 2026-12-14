@@ -9,6 +9,7 @@ pub mod host;
 pub mod identity;
 pub mod provider;
 pub mod snippet;
+pub(crate) mod snippet_package;
 pub mod team;
 pub mod tunnel;
 pub mod vault;
@@ -184,6 +185,7 @@ impl Shellumi {
         self.reset_identity_key_review();
         self.group_inspector = None;
         self.snippet_form = None;
+        self.desktop.package_editor = None;
         self.tunnel_form = None;
         self.workspace_form = None;
         self.vault_form = None;
@@ -360,7 +362,10 @@ impl Shellumi {
                 self.render_identity_inspector(identity_id, mode, cx)
             }
             InspectorTarget::Snippet(snippet_id) => {
-                self.render_snippet_inspector(snippet_id, mode, cx)
+                self.render_snippet_inspector(snippet_id, mode, window, cx)
+            }
+            InspectorTarget::SnippetPackage(name) => {
+                self.render_snippet_package_inspector(name.as_deref(), mode, cx)
             }
             InspectorTarget::Tunnel(tunnel_id) => self.render_tunnel_inspector(tunnel_id, mode, cx),
             InspectorTarget::Workspace(workspace_id) => {
@@ -501,6 +506,8 @@ impl Shellumi {
                 InspectorTarget::Host(None) => "New Host".into(),
                 InspectorTarget::Group(Some(name)) => name.clone(),
                 InspectorTarget::Group(None) => "New Group".into(),
+                InspectorTarget::SnippetPackage(Some(name)) => name.clone(),
+                InspectorTarget::SnippetPackage(None) => "New package".into(),
                 _ => "Item".into(),
             })
             .unwrap_or_else(|| "Item".into());
@@ -552,6 +559,7 @@ impl Shellumi {
                 InspectorTarget::Group(_) => self.save_group_inspector(cx),
                 InspectorTarget::Identity(_) => self.save_identity_modal(cx),
                 InspectorTarget::Snippet(_) => self.save_snippet_inspector(cx),
+                InspectorTarget::SnippetPackage(_) => self.persist_package_editor(cx),
                 InspectorTarget::Tunnel(_) => self.save_tunnel_inspector(cx),
                 InspectorTarget::Workspace(_) => self.save_workspace_inspector(cx),
                 InspectorTarget::Vault(_) => self.save_vault_inspector(cx),
@@ -580,6 +588,9 @@ impl Shellumi {
                     }
                     InspectorTarget::Group(None) => self.inspector_new_group(cx),
                     InspectorTarget::Snippet(id) => self.open_snippet_inspector_mode(id, mode, cx),
+                    InspectorTarget::SnippetPackage(name) => {
+                        self.open_package_inspector(name, mode, cx)
+                    }
                     InspectorTarget::Tunnel(id) => self.open_tunnel_inspector_mode(id, mode, cx),
                     InspectorTarget::Workspace(id) => {
                         self.open_workspace_inspector_mode(id, mode, cx)

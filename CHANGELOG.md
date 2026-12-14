@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Fix the starter import layout, add a package Inspector for creation and editing, and use a searchable package picker in snippet forms.
 - Remove legacy snippets on demand in a personal vault without deleting any saved snippet packages.
 - Add vault-owned OS and shell requirements for snippet packages, with active-pane filtering and manual terminal context when detection is unavailable.
 - Preserve existing tag-based snippet groups as browseable and exportable package cards after upgrading.

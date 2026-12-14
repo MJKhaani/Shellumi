@@ -10,14 +10,16 @@ use shellumi_ui::components::action_icon::ActionIcon;
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant, IconButton};
 use shellumi_ui::components::empty_state::{empty_state, empty_state_with_action};
 
-/// The original Packages view used tags as group membership. Keep that
-/// projection alongside named packages without rewriting existing snippets.
+/// Assigned snippets appear only in their named package. Ordinary tags
+/// become group cards only for older snippets without a package assignment.
 fn snippet_package_groups(tags: &[String]) -> std::collections::BTreeSet<String> {
+    if let Some(name) = snippet_package_name(tags) {
+        return std::iter::once(name).collect();
+    }
     visible_snippet_tags(tags)
         .into_iter()
         .map(|tag| tag.trim().to_owned())
         .filter(|tag| !tag.is_empty() && tag.len() <= 128 && !tag.chars().any(char::is_control))
-        .chain(snippet_package_name(tags))
         .collect()
 }
 
@@ -113,10 +115,7 @@ impl Shellumi {
                 app.open_snippet_inspector_mode(None, InspectorMode::Create, cx);
             })),
         );
-        if !self.is_active_vault_remote()
-            && self.unlock_vault_modal.is_none()
-            && self.active_vault_keys.contains_key(&self.active_vault_id)
-        {
+        if self.can_edit_snippet_packages() {
             actions = actions.child(
                 AppButton::responsive_toolbar(
                     "new-snippet-package",
@@ -126,24 +125,10 @@ impl Shellumi {
                     false,
                     false,
                 )
-                .on_click(cx.listener(|app, _, _, cx| app.open_package_editor(None, cx))),
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.open_package_inspector(None, InspectorMode::Create, cx)
+                })),
             );
-            if let Some(name) =
-                active_package.filter(|name| packages.get(*name).is_some_and(|(_, named)| *named))
-            {
-                let name = name.to_owned();
-                actions = actions.child(
-                    AppButton::with_icon(
-                        "snippet-package-compatibility",
-                        "Package compatibility",
-                        ButtonVariant::Secondary,
-                        shellumi_ui::components::action_icon::ActionIcon::Edit,
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.open_package_editor(Some(name.clone()), cx)
-                    })),
-                );
-            }
         }
         let action_bar = inventory_toolbar(
             "snippets-action-bar",
@@ -232,10 +217,7 @@ impl Shellumi {
                 );
             }
         }
-        let content = if self.can_import_starter_snippets()
-            && packages.is_empty()
-            && self.desktop.package_editor.is_none()
-        {
+        let content = if self.can_import_starter_snippets() && packages.is_empty() {
             let importing =
                 self.desktop.starter_snippets_import_generation == Some(self.vault_load_generation);
             let action = if importing {
@@ -258,10 +240,7 @@ impl Shellumi {
                 "Start with 12 read-only commands for PowerShell, CMD, Bash, and Zsh. Importing won’t run them.",
                 Some(action),
             )
-        } else if self.snippets.is_empty()
-            && packages.is_empty()
-            && self.desktop.package_editor.is_none()
-        {
+        } else if self.snippets.is_empty() && packages.is_empty() {
             self.vault_inventory_empty(
                 IconName::Snippets,
                 "No snippets yet",
@@ -274,9 +253,6 @@ impl Shellumi {
                 .gap_4()
                 .min_w_0()
                 .child(heading("Packages"));
-            if let Some(editor) = self.render_package_editor(cx) {
-                inventory = inventory.child(editor);
-            }
             if packages.is_empty() {
                 inventory = inventory.child(muted(
                     "Assign a package or tag in the snippet Inspector, or import a package.",
@@ -296,6 +272,7 @@ impl Shellumi {
                     })),
                 );
                 for (index, (name, (count, named))) in packages.into_iter().enumerate() {
+                    let has_record = specs.contains_key(name.as_str());
                     let selected = active_package == Some(name.as_str());
                     let mut detail = if count == 1 {
                         "1 snippet".into()
@@ -304,9 +281,11 @@ impl Shellumi {
                     };
                     if let Some(spec) = specs.get(name.as_str()) {
                         detail.push_str(" · ");
-                        detail.push_str(&super::snippet_package_editor::compatibility_summary(
-                            spec.compatibility,
-                        ));
+                        detail.push_str(
+                            &crate::ui::inspector::snippet_package::compatibility_summary(
+                                spec.compatibility,
+                            ),
+                        );
                     } else if !named {
                         detail.push_str(" · Tag group");
                     }
@@ -319,8 +298,16 @@ impl Shellumi {
                             selected,
                         )
                         .on_click(cx.listener(move |app, _, _, cx| {
-                            app.desktop.snippet_package = Some(name.clone());
-                            cx.notify();
+                            if has_record {
+                                app.open_package_inspector(
+                                    Some(name.clone()),
+                                    InspectorMode::View,
+                                    cx,
+                                );
+                            } else {
+                                app.desktop.snippet_package = Some(name.clone());
+                                cx.notify();
+                            }
                         })),
                     );
                 }
@@ -580,6 +567,8 @@ fn snippet_tile(
                 .gap_0p5()
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
@@ -587,6 +576,8 @@ fn snippet_tile(
                 )
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_SECONDARY))
                         .truncate()
@@ -610,16 +601,18 @@ mod tests {
         );
         shellumi_core::snippet::assign_snippet_package(&mut tags, Some("Bash")).unwrap();
         assert_eq!(
-            snippet_package_groups(&tags).len(),
-            2,
-            "do not count a named package and the same tag twice"
+            snippet_package_groups(&tags)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["Bash"],
+            "a named package supersedes projections from ordinary tags"
         );
         shellumi_core::snippet::assign_snippet_package(&mut tags, Some("My package")).unwrap();
         assert_eq!(
             snippet_package_groups(&tags)
                 .into_iter()
                 .collect::<Vec<_>>(),
-            ["Bash", "My package", "Starter"],
+            ["My package"],
         );
         assert_eq!(visible_snippet_tags(&tags), ["Starter", "Bash"]);
     }

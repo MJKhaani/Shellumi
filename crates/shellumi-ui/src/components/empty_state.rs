@@ -25,9 +25,19 @@ fn empty_state_content(
     detail: impl Into<SharedString>,
     action: Option<AnyElement>,
 ) -> Div {
+    let has_action = action.is_some();
+    let detail = div().w_full().min_w_0().flex().flex_col().child(
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .text_xs()
+            .line_height(px(16.0))
+            .text_color(text_secondary())
+            .child(detail.into()),
+    );
     div()
         .w_full()
-        .min_h(px(120.0))
+        .min_h(px(if has_action { 200.0 } else { 120.0 }))
         .flex()
         .flex_col()
         .items_center()
@@ -50,6 +60,7 @@ fn empty_state_content(
         .child(
             div()
                 .w_full()
+                .flex_shrink_0()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(text_primary())
@@ -58,11 +69,19 @@ fn empty_state_content(
         .child(
             div()
                 .w_full()
-                .max_w(px(300.0))
                 .flex_shrink_0()
-                .text_xs()
-                .text_color(text_secondary())
-                .child(detail.into()),
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(300.0))
+                        .min_w_0()
+                        // Reserve two lines before the CTA. GPUI can first measure
+                        // at the wider available space and wrap again at this cap.
+                        .min_h(px(if has_action { 32.0 } else { 0.0 }))
+                        .child(detail),
+                ),
         )
-        .children(action.map(|action| div().flex_shrink_0().mt_1().child(action)))
+        .children(action.map(|action| div().flex_shrink_0().mt_2().child(action)))
 }

@@ -16,6 +16,7 @@ pub enum InspectorTarget {
     Group(Option<String>),
     Identity(Option<i64>),
     Snippet(Option<i64>),
+    SnippetPackage(Option<String>),
     Tunnel(Option<i64>),
     Workspace(Option<i64>),
     Vault(Option<String>),

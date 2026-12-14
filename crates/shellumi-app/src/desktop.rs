@@ -12,7 +12,6 @@ mod session_logs;
 mod sessions;
 mod settings;
 mod settings_drive;
-pub(super) mod snippet_package_editor;
 mod snippets;
 mod whats_new;
 mod workspaces;
@@ -45,7 +44,7 @@ pub(super) struct DesktopUi {
     pub notice_exiting: Option<String>,
     pub selected_snippet: Option<i64>,
     pub snippet_package: Option<String>,
-    pub(super) package_editor: Option<snippet_package_editor::PackageEditor>,
+    pub(crate) package_editor: Option<crate::ui::inspector::snippet_package::PackageEditor>,
     pub starter_snippets_import_generation: Option<u64>,
     pub search: Entity<TextInput>,
     pub editor: Option<Editor>,

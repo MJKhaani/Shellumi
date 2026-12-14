@@ -369,7 +369,7 @@ impl SnippetCompatibility {
     }
 }
 
-/// Vault-owned package metadata; names are immutable keys for package membership.
+/// Vault-owned package metadata; names are vault-local keys for package membership.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SnippetPackageRecord {

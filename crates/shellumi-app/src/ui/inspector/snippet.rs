@@ -11,8 +11,8 @@ use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
 use crate::{SavedSnippet, Shellumi, SnippetFormState, TextInput};
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, IntoElement, ParentElement, Stateful, Styled,
-    Window,
+    div, prelude::*, px, Context, Div, Focusable, FontWeight, IntoElement, ParentElement, Stateful,
+    Styled, Window,
 };
 use shellumi_storage::HostStore;
 use shellumi_ui::components::action_icon::ActionIcon;
@@ -23,11 +23,13 @@ impl Shellumi {
         &mut self,
         snippet_id: Option<i64>,
         mode: InspectorMode,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         match mode {
             InspectorMode::View => self.render_snippet_view_inspector(snippet_id, cx),
             InspectorMode::Edit | InspectorMode::Create => {
+                self.bind_snippet_package_focus(window, cx);
                 self.render_snippet_edit_inspector(snippet_id, mode == InspectorMode::Create, cx)
             }
         }
@@ -156,6 +158,199 @@ impl Shellumi {
         )
     }
 
+    fn bind_snippet_package_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.snippet_form.as_mut() else {
+            return;
+        };
+        if form.package_picker_subscriptions.is_some() {
+            return;
+        }
+        let entity = form.package_search.entity_id();
+        let focus = form.package_search.focus_handle(cx);
+        let blur = cx.on_blur(&focus, window, move |app, _, cx| {
+            if let Some(form) = app
+                .snippet_form
+                .as_mut()
+                .filter(|f| f.package_search.entity_id() == entity)
+            {
+                form.package_picker_open = false;
+                form.package_highlight = None;
+                cx.notify();
+            }
+        });
+        let search_subscription = cx.observe(&form.package_search, move |app, _, cx| {
+            if let Some(form) = app
+                .snippet_form
+                .as_mut()
+                .filter(|f| f.package_search.entity_id() == entity && f.package_picker_open)
+            {
+                form.package_highlight = None;
+                cx.notify();
+            }
+        });
+        form.package_picker_subscriptions = Some((blur, search_subscription));
+    }
+
+    fn render_snippet_package_picker(
+        &self,
+        form: &SnippetFormState,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+
+        let input = form.package_search.clone();
+        let id = input.entity_id();
+        let selected = form.package.read(cx).value().to_owned();
+        let query = input.read(cx).value().trim().to_owned();
+        let expanded = form.package_picker_open && !form.saving;
+        let toggle = move |app: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(form) = app
+                .snippet_form
+                .as_mut()
+                .filter(|f| f.package_search.entity_id() == id && !f.saving)
+            {
+                form.package_picker_open = !expanded;
+                form.package_highlight = None;
+                if form.package_picker_open {
+                    form.package_search
+                        .update(cx, |input, cx| input.set_value("", cx));
+                    form.package_search.focus_handle(cx).focus(window);
+                }
+                cx.notify();
+            }
+        };
+        let trigger = combo_box_trigger("snippet-package-picker", selected.clone(), expanded)
+            .track_focus(&form.package_trigger_focus)
+            .tab_index(0)
+            .on_click(cx.listener(move |app, _, window, cx| toggle(app, window, cx)))
+            .on_key_down(
+                cx.listener(move |app, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space" | "down")
+                        && !event.keystroke.modifiers.modified()
+                    {
+                        toggle(app, window, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            );
+        let select =
+            move |app: &mut Self, name: &str, window: &mut Window, cx: &mut Context<Self>| {
+                if let Some(form) = app
+                    .snippet_form
+                    .as_mut()
+                    .filter(|f| f.package_search.entity_id() == id && !f.saving)
+                {
+                    form.package_picker_open = false;
+                    form.package_highlight = None;
+                    if form.package.read(cx).value() != name {
+                        form.package
+                            .update(cx, |field, cx| field.set_value(name, cx));
+                    }
+                    form.package_trigger_focus.focus(window);
+                    cx.notify();
+                }
+            };
+        let menu = expanded.then(|| {
+            let options = snippet_package_choices(&self.snippet_package_specs, &query);
+            let keyboard_options = options.clone();
+            let mut menu = div()
+                .id("snippet-package-options")
+                .on_mouse_down_out(cx.listener(move |app, _, _, cx| {
+                    if let Some(form) = app
+                        .snippet_form
+                        .as_mut()
+                        .filter(|f| f.package_search.entity_id() == id)
+                    {
+                        form.package_picker_open = false;
+                        cx.notify();
+                    }
+                }))
+                .on_key_down(
+                    cx.listener(move |app, event: &gpui::KeyDownEvent, window, cx| {
+                        let Some(form) = app
+                            .snippet_form
+                            .as_mut()
+                            .filter(|f| f.package_search.entity_id() == id && !f.saving)
+                        else {
+                            return;
+                        };
+                        if event.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        let count = keyboard_options.len();
+                        let key = event.keystroke.key.as_str();
+                        if matches!(key, "down" | "up" | "enter")
+                            && form.package_search.read(cx).value().trim() != query
+                        {
+                            form.package_highlight = None;
+                            cx.stop_propagation();
+                            cx.notify();
+                            return;
+                        }
+                        match key {
+                            "down" if count > 0 => {
+                                form.package_highlight = Some(
+                                    form.package_highlight.map_or(0, |i| (i + 1).min(count - 1)),
+                                );
+                            }
+                            "up" if count > 0 => {
+                                form.package_highlight = Some(
+                                    form.package_highlight
+                                        .map_or(count - 1, |i| i.saturating_sub(1)),
+                                );
+                            }
+                            "enter" => {
+                                if let Some(name) = form
+                                    .package_highlight
+                                    .and_then(|i| keyboard_options.get(i))
+                                    .or_else(|| (count == 1).then(|| &keyboard_options[0]))
+                                {
+                                    select(app, name, window, cx);
+                                }
+                            }
+                            "escape" => {
+                                form.package_picker_open = false;
+                                form.package_highlight = None;
+                                form.package_trigger_focus.focus(window);
+                            }
+                            "tab" => return,
+                            _ => {
+                                form.package_highlight = None;
+                                cx.notify();
+                                return;
+                            }
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+                .child(input);
+            if options.is_empty() {
+                return menu.child(caption("No saved packages match."));
+            }
+            for (index, name) in options.into_iter().enumerate() {
+                let active = form
+                    .package_highlight
+                    .map_or(name == selected, |i| i == index);
+                menu = menu.child(
+                    combo_box_option(("snippet-package-choice", index), name.clone(), active)
+                        .on_click(
+                            cx.listener(move |app, _, window, cx| select(app, &name, window, cx)),
+                        ),
+                );
+            }
+            menu
+        });
+        simple_field(
+            "Package",
+            combo_box(
+                trigger,
+                menu,
+                (self.active_inspector_width().unwrap_or(400.0) - 32.0).max(240.0),
+            ),
+        )
+    }
+
     /// Render snippet inspector in Edit or Create mode.
     fn render_snippet_edit_inspector(
         &mut self,
@@ -196,31 +391,6 @@ impl Shellumi {
         );
 
         let mut form_body = div().flex().flex_col().gap_3();
-        let package_input = form.package.clone();
-        let package_query = form.package.read(cx).value().trim().to_lowercase();
-        let package_choices = div().flex().flex_wrap().gap_1().children(
-            self.snippet_package_specs
-                .iter()
-                .filter(|record| {
-                    let name = record.name.to_lowercase();
-                    name != package_query && name.contains(&package_query)
-                })
-                .take(5)
-                .enumerate()
-                .map(|(index, record)| {
-                    let name = record.name.clone();
-                    let input = package_input.clone();
-                    AppButton::new(
-                        ("snippet-package-suggestion", index),
-                        name.clone(),
-                        ButtonVariant::Secondary,
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        input.update(cx, |field, cx| field.set_value(&name, cx));
-                    }))
-                }),
-        );
-
         form_body = form_body
             .child(crate::ui::components::form::required_field(
                 "Snippet Title",
@@ -234,8 +404,7 @@ impl Shellumi {
                 "Command Script (e.g. docker ps)",
                 form.command.clone(),
             ))
-            .child(simple_field("Package", form.package.clone()))
-            .child(package_choices)
+            .child(self.render_snippet_package_picker(form, cx))
             .child(caption(
                 "Use a saved package, or General for commands without terminal restrictions.",
             ))
@@ -358,6 +527,11 @@ impl Shellumi {
                 command,
                 tags,
                 package,
+                package_picker_open: false,
+                package_highlight: None,
+                package_search: cx.new(|cx| TextInput::new(cx, "", "Filter packages…")),
+                package_trigger_focus: cx.focus_handle().tab_stop(true),
+                package_picker_subscriptions: None,
                 error: None,
                 saving: false,
             });
@@ -616,5 +790,66 @@ impl Shellumi {
             });
         })
         .detach();
+    }
+}
+
+fn snippet_package_choices(
+    packages: &[shellumi_core::snippet::SnippetPackageRecord],
+    query: &str,
+) -> Vec<String> {
+    let mut choices = vec!["General".to_owned()];
+    choices.extend(
+        packages
+            .iter()
+            .filter(|package| package.name != "General")
+            .map(|package| package.name.clone()),
+    );
+    let query = query.trim().to_lowercase();
+    let mut matches = choices
+        .into_iter()
+        .filter_map(|name| {
+            let key = name.to_lowercase();
+            key.contains(&query).then(|| {
+                let rank = if key == query || (query.is_empty() && name == "General") {
+                    0
+                } else if key.starts_with(&query) {
+                    1
+                } else {
+                    2
+                };
+                (rank, key, name)
+            })
+        })
+        .collect::<Vec<_>>();
+    matches.sort_unstable();
+    matches
+        .into_iter()
+        .take(5)
+        .map(|(_, _, name)| name)
+        .collect()
+}
+
+#[cfg(test)]
+mod package_picker_tests {
+    use super::snippet_package_choices;
+    use shellumi_core::snippet::SnippetPackageRecord;
+
+    #[test]
+    fn searchable_picker_prioritizes_prefix_and_never_invents_packages() {
+        let packages =
+            ["Ops Linux", "linux/zsh", "General", "Windows"].map(|name| SnippetPackageRecord {
+                name: name.into(),
+                compatibility: Default::default(),
+            });
+        assert_eq!(
+            snippet_package_choices(&packages, ""),
+            ["General", "linux/zsh", "Ops Linux", "Windows"]
+        );
+        assert_eq!(
+            snippet_package_choices(&packages, " LInu "),
+            ["linux/zsh", "Ops Linux"]
+        );
+        assert_eq!(snippet_package_choices(&packages, "General")[0], "General");
+        assert!(snippet_package_choices(&packages, "does not exist").is_empty());
     }
 }

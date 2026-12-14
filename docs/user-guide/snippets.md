@@ -17,12 +17,13 @@ Snippets are reusable, parameterized command templates stored inside your encryp
 
 Snippets uses the same grid/list switch, search, and right-hand Inspector as the
 other vault views. Package cards appear above the snippets. Select one to
-browse its contents, or select **All snippets** to clear the filter. Existing tag-based groups still appear in **Packages**, labeled **Tag group**
-when there is no named package with the same name. No migration or re-import
-is needed. Named packages and tags remain separate fields.
+browse its contents and open its Inspector, or select **All snippets** to clear the
+filter. Unassigned older snippets can appear together as a **Tag group**.
+For a snippet assigned to a named package, tags remain searchable without
+creating duplicate package cards.
 
-1. Select **New package** and choose its name, **OS or platform**, and **Shell or device CLI**. A package can be empty. Choose **Any** for a dimension your snippets do not require. Select an existing named package and use **Package compatibility** to edit its requirements.
-   Assign new snippets to a saved package in the Inspector. If you do not choose one, the personal vault uses **General** (unrestricted by default).
+1. Select **New package** to open the Inspector. Enter a name, **OS or platform**, and **Shell or device CLI**. A package can be empty. Choose **Any** for a dimension your snippets do not require. Open a saved package and select **Edit package** in its Inspector to rename it or change what terminals it matches. Renaming keeps its snippets.
+   In **New snippet** or **Edit snippet**, open the **Package** dropdown and type to filter existing packages. If you do not choose one, the personal vault uses **General** (unrestricted by default).
 2. Select a package and use **Export selected package as JSON** in the toolbar.
    Review your scripts for hard-coded credentials before exporting: the file
    is not encrypted. Shellumi excludes vault/host references and declared

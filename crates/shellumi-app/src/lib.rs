@@ -900,6 +900,11 @@ pub(crate) struct SnippetFormState {
     pub(crate) command: Entity<TextInput>,
     pub(crate) tags: Entity<TextInput>,
     pub(crate) package: Entity<TextInput>,
+    pub(crate) package_picker_open: bool,
+    pub(crate) package_highlight: Option<usize>,
+    pub(crate) package_search: Entity<TextInput>,
+    pub(crate) package_trigger_focus: gpui::FocusHandle,
+    pub(crate) package_picker_subscriptions: Option<(gpui::Subscription, gpui::Subscription)>,
     pub(crate) error: Option<String>,
     pub(crate) saving: bool,
 }
