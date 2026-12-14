@@ -6,7 +6,8 @@ use shellumi_core::snippet::{
     export_snippet_package, export_typed_snippet_package, snippet_package_name,
     visible_snippet_tags,
 };
-use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
+use shellumi_ui::components::action_icon::ActionIcon;
+use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant, IconButton};
 use shellumi_ui::components::empty_state::{empty_state, empty_state_with_action};
 
 /// The original Packages view used tags as group membership. Keep that
@@ -66,6 +67,28 @@ impl Shellumi {
                 icon_button("import-snippets", "import", "Import snippet package")
                     .on_click(cx.listener(|app, _, _, cx| app.pick_snippet_package(cx))),
             );
+        if !self.legacy_snippet_ids().is_empty() {
+            action_right = action_right.child(
+                IconButton::styled(
+                    "remove-legacy-snippets",
+                    ActionIcon::Trash.render().into_any_element(),
+                    "Remove legacy snippets",
+                    ButtonVariant::Secondary,
+                    false,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    let reviewed = app.legacy_snippet_ids();
+                    if !reviewed.is_empty() {
+                        app.delete_confirm = Some(crate::DeleteTarget::LegacySnippets {
+                            vault_id: app.active_vault_id.clone(),
+                            generation: app.vault_load_generation,
+                            reviewed,
+                        });
+                        cx.notify();
+                    }
+                })),
+            );
+        }
         if let Some(name) = active_package {
             let name = name.to_owned();
             action_right = action_right.child(

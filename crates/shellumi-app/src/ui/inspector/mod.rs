@@ -383,11 +383,16 @@ impl Shellumi {
     /// Render delete confirmation dialog if requested.
     pub(crate) fn render_delete_confirm_dialog(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         let target = self.delete_confirm.clone()?;
+        let legacy_count = match &target {
+            crate::DeleteTarget::LegacySnippets { reviewed, .. } => Some(reviewed.len()),
+            _ => None,
+        };
         let (obj_type, obj_name) = match &target {
             crate::DeleteTarget::Host(_, name) => ("host", name.clone()),
             crate::DeleteTarget::Group(name) => ("group", name.clone()),
             crate::DeleteTarget::Identity(_, name) => ("identity", name.clone()),
             crate::DeleteTarget::Snippet(_, name) => ("snippet", name.clone()),
+            crate::DeleteTarget::LegacySnippets { .. } => ("legacy snippets", String::new()),
             crate::DeleteTarget::Tunnel(_, name) => ("tunnel", name.clone()),
             crate::DeleteTarget::Workspace(_, name) => ("workspace", name.clone()),
             crate::DeleteTarget::Vault(_, name) => ("vault", name.clone()),
@@ -414,6 +419,13 @@ impl Shellumi {
                 }
                 crate::DeleteTarget::Snippet(id, _) => {
                     app.delete_snippet_inspector(*id, cx);
+                }
+                crate::DeleteTarget::LegacySnippets {
+                    vault_id,
+                    generation,
+                    reviewed,
+                } => {
+                    app.remove_legacy_snippets(vault_id, *generation, reviewed.clone(), cx);
                 }
                 crate::DeleteTarget::Tunnel(id, _) => {
                     app.delete_tunnel_inspector(*id, cx);
@@ -445,6 +457,17 @@ impl Shellumi {
             app.delete_confirm = None;
             cx.notify();
         }));
+
+        if let Some(count) = legacy_count {
+            use crate::ui::components::{alert_backdrop, alert_dialog};
+            return Some(alert_backdrop(alert_dialog(
+                "Remove legacy snippets?",
+                format!("Delete {count} snippets that do not belong to a saved package in this vault? This also clears startup links to those snippets. Your saved packages are kept."),
+                None,
+                true,
+                div().flex().justify_end().gap_2().child(cancel_btn).child(confirm_btn),
+            )));
+        }
 
         Some(crate::ui::components::delete_confirmation_dialog(
             obj_type,

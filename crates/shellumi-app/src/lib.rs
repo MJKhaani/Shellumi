@@ -979,6 +979,11 @@ pub(crate) enum DeleteTarget {
     Group(String),
     Identity(i64, String),
     Snippet(i64, String),
+    LegacySnippets {
+        vault_id: String,
+        generation: u64,
+        reviewed: Vec<i64>,
+    },
     Tunnel(i64, String),
     Workspace(i64, String),
     Vault(String, String),

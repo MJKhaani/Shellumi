@@ -7642,6 +7642,65 @@ impl HostStore {
         Ok(rows != 0)
     }
 
+    /// Removes only reviewed snippets that still have no saved package in this vault.
+    /// Reference cleanup and snippet deletion are committed together.
+    pub async fn delete_legacy_snippets(
+        &mut self,
+        reviewed: &[i64],
+    ) -> Result<Vec<i64>, StorageError> {
+        let reviewed: std::collections::HashSet<_> = reviewed.iter().copied().collect();
+        let vault = self.host_vault_id.as_str();
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .await?;
+        let mut rows = tx
+            .query(
+                "SELECT name FROM snippet_packages WHERE vault_id = ?1",
+                (vault,),
+            )
+            .await?;
+        let mut packages = std::collections::HashSet::new();
+        while let Some(row) = rows.next().await? {
+            packages.insert(row.get::<String>(0)?);
+        }
+        drop(rows);
+        let mut rows = tx
+            .query(
+                "SELECT id, tags FROM snippets WHERE vault_id = ?1",
+                (vault,),
+            )
+            .await?;
+        let mut remove = Vec::new();
+        while let Some(row) = rows.next().await? {
+            let id: i64 = row.get(0)?;
+            if reviewed.contains(&id)
+                && !shellumi_core::snippet::snippet_package_name(&parse_tags(
+                    &row.get::<String>(1)?,
+                ))
+                .is_some_and(|package| packages.contains(&package))
+            {
+                remove.push(id);
+            }
+        }
+        drop(rows);
+        for id in &remove {
+            tx.execute(
+                "UPDATE hosts SET startup_snippet_id = NULL WHERE startup_snippet_id = ?1 AND vault_id = ?2",
+                (*id, vault),
+            )
+            .await?;
+            tx.execute(
+                "DELETE FROM snippets WHERE id = ?1 AND vault_id = ?2",
+                (*id, vault),
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        tracing::debug!(count = remove.len(), "Deleted reviewed legacy snippets");
+        Ok(remove)
+    }
+
     pub async fn delete_snippet(&mut self, id: i64) -> Result<bool, StorageError> {
         self.connection
             .execute(
@@ -12812,6 +12871,84 @@ mod tests {
             snippet_package_name(&snippets[0].tags).as_deref(),
             Some("Linux, Ops")
         );
+    }
+
+    #[tokio::test]
+    async fn legacy_snippet_cleanup_is_reviewed_and_vault_scoped() {
+        use shellumi_core::snippet::{assign_snippet_package, SnippetCompatibility};
+        use shellumi_core::VaultId;
+        let mut store = HostStore::open(":memory:").await.unwrap();
+        let mut snippet = Snippet::new("Working directory", "pwd", None, &["Ops".into()]).unwrap();
+        let legacy_id = store.add_snippet(&snippet).await.unwrap();
+        let unreviewed_id = store.add_snippet(&snippet).await.unwrap();
+        let package = SnippetPackageRecord {
+            name: "Ops".into(),
+            compatibility: SnippetCompatibility::default(),
+        };
+        store.save_snippet_package(&package).await.unwrap();
+        assign_snippet_package(&mut snippet.tags, Some("Ops")).unwrap();
+        let packaged_id = store.add_snippet(&snippet).await.unwrap();
+        assign_snippet_package(&mut snippet.tags, Some("Old package")).unwrap();
+        let orphan_id = store.add_snippet(&snippet).await.unwrap();
+
+        let dest = SshDestination::new("example.test", "admin", 22).unwrap();
+        let host_id = store
+            .add("Legacy startup", &dest, None, &[], None, Some(legacy_id))
+            .await
+            .unwrap();
+        let packaged_host_id = store
+            .add(
+                "Packaged startup",
+                &dest,
+                None,
+                &[],
+                None,
+                Some(packaged_id),
+            )
+            .await
+            .unwrap();
+
+        let other_vault = VaultId::new("other-vault").unwrap();
+        store.set_vault_id(other_vault.clone());
+        let other_id = store.add_snippet(&snippet).await.unwrap();
+        store.set_vault_id(VaultId::new(LEGACY_LOCAL_VAULT_ID).unwrap());
+
+        let mut removed = store
+            .delete_legacy_snippets(&[legacy_id, packaged_id, orphan_id, other_id])
+            .await
+            .unwrap();
+        removed.sort_unstable();
+        assert_eq!(removed, [legacy_id, orphan_id]);
+        assert!(store.get_snippet(legacy_id).await.unwrap().is_none());
+        assert!(store.get_snippet(orphan_id).await.unwrap().is_none());
+        assert!(store.get_snippet(unreviewed_id).await.unwrap().is_some());
+        assert!(store.get_snippet(packaged_id).await.unwrap().is_some());
+        assert_eq!(store.list_snippet_packages().await.unwrap(), [package]);
+        assert_eq!(
+            store
+                .get_host(host_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .startup_snippet_id,
+            None
+        );
+        assert_eq!(
+            store
+                .get_host(packaged_host_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .startup_snippet_id,
+            Some(packaged_id)
+        );
+        assert!(store
+            .delete_legacy_snippets(&removed)
+            .await
+            .unwrap()
+            .is_empty());
+        store.set_vault_id(other_vault);
+        assert!(store.get_snippet(other_id).await.unwrap().is_some());
     }
 
     #[tokio::test]

@@ -2,6 +2,111 @@
 use super::*;
 
 impl Shellumi {
+    fn can_remove_legacy_snippets(&self) -> bool {
+        self.unlock_vault_modal.is_none()
+            && matches!(self.hosts, HostState::Loaded(_))
+            && !self.is_active_vault_remote()
+            && self.active_vault_keys.contains_key(&self.active_vault_id)
+    }
+
+    pub(crate) fn legacy_snippet_ids(&self) -> Vec<i64> {
+        if !self.can_remove_legacy_snippets() {
+            return Vec::new();
+        }
+        let packages: std::collections::HashSet<_> = self
+            .snippet_package_specs
+            .iter()
+            .map(|package| package.name.as_str())
+            .collect();
+        self.snippets
+            .iter()
+            .filter(|snippet| {
+                !shellumi_core::snippet::snippet_package_name(&snippet.tags)
+                    .is_some_and(|name| packages.contains(name.as_str()))
+            })
+            .map(|snippet| snippet.id)
+            .collect()
+    }
+
+    pub(crate) fn remove_legacy_snippets(
+        &mut self,
+        vault_id: &str,
+        generation: u64,
+        reviewed: Vec<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_vault_id != vault_id
+            || self.vault_load_generation != generation
+            || !self.can_remove_legacy_snippets()
+        {
+            tracing::debug!("Ignored legacy snippet cleanup after vault context change");
+            return;
+        }
+        let Some(path) = self.active_vault_db_path() else {
+            return;
+        };
+        let Ok(vault) = shellumi_core::VaultId::new(vault_id) else {
+            return;
+        };
+        let Some(key) = self.active_vault_keys.get(vault_id).cloned() else {
+            return;
+        };
+        let vault_id = vault_id.to_owned();
+        let task = cx.background_executor().spawn(async move {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .map_err(|error| error.to_string())?;
+            runtime.block_on(async {
+                let mut store = HostStore::open_existing_with_key(&path, Some(&key))
+                    .await
+                    .map_err(|error| error.to_string())?;
+                store.set_vault_id(vault);
+                store
+                    .delete_legacy_snippets(&reviewed)
+                    .await
+                    .map_err(|error| error.to_string())
+            })
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                if app.active_vault_id != vault_id
+                    || app.vault_load_generation != generation
+                    || app.unlock_vault_modal.is_some()
+                {
+                    return;
+                }
+                match result {
+                    Ok(removed) => {
+                        let removed: std::collections::HashSet<_> = removed.into_iter().collect();
+                        app.snippets.retain(|snippet| !removed.contains(&snippet.id));
+                        if app.desktop.selected_snippet.is_some_and(|id| removed.contains(&id)) {
+                            app.desktop.selected_snippet = None;
+                        }
+                        if app.inspector_coordinator.active().is_some_and(|inspector| {
+                            matches!(inspector.target, crate::ui::inspector::InspectorTarget::Snippet(Some(id)) if removed.contains(&id))
+                        }) {
+                            app.inspector_close(cx);
+                        }
+                        if app.snippet_modal.as_ref().is_some_and(|modal| removed.contains(&modal.snippet_id)) {
+                            app.snippet_modal = None;
+                        }
+                        if !removed.is_empty() {
+                            app.desktop.snippet_package = None;
+                            app.load_hosts(cx);
+                        }
+                        app.desktop.message = Some(format!("Removed {} legacy snippets.", removed.len()));
+                    }
+                    Err(_) => {
+                        tracing::warn!("Legacy snippet cleanup failed; transaction was not applied");
+                        app.desktop.message = Some("Could not remove legacy snippets. No snippets were removed.".into());
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     pub(crate) fn can_import_starter_snippets(&self) -> bool {
         self.snippets.is_empty()
             && self.unlock_vault_modal.is_none()

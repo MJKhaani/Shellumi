@@ -32,6 +32,15 @@ is needed. Named packages and tags remain separate fields.
    Termius-account transfer and does not import your credentials.
 4. Package definitions, compatibility, and membership are carried by the same encrypted personal vault snapshot as snippets when Google Drive sync is enabled. No separate package sync switch is required. Typed package editing and sync are supported for personal vaults. Existing vaults are not cleared or reclassified during upgrade.
 
+## Remove legacy snippets
+
+In an unlocked personal vault, use the trash icon in the **Snippets** toolbar
+(**Remove legacy snippets**). Confirm the count to permanently remove snippets
+that do not belong to a saved package. This includes old tag-only collections;
+it keeps snippets assigned to saved packages, including **General**. Any host
+startup links to removed snippets are cleared. Other vaults and existing backup
+revisions are not changed. Upgrading Shellumi does not run this cleanup automatically.
+
 ## Match packages to the active terminal
 
 The terminal **Snippets** panel defaults to compatible packages for that pane. A Linux/Zsh pane can show **General**, a **Linux / Any shell** package, and a **Linux / Zsh** package. It does not show Bash-only or Cisco CLI packages. Cisco IOS, IOS XE, and NX-OS are separate selections. Unknown platform or shell information matches only **Any** for that field; Shellumi does not guess the shell from a login preference.
