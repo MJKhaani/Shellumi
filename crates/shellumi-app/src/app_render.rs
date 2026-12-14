@@ -1604,7 +1604,7 @@ impl Render for Shellumi {
                                 cols: dimensions.1,
                             };
                             #[cfg(feature = "monitoring-acceptance")]
-                            observed_viewport.set(Some(new_geometry));
+                            observed_viewport.borrow_mut().insert(pane_id, new_geometry);
                             if dimensions != old_dimensions
                                 || old_viewport_geometry != Some(new_geometry)
                             {
@@ -2191,13 +2191,13 @@ pub fn verify_compact_terminal_layout(cx: &mut gpui::App) {
             .unwrap();
         handle
             .update(cx, |app, window, _| {
+                let pane = &app.tabs[app.active_tab_idx.unwrap()].panes[0];
                 let geometry = app
                     .terminal_viewport_observer
-                    .take()
+                    .borrow_mut()
+                    .remove(&pane.id)
                     .expect("terminal viewport measured by real renderer");
-                let grid = app.tabs[app.active_tab_idx.unwrap()].panes[0]
-                    .terminal
-                    .grid();
+                let grid = pane.terminal.grid();
                 (
                     geometry,
                     f32::from(window.viewport_size().height),
@@ -2381,8 +2381,14 @@ pub fn verify_workspace_divider_drag(cx: &mut gpui::App) {
         handle
             .update(cx, |app, _, _| {
                 let tab = &app.tabs[app.active_tab_idx.unwrap()];
+                // The production pane state receives geometry via a deferred
+                // resize effect, which has not run inside this synchronous
+                // graphical harness update. Read the measured canvas directly.
+                let mut observed = app.terminal_viewport_observer.borrow_mut();
                 std::array::from_fn::<_, 3, _>(|i| {
-                    tab.panes[i].viewport_geometry.expect("measured terminal")
+                    observed
+                        .remove(&tab.panes[i].id)
+                        .expect("measured terminal canvas")
                 })
             })
             .unwrap()

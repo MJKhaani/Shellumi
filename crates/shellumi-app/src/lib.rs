@@ -1113,7 +1113,7 @@ struct Shellumi {
     pub(crate) layout_epoch: u64,
     pub(crate) last_window_geometry: Option<(f32, f32, f32)>,
     #[cfg(feature = "monitoring-acceptance")]
-    terminal_viewport_observer: std::rc::Rc<std::cell::Cell<Option<TerminalViewportGeometry>>>,
+    terminal_viewport_observer: TerminalViewportObserver,
     pub(crate) last_inspector_layout_sig:
         Option<(bool, crate::ui::layout::InspectorPresentation, u32)>,
     pub(crate) vault_load_generation: u64,
@@ -1839,6 +1839,10 @@ pub struct TerminalSelection {
     pub end_col: usize,
     pub rectangular: bool,
 }
+
+#[cfg(feature = "monitoring-acceptance")]
+type TerminalViewportObserver =
+    std::rc::Rc<std::cell::RefCell<std::collections::HashMap<u64, TerminalViewportGeometry>>>;
 
 struct TerminalPane {
     id: u64,
