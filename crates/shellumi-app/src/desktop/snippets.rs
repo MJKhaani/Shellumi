@@ -6,6 +6,17 @@ use shellumi_core::snippet::{export_snippet_package, snippet_package_name, visib
 use shellumi_ui::components::button::{AppButton, ButtonSize, ButtonVariant};
 use shellumi_ui::components::empty_state::{empty_state, empty_state_with_action};
 
+/// The original Packages view used tags as group membership. Keep that
+/// projection alongside named packages without rewriting existing snippets.
+fn snippet_package_groups(tags: &[String]) -> std::collections::BTreeSet<String> {
+    visible_snippet_tags(tags)
+        .into_iter()
+        .map(|tag| tag.trim().to_owned())
+        .filter(|tag| !tag.is_empty() && tag.len() <= 128 && !tag.chars().any(char::is_control))
+        .chain(snippet_package_name(tags))
+        .collect()
+}
+
 impl Shellumi {
     pub(super) fn snippets_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         use super::public_inventory::{
@@ -14,10 +25,14 @@ impl Shellumi {
         };
         let list_mode = self.desktop.snippets_list;
         let query = self.desktop.search.read(cx).value().trim().to_lowercase();
-        let mut packages = std::collections::BTreeMap::<String, usize>::new();
+        let mut packages = std::collections::BTreeMap::<String, (usize, bool)>::new();
         for snippet in &self.snippets {
-            if let Some(package) = snippet_package_name(&snippet.tags) {
-                *packages.entry(package).or_default() += 1;
+            let explicit_package = snippet_package_name(&snippet.tags);
+            for group in snippet_package_groups(&snippet.tags) {
+                let is_named = explicit_package.as_deref() == Some(group.as_str());
+                let (count, named) = packages.entry(group).or_default();
+                *count += 1;
+                *named |= is_named;
             }
         }
         let active_package = self
@@ -77,7 +92,8 @@ impl Shellumi {
         for snippet in &self.snippets {
             let package = snippet_package_name(&snippet.tags);
             let tags = visible_snippet_tags(&snippet.tags).join(" · ");
-            if active_package.is_some_and(|active| package.as_deref() != Some(active))
+            if active_package
+                .is_some_and(|active| !snippet_package_groups(&snippet.tags).contains(active))
                 || (!query.is_empty()
                     && !snippet.name.to_lowercase().contains(&query)
                     && !snippet.command.to_lowercase().contains(&query)
@@ -167,8 +183,17 @@ impl Shellumi {
                 "Create a reusable command, or import a snippet package.",
             )
         } else {
-            let mut inventory = div().flex().flex_col().gap_4().min_w_0();
-            if !packages.is_empty() {
+            let mut inventory = div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .min_w_0()
+                .child(heading("Packages"));
+            if packages.is_empty() {
+                inventory = inventory.child(muted(
+                    "Assign a package or tag in the snippet Inspector, or import a package.",
+                ));
+            } else {
                 let mut tiles = inventory_grid().child(
                     snippet_tile(
                         "all-snippet-packages",
@@ -182,13 +207,16 @@ impl Shellumi {
                         cx.notify();
                     })),
                 );
-                for (index, (name, count)) in packages.into_iter().enumerate() {
+                for (index, (name, (count, named))) in packages.into_iter().enumerate() {
                     let selected = active_package == Some(name.as_str());
-                    let detail = if count == 1 {
+                    let mut detail = if count == 1 {
                         "1 snippet".into()
                     } else {
                         format!("{count} snippets")
                     };
+                    if !named {
+                        detail.push_str(" · Tag group");
+                    }
                     tiles = tiles.child(
                         snippet_tile(
                             ("snippet-package", index),
@@ -203,7 +231,7 @@ impl Shellumi {
                         })),
                     );
                 }
-                inventory = inventory.child(heading("Packages")).child(tiles);
+                inventory = inventory.child(tiles);
             }
             inventory
                 .child(heading(active_package.unwrap_or("Snippets").to_owned()))
@@ -335,9 +363,7 @@ impl Shellumi {
                     Some(
                         app.snippets
                             .iter()
-                            .filter(|snippet| {
-                                snippet_package_name(&snippet.tags).as_deref() == Some(&name)
-                            })
+                            .filter(|snippet| snippet_package_groups(&snippet.tags).contains(&name))
                             .map(|snippet| shellumi_core::Snippet {
                                 name: snippet.name.clone(),
                                 command: snippet.command.clone(),
@@ -457,4 +483,34 @@ fn snippet_tile(
                         .child(detail),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_starter_groups_stay_visible_alongside_named_packages() {
+        let mut tags = vec!["Starter".to_owned(), "Bash".to_owned()];
+        assert_eq!(
+            snippet_package_groups(&tags)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["Bash", "Starter"],
+        );
+        shellumi_core::snippet::assign_snippet_package(&mut tags, Some("Bash")).unwrap();
+        assert_eq!(
+            snippet_package_groups(&tags).len(),
+            2,
+            "do not count a named package and the same tag twice"
+        );
+        shellumi_core::snippet::assign_snippet_package(&mut tags, Some("My package")).unwrap();
+        assert_eq!(
+            snippet_package_groups(&tags)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["Bash", "My package", "Starter"],
+        );
+        assert_eq!(visible_snippet_tags(&tags), ["Starter", "Bash"]);
+    }
 }

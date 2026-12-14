@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Preserve existing tag-based snippet groups as browseable and exportable package cards after upgrading.
 - Start terminal monitoring promptly after SSH authentication without shortening the configured sampling interval.
 - Redesign Snippets as a searchable inventory with a compact Inspector and reusable, vault-synced JSON packages.
 - Read IOS XE platform memory without walking IOS pools, and keep CPU and network samples if the optional RAM probe stalls.

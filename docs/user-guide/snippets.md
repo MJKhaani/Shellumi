@@ -17,8 +17,9 @@ Snippets are reusable, parameterized command templates stored inside your encryp
 
 Snippets uses the same grid/list switch, search, and right-hand Inspector as the
 other vault views. Package cards appear above the snippets. Select one to
-browse its contents, or select **All snippets** to clear the filter. Ordinary
-tags remain separate from packages.
+browse its contents, or select **All snippets** to clear the filter. Existing tag-based groups still appear in **Packages**, labeled **Tag group**
+when there is no named package with the same name. No migration or re-import
+is needed. Named packages and tags remain separate fields.
 
 1. Create or edit a snippet and enter a **Package** name. Matching names group
    snippets together; a package exists once it contains at least one snippet.
