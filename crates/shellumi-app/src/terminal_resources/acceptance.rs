@@ -75,9 +75,13 @@ while IFS= read -r line; do
             if [ ! -f "${0%/*}/empty-cisco-sample" ]; then
                 printf '%s\n' "CPU utilization for five seconds: 15%/2%; one minute: 9%; five minutes: 8%"
             fi;;
-        'show memory | include Processor')
-            if [ ! -f "${0%/*}/empty-cisco-sample" ]; then
-                printf '%s\n' "Processor Pool Total: 8388608 Used: 2097152 Free: 6291456"
+        'show platform software status control-processor brief')
+            if [ -f "${0%/*}/stall-cisco-memory" ]; then
+                stty -icanon -isig -echo
+                dd bs=1 count=1 of=/dev/null 2>/dev/null
+                stty icanon isig echo
+            elif [ ! -f "${0%/*}/empty-cisco-sample" ]; then
+                printf '%s\n' "Memory (kB)" "Slot Status Total Used (Pct) Free (Pct)" "1-RP0 Healthy 8192 2048 (25%) 6144 (75%)"
             fi;;
         'show interfaces counters')
             if [ ! -f "${0%/*}/empty-cisco-sample" ]; then
@@ -381,6 +385,24 @@ done
         master.0.try_wait().unwrap().is_none(),
         "the foreground transport stays open"
     );
+    let stalled = root.path().join("stall-cisco-memory");
+    fs::write(&stalled, "").unwrap();
+    for _ in 0..2 {
+        let (_, sample) = cisco
+            .sample(&dedicated_cancel)
+            .expect("a stalled memory probe must not discard CPU and port data");
+        assert_eq!(sample.cpu_percent, Some(15.0));
+        assert_eq!(sample.total_memory, 0);
+        assert_eq!(sample.interfaces["Gi1/0/1"], (900, 700));
+    }
+    fs::remove_file(stalled).unwrap();
+    assert_eq!(
+        logins() - before,
+        2,
+        "do not relaunch a monitor whose prompt recovered"
+    );
+    assert!(occupied.0.try_wait().unwrap().is_none());
+    println!("CISCO_3850_STALLED_MEMORY_PRESERVES_OTHER_GRAPHS");
     fs::write(root.path().join("drop-cisco"), "").unwrap();
     assert!(matches!(
         cisco.sample(&dedicated_cancel),

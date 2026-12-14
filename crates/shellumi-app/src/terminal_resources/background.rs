@@ -10,6 +10,8 @@ const CHECK_INTERVAL: Duration = Duration::from_millis(50);
 const DIAGNOSTIC_LIMIT: usize = 4096;
 const CISCO_LINE_LIMIT: usize = 4096;
 const CISCO_WIRE_LIMIT: usize = 8 * 1024 * 1024;
+const CISCO_MEMORY_TIMEOUT: Duration = Duration::from_secs(4);
+const CISCO_PROMPT_RECOVERY: Duration = Duration::from_secs(2);
 
 type Sample = Result<(Instant, Counters), CollectError>;
 
@@ -27,6 +29,7 @@ impl BackgroundMonitor {
             .name("ssh-resource-monitor".into())
             .spawn(move || {
                 let mut session = None;
+                let mut skip_cisco_memory = false;
                 while !cancel.load(Ordering::Acquire) {
                     let reply = match requests.recv_timeout(CHECK_INTERVAL) {
                         Ok(reply) => reply,
@@ -35,16 +38,23 @@ impl BackgroundMonitor {
                     };
                     let sample = (|| {
                         if session.is_none() {
-                            session = Some(Session::open(&plan, cisco, &cancel)?);
+                            let mut opened = Session::open(&plan, cisco, &cancel)?;
+                            opened.skip_cisco_memory = skip_cisco_memory;
+                            session = Some(opened);
                         }
                         session.as_mut().expect("session opened").sample(&cancel)
                     })();
                     // A complete report with unrecognized counters remains
                     // synchronized at the shell prompt. Keep the transport to
                     // avoid re-authenticating or consuming another device login.
-                    if sample
-                        .as_ref()
-                        .is_err_and(|error| *error != CollectError::InvalidMetrics)
+                    let desynchronized = session.as_ref().is_some_and(|session| {
+                        skip_cisco_memory = session.skip_cisco_memory;
+                        session.cisco_desynchronized
+                    });
+                    if desynchronized
+                        || sample
+                            .as_ref()
+                            .is_err_and(|error| *error != CollectError::InvalidMetrics)
                     {
                         session = None;
                     }
@@ -111,6 +121,8 @@ struct Session {
     cisco: bool,
     prompt: Vec<u8>,
     os: Option<CiscoOs>,
+    skip_cisco_memory: bool,
+    cisco_desynchronized: bool,
     stdout_closed: bool,
     stderr_closed: bool,
 }
@@ -174,6 +186,8 @@ impl Session {
             cisco,
             prompt: Vec::new(),
             os: None,
+            skip_cisco_memory: false,
+            cisco_desynchronized: false,
             stdout_closed: false,
             stderr_closed: false,
         })
@@ -182,7 +196,8 @@ impl Session {
     fn sample(&mut self, cancel: &AtomicBool) -> Sample {
         if self.cisco {
             if self.prompt.is_empty() {
-                let (_, prompt) = self.cisco_frame(None, CISCO_MAX_OUTPUT, "login", cancel)?;
+                let (_, prompt) =
+                    self.cisco_frame(None, CISCO_MAX_OUTPUT, "login", CISCO_PROBE_TIMEOUT, cancel)?;
                 self.prompt = prompt;
                 self.credentials = None;
                 let report = self.cisco_report(b"terminal length 0\n", cancel)?;
@@ -238,19 +253,53 @@ impl Session {
     ) -> Result<Vec<u8>, CollectError> {
         let mut report = Vec::new();
         for command in script.split_inclusive(|&byte| byte == b'\n') {
+            let memory = command == cisco::IOS_XE_MEMORY;
+            if memory && self.skip_cisco_memory {
+                continue;
+            }
             self.write(command, cancel)?;
             let prompt = self.prompt.clone();
             // All command text is an allowlisted static string.
             let phase = std::str::from_utf8(command)
                 .unwrap_or("unknown")
                 .trim_ascii();
-            let (mut output, _) = self.cisco_frame(
+            let result = self.cisco_frame(
                 Some(&prompt),
                 CISCO_MAX_OUTPUT.saturating_sub(report.len()),
                 phase,
+                if memory {
+                    CISCO_MEMORY_TIMEOUT
+                } else {
+                    CISCO_PROBE_TIMEOUT
+                },
                 cancel,
-            )?;
-            report.append(&mut output);
+            );
+            match result {
+                Ok((mut output, _)) => report.append(&mut output),
+                Err(CollectError::Timeout | CollectError::BackgroundOutputLimit) if memory => {
+                    // CPU and ports were already collected. Interrupt only the
+                    // isolated SSH child; never send bytes to the user's PTY.
+                    self.skip_cisco_memory = true;
+                    self.write(b"\x03", cancel)?;
+                    match self.cisco_frame(
+                        Some(&prompt),
+                        0,
+                        "recover IOS XE memory prompt",
+                        CISCO_PROMPT_RECOVERY,
+                        cancel,
+                    ) {
+                        Ok(_) => {}
+                        Err(CollectError::Cancelled) => return Err(CollectError::Cancelled),
+                        Err(_) => self.cisco_desynchronized = true,
+                    }
+                    tracing::debug!(
+                        prompt_recovered = !self.cisco_desynchronized,
+                        "Disabled unresponsive IOS XE memory probe for this monitor"
+                    );
+                    break;
+                }
+                Err(error) => return Err(error),
+            }
         }
         Ok(report)
     }
@@ -260,10 +309,11 @@ impl Session {
         expected: Option<&[u8]>,
         retain_limit: usize,
         phase: &str,
+        timeout: Duration,
         cancel: &AtomicBool,
     ) -> Result<(Vec<u8>, Vec<u8>), CollectError> {
         let mut frame = CiscoFrame::default();
-        let result = self.read_frame(Instant::now() + CISCO_PROBE_TIMEOUT, cancel, |bytes| {
+        let result = self.read_frame(Instant::now() + timeout, cancel, |bytes| {
             frame.push(bytes, expected, retain_limit)
         });
         if let Err(reason) = &result {
@@ -429,7 +479,7 @@ impl CiscoFrame {
                 }
             }
             if complete {
-                if !self.overlong && cisco::report_line_relevant(&self.line) {
+                if retain_limit != 0 && !self.overlong && cisco::report_line_relevant(&self.line) {
                     if self.line.len() > retain_limit.saturating_sub(self.report.len()) {
                         return Err(CollectError::BackgroundOutputLimit);
                     }

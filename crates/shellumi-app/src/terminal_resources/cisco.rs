@@ -13,7 +13,8 @@ pub(super) enum CiscoOs {
 // The pager setting is scoped to the dedicated CLI session.
 pub(super) const VERSION: &[u8] = b"show version\n";
 const IOS_METRICS: &[u8] = b"show processes cpu | include CPU utilization\nshow memory\nshow interfaces | include line protocol|packets input|packets output\n";
-const IOS_XE_METRICS: &[u8] = b"show processes cpu | include CPU utilization\nshow memory | include Processor\nshow interfaces counters\n";
+pub(super) const IOS_XE_MEMORY: &[u8] = b"show platform software status control-processor brief\n";
+const IOS_XE_METRICS: &[u8] = b"show processes cpu | include CPU utilization\nshow interfaces counters\nshow platform software status control-processor brief\n";
 const NXOS_METRICS: &[u8] = b"show system resources\nshow interface counters\n";
 
 impl CiscoOs {
@@ -64,7 +65,11 @@ impl CiscoOs {
                     }
                     percent(rest.trim().split_once('%')?.0)
                 }),
-                output.lines().find_map(ios_memory),
+                if self == Self::IosXe {
+                    ios_xe_memory(&output).or_else(|| output.lines().find_map(ios_memory))
+                } else {
+                    output.lines().find_map(ios_memory)
+                },
                 {
                     let counters = table_interfaces(&output);
                     if counters.is_empty() {
@@ -160,6 +165,57 @@ fn ios_memory(line: &str) -> Option<(u64, u64)> {
     memory(total, free)
 }
 
+fn route_processor_slot(token: &str) -> bool {
+    let slot = token.split_once('-').map_or(token, |(member, slot)| {
+        if !member.is_empty() && member.bytes().all(|byte| byte.is_ascii_digit()) {
+            slot
+        } else {
+            ""
+        }
+    });
+    slot.strip_prefix("RP")
+        .or_else(|| slot.strip_prefix('R'))
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn ios_xe_memory(output: &str) -> Option<(u64, u64)> {
+    let mut memory_section = false;
+    let mut slots = BTreeMap::new();
+    for line in output.lines().map(str::trim) {
+        if line.eq_ignore_ascii_case("Memory (kB)") {
+            memory_section = true;
+            continue;
+        }
+        if !memory_section {
+            continue;
+        }
+        if line.starts_with("CPU Utilization") || line.starts_with("Load Average") {
+            break;
+        }
+        let mut fields = line.split_whitespace();
+        let Some(slot) = fields.next().filter(|slot| route_processor_slot(slot)) else {
+            continue;
+        };
+        let _status = fields.next();
+        let (Some(total), Some(used)) = (
+            fields.next().and_then(number),
+            fields.next().and_then(number),
+        ) else {
+            continue;
+        };
+        if let Some(free) = total.checked_sub(used).filter(|_| total > 0) {
+            slots.insert(slot, (total, free));
+        }
+    }
+    let (total, free) =
+        slots
+            .into_values()
+            .try_fold((0u64, 0u64), |(total, free), (slot_total, slot_free)| {
+                Some((total.checked_add(slot_total)?, free.checked_add(slot_free)?))
+            })?;
+    memory(total.checked_mul(1024)?, free.checked_mul(1024)?)
+}
+
 fn nx_memory(line: &str) -> Option<(u64, u64)> {
     let (key, values) = line.trim().split_once(':')?;
     if key.trim() != "Memory usage" {
@@ -230,13 +286,17 @@ pub(super) fn report_line_relevant(line: &[u8]) -> bool {
         .split(|byte| byte.is_ascii_whitespace())
         .next()
         .unwrap_or_default();
-    if std::str::from_utf8(first).is_ok_and(physical_port) {
+    if std::str::from_utf8(first)
+        .is_ok_and(|value| physical_port(value) || route_processor_slot(value))
+    {
         return true;
     }
     [
         b"Cisco ".as_slice(),
         b"CPU ",
         b"Memory usage",
+        b"Memory (kB)",
+        b"Load Average",
         b"Processor ",
         b"Port ",
         b"% ",
@@ -388,6 +448,14 @@ mod tests {
         })
         .is_err());
         assert_eq!(commands, [VERSION]);
+    }
+
+    #[test]
+    fn ios_xe_platform_memory_counts_only_distinct_route_processors_in_the_memory_table() {
+        let report = "Load Average\r\n 1-RP0 Healthy 0.3 0.4 0.5\r\nMemory (kB)\r\n Slot Status Total Used (Pct) Free (Pct) Committed (Pct)\r\n 1-RP0 Healthy 8192 2048 (25%) 6144 (75%) 5462 (66%)\r\n 2-RP0 Healthy 4096 1024 (25%) 3072 (75%) 2048 (50%)\r\n 2-RP0 Healthy 4096 1024 (25%) 3072 (75%) 2048 (50%)\r\n 3-RP0 Warning 1024 2048 (200%) 0 (0%) 0 (0%)\r\n CPU Utilization\r\n 1-RP0 Healthy 1000 1 2 3\r\n";
+        let counters = CiscoOs::IosXe.parse(report.as_bytes()).unwrap();
+        assert_eq!(counters.total_memory, 12288 * 1024);
+        assert_eq!(counters.available_memory, 9216 * 1024);
     }
 
     #[test]

@@ -200,15 +200,42 @@ impl AppButton {
         size: ButtonSize,
         selected: bool,
     ) -> Stateful<Div> {
-        let (height, padding, font_size) = size.metrics();
         let colors = ButtonPalette::for_scheme(AppScheme::current()).colors(variant, selected);
         let ghost = variant == ButtonVariant::Ghost && !selected;
-        let background = if ghost {
+        Self::control_style(id, size, colors, ghost)
+    }
+
+    pub(crate) fn destructive_outline(id: impl Into<ElementId>, size: ButtonSize) -> Stateful<Div> {
+        let scheme = AppScheme::current();
+        let (border, foreground, hover, pressed) = if scheme.effective() == AppScheme::Light {
+            (0xb4232b, 0xa41d25, 0xfde5e5, 0xf6c7ca)
+        } else {
+            (0xe27a81, 0xffb4b8, 0x55262e, 0x72323d)
+        };
+        Self::control_style(id, size, ButtonColors {
+            background: 0,
+            hover,
+            pressed,
+            foreground,
+            border,
+            focus: ButtonPalette::for_scheme(scheme).secondary.focus,
+        }, true)
+        .border_color(gpui::rgb(border))
+    }
+
+    fn control_style(
+        id: impl Into<ElementId>,
+        size: ButtonSize,
+        colors: ButtonColors,
+        transparent: bool,
+    ) -> Stateful<Div> {
+        let (height, padding, font_size) = size.metrics();
+        let background = if transparent {
             gpui::rgba(0x00000000)
         } else {
             gpui::rgb(colors.background)
         };
-        let border = if ghost {
+        let border = if transparent {
             gpui::rgba(0x00000000)
         } else {
             gpui::rgb(colors.border)

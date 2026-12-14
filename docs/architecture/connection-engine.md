@@ -138,7 +138,13 @@ or pane changes cancel the probe; an unsupported dialect stops collection.
 The probe uses the same trust and approved authentication policy as the existing
 separate SSH monitor and does not send SNMP requests.
 
-IOS XE uses the compact interface-counter table. The reader retains only
+IOS XE uses the compact interface-counter table and the control-processor
+platform memory summary, rather than walking the IOS memory pools. The RAM
+reading totals the route processors reported in the stack memory table. CPU
+and network are collected first: a stalled optional memory probe is interrupted
+on the isolated child, skipped for that monitor, and does not discard those
+readings. An unsuccessful prompt recovery replaces only the background SSH
+child on a later poll. The reader retains only
 recognized report lines, discards unrelated lines as they arrive, and enforces
 separate wire, line, retained-output, and command-time limits. Limit diagnostics
 identify the fixed command and byte counts without storing remote output.

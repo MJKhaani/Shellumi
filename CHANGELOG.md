@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Read IOS XE platform memory without walking IOS pools, and keep CPU and network samples if the optional RAM probe stalls.
 - Use compact IOS XE port counters and stream past unrelated Cisco CLI output without filling the monitor buffer.
 - Keep Cisco background SSH connected when a resource sample is unrecognized, and distinguish output limits from parser failures.
 - Check Google Drive before creating a default vault, verify older restores locally before publishing an upgrade, and keep fresh backups in a separate Drive history.
