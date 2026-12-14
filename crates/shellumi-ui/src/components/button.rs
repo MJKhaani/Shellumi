@@ -212,14 +212,19 @@ impl AppButton {
         } else {
             (0xe27a81, 0xffb4b8, 0x55262e, 0x72323d)
         };
-        Self::control_style(id, size, ButtonColors {
-            background: 0,
-            hover,
-            pressed,
-            foreground,
-            border,
-            focus: ButtonPalette::for_scheme(scheme).secondary.focus,
-        }, true)
+        Self::control_style(
+            id,
+            size,
+            ButtonColors {
+                background: 0,
+                hover,
+                pressed,
+                foreground,
+                border,
+                focus: ButtonPalette::for_scheme(scheme).secondary.focus,
+            },
+            true,
+        )
         .border_color(gpui::rgb(border))
     }
 
