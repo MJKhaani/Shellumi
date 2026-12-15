@@ -4,7 +4,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.WindowManager
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,7 +60,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         deviceUnlock = DeviceVaultUnlock(this)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Allow user screenshots for testing and troubleshooting.
         enableEdgeToEdge()
         val nativeReady = try { VaultNative.epoch(); NativeBridge.snapshot(0, false); true }
         catch (_: LinkageError) { false }
