@@ -275,6 +275,8 @@ impl PersistentSftpSession {
             &self.control,
         ) {
             Ok(mut client) => {
+                // All I/O on the browse channel follows the same close token.
+                client.active_control = Some(self.control.clone());
                 let caps = client.capabilities().clone();
                 let home_str = client.realpath(".").unwrap_or_else(|_| "/".to_string());
                 let home = RemotePath::from_posix_str(&home_str);
@@ -373,10 +375,35 @@ impl SftpConnectionManager {
     ) -> Arc<Mutex<PersistentSftpSession>> {
         let id = endpoint.endpoint_id;
         let session = Arc::new(Mutex::new(PersistentSftpSession::new(endpoint, options)));
-        if let Ok(mut guard) = self.sessions.lock() {
-            guard.insert(id, Arc::clone(&session));
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.insert(id, Arc::clone(&session));
         }
         session
+    }
+
+    /// The browser's close token is checked under the pool lock so a late
+    /// connect cannot publish a session after the endpoint was removed.
+    pub fn register_browser(
+        &self,
+        endpoint: RemoteEndpoint,
+        options: SftpConnectOptions,
+        control: TransferControl,
+    ) -> Result<Arc<Mutex<PersistentSftpSession>>, SftpError> {
+        let id = endpoint.endpoint_id;
+        let mut sessions = self.sessions.lock().map_err(|_| {
+            SftpError::UnexpectedResponse("SFTP session registry unavailable".into())
+        })?;
+        control.check()?;
+        let mut session = PersistentSftpSession::new(endpoint, options);
+        session.control = control;
+        let session = Arc::new(Mutex::new(session));
+        sessions.insert(id, Arc::clone(&session));
+        Ok(session)
+    }
+
+    /// Detach without waiting for the browse mutex or child process on the UI thread.
+    pub fn take_browser(&self, id: EndpointId) -> Option<Arc<Mutex<PersistentSftpSession>>> {
+        self.sessions.lock().ok()?.remove(&id)
     }
 
     pub fn get_session(&self, id: EndpointId) -> Option<Arc<Mutex<PersistentSftpSession>>> {

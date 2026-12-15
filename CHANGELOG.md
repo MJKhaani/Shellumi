@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Close idle SFTP browse connections when their workspace or pane closes, while preserving pending transfers.
+- Filter Hosts groups by name, nested path, or matching tags and show matching hosts first.
 - Restore Windows title-bar dragging without losing double-click maximize; draw the vault chevron without relying on a font glyph.
 - Reauthorize SFTP after a successful Hosts refresh and show safe SSH startup failure categories instead of redacted diagnostic text.
 - Complete the RDP audio companion handshake when no folder is shared, without redirecting devices.

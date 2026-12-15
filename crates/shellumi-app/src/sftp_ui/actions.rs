@@ -1,6 +1,16 @@
 //! SFTP actions UI.
 use super::*;
 
+fn transfer_keeps_sftp_browser(
+    snapshot: &shellumi_core::TransferJobSnapshot,
+    id: shellumi_core::EndpointId,
+) -> bool {
+    !snapshot.state.is_terminal()
+        && [&snapshot.intent.source_endpoint, &snapshot.intent.destination_endpoint]
+            .iter()
+            .any(|endpoint| matches!(endpoint, shellumi_core::EndpointKind::Remote(remote) if remote.endpoint_id == id))
+}
+
 impl Shellumi {
     pub(crate) fn current_vault_scope(&self) -> shellumi_core::VaultScope {
         shellumi_core::VaultScope::new(self.active_vault_id.clone(), self.vault_load_generation)
@@ -12,6 +22,17 @@ impl Shellumi {
         } else {
             Some(self.current_vault_scope())
         };
+        if locked {
+            for control in self.retired_sftp_browsers.values() {
+                control.cancel();
+            }
+            self.retired_sftp_browsers.clear();
+            for pane in [&mut self.sftp_left_pane, &mut self.sftp_right_pane] {
+                if let Some(control) = pane.browse_control.take() {
+                    control.cancel();
+                }
+            }
+        }
         self.sftp_controller
             .revoke_unauthorized(active_scope.as_ref());
 
@@ -55,6 +76,8 @@ impl Shellumi {
         host: SftpPaneHost,
         cx: &mut Context<Self>,
     ) {
+        // Replacing a pane also ends its ownership of the previous endpoint.
+        self.sftp_close_host(is_left, cx);
         let home_dir = shellumi_core::local_home_dir()
             .to_string_lossy()
             .into_owned();
@@ -84,6 +107,8 @@ impl Shellumi {
                 self.refresh_sftp_pane(is_left, cx);
             }
             SftpPaneHost::Remote(h) => {
+                let browse_control = shellumi_core::TransferControl::default();
+                pane.browse_control = Some(browse_control.clone());
                 pane.listing_generation = pane.listing_generation.wrapping_add(1);
                 let generation = pane.listing_generation;
                 pane.loading = true;
@@ -155,9 +180,11 @@ impl Shellumi {
                         opts
                     };
                     _lease.check()?;
-                    let sess_arc = controller
-                        .connections
-                        .register_session(remote_endpoint, resolved_opts);
+                    let sess_arc = controller.connections.register_browser(
+                        remote_endpoint,
+                        resolved_opts,
+                        browse_control,
+                    )?;
                     let res = {
                         let mut sess = sess_arc.lock().map_err(|_| {
                             SftpError::UnexpectedResponse("session lock poisoned".into())
@@ -209,25 +236,63 @@ impl Shellumi {
         cx.notify();
     }
 
+    pub(crate) fn sftp_close_workspace(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.sftp_left_pane.host, Some(SftpPaneHost::Remote(_))) {
+            self.sftp_close_host(true, cx);
+        }
+        if matches!(self.sftp_right_pane.host, Some(SftpPaneHost::Remote(_))) {
+            self.sftp_close_host(false, cx);
+        }
+        self.sftp_context_menu = None;
+        self.sftp_modal = None;
+        // Preserve editor buffers (including unsaved changes) independently of browse panes.
+        self.active_sftp_editor_idx = None;
+    }
+
     pub(crate) fn sftp_close_host(&mut self, is_left: bool, cx: &mut Context<Self>) {
         let pane = if is_left {
             &mut self.sftp_left_pane
         } else {
             &mut self.sftp_right_pane
         };
-        pane.listing_generation = pane.listing_generation.wrapping_add(1);
-        pane.host = None;
-        pane.endpoint_id = None;
-        pane.is_selecting_host = false;
-        pane.actions_open = false;
-        pane.entries.clear();
-        pane.selected_file = None;
-        pane.selected_files.clear();
-        pane.history_back.clear();
-        pane.history_forward.clear();
-        pane.loading = false;
-        pane.error = None;
+        let retired = pane.endpoint_id.take().zip(pane.browse_control.take());
+        let generation = pane.listing_generation.wrapping_add(1);
+        *pane = SftpPaneView {
+            listing_generation: generation,
+            ..Default::default()
+        };
+        if let Some((id, control)) = retired {
+            self.retired_sftp_browsers.insert(id, control);
+            self.sftp_reap_closed_browsers(cx);
+        }
         cx.notify();
+    }
+
+    pub(crate) fn sftp_reap_closed_browsers(&mut self, cx: &mut Context<Self>) {
+        if self.retired_sftp_browsers.is_empty() {
+            return;
+        }
+        let jobs = self.sftp_controller.authorized_snapshots();
+        self.retired_sftp_browsers.retain(|id, control| {
+            if jobs.iter().any(|job| transfer_keeps_sftp_browser(job, *id)) {
+                return true;
+            }
+            control.cancel();
+            if let Some(session) = self.sftp_controller.connections.take_browser(*id) {
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Ok(mut session) = session.lock() {
+                            session.disconnect();
+                        }
+                    })
+                    .detach();
+            }
+            tracing::debug!(
+                endpoint_id = id.0,
+                "Released closed SFTP browser without pending transfers"
+            );
+            false
+        });
     }
 
     pub(crate) fn sftp_navigate_dir(
@@ -625,6 +690,7 @@ impl Shellumi {
     /// Unified scheduler pump for ALL four transfer routes (`LocalToLocal`, `LocalToRemote`,
     /// `RemoteToLocal`, `RemoteToRemote`).
     pub(crate) fn sftp_pump_transfers(&mut self, cx: &mut Context<Self>) {
+        self.sftp_reap_closed_browsers(cx);
         let scope = self.current_vault_scope();
         let ready = self.sftp_controller.transfers.dispatch_ready(&scope);
         for (intent, attempt_id, ctrl) in ready {
@@ -776,6 +842,9 @@ impl Shellumi {
             } else {
                 &mut self.sftp_right_pane
             };
+            if pane.loading && matches!(pane.host, Some(SftpPaneHost::Remote(_))) {
+                return;
+            }
             pane.listing_generation += 1;
             pane.loading = true;
             pane.error = None;
@@ -827,6 +896,12 @@ impl Shellumi {
             }
             Some(SftpPaneHost::Remote(saved_host)) => {
                 let controller = self.sftp_controller.clone();
+                let Some(session) = endpoint_id.and_then(|id| controller.get_session(id)) else {
+                    // A failed initial credential resolution never registered a
+                    // browse session. Retry through the normal pane-owned path.
+                    self.sftp_select_host(is_left, SftpPaneHost::Remote(saved_host), cx);
+                    return;
+                };
                 let Ok(lease) = controller.register_lease(&scope) else {
                     let pane = if is_left {
                         &mut self.sftp_left_pane
@@ -840,34 +915,13 @@ impl Shellumi {
                 };
                 let _op_id = lease.op_id;
                 let req_path = current_path.clone();
-                let dest = saved_host.destination.clone();
-                let database = self.database.clone();
-                let active_vault_id = self.active_vault_id.clone();
-                let active_vault_key = self.active_vault_key();
-                let host_id = saved_host.id;
-
                 let task = cx.background_executor().spawn(async move {
                     let _lease = lease;
                     _lease.check()?;
-                    let mut entries = if let Some(sess_arc) =
-                        endpoint_id.and_then(|id| controller.get_session(id))
-                    {
-                        let mut sess = sess_arc.lock().map_err(|_| {
-                            SftpError::UnexpectedResponse("session lock poisoned".into())
-                        })?;
-                        sess.with_browse_client(|c| c.list_remote_directory(&req_path))?
-                    } else {
-                        _lease.check()?;
-                        let mut client = connect_saved_sftp(
-                            database,
-                            Some(&active_vault_id),
-                            active_vault_key.as_ref(),
-                            host_id,
-                            &dest,
-                            &SftpConnectOptions::default(),
-                        )?;
-                        client.list_remote_directory(&req_path)?
-                    };
+                    let mut entries = session
+                        .lock()
+                        .map_err(|_| SftpError::UnexpectedResponse("session lock poisoned".into()))?
+                        .with_browse_client(|client| client.list_remote_directory(&req_path))?;
                     _lease.check()?;
                     if !show_hidden {
                         entries.retain(|e| !e.is_hidden());
@@ -1477,5 +1531,59 @@ impl Shellumi {
                 .detach();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transfer_keeps_sftp_browser;
+    use shellumi_core::{
+        BatchId, ConflictPolicy, EndpointId, EndpointKind, EndpointPath, JobId, RemoteEndpoint,
+        RemotePath, SshDestination, SymlinkPolicy, TransferIntent, TransferRoute,
+        UnifiedTransferManager, VaultScope,
+    };
+
+    #[test]
+    fn closing_sftp_workspace_preserves_only_endpoints_with_pending_jobs() {
+        let scope = VaultScope::new("fixture", 1);
+        let id = EndpointId::new();
+        let job = JobId::new();
+        let queue = UnifiedTransferManager::new(1);
+        queue
+            .enqueue(TransferIntent {
+                job_id: job,
+                batch_id: BatchId::new(),
+                vault_scope: scope.clone(),
+                route: TransferRoute::LocalToRemote,
+                source_endpoint: EndpointKind::local(scope.clone()),
+                destination_endpoint: EndpointKind::Remote(RemoteEndpoint {
+                    endpoint_id: id,
+                    vault_scope: scope,
+                    host_id: 1,
+                    host_uuid: None,
+                    display_name: "Test".into(),
+                    destination: SshDestination::new("example.com", "test", 22).unwrap(),
+                    connection_generation: 1,
+                    database_path: None,
+                }),
+                source_path: EndpointPath::Local("fixture.txt".into()),
+                destination_path: EndpointPath::Remote(RemotePath::from_posix_str("/fixture.txt")),
+                source_options: None,
+                destination_options: None,
+                conflict_policy: ConflictPolicy::Ask,
+                symlink_policy: SymlinkPolicy::Skip,
+                preserve_metadata: false,
+                delete_source_after_commit: false,
+                expected_bytes: None,
+            })
+            .unwrap();
+        let queued = queue.snapshot(job).unwrap();
+        assert!(transfer_keeps_sftp_browser(&queued, id));
+        assert!(!transfer_keeps_sftp_browser(&queued, EndpointId::new()));
+        assert!(queue.cancel_job(job));
+        assert!(!transfer_keeps_sftp_browser(
+            &queue.snapshot(job).unwrap(),
+            id
+        ));
     }
 }

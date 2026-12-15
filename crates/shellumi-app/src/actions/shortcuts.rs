@@ -13,6 +13,13 @@ impl Shellumi {
             self.dismiss_command_palette(window, cx);
             return;
         }
+        if self.page == Some("SFTP Files") {
+            self.navigate_page("Hosts", Some(window), cx);
+            if self.page != Some("SFTP Files") {
+                self.sftp_close_workspace(cx);
+            }
+            return;
+        }
         if self.page.is_some() {
             self.page = None;
             cx.notify();

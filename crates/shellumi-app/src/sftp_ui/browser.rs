@@ -300,6 +300,7 @@ impl Shellumi {
                                                                 app.sftp_controller
                                                                     .transfers
                                                                     .cancel_job(job_id);
+                                                                app.sftp_reap_closed_browsers(cx);
                                                                 cx.notify();
                                                             },
                                                         ))

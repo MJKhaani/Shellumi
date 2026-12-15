@@ -153,6 +153,54 @@ pub(crate) fn visible_inventory_hosts<'a>(
         .collect()
 }
 
+fn visible_inventory_groups<'a>(
+    hosts: &'a [SavedHost],
+    tree: &GroupTree<'a>,
+    selected: Option<&'a str>,
+    scope: Option<&HashSet<&str>>,
+    active_tag: Option<&str>,
+    query: &str,
+) -> Vec<&'a str> {
+    let query = group_search_key(query);
+    let mut groups: Vec<_> = hosts
+        .iter()
+        .filter_map(|host| host.group_name.as_deref())
+        .chain(tree.parents.keys().copied())
+        .collect();
+    groups.sort_unstable();
+    groups.dedup();
+    // Walk the ancestry of tagged hosts once, not the subtree of each group.
+    let mut tagged_groups = HashSet::new();
+    if let Some(tag) = active_tag {
+        for host in hosts
+            .iter()
+            .filter(|host| host.tags.iter().any(|value| value == tag))
+        {
+            let mut cursor = host.group_name.as_deref();
+            while let Some(group) = cursor {
+                if !tagged_groups.insert(group) {
+                    break;
+                }
+                cursor = tree.parent_of(group);
+            }
+        }
+    }
+    groups.retain(|name| {
+        let in_scope = if query.is_empty() && active_tag.is_none() {
+            tree.parent_of(name) == selected
+        } else {
+            Some(*name) != selected && scope.is_none_or(|scope| scope.contains(name))
+        };
+        in_scope
+            && (active_tag.is_none() || tagged_groups.contains(name))
+            && (query.is_empty()
+                || group_aliases(tree, name)
+                    .iter()
+                    .any(|alias| alias.contains(&query)))
+    });
+    groups
+}
+
 #[cfg(feature = "monitoring-acceptance")]
 pub(crate) mod acceptance;
 
@@ -286,6 +334,33 @@ pub(crate) fn host_group_choices<'a>(
         .into_iter()
         .map(|(name, label, _, _)| (name, label))
         .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn hosts_inventory_filters_groups_and_searches_nested_paths() {
+    let mut groups: Vec<_> = ["Lab", "Lab / Switches", "Office", "Office / Switches"]
+        .into_iter()
+        .map(|name| HostGroup::new(name, None, None, &[]).unwrap())
+        .collect();
+    groups[1].parent_group = Some("Lab".into());
+    groups[3].parent_group = Some("Office".into());
+    let tree = GroupTree::new(&groups);
+    assert_eq!(
+        visible_inventory_groups(&[], &tree, None, None, None, ""),
+        ["Lab", "Office"]
+    );
+    assert_eq!(
+        visible_inventory_groups(&[], &tree, None, None, None, "SwItCh"),
+        ["Lab / Switches", "Office / Switches"]
+    );
+    let scope = tree.subtree("Lab");
+    assert_eq!(
+        visible_inventory_groups(&[], &tree, Some("Lab"), Some(&scope), None, "lab › switch"),
+        ["Lab / Switches"]
+    );
+    assert!(visible_inventory_groups(&[], &tree, None, None, Some("production"), "").is_empty());
+    assert!(visible_inventory_groups(&[], &tree, None, None, None, "missing").is_empty());
 }
 
 #[cfg(test)]
@@ -746,17 +821,16 @@ impl Shellumi {
         let grid_width = (layout_calc.primary_content_width - 48.0).max(1.0);
         let card_width = responsive_card_width(grid_width, 280.0, 12.0);
 
-        // Display root groups or direct children of the selected group.
-        let mut groups: Vec<&str> = hosts
-            .iter()
-            .filter_map(|host| host.group_name.as_deref())
-            .collect();
-        groups.extend(self.desktop.groups.iter().map(|group| group.name.as_str()));
-        groups.sort_unstable();
-        groups.dedup();
-        groups.retain(|name| group_tree.parent_of(name) == self.selected_group.as_deref());
-
-        let groups_section = if !groups.is_empty() && query.is_empty() {
+        let groups = visible_inventory_groups(
+            hosts,
+            &group_tree,
+            self.selected_group.as_deref(),
+            group_scope.as_ref(),
+            self.active_tag_filter.as_deref(),
+            &query,
+        );
+        let filters_active = !query.is_empty() || self.active_tag_filter.is_some();
+        let groups_section = if !groups.is_empty() {
             let list_mode = self.view_mode == HostViewMode::List;
             let mut grid = if list_mode {
                 div()
@@ -795,8 +869,7 @@ impl Shellumi {
             for (idx, group) in groups.iter().enumerate() {
                 let grp_name = group.to_string();
                 let browse_name = grp_name.clone();
-                // This list contains only verified direct children (or root groups).
-                let label = subgroup_display_name(group, self.selected_group.as_deref());
+                let label = subgroup_display_name(group, group_tree.parent_of(group));
                 let count: usize = group_tree
                     .subtree(group)
                     .iter()
@@ -1044,13 +1117,14 @@ impl Shellumi {
             hosts_grid = hosts_grid.child(card);
         }
 
-        let empty_content = filtered.is_empty().then(|| {
+        let only_group_hits = filters_active && filtered.is_empty() && !groups.is_empty();
+        let empty_content = (filtered.is_empty() && !only_group_hits).then(|| {
             match &self.hosts {
                 HostState::Loaded(hosts) if self.unlock_vault_modal.is_none() => {
                     let (title, detail) = if hosts.is_empty() && self.selected_group.is_none() {
                         ("No saved hosts yet", "Choose New host to save your first connection.")
                     } else if !query.is_empty() || self.active_tag_filter.is_some() {
-                        ("No matching hosts", "Try a different search or clear the active filters.")
+                        ("No matching hosts or groups", "Try a different search or clear the active filters.")
                     } else if self.selected_group.is_some() {
                         ("No hosts in this group", "Hosts in this group and its subgroups will appear here.")
                     } else {
@@ -1222,7 +1296,24 @@ impl Shellumi {
             }
         };
 
-        let content_scroll = div()
+        let host_section = (!only_group_hits).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .when(filtered.is_empty(), |section| {
+                    section.flex_1().min_h(px(150.0))
+                })
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .child("Hosts"),
+                )
+                .child(hosts_display)
+        });
+        let mut content_scroll = div()
             .id("hosts-content-scroll")
             .flex_1()
             .min_h_0()
@@ -1231,28 +1322,25 @@ impl Shellumi {
             .flex()
             .flex_col()
             .gap_4()
-            .children(breadcrumbs)
-            .children(groups_section)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .when(filtered.is_empty(), |section| {
-                        section.flex_1().min_h(px(150.0))
-                    })
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                            .child("Hosts"),
-                    )
-                    .child(hosts_display),
-            );
+            .children(breadcrumbs);
+        content_scroll = if filters_active {
+            // Search results never force the user to scroll past a group list.
+            content_scroll
+                .children(host_section)
+                .children(groups_section)
+        } else {
+            content_scroll
+                .children(groups_section)
+                .children(host_section)
+        };
 
-        let inventory =
-            with_vertical_scrollbar("hosts-inventory-scrollbar", content_scroll, window, cx);
+        let scroll_key = gpui::SharedString::from(format!(
+            "hosts-inventory-scrollbar/{}/{}/{}",
+            self.selected_group.as_deref().unwrap_or(""),
+            self.active_tag_filter.as_deref().unwrap_or(""),
+            query,
+        ));
+        let inventory = with_vertical_scrollbar(scroll_key, content_scroll, window, cx);
         let hosts_content = self.inventory_route_entrance(inventory, "Hosts", false);
         let main_hosts_area = self.compose_workspace_with_inspector(hosts_content, window, cx);
 

@@ -37,6 +37,42 @@ fn endpoint_identity_prevents_cross_vault_host_id_collision() {
 }
 
 #[test]
+fn closing_sftp_browser_detaches_session_and_fences_late_registration() {
+    let pool = SftpConnectionManager::new();
+    let id = EndpointId::new();
+    let endpoint = RemoteEndpoint {
+        endpoint_id: id,
+        vault_scope: VaultScope::new("vault", 1),
+        host_id: 1,
+        host_uuid: None,
+        display_name: "fixtures".into(),
+        destination: crate::SshDestination::new("example.com", "alice", 22).unwrap(),
+        connection_generation: 1,
+        database_path: None,
+    };
+    let control = TransferControl::default();
+    let session = pool
+        .register_browser(
+            endpoint.clone(),
+            SftpConnectOptions::default(),
+            control.clone(),
+        )
+        .unwrap();
+    assert!(control.cancel());
+    assert!(std::sync::Arc::ptr_eq(
+        &session,
+        &pool.take_browser(id).unwrap()
+    ));
+    session.lock().unwrap().disconnect();
+    assert!(pool.get_session(id).is_none());
+    assert!(matches!(
+        pool.register_browser(endpoint, SftpConnectOptions::default(), control),
+        Err(SftpError::Cancelled)
+    ));
+    assert!(pool.get_session(id).is_none());
+}
+
+#[test]
 fn listing_name_validation_rejects_malicious_and_windows_reserved_names() {
     assert_eq!(
         classify_listing_name(b".", PathSemantics::Posix).unwrap(),

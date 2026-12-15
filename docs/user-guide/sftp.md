@@ -57,3 +57,10 @@ A working SSH terminal does not prove that the server offers the SFTP subsystem.
 If the startup banner reports a missing subsystem, verify it using an SFTP client
 with the same host, port, and account. Shellumi reports a safe failure category
 when OpenSSH identifies the cause; raw SSH stderr is not shown or logged.
+
+Close the SFTP workspace or an individual remote pane to disconnect its idle
+browse connection. The workspace's queued and running transfers continue in
+the background; reopening SFTP lets you see them in Transfers. Pending jobs
+keep their required connection available until they finish or are canceled.
+Closing a dedicated SFTP session tab with pending transfers asks you to finish
+or cancel those transfers first.

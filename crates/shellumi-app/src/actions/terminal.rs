@@ -1204,6 +1204,18 @@ impl Shellumi {
             return;
         }
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
+            if self.tabs[pos].kind == SessionKind::Sftp
+                && self.sftp_jobs.keys().any(|(tab, _)| *tab == id)
+            {
+                if let Some(browser) = &mut self.tabs[pos].sftp_state {
+                    browser.status_message = Some(
+                        "Wait for the transfers to finish or cancel them before closing this tab."
+                            .into(),
+                    );
+                }
+                cx.notify();
+                return;
+            }
             if self.tabs[pos].remote_desktop_state.is_some() {
                 tracing::debug!(tab_id = id, "Closing remote desktop session tab");
             }

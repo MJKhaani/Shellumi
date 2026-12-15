@@ -282,8 +282,9 @@ enum SftpSortField {
     Kind,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 struct SftpPaneView {
+    browse_control: Option<shellumi_core::TransferControl>,
     host: Option<SftpPaneHost>,
     endpoint_id: Option<shellumi_core::EndpointId>,
     is_selecting_host: bool,
@@ -304,7 +305,6 @@ struct SftpPaneView {
     sort_field: SftpSortField,
     sort_ascending: bool,
     actions_open: bool,
-    search_host_query: String,
     loading: bool,
     error: Option<String>,
     listing_generation: u64,
@@ -314,6 +314,7 @@ struct SftpPaneView {
 impl Default for SftpPaneView {
     fn default() -> Self {
         Self {
+            browse_control: None,
             host: None,
             endpoint_id: None,
             is_selecting_host: false,
@@ -334,7 +335,6 @@ impl Default for SftpPaneView {
             sort_field: SftpSortField::Name,
             sort_ascending: true,
             actions_open: false,
-            search_host_query: String::new(),
             loading: false,
             error: None,
             listing_generation: 0,
@@ -1102,6 +1102,8 @@ struct Shellumi {
     sftp_left_pane: SftpPaneView,
     sftp_right_pane: SftpPaneView,
     sftp_controller: sftp_controller::SftpController,
+    retired_sftp_browsers:
+        std::collections::HashMap<shellumi_core::EndpointId, shellumi_core::TransferControl>,
     sftp_transfer_drawer_open: bool,
     sftp_split_ratio: f32,
     sftp_narrow_active_left: bool,
@@ -2800,6 +2802,7 @@ impl Shellumi {
             },
             sftp_right_pane: SftpPaneView::default(),
             sftp_controller: sftp_controller::SftpController::locked(),
+            retired_sftp_browsers: std::collections::HashMap::new(),
             sftp_transfer_drawer_open: false,
             sftp_split_ratio: 0.5,
             sftp_narrow_active_left: true,
@@ -3664,8 +3667,8 @@ impl Shellumi {
                         .hover(|s| s.text_color(rgb(MacTheme::TEXT_PRIMARY)))
                         .cursor_pointer()
                         .on_click(cx.listener(|app, _, window, cx| {
-                            app.navigate_page("Hosts", Some(window), cx);
                             cx.stop_propagation();
+                            app.close_active_tab(window, cx);
                         }))
                         .child("✕"),
                 )

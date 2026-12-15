@@ -45,3 +45,7 @@ In Hosts, Keychain, Port Forwarding, Snippets, Workspaces, Known Hosts and Sessi
 Use the sidebar icon before the Shellumi logo to switch between full navigation and the compact icon rail. The sidebar stays visible in both modes, and Shellumi remembers your choice on this device. The keyboard shortcut does the same. Active sessions and SFTP still use the full window.
 
 Double-click the branding or unused title-bar space to maximize or restore on Windows and client-decorated Linux. On macOS the system’s title-bar double-click preference applies. Buttons, tabs, and the vault picker are not drag handles.
+
+On Hosts, search matches both host records and group names or paths. A search
+within a group stays in that subtree. Tag filters hide groups without tagged
+hosts, and filtered results list hosts before groups.

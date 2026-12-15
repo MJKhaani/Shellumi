@@ -200,3 +200,9 @@ generation. A host inventory refresh revokes the previous SFTP generation before
 loading; a successful, current result installs the replacement scope. The
 handshake classifies bounded OpenSSH diagnostic input before discarding it,
 and reports only an application-defined category.
+
+SFTP pane close releases the endpoint's browse session off the UI thread.
+Closing a pane invalidates its browse token before removing it from the pool,
+so a late initial connection cannot republish it. Queued, running, or paused
+jobs retain only their referenced endpoints until they settle; closing a
+browse pane does not revoke the vault or cancel background transfer jobs.
