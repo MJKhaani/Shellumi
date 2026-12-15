@@ -143,8 +143,8 @@ still pending.
 Choose **Discovery → Self-Hosted → JumpServer**. Enter the HTTPS origin,
 your JumpServer username and password, and an organization UUID if needed.
 Select **Sign in**, then enter the current authenticator code if JumpServer
-requests one. The compact OTP control has two masked three-digit fields and
-also accepts pasting the whole six-digit code. Shellumi obtains the API token itself; you do not
+requests one. Enter or paste all six digits into one masked field. A
+display-only space groups the digits in threes. Shellumi obtains the API token itself; you do not
 need to generate one. **Use an API token instead** supports Bearer and private
 tokens for deployments that permit them.
 

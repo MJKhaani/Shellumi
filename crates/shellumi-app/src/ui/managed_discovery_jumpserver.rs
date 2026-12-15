@@ -137,8 +137,10 @@ impl Shellumi {
         } else if let Some(challenge) = state.login_challenge.take() {
             let Some(otp) = state.login_otp.code(cx) else {
                 state.login_challenge = Some(challenge);
-                return self
-                    .discovery_error("Enter both three-digit groups of your JumpServer code.", cx);
+                return self.discovery_error(
+                    "Enter the six-digit code from your JumpServer authenticator.",
+                    cx,
+                );
             };
             state.login_otp.clear(cx);
             AuthInput::Otp(challenge, otp)
@@ -396,8 +398,10 @@ impl Shellumi {
         let fetch = rows.iter().any(|(_, account)| account.is_some());
         let otp = if fetch && state.otp_required {
             let Some(code) = state.otp.code(cx) else {
-                return self
-                    .discovery_error("Enter both three-digit groups of your JumpServer code.", cx);
+                return self.discovery_error(
+                    "Enter the six-digit code from your JumpServer authenticator.",
+                    cx,
+                );
             };
             Some(code)
         } else {

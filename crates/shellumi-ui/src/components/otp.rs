@@ -1,26 +1,16 @@
-//! Compact two-part authenticator code layout. The app supplies masked inputs.
+//! Compact authenticator field layout. The app supplies one masked input.
 use super::form::form_field;
-use crate::theme::text_secondary;
 use gpui::{div, prelude::*, px, Div, IntoElement, SharedString};
 
-pub const PART_DIGITS: usize = 3;
+pub const GROUP_DIGITS: usize = 3;
+pub const CODE_DIGITS: usize = GROUP_DIGITS * 2;
 
-pub fn otp_field(
-    label: impl Into<SharedString>,
-    first: impl IntoElement,
-    last: impl IntoElement,
-) -> Div {
+pub fn otp_field(label: impl Into<SharedString>, input: impl IntoElement) -> Div {
     div().flex_shrink_0().child(form_field(
         label,
         true,
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().w(px(64.0)).flex_shrink_0().child(first))
-            .child(div().text_color(text_secondary()).child("–"))
-            .child(div().w(px(64.0)).flex_shrink_0().child(last)),
+        div().w(px(136.0)).flex_shrink_0().child(input),
         None::<SharedString>,
-        Some("Enter two groups of three digits, or paste the full code."),
+        Some("Type or paste the six-digit code."),
     ))
 }

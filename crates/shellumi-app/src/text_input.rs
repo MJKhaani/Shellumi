@@ -8,9 +8,9 @@ use gpui::{
     Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
     Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
-    UTF16Selection, UnderlineStyle, WeakEntity, Window,
+    UTF16Selection, UnderlineStyle, Window,
 };
-use shellumi_ui::components::otp::PART_DIGITS;
+use shellumi_ui::components::otp::{CODE_DIGITS, GROUP_DIGITS};
 
 actions!(
     text_input,
@@ -37,8 +37,8 @@ actions!(
 pub(crate) enum TextInputVariant {
     /// Standard full-width framed field with theme-derived background, border, focus ring, and optional secret toggle.
     Framed,
-    /// Masked decimal group in an authenticator input.
-    OtpPart,
+    /// Masked six-digit authenticator input with one visual grouping separator.
+    Otp,
     /// Borderless/backgroundless editor embedded inside a parent container (e.g. Quick Connect).
     Embedded,
     /// Inherit the terminal surface's foreground, font size and line height.
@@ -66,7 +66,6 @@ pub(crate) struct TextInput {
     disabled: bool,
     read_only: bool,
     has_error: bool,
-    otp_peer: Option<(WeakEntity<TextInput>, bool)>,
     was_focused: bool,
 }
 
@@ -188,24 +187,11 @@ impl TextInput {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        if self.variant == TextInputVariant::OtpPart {
+        if self.variant == TextInputVariant::Otp {
             let text = zeroize::Zeroizing::new(text);
-            if let Some(parts) = parse_full_otp(&text) {
-                if let Some((peer, first)) = &self.otp_peer {
-                    if let Some(peer) = peer.upgrade() {
-                        let (mine, theirs) = if *first { (0, 1) } else { (1, 0) };
-                        let Ok(mine_text) = std::str::from_utf8(&parts[mine]) else {
-                            return;
-                        };
-                        let Ok(their_text) = std::str::from_utf8(&parts[theirs]) else {
-                            return;
-                        };
-                        self.set_value(mine_text, cx);
-                        peer.update(cx, |input, cx| input.set_value(their_text, cx));
-                        if mine == 0 {
-                            peer.read(cx).focus_handle(cx).focus(window);
-                        }
-                    }
+            if let Some(digits) = parse_full_otp(&text) {
+                if let Ok(digits) = std::str::from_utf8(digits.as_ref()) {
+                    self.set_value(digits, cx);
                 }
                 return;
             }
@@ -276,6 +262,10 @@ impl TextInput {
     /// Map a UTF-8 byte offset in `self.content` to a byte offset in `masked_display_text()`.
     pub(crate) fn content_byte_to_display_byte(&self, byte_idx: usize) -> usize {
         let clamped = self.clamp_to_char_boundary(byte_idx.min(self.content.len()));
+        if self.variant == TextInputVariant::Otp && !self.content.is_empty() {
+            return clamped * '•'.len_utf8()
+                + usize::from(self.content.len() > GROUP_DIGITS && clamped >= GROUP_DIGITS);
+        }
         if !self.masked || self.content.is_empty() {
             return clamped;
         }
@@ -285,6 +275,12 @@ impl TextInput {
 
     /// Map a byte offset in `masked_display_text()` back to a UTF-8 char-boundary byte offset in `self.content`.
     pub(crate) fn display_byte_to_content_byte(&self, display_idx: usize) -> usize {
+        if self.variant == TextInputVariant::Otp && !self.content.is_empty() {
+            let separator_at = GROUP_DIGITS * '•'.len_utf8();
+            let after_separator = self.content.len() > GROUP_DIGITS && display_idx > separator_at;
+            return ((display_idx - usize::from(after_separator)) / '•'.len_utf8())
+                .min(self.content.len());
+        }
         if !self.masked || self.content.is_empty() {
             return self.clamp_to_char_boundary(display_idx.min(self.content.len()));
         }
@@ -402,9 +398,9 @@ impl TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
-        if self.variant == TextInputVariant::OtpPart
+        if self.variant == TextInputVariant::Otp
             && (!new_text.bytes().all(|byte| byte.is_ascii_digit())
-                || self.content.len() - range.len() + new_text.len() > PART_DIGITS)
+                || self.content.len() - range.len() + new_text.len() > CODE_DIGITS)
         {
             return false;
         }
@@ -446,6 +442,14 @@ impl TextInput {
     pub(crate) fn masked_display_text(&self) -> String {
         if self.content.is_empty() {
             self.placeholder.to_string()
+        } else if self.variant == TextInputVariant::Otp {
+            let length = self.content.len();
+            let mut display = "•".repeat(length.min(GROUP_DIGITS));
+            if length > GROUP_DIGITS {
+                display.push(' ');
+                display.push_str(&"•".repeat(length - GROUP_DIGITS));
+            }
+            display
         } else if self.masked {
             "*".repeat(self.content.chars().count())
         } else {
@@ -464,7 +468,13 @@ impl EntityInputHandler for TextInput {
     ) -> Option<String> {
         let range = self.range_from_utf16(&range_utf16);
         actual_range.replace(self.range_to_utf16(&range));
-        Some(self.content[range].to_string())
+        if self.variant == TextInputVariant::Otp {
+            // Keep the native input API in six-digit coordinates without
+            // exposing the secret or counting the display-only separator.
+            Some("•".repeat(range.len()))
+        } else {
+            Some(self.content[range].to_string())
+        }
     }
 
     fn selected_text_range(
@@ -497,23 +507,13 @@ impl EntityInputHandler for TextInput {
         &mut self,
         range_utf16: Option<Range<usize>>,
         new_text: &str,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.disabled || self.read_only {
             return;
         }
-        if self.handle_replace_text_in_range(range_utf16, new_text)
-            && !new_text.is_empty()
-            && self.variant == TextInputVariant::OtpPart
-            && self.content.len() == PART_DIGITS
-        {
-            if let Some((peer, true)) = &self.otp_peer {
-                if let Some(peer) = peer.upgrade() {
-                    peer.read(cx).focus_handle(cx).focus(window);
-                }
-            }
-        }
+        let _ = self.handle_replace_text_in_range(range_utf16, new_text);
         cx.notify();
     }
 
@@ -528,7 +528,7 @@ impl EntityInputHandler for TextInput {
         if self.disabled || self.read_only {
             return;
         }
-        if self.variant == TextInputVariant::OtpPart {
+        if self.variant == TextInputVariant::Otp {
             // Reject provisional IME compositions; only committed ASCII digits
             // enter a code. Do not retain provisional secret text in this field.
             return;
@@ -548,11 +548,13 @@ impl EntityInputHandler for TextInput {
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                bounds.left()
+                    + last_layout.x_for_index(self.content_byte_to_display_byte(range.start)),
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                bounds.left()
+                    + last_layout.x_for_index(self.content_byte_to_display_byte(range.end)),
                 bounds.bottom(),
             ),
         ))
@@ -888,7 +890,7 @@ impl Render for TextInput {
                         .child(TextElement { input: cx.entity() }),
                 );
 
-            if self.is_secret && !self.disabled && self.variant != TextInputVariant::OtpPart {
+            if self.is_secret && !self.disabled && self.variant != TextInputVariant::Otp {
                 let is_masked = self.masked;
                 let toggle_icon = if is_masked {
                     crate::ui::icon::IconName::RoleViewer
@@ -970,7 +972,6 @@ impl TextInput {
             disabled: false,
             read_only: false,
             has_error: false,
-            otp_peer: None,
             was_focused: false,
         }
     }
@@ -995,7 +996,6 @@ impl TextInput {
             disabled: false,
             read_only: false,
             has_error: false,
-            otp_peer: None,
             was_focused: false,
         }
     }
@@ -1017,13 +1017,9 @@ impl TextInput {
         self
     }
 
-    pub(crate) fn otp_part(mut self) -> Self {
-        self.variant = TextInputVariant::OtpPart;
+    pub(crate) fn otp(mut self) -> Self {
+        self.variant = TextInputVariant::Otp;
         self.masked()
-    }
-
-    pub(crate) fn link_otp_part(&mut self, peer: WeakEntity<TextInput>, first: bool) {
-        self.otp_peer = Some((peer, first));
     }
 
     pub(crate) fn masked(mut self) -> Self {
@@ -1101,21 +1097,21 @@ impl TextInput {
     }
 }
 
-fn parse_full_otp(text: &str) -> Option<zeroize::Zeroizing<[[u8; PART_DIGITS]; 2]>> {
-    let mut parts = zeroize::Zeroizing::new([[0; PART_DIGITS]; 2]);
+fn parse_full_otp(text: &str) -> Option<zeroize::Zeroizing<[u8; CODE_DIGITS]>> {
+    let mut digits = zeroize::Zeroizing::new([0; CODE_DIGITS]);
     let mut count = 0;
     for byte in text.trim().bytes() {
         if byte.is_ascii_digit() {
-            if count == PART_DIGITS * 2 {
+            if count == CODE_DIGITS {
                 return None;
             }
-            parts[count / PART_DIGITS][count % PART_DIGITS] = byte;
+            digits[count] = byte;
             count += 1;
-        } else if count != PART_DIGITS || !(byte == b'-' || byte.is_ascii_whitespace()) {
+        } else if count != GROUP_DIGITS || !(byte == b'-' || byte.is_ascii_whitespace()) {
             return None;
         }
     }
-    (count == PART_DIGITS * 2).then_some(parts)
+    (count == CODE_DIGITS).then_some(digits)
 }
 
 pub(crate) fn bind_keys(cx: &mut App) {
@@ -1147,15 +1143,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn otp_fields_accept_three_digits_and_split_full_paste() {
-        let mut input = TextInput::for_test("").otp_part();
-        assert!(input.handle_replace_text_in_range(None, "012"));
-        assert!(!input.handle_replace_text_in_range(None, "3"));
+    fn otp_input_groups_six_digits_without_a_second_cursor_stop() {
+        let mut input = TextInput::for_test("").otp();
+        assert!(input.handle_replace_text_in_range(None, "012345"));
+        assert!(!input.handle_replace_text_in_range(None, "6"));
         assert!(!input.handle_replace_text_in_range(Some(1..2), "x"));
-        assert!(input.handle_replace_text_in_range(Some(1..2), "9"));
-        assert_eq!(input.value(), "092");
+        assert_eq!(input.masked_display_text(), "••• •••");
+        for (index, display_byte) in [0, 3, 6, 10, 13, 16, 19].into_iter().enumerate() {
+            assert_eq!(input.content_byte_to_display_byte(index), display_byte);
+            assert_eq!(input.display_byte_to_content_byte(display_byte), index);
+        }
+        assert_eq!(input.display_byte_to_content_byte(9), 3);
+        assert!(input.handle_replace_text_in_range(Some(2..4), ""));
+        assert_eq!(input.value(), "0145");
+        assert_eq!(input.masked_display_text(), "••• •");
         for code in ["012345", " 012-345 ", "012 345"] {
-            assert_eq!(*parse_full_otp(code).unwrap(), [*b"012", *b"345"]);
+            assert_eq!(*parse_full_otp(code).unwrap(), *b"012345");
         }
         for code in ["01234", "0123456", "012x345", "01 2345", "０１２３４５"] {
             assert!(parse_full_otp(code).is_none());

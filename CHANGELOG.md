@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
-- Use compact, reusable two-part OTP fields for JumpServer sign-in and password confirmation.
+- Use one compact, masked OTP input with visually grouped digits for JumpServer sign-in and password confirmation.
 - Detect JumpServer product versions after sign-in and OTP, with a manual fallback and 3.10 LTS compatibility.
 - Enable the Win32 threading definitions required by the tunnel supervisor in standalone Windows builds.
 - Keep JumpServer inventory usable when list results repeat an ID; coalesce matching rows and flag conflicting records.
