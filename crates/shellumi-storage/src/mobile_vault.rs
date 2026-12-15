@@ -443,12 +443,19 @@ impl MobileLocalVault {
                 .await
                 .map_err(|_| MobileVaultError::InvalidBackup)?;
         }
-        let context =
-            shellumi_core::VaultContext::new(id.clone(), shellumi_core::VaultLocation::Local);
-        restored
-            .register_vault_context("Default Vault", &context)
+        if restored
+            .get_vault_context(id.as_str())
             .await
-            .map_err(|_| MobileVaultError::Storage)?;
+            .map_err(|_| MobileVaultError::Storage)?
+            .is_none()
+        {
+            let context =
+                shellumi_core::VaultContext::new(id.clone(), shellumi_core::VaultLocation::Local);
+            restored
+                .register_vault_context("Default Vault", &context)
+                .await
+                .map_err(|_| MobileVaultError::Storage)?;
+        }
         restored
             .checkpoint_truncate()
             .await
