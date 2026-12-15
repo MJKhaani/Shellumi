@@ -1,6 +1,32 @@
 //! Identities actions.
 use super::*;
 
+fn read_private_key_for_vault(path: &str) -> Result<(String, zeroize::Zeroizing<Vec<u8>>), String> {
+    let path = if let Some(relative) = path.strip_prefix("~/") {
+        crate::data_path::user_home_dir()
+            .ok_or("Home folder not found.")?
+            .join(relative)
+    } else {
+        std::path::PathBuf::from(path)
+    };
+    let path = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .map_err(|_| "Could not resolve the key file path.")?
+            .join(path)
+    };
+    let bytes = crate::ssh_key_review::read_review_key(&path).ok_or_else(|| {
+        tracing::warn!("Could not read the SSH private key selected for storage");
+        "Could not read the selected SSH private key. Choose a regular OpenSSH key file."
+    })?;
+    let path = path
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "Invalid key file path.")?;
+    Ok((path, bytes))
+}
+
 fn inspector_identity_auth_method(
     existing: Option<&shellumi_core::AuthMethod>,
     method: Option<InspectorIdentityMethod>,
@@ -41,7 +67,9 @@ impl IdentityModalState {
     }
 
     fn has_edits(&self, cx: &gpui::App) -> bool {
-        self.method != self.baseline.method
+        self.move_key
+            || self.key_storage != IdentityKeyStorage::File
+            || self.method != self.baseline.method
             || self.name.read(cx).value() != self.baseline.name
             || self.username.read(cx).value() != self.baseline.username
             || self.key_path.read(cx).value() != self.baseline.key_path
@@ -137,6 +165,8 @@ impl Shellumi {
         }
 
         IdentityModalState {
+            key_storage: IdentityKeyStorage::File,
+            move_key: false,
             method,
             editing_id: id,
             baseline: IdentityDraftBaseline {
@@ -213,6 +243,9 @@ impl Shellumi {
         let name = modal.name.read(cx).value().trim().to_string();
         let username = modal.username.read(cx).value().trim().to_string();
         let method = modal.method;
+        let vault_key_mode = method == Some(InspectorIdentityMethod::Key)
+            && modal.key_storage == IdentityKeyStorage::Vault;
+        let move_key = modal.move_key;
         let key_path = if method.is_none() || method == Some(InspectorIdentityMethod::Key) {
             modal.key_path.read(cx).value().trim().to_string()
         } else {
@@ -335,6 +368,39 @@ impl Shellumi {
                 let vid = shellumi_core::VaultId::new(&active_vault_id_task)
                     .map_err(|e| e.to_string())?;
                 store.set_vault_id(vid.clone());
+                if vault_key_mode || move_key {
+                    let key = vault_key
+                        .as_ref()
+                        .ok_or("Unlock the vault before changing SSH key storage.")?;
+                    let stored_path = if move_key && vault_key_mode {
+                        existing
+                            .as_ref()
+                            .and_then(|identity| identity.key_path.as_deref())
+                    } else {
+                        new_id.key_path.as_deref()
+                    }
+                    .ok_or("Choose an SSH private key file.")?;
+                    let (path, contents) = read_private_key_for_vault(stored_path)?;
+                    return if let Some(old) = existing.as_ref().filter(|_| move_key) {
+                        if vault_key_mode {
+                            store
+                                .move_file_ssh_identity_to_vault(key, old, &contents)
+                                .await
+                        } else {
+                            store
+                                .move_vault_ssh_identity_to_file(key, old, &path, &contents)
+                                .await
+                        }
+                    } else {
+                        let info =
+                            shellumi_core::vault_ssh_key::inspect_portable_ssh_key(&contents)
+                                .map_err(|e| e.to_string())?;
+                        store
+                            .create_vault_ssh_identity(key, new_id, &info.fingerprint, &contents)
+                            .await
+                    }
+                    .map_err(|e| e.to_string());
+                }
                 if new_id.auth_method == shellumi_core::AuthMethod::Password
                     && (!password.is_empty()
                         || new_id.password_secret_ref.as_deref()

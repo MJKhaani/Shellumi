@@ -84,6 +84,21 @@ When editing a host or identity that already has a stored secret:
 
 ## Import a discovered SSH key into the personal vault
 
+When creating an **SSH key** identity, choose **File** or **Vault** under
+**Store private key in**. **File** is the default. It links your existing private
+key file without copying its contents into the vault or sending them to sync.
+**Vault** copies a supported key into the encrypted Default Personal vault
+when standard sync is off. Vault keys travel through manual encrypted
+credential backup and restore, not ordinary Drive or server sync.
+
+Identity cards and the list show the key's storage type. Open the identity and
+choose **Change key storage** to convert it without replacing the identity or
+its host and group links. File → Vault leaves the source file untouched. Vault →
+File requires an existing copy of the same key and removes the copy in the
+current vault only after the fingerprint is verified. It does not change older
+backups or create a plaintext private key file. An original key passphrase is
+not transferred between the local OS credential store and the vault.
+
 In **Keychain → Review new SSH keys** or **Keychain → New identity → SSH key → Choose a detected SSH key**, **Use on this device** links the source
 file without copying it. The detected-key action stays visible in the SSH key
 form but is unavailable after you enter form values, or when there are no

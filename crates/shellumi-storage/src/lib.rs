@@ -321,6 +321,28 @@ impl SavedIdentity {
         portable_ssh_keys::is_portable_ssh_identity(self)
     }
 
+    /// A software key linked to a local file, not a certificate or agent.
+    pub fn can_link_ssh_key_file(&self) -> bool {
+        !self.is_imported_ssh_key()
+            && matches!(
+                self.auth_method,
+                shellumi_core::AuthMethod::PublicKey { .. }
+            )
+            && self.key_path.is_some()
+            && self.certificate_path.is_none()
+            && self.password_secret_ref.is_none()
+    }
+
+    pub fn ssh_key_storage_label(&self) -> Option<&'static str> {
+        if self.is_imported_ssh_key() {
+            Some("Vault")
+        } else if self.can_link_ssh_key_file() {
+            Some("File")
+        } else {
+            None
+        }
+    }
+
     pub fn to_identity(&self) -> shellumi_core::Identity {
         shellumi_core::Identity {
             id: self.id,

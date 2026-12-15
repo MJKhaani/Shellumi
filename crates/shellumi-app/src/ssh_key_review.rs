@@ -52,7 +52,7 @@ pub(crate) struct KeyReview {
     error: Option<&'static str>,
 }
 
-fn read_review_key(path: &Path) -> Option<Zeroizing<Vec<u8>>> {
+pub(crate) fn read_review_key(path: &Path) -> Option<Zeroizing<Vec<u8>>> {
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_KEY_BYTES as u64 {
         return None;

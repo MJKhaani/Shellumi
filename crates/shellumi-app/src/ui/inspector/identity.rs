@@ -9,7 +9,7 @@ use crate::ui::components::form::{error_notice, simple_field, simple_section};
 use crate::ui::components::inspector_shell::InspectorShell;
 use crate::ui::inspector::coordinator::{InspectorMode, InspectorTarget};
 use crate::ui::layout;
-use crate::{InspectorIdentityMethod, SavedIdentity, Shellumi, TextInput};
+use crate::{IdentityKeyStorage, InspectorIdentityMethod, SavedIdentity, Shellumi, TextInput};
 use gpui::{
     div, prelude::*, px, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Stateful,
     Styled, Window,
@@ -242,7 +242,10 @@ impl Shellumi {
                 .clone()
                 .unwrap_or_else(|| "No linked key file".into())
         };
-        let kind = identity.auth_method.to_string();
+        let kind = identity.ssh_key_storage_label().map_or_else(
+            || identity.auth_method.to_string(),
+            |storage| format!("SSH key · {storage}"),
+        );
         let credential_status = if imported {
             "Encrypted key in personal vault"
         } else if identity.password_secret_ref.as_deref()
@@ -312,6 +315,20 @@ impl Shellumi {
                 })),
             );
         }
+        if imported || identity.can_link_ssh_key_file() {
+            actions_row = actions_row.child(
+                AppButton::with_icon_sized(
+                    "identity-change-key-storage",
+                    "Change key storage",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                    ActionIcon::Refresh,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.open_key_storage_conversion(id_val, imported, cx);
+                })),
+            );
+        }
         let delete =
             InspectorShell::trash("identity-view-delete-btn", "Delete identity").on_click({
                 let id_name_del = id_name.clone();
@@ -363,7 +380,9 @@ impl Shellumi {
             );
         };
 
-        let title = if is_create {
+        let title = if modal.move_key {
+            "Change key storage"
+        } else if is_create {
             "New Identity"
         } else {
             "Edit Identity"
@@ -388,15 +407,19 @@ impl Shellumi {
 
         let mut form_body = div().flex().flex_col().gap_3();
 
-        form_body = form_body
-            .child(crate::ui::components::form::required_field(
-                "Identity Name",
-                modal.name.clone(),
-            ))
-            .child(crate::ui::components::form::required_field(
-                "Username",
-                modal.username.clone(),
-            ));
+        if !modal.move_key {
+            form_body = form_body
+                .child(crate::ui::components::form::required_field(
+                    "Identity Name",
+                    modal.name.clone(),
+                ))
+                .child(crate::ui::components::form::required_field(
+                    "Username",
+                    modal.username.clone(),
+                ));
+        } else {
+            form_body = form_body.child(caption(modal.name.read(cx).value().to_owned()));
+        }
         if is_create {
             form_body = form_body.child(simple_field(
                 "Credential type",
@@ -420,6 +443,7 @@ impl Shellumi {
                         {
                             if draft.method != Some(method) {
                                 draft.method = Some(method);
+                                draft.key_storage = IdentityKeyStorage::File;
                                 draft
                                     .password
                                     .update(cx, |input, cx| input.set_value("", cx));
@@ -453,7 +477,7 @@ impl Shellumi {
                 shellumi_core::AuthMethod::Interactive => None,
             })
         });
-        if let Some(identity) = existing {
+        if let Some(identity) = existing.filter(|_| !modal.move_key) {
             form_body = form_body.child(caption(format!(
                 "Credential type: {}. Create a new identity to use a different method.",
                 identity.auth_method
@@ -477,14 +501,65 @@ impl Shellumi {
                     }));
             }
             Some(InspectorIdentityMethod::Key) => {
-                form_body = form_body
-                    .child(self.render_inspector_key_path(
-                        "browse-identity-private-key", "SSH private key path", true,
-                        InspectorKeyPathOwner::Identity, &modal.key_path, cx,
-                    ))
-                    .children(self.render_identity_key_review(cx))
-                    .child(simple_field("Key passphrase (optional)", modal.passphrase.clone()))
-                    .child(caption("Shellumi links to the key file on this device. A blank passphrase keeps any saved one."));
+                let vault = modal.key_storage == IdentityKeyStorage::Vault;
+                if is_create {
+                    form_body = form_body.child(simple_field(
+                        "Store private key in",
+                        super::choices::compact_choices(
+                            "inspector-identity-key-storage",
+                            [
+                                (IdentityKeyStorage::File, "File"),
+                                (IdentityKeyStorage::Vault, "Vault"),
+                            ],
+                            Some(modal.key_storage),
+                            cx,
+                            |app, mode, cx| {
+                                if app.inspector_coordinator.is_saving() {
+                                    return;
+                                }
+                                if let Some(draft) = app.identity_modal.as_mut() {
+                                    draft.key_storage = mode;
+                                    draft.error = None;
+                                    if mode == IdentityKeyStorage::Vault {
+                                        draft
+                                            .passphrase
+                                            .update(cx, |input, cx| input.set_value("", cx));
+                                    }
+                                }
+                                app.reconcile_identity_draft_dirty(None, cx);
+                                cx.notify();
+                            },
+                        ),
+                    ));
+                }
+                if modal.move_key && vault {
+                    form_body = form_body.child(caption(
+                        "Shellumi copies the linked key into the vault. The original file stays where it is. Existing host and group links are kept.",
+                    ));
+                } else {
+                    form_body = form_body.child(self.render_inspector_key_path(
+                        "browse-identity-private-key",
+                        "SSH private key path",
+                        true,
+                        InspectorKeyPathOwner::Identity,
+                        &modal.key_path,
+                        cx,
+                    ));
+                }
+                if modal.move_key && !vault {
+                    form_body = form_body.child(caption(
+                        "Choose an existing copy of this same private key. This removes the key from the current vault, not from older backups. Host and group links are kept.",
+                    ));
+                } else if vault {
+                    form_body = form_body.child(caption(
+                        "Vault: encrypts the key and includes it in manual encrypted credential backups. Standard sync is not supported for vault SSH keys yet.",
+                    ));
+                } else {
+                    form_body = form_body
+                        .children(self.render_identity_key_review(cx))
+                        .child(simple_field("Key passphrase (optional)", modal.passphrase.clone()))
+                        .child(caption("File: links to this device’s key file. The private key isn’t copied, backed up by Shellumi, or synced."));
+                }
             }
             Some(InspectorIdentityMethod::Agent) => {
                 form_body = form_body.child(caption(
@@ -493,7 +568,9 @@ impl Shellumi {
             }
             None => {}
         }
-        form_body = form_body.child(simple_field("Tags (optional)", modal.tags.clone()));
+        if !modal.move_key {
+            form_body = form_body.child(simple_field("Tags (optional)", modal.tags.clone()));
+        }
 
         let mut footer = InspectorShell::footer_surface().flex().flex_col().gap_2();
 
@@ -520,7 +597,13 @@ impl Shellumi {
             .child(
                 AppButton::with_icon(
                     "identity-inspector-save-btn",
-                    if is_create { "Create" } else { "Save" },
+                    if modal.move_key {
+                        "Change storage"
+                    } else if is_create {
+                        "Create"
+                    } else {
+                        "Save"
+                    },
                     ButtonVariant::Primary,
                     ActionIcon::Save,
                 )
@@ -537,6 +620,32 @@ impl Shellumi {
             Some(footer),
             self.active_inspector_width(),
         )
+    }
+
+    fn open_key_storage_conversion(&mut self, id: i64, imported: bool, cx: &mut Context<Self>) {
+        if self.inspector_coordinator.is_saving() || self.inspector_coordinator.is_guard_active() {
+            return;
+        }
+        if !self.inspector_coordinator.open(
+            self.active_vault_id.clone(),
+            InspectorTarget::Identity(Some(id)),
+            InspectorMode::Edit,
+            None,
+        ) {
+            return;
+        }
+        self.open_identity_modal(Some(id), cx);
+        if let Some(draft) = self.identity_modal.as_mut() {
+            draft.method = Some(InspectorIdentityMethod::Key);
+            draft.move_key = true;
+            draft.key_storage = if imported {
+                IdentityKeyStorage::File
+            } else {
+                IdentityKeyStorage::Vault
+            };
+        }
+        self.reconcile_identity_draft_dirty(None, cx);
+        cx.notify();
     }
 
     /// Open identity inspector in a specific mode.

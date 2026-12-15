@@ -2,7 +2,7 @@
 use crate::{HostStore, SavedIdentity, StorageError};
 use serde::{Deserialize, Serialize};
 use shellumi_core::{
-    vault_ssh_key::{open_encrypted_ssh_key, seal_encrypted_ssh_key},
+    vault_ssh_key::{inspect_portable_ssh_key, open_encrypted_ssh_key, seal_encrypted_ssh_key},
     AuthMethod, EncryptedEnvelope, NewIdentity, VaultCipher, VaultKey,
 };
 use uuid::Uuid;
@@ -21,6 +21,20 @@ pub(crate) struct PortableSshKeyRecord {
 fn rejected() -> StorageError {
     tracing::warn!("Rejected portable SSH key storage operation");
     StorageError::Serialization("Could not verify or store this portable SSH identity.".into())
+}
+
+fn portable_method() -> AuthMethod {
+    AuthMethod::PublicKey {
+        key_name: MARKER.into(),
+    }
+}
+
+fn import_unavailable() -> StorageError {
+    tracing::warn!("Vault does not support private SSH key import");
+    StorageError::Serialization(
+        "Vault key storage requires the encrypted Default Personal vault with standard sync off."
+            .into(),
+    )
 }
 
 pub(crate) fn is_portable_ssh_method(method: &AuthMethod) -> bool {
@@ -76,22 +90,31 @@ impl HostStore {
         reviewed_fingerprint: &str,
         armored: &[u8],
     ) -> Result<i64, StorageError> {
+        let identity = NewIdentity::new(name, username, AuthMethod::Interactive)
+            .map_err(StorageError::InvalidIdentity)?;
+        self.create_vault_ssh_identity(key, identity, reviewed_fingerprint, armored)
+            .await
+    }
+
+    /// Create a vault SSH identity from the regular Inspector, retaining its tags.
+    pub async fn create_vault_ssh_identity(
+        &mut self,
+        key: &VaultKey,
+        mut identity: NewIdentity,
+        reviewed_fingerprint: &str,
+        armored: &[u8],
+    ) -> Result<i64, StorageError> {
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result = async {
             if !self.supports_imported_ssh_key_storage().await? {
-                return Err(rejected());
+                return Err(import_unavailable());
             }
             self.ensure_credential_backup_key(key).await?;
-            let mut identity = NewIdentity::new(
-                name,
-                username,
-                AuthMethod::PublicKey {
-                    key_name: MARKER.into(),
-                },
-            )
-            .map_err(StorageError::InvalidIdentity)?;
-            // Public metadata only. Local discovery uses this to avoid offering the
-            // original file again after import or restore on another computer.
+            identity.auth_method = portable_method();
+            identity.key_path = None;
+            identity.certificate_path = None;
+            identity.password_secret_ref = None;
+            identity.passphrase_secret_ref = None;
             identity.comment = Some(format!("Local OpenSSH key: {reviewed_fingerprint}"));
             let id = self.insert_identity(&identity).await?;
             let stable = self.portable_key_identity_id(id).await?;
@@ -118,6 +141,154 @@ impl HostStore {
             Ok(id) => {
                 self.connection.execute("COMMIT", ()).await?;
                 tracing::info!("Imported an encrypted portable SSH identity");
+                Ok(id)
+            }
+            Err(error) => {
+                self.connection.execute("ROLLBACK", ()).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Convert a saved file key in place. Source bytes are read by the desktop
+    /// from the expected record's original path; storage checks that record
+    /// inside the transaction before changing the key source.
+    pub async fn move_file_ssh_identity_to_vault(
+        &mut self,
+        key: &VaultKey,
+        expected: &SavedIdentity,
+        armored: &[u8],
+    ) -> Result<i64, StorageError> {
+        self.connection.execute("BEGIN IMMEDIATE", ()).await?;
+        let result = async {
+            if !self.supports_imported_ssh_key_storage().await? {
+                return Err(import_unavailable());
+            }
+            self.ensure_credential_backup_key(key).await?;
+            let current = self.get_identity(expected.id).await?.ok_or_else(rejected)?;
+            if &current != expected || !current.can_link_ssh_key_file() {
+                return Err(rejected());
+            }
+            let fingerprint = inspect_portable_ssh_key(armored)
+                .map_err(|e| StorageError::Serialization(e.to_string()))?
+                .fingerprint;
+            let stable = self.portable_key_identity_id(current.id).await?;
+            let envelope = seal_encrypted_ssh_key(
+                &VaultCipher::new(key, self.vault_id()),
+                stable,
+                &fingerprint,
+                armored,
+            )
+            .map_err(|_| rejected())?;
+            self.update_ssh_key_location(
+                current.id,
+                &portable_method(),
+                None,
+                Some(&format!("Local OpenSSH key: {fingerprint}")),
+            )
+            .await?;
+            self.insert_portable_ssh_record(
+                current.id,
+                stable,
+                &PortableSshKeyRecord {
+                    fingerprint,
+                    envelope,
+                },
+            )
+            .await?;
+            Ok(current.id)
+        }
+        .await;
+        self.finish_ssh_key_move(result).await
+    }
+
+    /// Relink to an existing file containing the same key, never write private
+    /// bytes to disk. The vault key and all existing links survive a failed move.
+    pub async fn move_vault_ssh_identity_to_file(
+        &mut self,
+        key: &VaultKey,
+        expected: &SavedIdentity,
+        path: &str,
+        candidate: &[u8],
+    ) -> Result<i64, StorageError> {
+        if !std::path::Path::new(path).is_absolute() || path.chars().any(char::is_control) {
+            return Err(rejected());
+        }
+        self.connection.execute("BEGIN IMMEDIATE", ()).await?;
+        let result =
+            async {
+                self.ensure_credential_backup_key(key).await?;
+                let current = self.get_identity(expected.id).await?.ok_or_else(rejected)?;
+                if &current != expected {
+                    return Err(rejected());
+                }
+                let (stable, record) = self.portable_ssh_record(&current).await?;
+                // Authenticate the envelope before trusting its stored fingerprint.
+                record.open(&VaultCipher::new(key, self.vault_id()), stable)?;
+                let candidate = inspect_portable_ssh_key(candidate)
+                    .map_err(|e| StorageError::Serialization(e.to_string()))?;
+                if candidate.fingerprint != record.fingerprint {
+                    tracing::warn!("Rejected a different SSH key when moving to file storage");
+                    return Err(StorageError::Serialization(
+                        "Choose a file containing the same SSH private key.".into(),
+                    ));
+                }
+                self.connection.execute(
+                "DELETE FROM vault_ssh_key_envelopes WHERE identity_id = ?1 AND vault_id = ?2",
+                (current.id, self.vault_id().as_str()),
+            ).await?;
+                self.update_ssh_key_location(
+                    current.id,
+                    &AuthMethod::PublicKey {
+                        key_name: current.name,
+                    },
+                    Some(path),
+                    None,
+                )
+                .await?;
+                Ok(current.id)
+            }
+            .await;
+        self.finish_ssh_key_move(result).await
+    }
+
+    async fn update_ssh_key_location(
+        &self,
+        id: i64,
+        method: &AuthMethod,
+        key_path: Option<&str>,
+        comment: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let auth_json = serde_json::to_string(method).map_err(|_| rejected())?;
+        let changed = self
+            .connection
+            .execute(
+                "UPDATE identities SET auth_method = ?1, key_path = ?2,
+             passphrase_secret_ref = NULL, comment = COALESCE(comment, ?3), updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?4 AND vault_id = ?5",
+                (
+                    auth_json.as_str(),
+                    key_path,
+                    comment,
+                    id,
+                    self.vault_id().as_str(),
+                ),
+            )
+            .await?;
+        if changed != 1 {
+            return Err(rejected());
+        }
+        Ok(())
+    }
+
+    async fn finish_ssh_key_move(
+        &self,
+        result: Result<i64, StorageError>,
+    ) -> Result<i64, StorageError> {
+        match result {
+            Ok(id) => {
+                self.connection.execute("COMMIT", ()).await?;
+                tracing::info!("Changed SSH key storage without replacing the identity");
                 Ok(id)
             }
             Err(error) => {

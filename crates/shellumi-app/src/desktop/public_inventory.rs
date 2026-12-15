@@ -492,7 +492,7 @@ impl Shellumi {
             }
 
             let mut identities_grid = if list_mode {
-                inventory_table(&["NAME", "USERNAME"])
+                inventory_table(&["NAME", "USERNAME", "SSH KEY STORAGE"])
             } else {
                 inventory_grid()
             };
@@ -513,7 +513,10 @@ impl Shellumi {
                                 );
                             }))
                             .child(inventory_name_cell("identity_card", id.name.clone()))
-                            .child(inventory_text_cell(id.username.clone())),
+                            .child(inventory_text_cell(id.username.clone()))
+                            .child(inventory_text_cell(
+                                id.ssh_key_storage_label().unwrap_or("—"),
+                            )),
                     );
                     continue;
                 }
@@ -619,20 +622,11 @@ impl Shellumi {
                                 .flex()
                                 .items_center()
                                 .gap_1()
-                                .child(
-                                    if let Some(p) = crate::resolve_icon_path("edit", false, 32) {
-                                        div()
-                                            .w(px(14.0))
-                                            .h(px(14.0))
-                                            .child(gpui::img(p).size_full())
-                                            .into_any_element()
-                                    } else {
-                                        crate::ui::icon::Icon::new(crate::ui::icon::IconName::Edit)
-                                            .size(14.0)
-                                            .into_any_element()
-                                    },
-                                )
-                                .child("Edit"),
+                                .child(match id.ssh_key_storage_label() {
+                                    Some("Vault") => "Vault key",
+                                    Some(_) => "File key",
+                                    None => "Details",
+                                }),
                         ),
                 );
             }

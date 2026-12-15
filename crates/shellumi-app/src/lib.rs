@@ -881,7 +881,16 @@ struct IdentityDraftBaseline {
     tags: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum IdentityKeyStorage {
+    #[default]
+    File,
+    Vault,
+}
+
 struct IdentityModalState {
+    key_storage: IdentityKeyStorage,
+    move_key: bool,
     method: Option<InspectorIdentityMethod>,
     editing_id: Option<i64>,
     baseline: IdentityDraftBaseline,

@@ -702,6 +702,49 @@ mod tests {
             .read_encrypted_ssh_identity(&wrong_key, identity.id)
             .await
             .is_err());
+        // Moving storage must retain the restored host's linked identity.
+        let replacement = dir.path().join("retained-original");
+        let path = replacement.to_str().unwrap();
+        assert!(target
+            .move_vault_ssh_identity_to_file(&key, &identity, path, b"not a matching SSH key",)
+            .await
+            .is_err());
+        assert!(target
+            .read_encrypted_ssh_identity(&key, identity.id)
+            .await
+            .is_ok());
+        assert_eq!(
+            target
+                .move_vault_ssh_identity_to_file(&key, &identity, path, armor.as_bytes(),)
+                .await
+                .unwrap(),
+            identity.id
+        );
+        let file_identity = target.get_identity(identity.id).await.unwrap().unwrap();
+        assert_eq!(file_identity.ssh_key_storage_label(), Some("File"));
+        assert_eq!(file_identity.key_path.as_deref(), Some(path));
+        assert!(target
+            .read_encrypted_ssh_identity(&key, identity.id)
+            .await
+            .is_err());
+        assert!(target
+            .move_file_ssh_identity_to_vault(&key, &identity, armor.as_bytes())
+            .await
+            .is_err());
+        assert_eq!(
+            target
+                .move_file_ssh_identity_to_vault(&key, &file_identity, armor.as_bytes(),)
+                .await
+                .unwrap(),
+            identity.id
+        );
+        let vault_identity = target.get_identity(identity.id).await.unwrap().unwrap();
+        assert_eq!(vault_identity.ssh_key_storage_label(), Some("Vault"));
+        assert!(vault_identity.key_path.is_none());
+        assert_eq!(
+            target.list().await.unwrap()[0].identity_id,
+            Some(identity.id)
+        );
         assert!(target.delete_identity(identity.id).await.unwrap());
         assert!(target
             .ensure_vault_host_password_export_allowed()

@@ -86,6 +86,12 @@ inventory, ordinary Drive sync and Shellumi Server linking reject unsupported
 formats rather than discarding them. Restoring a newly imported passphrase-free
 key requires a Shellumi build that supports this import format.
 
+Changing storage is explicit and transactional: the original file is never
+modified, and an existing vault envelope is removed only after a matching
+local key is verified. Both operations keep the identity's stable ID. Existing
+backup copies are unchanged. File mode does not copy the private key into any
+sync payload.
+
 Direct desktop SSH verifies the endpoint before launching with only the imported
 identity and strict known-host checking. [OpenSSH's configuration isolation](https://man.openbsd.org/ssh.1)
 keeps user-configured alternate routes, key sources and multiplexing out of
