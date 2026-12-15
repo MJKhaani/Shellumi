@@ -200,7 +200,10 @@ impl HttpTransport for DriveReadTransport<'_> {
                     backend,
                     "driveGet",
                     "(Ljava/lang/String;[B)[B",
-                    &[JValue::Object(url.as_ref()), JValue::Object(bearer.as_ref())],
+                    &[
+                        JValue::Object(url.as_ref()),
+                        JValue::Object(bearer.as_ref()),
+                    ],
                 );
                 let _ = env.set_byte_array_region(&bearer, 0, &vec![0; token.len()]);
                 let array = JByteArray::from(result?.l()?);
@@ -218,7 +221,11 @@ impl HttpTransport for DriveReadTransport<'_> {
         // The older shared core understands the legacy default filename.
         // Scope an explicitly selected newer lineage to that logical name
         // only for read-only history validation. Never combine histories.
-        if status == 200 && request.url.starts_with("https://www.googleapis.com/drive/v3/files?") {
+        if status == 200
+            && request
+                .url
+                .starts_with("https://www.googleapis.com/drive/v3/files?")
+        {
             if let Some(history) = &self.history {
                 let mut page: serde_json::Value =
                     serde_json::from_slice(&body).map_err(|_| drive_error())?;
@@ -226,7 +233,10 @@ impl HttpTransport for DriveReadTransport<'_> {
                     files.retain(|file| {
                         let name = file["name"].as_str().unwrap_or_default();
                         if history == "legacy" {
-                            matches!(name, "shellumi_vault.json" | "shellumi_vault_legacy-local.json")
+                            matches!(
+                                name,
+                                "shellumi_vault.json" | "shellumi_vault_legacy-local.json"
+                            )
                         } else {
                             name == history
                         }
