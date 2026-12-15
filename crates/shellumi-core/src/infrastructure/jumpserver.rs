@@ -549,8 +549,7 @@ impl Source {
             let accounts = self
                 .paged::<AccountWire>("accounts", "api/v1/accounts/accounts/")
                 .await?;
-            phase = "matching assets and accounts";
-            build_inventory(assets, accounts).map_err(|_| ReadError::Shape)
+            Ok::<_, ReadError>(build_inventory(assets, accounts))
         })
         .await;
         match result {
@@ -790,6 +789,11 @@ enum Value {
     Text(String),
     Labeled { value: String },
 }
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        self.value() == other.value()
+    }
+}
 impl Value {
     fn value(&self) -> &str {
         match self {
@@ -802,6 +806,11 @@ impl Value {
 enum AssetRef {
     Id(Uuid),
     Object { id: Uuid },
+}
+impl PartialEq for AssetRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
 }
 impl AssetRef {
     fn id(&self) -> Uuid {
@@ -827,12 +836,12 @@ fn zeroizing_string<'de, D: serde::Deserializer<'de>>(
     String::deserialize(value).map(Zeroizing::new)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct ProtocolWire {
     name: Value,
     port: u16,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct AssetWire {
     id: Uuid,
     name: String,
@@ -847,7 +856,7 @@ struct AssetWire {
 fn yes() -> bool {
     true
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct AccountWire {
     id: Uuid,
     asset: AssetRef,
@@ -893,6 +902,22 @@ pub struct Credential {
 pub struct Inventory {
     pub assets: Vec<Asset>,
     pub credentials: Vec<Credential>,
+    pub asset_repeats: RepeatedRows,
+    pub account_repeats: RepeatedRows,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RepeatedRows {
+    /// Identical extra rows coalesced without increasing usage.
+    pub identical: usize,
+    /// Distinct IDs with conflicting data; every version of the row was withheld.
+    pub conflicting: usize,
+}
+
+impl RepeatedRows {
+    pub fn were_found(self) -> bool {
+        self.identical != 0 || self.conflicting != 0
+    }
 }
 
 fn safe_label(value: &str) -> bool {
@@ -934,13 +959,46 @@ pub fn usable_address(address: &str) -> bool {
         && !address.bytes().all(|b| b.is_ascii_digit() || b == b'.')
 }
 
-fn build_inventory(assets: Vec<AssetWire>, accounts: Vec<AccountWire>) -> Result<Inventory, ()> {
-    let mut by_asset = BTreeMap::new();
-    let mut seen = BTreeSet::new();
-    for row in assets {
-        if !seen.insert(row.id) {
-            return Err(());
+fn unique_rows<T: PartialEq>(
+    rows: Vec<T>,
+    id: impl Fn(&T) -> Uuid,
+) -> (impl Iterator<Item = T>, RepeatedRows) {
+    use std::collections::btree_map::Entry;
+    let mut by_id = BTreeMap::<Uuid, Option<T>>::new();
+    let mut repeats = RepeatedRows::default();
+    for row in rows {
+        match by_id.entry(id(&row)) {
+            Entry::Vacant(slot) => {
+                slot.insert(Some(row));
+            }
+            Entry::Occupied(mut slot) => match slot.get() {
+                Some(first) if first == &row => repeats.identical += 1,
+                Some(_) => {
+                    // A later matching copy does not make an ambiguous ID trustworthy.
+                    slot.insert(None);
+                    repeats.conflicting += 1;
+                }
+                None => {}
+            },
         }
+    }
+    (by_id.into_values().flatten(), repeats)
+}
+
+fn build_inventory(assets: Vec<AssetWire>, accounts: Vec<AccountWire>) -> Inventory {
+    let (assets, asset_repeats) = unique_rows(assets, |row| row.id);
+    let (accounts, account_repeats) = unique_rows(accounts, |row| row.id);
+    if asset_repeats.were_found() || account_repeats.were_found() {
+        tracing::warn!(
+            repeated_assets = asset_repeats.identical,
+            conflicting_asset_ids = asset_repeats.conflicting,
+            repeated_accounts = account_repeats.identical,
+            conflicting_account_ids = account_repeats.conflicting,
+            "JumpServer inventory contained repeated IDs; conflicting records were excluded"
+        );
+    }
+    let mut by_asset = BTreeMap::new();
+    for row in assets {
         if !row.is_active || !safe_label(&row.name) || !usable_address(&row.address) {
             continue;
         }
@@ -975,12 +1033,8 @@ fn build_inventory(assets: Vec<AssetWire>, accounts: Vec<AccountWire>) -> Result
             },
         );
     }
-    seen.clear();
     let mut credentials = BTreeMap::<String, (Credential, BTreeSet<Uuid>)>::new();
     for row in accounts {
-        if !seen.insert(row.id) {
-            return Err(());
-        }
         let Some(asset) = by_asset.get_mut(&row.asset.id()) else {
             continue;
         };
@@ -1039,10 +1093,12 @@ fn build_inventory(assets: Vec<AssetWire>, accounts: Vec<AccountWire>) -> Result
             .then(a.label.cmp(&b.label))
             .then(a.key.cmp(&b.key))
     });
-    Ok(Inventory {
+    Inventory {
         assets,
         credentials,
-    })
+        asset_repeats,
+        account_repeats,
+    }
 }
 
 /// Immutable reviewed host row plus any password provided or explicitly retrieved for it.
@@ -1368,6 +1424,55 @@ mod tests {
     }
 
     #[test]
+    fn inventory_merges_repeated_rows_and_excludes_conflicting_ids() {
+        let asset_id = Uuid::from_u128(1);
+        let ambiguous_asset = Uuid::from_u128(2);
+        let same_account = Uuid::from_u128(10);
+        let ambiguous_account = Uuid::from_u128(11);
+        let other_asset_account = Uuid::from_u128(12);
+        let asset = |id, address| serde_json::json!({"id":id,"name":"host","address":address,"protocols":[{"name":"ssh","port":22}]});
+        let account = |id, asset, username| serde_json::json!({"id":id,"asset":asset,"name":"account","username":username,"secret_type":"password"});
+        let assets = serde_json::from_value(serde_json::json!([
+            asset(asset_id, "a.example"),
+            asset(asset_id, "a.example"),
+            asset(ambiguous_asset, "b.example"),
+            asset(ambiguous_asset, "c.example"),
+            asset(ambiguous_asset, "b.example"),
+        ]))
+        .unwrap();
+        let accounts = serde_json::from_value(serde_json::json!([
+            account(same_account, serde_json::json!(asset_id), "operator"),
+            account(same_account, serde_json::json!({"id":asset_id}), "operator"),
+            account(ambiguous_account, serde_json::json!(asset_id), "operator"),
+            account(
+                ambiguous_account,
+                serde_json::json!(ambiguous_asset),
+                "operator"
+            ),
+            account(ambiguous_account, serde_json::json!(asset_id), "operator"),
+            account(
+                other_asset_account,
+                serde_json::json!(ambiguous_asset),
+                "operator"
+            ),
+        ]))
+        .unwrap();
+        let view = build_inventory(assets, accounts);
+        let expected = RepeatedRows {
+            identical: 1,
+            conflicting: 1,
+        };
+        assert_eq!(view.asset_repeats, expected);
+        assert_eq!(view.account_repeats, expected);
+        assert_eq!(view.assets.len(), 1);
+        assert_eq!(view.assets[0].address, "a.example");
+        assert_eq!(view.assets[0].accounts.len(), 1);
+        assert_eq!(view.assets[0].accounts[0].id, same_account);
+        assert_eq!(view.credentials.len(), 1);
+        assert_eq!(view.credentials[0].usage, 1);
+    }
+
+    #[test]
     fn v4_v5_account_shapes_keep_template_usage_distinct_from_username() {
         let a = "00000000-0000-0000-0000-000000000011";
         let b = "00000000-0000-0000-0000-000000000012";
@@ -1381,7 +1486,7 @@ mod tests {
             {"id":"00000000-0000-0000-0000-000000000022","asset":{"id":b},"name":"root","username":"root","secret_type":{"value":"password"},"source":{"value":"template"},"source_id":template},
             {"id":"00000000-0000-0000-0000-000000000023","asset":{"id":b},"name":"other","username":"root","secret_type":{"value":"password"}}
         ])).unwrap();
-        let view = build_inventory(assets, accounts).unwrap();
+        let view = build_inventory(assets, accounts);
         assert_eq!(view.credentials.len(), 2);
         assert_eq!(view.credentials[0].usage, 2);
         assert_eq!(view.assets[0].profiles, [(ConnectionProtocol::Ssh, 2222)]);

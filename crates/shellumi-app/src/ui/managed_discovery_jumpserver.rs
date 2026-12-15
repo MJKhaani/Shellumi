@@ -608,6 +608,16 @@ impl Shellumi {
                     )
                 });
         };
+        if inventory.asset_repeats.were_found() || inventory.account_repeats.were_found() {
+            view = view.child(div().flex_shrink_0().child(notice_card(
+                NoticeKind::Warning,
+                None,
+                format!(
+                    "JumpServer returned repeated IDs. Matching copies were combined. Conflicting records omitted: {} assets, {} accounts. The preview may be incomplete.",
+                    inventory.asset_repeats.conflicting, inventory.account_repeats.conflicting,
+                ),
+            )));
+        }
         let weak = cx.entity().downgrade();
         let id = panel.id;
         if !state.reviewing_assets {

@@ -251,6 +251,9 @@ The first-run wizard restores supported authenticated Drive snapshots into a sta
 
 ### JumpServer discovery acceptance
 
+Repeated inventory IDs no longer abort the preview. Conflicting copies are
+withheld and the preview warns that it may be incomplete.
+
 The experimental importer is limited to personal encrypted vaults and
 SSH/RDP. Live compatibility, deployment-specific sign-in policy and both sign-in and secret-view OTP
 confirmation with JumpServer 4.10 LTS and 5.x require native acceptance.

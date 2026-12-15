@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Enable the Win32 threading definitions required by the tunnel supervisor in standalone Windows builds.
+- Keep JumpServer inventory usable when list results repeat an ID; coalesce matching rows and flag conflicting records.
 - Widen both JumpServer authenticator fields and report where inventory failed without logging secrets.
 - Switch the title-bar sidebar button and keyboard shortcuts between full width and the compact icon rail, without hiding navigation.
 - Review Google Drive backups before asking to unlock an existing Default Vault in Setup.

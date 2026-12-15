@@ -98,6 +98,9 @@ subsequent discoveries. The development branch exposes the providers through a G
   response pagination URLs. Trace uses fixed resource labels, HTTP status,
   pagination counts and structural decode locations; never log raw endpoint
   URLs, error strings from the HTTP client, response bodies, or credentials.
+  Coalesce matching asset and account rows by UUID before linking them.
+  Exclude all versions of a conflicting UUID; accounts associated with an
+  excluded asset cannot be imported. Log aggregate duplicate counts only.
   Preserve advertised SSH/RDP ports. Account IDs or
   matching template references drive usage review; only exact matching password
   values can share a group identity. Request passwords only for selected

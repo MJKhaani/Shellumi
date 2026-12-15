@@ -183,6 +183,11 @@ by JumpServer, and the
 imported copies do not follow JumpServer password rotations. Only use the
 import for assets your policy permits managing outside JumpServer.
 
+If JumpServer returns the same record more than once, Shellumi displays it
+once. If rows share an ID but disagree, Shellumi leaves out that asset or
+account rather than guessing which is current. The preview warns that it
+may be incomplete. Refresh Discovery if an expected item is missing.
+
 If inventory fails after sign-in, set **Settings → Diagnostics → Log level**
 to **Trace**, retry, and look for **JumpServer inventory failed** and the
 preceding JumpServer API entries in Event Viewer. These distinguish a failed
