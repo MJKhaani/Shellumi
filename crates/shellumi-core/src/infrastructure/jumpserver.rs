@@ -1236,6 +1236,62 @@ pub struct ImportHost {
     pub shared_credential: Option<String>,
 }
 
+/// Group only authorized passwords already present in the selected import.
+/// Never derive persisted group identifiers from a password.
+pub fn group_matching_passwords(rows: &mut [ImportHost]) -> usize {
+    let mut order: Vec<_> = (0..rows.len())
+        .filter(|&i| rows[i].password.is_some())
+        .collect();
+    order.sort_unstable_by(|&a, &b| {
+        let a = &rows[a];
+        let b = &rows[b];
+        a.protocol
+            .as_str()
+            .cmp(b.protocol.as_str())
+            .then_with(|| a.username.cmp(&b.username))
+            .then_with(|| {
+                a.password
+                    .as_ref()
+                    .map(SecretString::expose_secret)
+                    .cmp(&b.password.as_ref().map(SecretString::expose_secret))
+            })
+            .then_with(|| a.asset.cmp(&b.asset))
+            .then_with(|| a.port.cmp(&b.port))
+    });
+    for row in rows.iter_mut() {
+        row.shared_credential = None;
+    }
+    let mut count = 0;
+    let mut remaining = order.as_slice();
+    while let Some((&anchor, rest)) = remaining.split_first() {
+        let first = &rows[anchor];
+        let len = 1 + rest
+            .iter()
+            .take_while(|&&i| {
+                let other = &rows[i];
+                first.protocol == other.protocol
+                    && first.username == other.username
+                    && first.password == other.password
+            })
+            .count();
+        let (run, next) = remaining.split_at(len);
+        remaining = next;
+        if rows[run[len - 1]].asset == first.asset {
+            continue;
+        }
+        let bucket = format!("matching-password-v1:{}:{}", first.asset, first.port);
+        for &index in run {
+            rows[index].shared_credential = Some(bucket.clone());
+        }
+        count += 1;
+    }
+    tracing::debug!(
+        matching_groups = count,
+        "Grouped matching JumpServer import credentials"
+    );
+    count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1721,6 +1777,41 @@ mod tests {
         for value in ["example.org", "192.0.2.50", "2001:db8::1"] {
             assert!(usable_address(value), "{value}");
         }
+    }
+
+    #[test]
+    fn exact_password_grouping_uses_selected_values_and_never_guesses() {
+        let row = |id, username: &str, password: Option<&str>, protocol| ImportHost {
+            asset: Uuid::from_u128(id),
+            name: format!("asset-{id}"),
+            address: format!("asset-{id}.example"),
+            protocol,
+            port: 22,
+            icon: None,
+            username: username.into(),
+            password: password.map(|value| SecretString::new(value.into())),
+            shared_credential: Some("previously suggested".into()),
+        };
+        use ConnectionProtocol::{Rdp, Ssh};
+        let mut rows = vec![
+            row(9, "operator", Some("dummy-same"), Ssh),
+            row(1, "operator", Some("dummy-same"), Ssh),
+            row(2, "operator", Some("dummy-different"), Ssh),
+            row(3, "Operator", Some("dummy-same"), Ssh),
+            row(4, "operator", None, Ssh),
+            row(5, "operator", Some("dummy-same"), Rdp),
+            row(6, "operator", Some("dummy-same"), Rdp),
+        ];
+        assert_eq!(group_matching_passwords(&mut rows), 2);
+        let ssh = rows[0].shared_credential.clone().unwrap();
+        assert_eq!(rows[1].shared_credential.as_deref(), Some(ssh.as_str()));
+        assert!(rows[2..5].iter().all(|row| row.shared_credential.is_none()));
+        assert_eq!(rows[5].shared_credential, rows[6].shared_credential);
+        assert_ne!(rows[5].shared_credential.as_deref(), Some(ssh.as_str()));
+        assert!(!ssh.contains("dummy") && !ssh.contains("operator"));
+        rows.reverse();
+        assert_eq!(group_matching_passwords(&mut rows), 2);
+        assert_eq!(rows[5].shared_credential.as_deref(), Some(ssh.as_str()));
     }
 
     #[test]

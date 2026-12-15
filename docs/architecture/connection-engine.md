@@ -109,7 +109,9 @@ subsequent discoveries. The development branch exposes the providers through a G
   excluded asset cannot be imported. Log aggregate duplicate counts only.
   Preserve advertised SSH/RDP ports. Account IDs or
   matching template references drive usage review; only exact matching password
-  values can share a group identity. Request passwords only for selected
+  values can share a group identity. Automatic grouping reuses one identity
+  per protocol for matching usernames and passwords across selected assets,
+  and creates no grouping key from secret bytes. Request passwords only for selected
   accounts on explicit opt-in, and honor JumpServer's OTP challenge with
   its same-origin confirmation session. Commit the groups, hosts, and sealed
   password records together. Scope import IDs to the origin, organization, and

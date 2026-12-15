@@ -2,10 +2,11 @@
 use super::*;
 use crate::ui::components::otp::Otp;
 use shellumi_core::infrastructure::jumpserver::{
-    sign_in, Account, CopyError, ImportHost, Inventory, LoginChallenge, Release, SignIn, Source,
+    group_matching_passwords, sign_in, Account, CopyError, ImportHost, Inventory, LoginChallenge,
+    Release, SignIn, Source,
 };
-use shellumi_ui::components::form::inline_toggle_switch;
-use std::collections::{HashMap, HashSet};
+use shellumi_ui::components::form::{checkbox_control, inline_toggle_switch};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
 pub(super) const JUMPSERVER_WIDTH: f32 = 780.0;
@@ -54,6 +55,77 @@ fn jumpserver_row_label(title: String, detail: String) -> Div {
         )
 }
 
+struct CredentialReview {
+    representative: usize,
+    title: String,
+    asset_count: usize,
+    records: usize,
+    search_text: String,
+}
+
+fn credential_review(inventory: &Inventory) -> Vec<CredentialReview> {
+    // This is a display grouping only. It never allows sharing a password.
+    let mut candidates: BTreeMap<(&str, bool), Vec<usize>> = BTreeMap::new();
+    for (index, credential) in inventory.credentials.iter().enumerate() {
+        candidates
+            .entry((&credential.username, credential.password))
+            .or_default()
+            .push(index);
+    }
+    let mut asset_ids = HashMap::<(&str, bool), HashSet<Uuid>>::new();
+    for asset in &inventory.assets {
+        for account in &asset.accounts {
+            asset_ids
+                .entry((&account.username, account.password))
+                .or_default()
+                .insert(asset.id);
+        }
+    }
+    let mut groups = candidates
+        .into_iter()
+        .map(|(key, records)| {
+            let representative = records[0];
+            let credential = &inventory.credentials[representative];
+            let mut search_text = credential.username.to_lowercase();
+            for index in &records {
+                search_text.push('\n');
+                search_text.push_str(&inventory.credentials[*index].label.to_lowercase());
+            }
+            CredentialReview {
+                representative,
+                title: if records.len() > 1 {
+                    credential.username.clone()
+                } else {
+                    credential.label.clone()
+                },
+                asset_count: asset_ids.get(&key).map_or(credential.usage, HashSet::len),
+                records: records.len(),
+                search_text,
+            }
+        })
+        .collect::<Vec<_>>();
+    groups.sort_by(|a, b| {
+        b.asset_count
+            .cmp(&a.asset_count)
+            .then(a.title.cmp(&b.title))
+    });
+    groups
+}
+
+fn jumpserver_asset_matches(
+    asset: &shellumi_core::infrastructure::jumpserver::Asset,
+    query: &str,
+) -> bool {
+    query.is_empty()
+        || asset.name.to_lowercase().contains(query)
+        || asset.address.to_lowercase().contains(query)
+        || asset
+            .icon
+            .as_deref()
+            .and_then(shellumi_core::host_logo::label)
+            .is_some_and(|label| label.to_lowercase().contains(query))
+}
+
 #[derive(Clone, Copy)]
 struct Pick {
     profile: Option<usize>,
@@ -76,6 +148,9 @@ pub(super) struct State {
     private_token: bool,
     inventory: Option<Inventory>,
     credential_asset_names: HashMap<String, String>,
+    credential_filter: Entity<TextInput>,
+    credential_review: Vec<CredentialReview>,
+    group_exact: bool,
     source: Option<Source>,
     reviewing_assets: bool,
     fetch_passwords: bool,
@@ -98,6 +173,19 @@ struct LayoutProbe {
 }
 
 impl State {
+    fn grouping_switch(&self, cx: &mut Context<Shellumi>) -> Div {
+        div().flex().flex_col().items_start().flex_shrink_0()
+            .child(inline_toggle_switch("jumpserver-group-matching", self.group_exact, "Group matching usernames and passwords")
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Some(state) = app.jump_state_mut() {
+                        state.group_exact = !state.group_exact;
+                        cx.notify();
+                    }
+                })))
+            .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child("Only compares passwords supplied or authorized for selected assets. Different passwords stay host-specific."))
+    }
+
     fn auth_mode_switch(&self) -> gpui::Stateful<Div> {
         let control = inline_toggle_switch(
             "jumpserver-use-token",
@@ -156,7 +244,14 @@ impl State {
         }
     }
 
+    pub(super) fn has_inventory(&self) -> bool {
+        self.inventory.is_some()
+    }
+
     pub(super) fn new(cx: &mut Context<Shellumi>) -> Self {
+        let credential_filter = input(cx, "Search account name or username");
+        cx.observe(&credential_filter, |_, _, cx| cx.notify())
+            .detach();
         Self {
             organization: input(cx, "Default organization"),
             username: input(cx, "JumpServer username"),
@@ -173,6 +268,9 @@ impl State {
             private_token: false,
             inventory: None,
             credential_asset_names: HashMap::new(),
+            credential_filter,
+            credential_review: Vec::new(),
+            group_exact: true,
             source: None,
             reviewing_assets: false,
             fetch_passwords: false,
@@ -352,6 +450,7 @@ impl Shellumi {
                                     })
                             })
                             .collect();
+                        state.credential_review = credential_review(&inventory);
                         state.inventory = Some(inventory);
                         panel.secret.update(cx, |input, cx| input.set_value("", cx));
                     }
@@ -386,9 +485,18 @@ impl Shellumi {
             .get(&asset.id)
             .copied()
             .unwrap_or_else(|| default_pick(asset));
+        let needs_configuration =
+            pick.profile.is_none() || (pick.account.is_none() && !asset.accounts.is_empty());
+        if !state.selected.contains_key(&asset.id)
+            && needs_configuration
+            && state.editing != Some(index)
+            && !state.manual.read(cx).value().is_empty()
+        {
+            return self.discovery_error("Apply or clear the entered password first.", cx);
+        }
         if state.selected.remove(&asset.id).is_none() {
             state.selected.insert(asset.id, pick);
-            if pick.profile.is_none() || (pick.account.is_none() && !asset.accounts.is_empty()) {
+            if needs_configuration && state.editing != Some(index) {
                 state.editing = Some(index);
                 state.manual.update(cx, |field, cx| field.set_value("", cx));
             }
@@ -463,6 +571,7 @@ impl Shellumi {
                 cx,
             );
         }
+        let group_exact = state.group_exact;
         let rows = inventory
             .assets
             .iter()
@@ -481,7 +590,9 @@ impl Shellumi {
                     .cloned();
                 let ask = account.is_some_and(|account| state.ask.contains(&account.id));
                 let shared_credential = account
-                    .filter(|account| !ask && state.shared.contains(&account.credential_key))
+                    .filter(|account| {
+                        !group_exact && !ask && state.shared.contains(&account.credential_key)
+                    })
                     .map(|account| account.credential_key.clone());
                 let fetch = account
                     .filter(|account| {
@@ -545,7 +656,12 @@ impl Shellumi {
                 if let Some(otp) = otp {
                     source.confirm_otp(&otp).await?;
                 }
-                let rows = source.prepare_passwords(rows).await?;
+                let mut rows = source.prepare_passwords(rows).await?;
+                let matched = if group_exact {
+                    group_matching_passwords(&mut rows)
+                } else {
+                    0
+                };
                 let mut store = HostStore::open_with_key(&path, Some(&key))
                     .await
                     .map_err(|_| CopyError::Failed("Could not open the active vault.".into()))?;
@@ -556,6 +672,7 @@ impl Shellumi {
                 store
                     .import_jumpserver(&source.key(), &group, &rows, &key)
                     .await
+                    .map(|count| (count, matched))
                     .map_err(|error| CopyError::Failed(error.to_string()))
             })
         });
@@ -565,8 +682,15 @@ impl Shellumi {
                 let Some(panel) = app.discovery_mut().filter(|p| p.id == id) else { return; };
                 panel.busy = false;
                 match result {
-                    Ok(count) => {
-                        panel.result = Some(format!("Imported {count} new profiles into “{imported_group}”. Existing hosts were left unchanged."));
+                    Ok((count, matched)) => {
+                        let grouping = if matched == 1 {
+                            " One set of matching credentials was found in the selection.".to_owned()
+                        } else if matched > 1 {
+                            format!(" {matched} sets of matching credentials were found in the selection.")
+                        } else {
+                            String::new()
+                        };
+                        panel.result = Some(format!("Imported {count} new profiles into “{imported_group}”. Existing hosts were left unchanged.{grouping}"));
                         panel.imported_group = (count > 0).then_some(imported_group);
                         if let Some(state) = &mut panel.jumpserver {
                             state.inventory = None;
@@ -749,45 +873,101 @@ impl Shellumi {
         let weak = cx.entity().downgrade();
         let id = panel.id;
         if !state.reviewing_assets {
+            let query = state
+                .credential_filter
+                .read(cx)
+                .value()
+                .trim()
+                .to_lowercase();
+            let visible: Vec<_> = if state.group_exact {
+                state
+                    .credential_review
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| query.is_empty() || row.search_text.contains(&query))
+                    .map(|(index, row)| (row.representative, Some(index)))
+                    .collect()
+            } else {
+                inventory
+                    .credentials
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| {
+                        query.is_empty()
+                            || row.username.to_lowercase().contains(&query)
+                            || row.label.to_lowercase().contains(&query)
+                    })
+                    .map(|(index, _)| (index, None))
+                    .collect()
+            };
+            let visible_count = visible.len();
             let list = gpui::uniform_list(
                 "jumpserver-credentials",
-                inventory.credentials.len(),
+                visible_count,
                 move |range, _, cx| {
                     weak.update(cx, |app, cx| {
-                        let Some(panel) = app.discovery_mut().filter(|p| p.id == id) else {
-                            return Vec::new();
-                        };
-                        let Some(state) = &panel.jumpserver else {
+                        let Some(state) = app
+                            .discovery_mut()
+                            .filter(|p| p.id == id)
+                            .and_then(|p| p.jumpserver.as_ref())
+                        else {
                             return Vec::new();
                         };
                         let Some(inventory) = &state.inventory else {
                             return Vec::new();
                         };
                         range
-                            .filter_map(|i| {
-                                let credential = inventory.credentials.get(i)?;
+                            .filter_map(|position| {
+                                let (i, candidate) = visible.get(position)?;
+                                let credential = inventory.credentials.get(*i)?;
                                 let bucket = credential.key.clone();
-                                let detail = if let Some(asset) =
-                                    state.credential_asset_names.get(&bucket)
+                                let selected = state.shared.contains(&bucket);
+                                let (title, usage, detail) = if let Some(candidate) =
+                                    candidate.and_then(|index| state.credential_review.get(index))
                                 {
-                                    format!("{} · {asset}", credential.username)
-                                } else if credential.usage == 1 {
-                                    format!("{} · 1 asset", credential.username)
+                                    let detail = if candidate.records > 1 {
+                                        "Same username · passwords not yet checked".into()
+                                    } else if let Some(asset) =
+                                        state.credential_asset_names.get(&bucket)
+                                    {
+                                        format!("{} · {asset}", credential.username)
+                                    } else {
+                                        credential.username.clone()
+                                    };
+                                    (candidate.title.clone(), candidate.asset_count, detail)
                                 } else {
-                                    format!("{} · {} assets", credential.username, credential.usage)
+                                    let detail =
+                                        state.credential_asset_names.get(&bucket).map_or_else(
+                                            || credential.username.clone(),
+                                            |asset| format!("{} · {asset}", credential.username),
+                                        );
+                                    (credential.label.clone(), credential.usage, detail)
                                 };
-                                let action = if credential.password {
+                                let action = if state.group_exact || !credential.password {
+                                    let status = if !credential.password {
+                                        "Not a password account".into()
+                                    } else if usage == 1 {
+                                        "1 asset".into()
+                                    } else {
+                                        format!("{usage} assets")
+                                    };
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                        .child(status)
+                                        .into_any_element()
+                                } else {
                                     AppButton::control(
-                                        ("jumpserver-share", i),
+                                        ("jumpserver-share", *i),
                                         ButtonVariant::Secondary,
                                         ButtonSize::Sm,
-                                        state.shared.contains(&bucket),
+                                        selected,
                                     )
                                     .w_full()
-                                    .child(if state.shared.contains(&bucket) {
+                                    .child(if selected {
                                         "Group identity ✓"
                                     } else {
-                                        "Create group identity"
+                                        "Use group identity"
                                     })
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         if let Some(state) = app.jump_state_mut() {
@@ -798,20 +978,11 @@ impl Shellumi {
                                         }
                                     }))
                                     .into_any_element()
-                                } else {
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                        .child("Not a password account")
-                                        .into_any_element()
                                 };
                                 Some(
                                     jumpserver_review_row()
-                                        .child(jumpserver_row_label(
-                                            credential.label.clone(),
-                                            detail,
-                                        ))
-                                        .child(state.row_action(i).child(action)),
+                                        .child(jumpserver_row_label(title, detail))
+                                        .child(state.row_action(position).child(action)),
                                 )
                             })
                             .collect()
@@ -820,20 +991,62 @@ impl Shellumi {
                 },
             )
             .size_full();
-            return view.child(discovery_section_title("Review credentials", "Usage counts distinct assets. Create an inherited identity or keep the credential on each selected host."))
-                .child(format!("JumpServer {} · {} accounts or template groups · {} eligible assets",
-                    state.release.map(Release::label).unwrap_or(""),
-                    inventory.credentials.len(), inventory.assets.len()))
-                .child(state.review_list().child(if inventory.credentials.is_empty() {
-                    div().p_3().text_sm().child("No credentials were returned.").into_any_element()
+            return view
+                .child(discovery_section_title(
+                    "1. Review credentials",
+                    "Choose how to store the credentials for the assets you import.",
+                ))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .child(format!(
+                            "JumpServer {} · {} assets · {} account entries",
+                            state.release.map(Release::label).unwrap_or(""),
+                            inventory.assets.len(),
+                            inventory
+                                .assets
+                                .iter()
+                                .map(|asset| asset.accounts.len())
+                                .sum::<usize>(),
+                        )),
+                )
+                .child(state.grouping_switch(cx))
+                .child(jumpserver_field().child(TextField::new(
+                    "Filter credentials",
+                    state.credential_filter.clone(),
+                )))
+                .child(state.review_list().child(if visible_count == 0 {
+                    div()
+                        .p_3()
+                        .text_sm()
+                        .child("No credentials match this view.")
+                        .into_any_element()
                 } else {
                     list.into_any_element()
                 }))
-                .child(div().flex().flex_shrink_0().flex_wrap().items_center().gap_2().child(self.jump_restart_button(cx))
-                    .child(AppButton::new("jumpserver-review-assets", "Choose assets", ButtonVariant::Primary)
-                        .on_click(cx.listener(|app,_,_,cx| {
-                            if let Some(state) = app.jump_state_mut() { state.reviewing_assets = true; cx.notify(); }
-                        }))));
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(self.jump_restart_button(cx))
+                        .child(
+                            AppButton::new(
+                                "jumpserver-review-assets",
+                                "Choose assets",
+                                ButtonVariant::Primary,
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                if let Some(state) = app.jump_state_mut() {
+                                    state.reviewing_assets = true;
+                                    cx.notify();
+                                }
+                            })),
+                        ),
+                );
         }
 
         let query = panel.filter_value.clone();
@@ -841,14 +1054,26 @@ impl Shellumi {
             .assets
             .iter()
             .enumerate()
-            .filter(|(_, asset)| {
-                query.is_empty()
-                    || asset.name.to_lowercase().contains(&query)
-                    || asset.address.to_lowercase().contains(&query)
-            })
+            .filter(|(_, asset)| jumpserver_asset_matches(asset, &query))
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
         let visible_count = visible.len();
+        let needs_review = state
+            .selected
+            .values()
+            .filter(|pick| pick.profile.is_none())
+            .count()
+            + inventory
+                .assets
+                .iter()
+                .filter(|asset| {
+                    !asset.accounts.is_empty()
+                        && state
+                            .selected
+                            .get(&asset.id)
+                            .is_some_and(|pick| pick.profile.is_some() && pick.account.is_none())
+                })
+                .count();
         let list = gpui::uniform_list("jumpserver-assets", visible_count, move |range, _, cx| {
             weak.update(cx, |app, cx| {
                 let Some(panel) = app.discovery_mut().filter(|p| p.id == id) else {
@@ -874,25 +1099,39 @@ impl Shellumi {
                         let account_status = account.map_or_else(
                             || {
                                 if asset.accounts.is_empty() {
-                                    "Ask when connecting".into()
+                                    "Ask at connect".into()
                                 } else {
-                                    "Choose an account".into()
+                                    "Account required".into()
                                 }
                             },
-                            |account| account.name.clone(),
+                            |account| account.username.clone(),
                         );
+                        let protocol = pick
+                            .profile
+                            .and_then(|i| asset.profiles.get(i))
+                            .map_or_else(
+                                || "Protocol required".into(),
+                                |(protocol, port)| {
+                                    format!("{} {port}", protocol.as_str().to_ascii_uppercase())
+                                },
+                            );
+                        let configuration_needed = pick.profile.is_none()
+                            || (!asset.accounts.is_empty() && account.is_none());
+                        let label = asset.name.clone();
+
                         Some(
                             jumpserver_review_row()
                                 .child(
-                                    div().w(px(76.0)).flex_shrink_0().child(
-                                        AppButton::control(
+                                    div().w(px(24.0)).flex_shrink_0().child(
+                                        checkbox_control(
                                             ("jumpserver-asset-select", index),
-                                            ButtonVariant::Secondary,
-                                            ButtonSize::Sm,
                                             selected,
+                                            "",
                                         )
-                                        .w_full()
-                                        .child(if selected { "Selected" } else { "Select" })
+                                        .tooltip(move |_, cx| {
+                                            cx.new(|_| AppTooltip(format!("Select {label}").into()))
+                                                .into()
+                                        })
                                         .on_click(
                                             cx.listener(move |app, _, _, cx| {
                                                 app.jump_toggle_asset(index, cx)
@@ -900,9 +1139,14 @@ impl Shellumi {
                                         ),
                                     ),
                                 )
+                                .child(div().flex_shrink_0().child(crate::ui::icon::render_icon(
+                                    asset.icon.as_deref().unwrap_or("hosts"),
+                                    false,
+                                    24.0,
+                                )))
                                 .child(jumpserver_row_label(
                                     asset.name.clone(),
-                                    asset.address.clone(),
+                                    format!("{} · {protocol} · {account_status}", asset.address),
                                 ))
                                 .child(
                                     state.row_action(position).child(
@@ -913,7 +1157,11 @@ impl Shellumi {
                                             state.editing == Some(index),
                                         )
                                         .w_full()
-                                        .child(div().min_w_0().truncate().child(account_status))
+                                        .child(if configuration_needed {
+                                            "Choose connection"
+                                        } else {
+                                            "Configure"
+                                        })
                                         .on_click(
                                             cx.listener(move |app, _, _, cx| {
                                                 if let Some(state) = app.jump_state_mut() {
@@ -937,8 +1185,8 @@ impl Shellumi {
         .size_full();
         view = view
             .child(discovery_section_title(
-                "Choose assets",
-                "Choose a connection profile and one account for each host you want to import.",
+                "2. Choose assets",
+                "Select the hosts to import. Configure a row if it needs a protocol or account.",
             ))
             .child(jumpserver_field().child(TextField::new("Filter assets", panel.filter.clone())))
             .child(
@@ -948,11 +1196,24 @@ impl Shellumi {
                     .flex_wrap()
                     .gap_2()
                     .items_center()
-                    .child(format!("{} selected", state.selected.len()))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{} selected", state.selected.len())),
+                    )
+                    .when(needs_review > 0, |row| {
+                        row.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child(format!("{needs_review} need configuration")),
+                        )
+                    })
                     .child(
                         AppButton::sized(
                             "jumpserver-select-ready",
-                            "Select unambiguous results",
+                            "Select ready results",
                             ButtonVariant::Secondary,
                             ButtonSize::Sm,
                         )
@@ -967,9 +1228,7 @@ impl Shellumi {
                                 return;
                             };
                             for asset in &inventory.assets {
-                                if !asset.name.to_lowercase().contains(&panel.filter_value)
-                                    && !asset.address.to_lowercase().contains(&panel.filter_value)
-                                {
+                                if !jumpserver_asset_matches(asset, &panel.filter_value) {
                                     continue;
                                 }
                                 let pick = state
@@ -1097,6 +1356,9 @@ impl Shellumi {
                     )
                 },
             )
+            .when(state.group_exact, |view| view.child(div().text_xs()
+                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child("Exact password matches will share a group identity. Different passwords stay on their hosts.")))
             .when(state.fetch_passwords, |view| view.child(div().text_xs()
                 .text_color(rgb(MacTheme::TEXT_SECONDARY))
                 .child("Passwords are copied into this vault. Direct connections do not use JumpServer’s rotation or session auditing.")))
@@ -1266,6 +1528,7 @@ pub(super) fn verify_jumpserver_geometry(cx: &mut App) {
                 "{bounds:?}"
             );
             state.release = Some(Release::V4);
+            state.group_exact = false;
             state.inventory = Some(Inventory {
                 assets: (0..20)
                     .map(|i| Asset {
@@ -1340,4 +1603,51 @@ pub(super) fn verify_jumpserver_geometry(cx: &mut App) {
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
     println!("JUMPSERVER_REVIEW_LAYOUT_COMPACT_AND_ALIGNED");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shellumi_core::infrastructure::jumpserver::{Asset, Credential};
+
+    #[test]
+    fn username_review_counts_distinct_assets_without_claiming_equal_passwords() {
+        let asset = |id, ids: &[u128]| Asset {
+            id: Uuid::from_u128(id),
+            name: format!("Asset {id}"),
+            address: format!("asset-{id}.example"),
+            profiles: vec![(ConnectionProtocol::Ssh, 22)],
+            icon: None,
+            accounts: ids
+                .iter()
+                .map(|&account| Account {
+                    id: Uuid::from_u128(account),
+                    asset: Uuid::from_u128(id),
+                    name: format!("Account {account}"),
+                    username: "operator".into(),
+                    password: true,
+                    credential_key: account.to_string(),
+                })
+                .collect(),
+        };
+        let inventory = Inventory {
+            assets: vec![asset(1, &[10, 11]), asset(2, &[12])],
+            credentials: (10..13)
+                .map(|id| Credential {
+                    key: id.to_string(),
+                    label: format!("Account {id}"),
+                    username: "operator".into(),
+                    password: true,
+                    usage: 1,
+                })
+                .collect(),
+            asset_repeats: Default::default(),
+            account_repeats: Default::default(),
+        };
+        let review = credential_review(&inventory);
+        assert_eq!(review.len(), 1);
+        assert_eq!(review[0].records, 3);
+        assert_eq!(review[0].asset_count, 2);
+        assert!(review[0].search_text.contains("account 12"));
+    }
 }

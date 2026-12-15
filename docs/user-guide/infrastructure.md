@@ -162,11 +162,13 @@ The setup, credential review, and asset selection use the same compact
 column. Authentication switches stay next to their labels. The review lists
 scroll separately and keep the main action for each row in the same column.
 
-1. Read inventory and review each account's asset usage. Linked template
-   accounts are listed together; the count is the number of distinct eligible
-   assets. **Create group identity** assigns a reusable password identity to a
-   dedicated subgroup. Otherwise a password is saved directly on the selected
-   host, or the host asks at connect time if none is supplied.
+1. Read inventory and review account usage. Repeat usernames can appear
+   together to make the list easier to review; that does not verify a password
+   match. **Group matching usernames and passwords** uses only passwords you
+   enter or explicitly authorize Shellumi to retrieve for selected assets.
+   Exact matches reuse a group identity for that connection protocol; different
+   passwords remain host-specific. Turn this option off for individual
+   assignments and manual review of JumpServer template accounts.
 2. Choose assets and resolve each ambiguous protocol or account. SSH and RDP
    use the ports advertised by JumpServer. Shellumi does not probe or connect
    to assets during discovery. Hosts without an account can be imported with
@@ -176,8 +178,8 @@ scroll separately and keep the main action for each row in the same column.
    JumpServer requires an authenticator code to reveal passwords, enter a
    current code in the import screen. This check is separate from sign-in. No rows are written if any requested password
    is unavailable; use manual entry or **Ask when connecting** for that account.
-   A shared identity is created only when the selected usernames and passwords
-   match. An account template alone does not prove that secrets match.
+   Matching is exact and local to the selected import. A shared username or
+   JumpServer account template alone does not prove that passwords match.
 4. Name the destination group and import. Existing hosts are not overwritten.
    Passwords are encrypted in the active personal vault with the same storage
    as manually saved passwords. The login password, API token, OTP and temporary session are not saved.

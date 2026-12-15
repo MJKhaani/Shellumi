@@ -1523,14 +1523,16 @@ impl Shellumi {
                 .flex_col()
                 .min_h_0()
                 .gap_3()
-                .child(
-                    discovery_section_title(
-                        "Connect to a source",
-                        "Read JumpServer assets and accounts without importing anything.",
+                .when(!state.has_inventory(), |view| {
+                    view.child(
+                        discovery_section_title(
+                            "Connect to a source",
+                            "Read JumpServer assets and accounts without importing anything.",
+                        )
+                        .flex_shrink_0(),
                     )
-                    .flex_shrink_0(),
-                )
-                .child(source_picker.flex_shrink_0())
+                    .child(source_picker.flex_shrink_0())
+                })
                 .child(self.render_jumpserver(panel, state, cx));
         }
         let cdp = panel.provider == Provider::Cdp;
