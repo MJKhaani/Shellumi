@@ -10,8 +10,8 @@ android {
         applicationId = "org.shellumi.android.vaultpreview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.0.11-vault-alpha"
+        versionCode = 12
+        versionName = "0.0.12-vault-alpha"
         ndk { abiFilters.addAll(listOf("arm64-v8a", "x86_64")) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -27,6 +27,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
