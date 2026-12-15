@@ -17,7 +17,7 @@ jobs:
       - name: Checkout pinned shared core source for integration
         uses: actions/checkout@v4
         with:
-          ref: 74abf8fbf77bfa3b6a5ffef6ac323b531cce463e
+          ref: 95163258b0d3ef4a5dfc1061d134ebfd196c3e5a
           path: .mobile-core
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
@@ -57,6 +57,16 @@ jobs:
       - name: Build native libraries for both ABIs
         working-directory: android
         run: bash scripts/build-native.sh
+      - name: Prepare optional registered preview signing certificate
+        env:
+          PREVIEW_KEYSTORE: ${{ secrets.SHELLUMI_ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [[ -n "$PREVIEW_KEYSTORE" ]]; then
+            mkdir -p "$HOME/.android"
+            umask 077
+            printf '%s' "$PREVIEW_KEYSTORE" | base64 --decode > "$HOME/.android/debug.keystore"
+            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          fi
       - name: Build debug APK
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
@@ -67,13 +77,14 @@ jobs:
           unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/libshellumi_android.so
           unzip -Z1 "$apk" | grep -Fx lib/x86_64/libshellumi_android.so
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
       - name: Generate APK checksum and build metadata
         working-directory: android
         run: |
           cd app/build/outputs/apk/debug
           sha256sum app-debug.apk > SHA256SUMS
-          printf 'Source commit: %s\nBranch: %s\nRun: %s\nShared core: 74abf8fbf77bfa3b6a5ffef6ac323b531cce463e\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" > BUILD-INFO.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app-debug.apk > SIGNING-CERT.txt
+          printf 'Source commit: %s\nBranch: %s\nRun: %s\nShared core: 95163258b0d3ef4a5dfc1061d134ebfd196c3e5a\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" > BUILD-INFO.txt
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -82,6 +93,7 @@ jobs:
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/debug/SHA256SUMS
             android/app/build/outputs/apk/debug/BUILD-INFO.txt
+            android/app/build/outputs/apk/debug/SIGNING-CERT.txt
             android/native/Cargo.lock
           if-no-files-found: error
           retention-days: 30
