@@ -185,7 +185,39 @@ SIDEBAR_TOGGLE = """
       stroke-linecap="round"/>
 """
 
+
+JUMPSERVER = f"""
+<ellipse cx="64" cy="109" rx="46" ry="6" fill="#142437" opacity=".22"/>
+<rect x="17" y="24" width="94" height="76" rx="15" fill="url(#steel)"
+      stroke="#253c56" stroke-width="3"/>
+<rect x="23" y="30" width="82" height="63" rx="10" fill="url(#panel)"
+      stroke="#d9eafa" stroke-width="1.5"/>
+<path d="M37 67l16-14 14 9 23-17m-12 1 12-1-3 11" fill="none"
+      stroke="#102c50" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M37 67l16-14 14 9 23-17m-12 1 12-1-3 11" fill="none"
+      stroke="#83dcff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M38 78h24" stroke="#a9bdd5" stroke-width="3.4" stroke-linecap="round"/>
+{node(92, 78, 4)}
+"""
+
+VCENTER = f"""
+<ellipse cx="64" cy="108" rx="48" ry="6" fill="#142437" opacity=".22"/>
+<rect x="17" y="22" width="94" height="80" rx="14" fill="url(#steel)"
+      stroke="#253c56" stroke-width="3"/>
+<rect x="23" y="28" width="82" height="68" rx="9" fill="url(#panel)"
+      stroke="#d9eafa" stroke-width="1.5"/>
+<path d="M44 74V62h40v12m-20-17v5" stroke="#a6c9e8" stroke-width="3.8"
+      fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="50" y="37" width="28" height="20" rx="5" fill="url(#blue)"
+      stroke="#a5e9ff" stroke-width="1.35"/>
+<rect x="33" y="72" width="22" height="15" rx="4" fill="url(#steel)" stroke="#3a668d" stroke-width="1.3"/>
+<rect x="73" y="72" width="22" height="15" rx="4" fill="url(#steel)" stroke="#3a668d" stroke-width="1.3"/>
+{node(64, 47, 3.4)}{node(48, 79.5, 2.3)}{node(88, 79.5, 2.3)}
+"""
+
 ARTWORK = {
+    "provider_jumpserver": JUMPSERVER,
+    "provider_vmware_vcenter": VCENTER,
     "discovery": DISCOVERY,
     "os_cisco_switch": CISCO_SWITCH,
     "os_cisco_ios": CISCO_IOS,

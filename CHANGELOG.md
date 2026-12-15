@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Use Self-Hosted source cards and a guided JumpServer import with manual version selection, separate OTP prompts, reusable identity choices, and a scrollable Assets list with a pinned import footer.
 - Sync encrypted Vault SSH keys through normal Google Drive sync in the Default Personal vault; leave File keys on their original device. Update all devices before syncing a Vault SSH key.
 - Choose File or Vault for SSH key identities, show storage in the Keychain list and grid, and change it without replacing the identity. File remains device-local by default.
 - Import supported OpenSSH Ed25519 and RSA keys without a file passphrase into an encrypted personal vault; keep OpenSSH temporary copies encrypted.

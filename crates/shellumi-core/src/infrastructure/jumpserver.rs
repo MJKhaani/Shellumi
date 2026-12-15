@@ -810,6 +810,8 @@ pub struct PasswordComparison {
 
 #[derive(Clone, Debug)]
 pub struct VerifiedPasswordGroup {
+    /// Public account references only; no password or password-derived digest.
+    pub accounts: Vec<Uuid>,
     pub username: String,
     pub assets: Vec<Uuid>,
     pub account_count: usize,
@@ -834,7 +836,10 @@ fn summarize_password_matches(
                 .map(|(account, _)| account.asset)
                 .collect::<Vec<_>>();
             assets.dedup();
+            let mut accounts: Vec<_> = group.iter().map(|(account, _)| account.id).collect();
+            accounts.sort_unstable();
             VerifiedPasswordGroup {
+                accounts,
                 username: group[0].0.username.clone(),
                 assets,
                 account_count: group.len(),
@@ -850,6 +855,7 @@ fn summarize_password_matches(
             .then_with(|| a.username.cmp(&b.username))
             .then_with(|| a.assets.cmp(&b.assets))
             .then_with(|| a.account_count.cmp(&b.account_count))
+            .then_with(|| a.accounts.cmp(&b.accounts))
     });
     groups
 }

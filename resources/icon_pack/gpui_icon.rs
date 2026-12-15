@@ -4,7 +4,7 @@ use gpui::{img, px, Img, Styled};
 use std::path::{Path, PathBuf};
 
 pub const ICON_NAMES: &[&str] = &[
-    "sidebar_toggle",
+    "sidebar_toggle", "provider_jumpserver", "provider_vmware_vcenter",
     "hosts", "connect", "sftp", "snippets", "history",
     "keychain", "vaults", "workspaces", "cloud_sync", "settings",
     "add_host", "search", "terminal", "serial", "split_view",

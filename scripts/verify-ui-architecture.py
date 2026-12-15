@@ -105,9 +105,9 @@ require(not re.search(r"\brgb\(0x", infra), "Infrastructure inventory uses liter
 managed = (APP / "ui/managed_discovery.rs").read_text(encoding="utf-8")
 require(
     'segmented_group("cloud-provider-kinds"' in infra
-    and 'segmented_group("discovery-source-types"' in managed
+    and "inventory_source_card(" in managed
     and "combo_box_trigger(" in managed,
-    "Discovery source and identity choices must use shared segmented and combo controls",
+    "Discovery provider tabs, source cards, and identity combos must use shared controls",
 )
 require("infra-modal-overlay" not in infra, "Infrastructure must render as a shared page")
 require(

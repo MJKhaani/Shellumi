@@ -3,7 +3,7 @@ use crate::theme::{accent_blue, rgb, ShellumiTheme};
 use gpui::{
     canvas, div, fill, point, prelude::*, px, size, App, Bounds, CursorStyle, DispatchPhase, Div,
     ElementId, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ScrollHandle, Stateful, Window,
+    ScrollHandle, Stateful, UniformListScrollHandle, Window,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -74,8 +74,31 @@ pub fn with_vertical_scrollbar(
     let state = window.use_keyed_state(id, cx, |_, _| ScrollbarState::default());
     let state = state.read(cx);
     let scroll = state.scroll.clone();
-    let grab_offset = Rc::clone(&state.grab_offset);
+    scroll_viewport(
+        content.track_scroll(&scroll),
+        scroll,
+        Rc::clone(&state.grab_offset),
+    )
+}
+
+/// Add a scrollbar to a virtualized list without introducing a second
+/// scroll viewport. Give the same list handle to the UniformList.
+pub fn with_uniform_list_vertical_scrollbar(
+    content: impl IntoElement,
+    handle: &UniformListScrollHandle,
+    grab_offset: Rc<Cell<Option<f32>>>,
+) -> Div {
+    let scroll = handle.0.borrow().base_handle.clone();
+    scroll_viewport(content, scroll, grab_offset)
+}
+
+fn scroll_viewport(
+    content: impl IntoElement,
+    scroll: ScrollHandle,
+    grab_offset: Rc<Cell<Option<f32>>>,
+) -> Div {
     let paint_scroll = scroll.clone();
+    let layout_grab = Rc::clone(&grab_offset);
     let rail = rgb(ShellumiTheme::SEPARATOR_SUBTLE);
     let resting_thumb = rgb(ShellumiTheme::TEXT_TERTIARY);
     let hovered_thumb = rgb(ShellumiTheme::TEXT_SECONDARY);
@@ -95,14 +118,14 @@ pub fn with_vertical_scrollbar(
                     window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll),
                 )),
                 None => {
-                    grab_offset.set(None);
+                    layout_grab.set(None);
                     None
                 }
             }
         },
         {
             let scroll = scroll.clone();
-            let grab_offset = Rc::clone(&state.grab_offset);
+            let grab_offset = Rc::clone(&grab_offset);
             move |bounds, measured: Option<(Geometry, gpui::Hitbox)>, window, _| {
                 let Some((geometry, hitbox)) = measured else {
                     return;
@@ -205,7 +228,7 @@ pub fn with_vertical_scrollbar(
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .child(content.track_scroll(&scroll))
+        .child(content)
         .child(scrollbar)
 }
 

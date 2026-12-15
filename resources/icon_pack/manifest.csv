@@ -175,3 +175,5 @@ index,name,label,priority,description,group,source_sheet,cell,column,row,grid,re
 174,os_proxmox,Proxmox VE,P2,A silver-edged appliance with an orange cross and blue status lights.,discovery,,,,,,icons/256/regular/os_proxmox.png,icons/256/hover/os_proxmox.png
 175,snippet_package,Snippet package,P2,A stack of silver and sapphire code panels for a collection of snippets.,snippets,,,,,,icons/256/regular/snippet_package.png,icons/256/hover/snippet_package.png
 176,sidebar_toggle,Sidebar toggle,P2,A silver window frame with a sapphire left sidebar.,window_chrome,,,,,,icons/256/regular/sidebar_toggle.png,icons/256/hover/sidebar_toggle.png
+177,provider_jumpserver,JumpServer,P2,A silver gateway console with a rising sapphire connection arrow.,discovery,,,,,,icons/256/regular/provider_jumpserver.png,icons/256/hover/provider_jumpserver.png
+178,provider_vmware_vcenter,VMware vCenter,P2,A silver cluster appliance connecting a sapphire controller to two managed hosts.,discovery,,,,,,icons/256/regular/provider_vmware_vcenter.png,icons/256/hover/provider_vmware_vcenter.png

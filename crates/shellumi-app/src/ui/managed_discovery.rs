@@ -16,7 +16,6 @@ use shellumi_ui::components::{
     button::AppTooltip,
     form::{combo_box, combo_box_option, combo_box_trigger, toggle_switch},
     notice::dismissible_inline_error,
-    segmented_control::{segment, segment_navigation, segmented_group, SegmentSize},
 };
 use std::collections::BTreeSet;
 use std::net::IpAddr;
@@ -57,6 +56,41 @@ impl Provider {
             Self::Vcenter => "vCenter",
             Self::Proxmox => "Proxmox",
             Self::JumpServer => "JumpServer",
+        }
+    }
+
+    fn card(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match self {
+            Self::JumpServer => (
+                "provider_jumpserver",
+                "JumpServer",
+                "Import managed assets and credentials.",
+                "Asset inventory",
+            ),
+            Self::Cdp => (
+                "os_cisco_switch",
+                "Cisco CDP",
+                "Find neighboring Cisco switches.",
+                "Network discovery",
+            ),
+            Self::Vcenter => (
+                "provider_vmware_vcenter",
+                "VMware vCenter",
+                "Discover VMs across managed ESXi hosts.",
+                "Virtual machines",
+            ),
+            Self::Esxi => (
+                "os_vmware_esxi",
+                "VMware ESXi",
+                "Discover VMs on a standalone ESXi host.",
+                "Virtual machines",
+            ),
+            Self::Proxmox => (
+                "os_proxmox",
+                "Proxmox VE",
+                "Discover guests on a server or cluster.",
+                "Virtual machines",
+            ),
         }
     }
 
@@ -173,6 +207,7 @@ pub(crate) struct DiscoveryPanel {
     scope: VaultScope,
     id: uuid::Uuid,
     provider: Provider,
+    source_selected: bool,
     source_focus: [FocusHandle; 5],
     jumpserver: Option<jumpserver::State>,
     endpoint: Entity<TextInput>,
@@ -256,6 +291,9 @@ impl DiscoveryPanel {
                 if current != panel.filter_value {
                     panel.filter_value = current;
                     panel.reset_result_position();
+                    if let Some(state) = panel.jumpserver.as_mut() {
+                        state.reset_asset_scroll();
+                    }
                     cx.notify();
                 }
             }
@@ -288,6 +326,7 @@ impl DiscoveryPanel {
             scope,
             id: uuid::Uuid::new_v4(),
             provider: Provider::Cdp,
+            source_selected: false,
             source_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             endpoint,
             jumpserver: None,
@@ -1183,9 +1222,12 @@ impl Shellumi {
 
     fn select_discovery_provider(&mut self, provider: Provider, cx: &mut Context<Self>) {
         if let Some(panel) = self.discovery_mut().filter(|panel| {
-            !panel.busy && panel.pending_switch_key.is_none() && panel.provider != provider
+            !panel.busy
+                && panel.pending_switch_key.is_none()
+                && (!panel.source_selected || panel.provider != provider)
         }) {
             panel.provider = provider;
+            panel.source_selected = true;
             panel.reset_preview(cx);
             if provider == Provider::JumpServer {
                 panel.jumpserver = Some(jumpserver::State::new(cx));
@@ -1459,80 +1501,113 @@ impl Shellumi {
                 "The active vault changed. Reopen Discovery to start again.",
             ));
         }
-        let mut modes =
-            segmented_group("discovery-source-types", SegmentSize::Standard).max_w(px(620.0));
         let enabled =
             !panel.busy && panel.pending_switch_key.is_none() && panel.identity_draft.is_none();
-        for (index, provider) in Provider::ALL.into_iter().enumerate() {
-            let control = segment(
-                ("discovery-source-type", index),
-                provider.label(),
-                SegmentSize::Standard,
-                provider == panel.provider,
-                index == 0,
-                enabled,
-                &panel.source_focus[index],
-            );
-            modes =
-                modes.child(control.when(enabled, |control| {
-                    control
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.select_discovery_provider(provider, cx)
-                        }))
-                        .on_key_down(cx.listener(
-                            move |app, event: &gpui::KeyDownEvent, window, cx| {
-                                if event.keystroke.modifiers.modified() {
-                                    return;
-                                }
-                                let Some(next) = segment_navigation(
-                                    index,
-                                    Provider::ALL.len(),
-                                    &event.keystroke.key,
-                                ) else {
-                                    return;
-                                };
-                                if let Some(panel) = app.discovery_mut() {
-                                    panel.source_focus[next].focus(window);
-                                }
-                                app.select_discovery_provider(Provider::ALL[next], cx);
-                                cx.stop_propagation();
-                            },
-                        ))
-                }));
+        if !panel.source_selected {
+            return div().flex_1().flex().min_h_0().child(div()
+                .id("discovery-source-picker")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap_4()
+                .child(discovery_section_title(
+                    "Choose a discovery source",
+                    "Find assets from your own infrastructure and review them before importing.",
+                ))
+                .child(
+                    div().flex().flex_wrap().gap_3().children(
+                        [
+                            Provider::JumpServer,
+                            Provider::Cdp,
+                            Provider::Vcenter,
+                            Provider::Esxi,
+                            Provider::Proxmox,
+                        ]
+                        .into_iter()
+                        .map(|provider| {
+                            let index = Provider::ALL
+                                .iter()
+                                .position(|item| *item == provider)
+                                .unwrap_or(0);
+                            let focus = &panel.source_focus[index];
+                            let (icon, label, detail, kind) = provider.card();
+                            shellumi_ui::components::inventory_toolbar::inventory_source_card(
+                                ("discovery-source-card", index),
+                                focus,
+                                crate::ui::icon::render_icon(icon, false, 36.0),
+                                label,
+                                detail,
+                                kind,
+                            )
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.select_discovery_provider(provider, cx)
+                            }))
+                            .on_key_down(cx.listener(
+                                move |app, event: &gpui::KeyDownEvent, _, cx| {
+                                    if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                        && !event.keystroke.modifiers.modified()
+                                    {
+                                        app.select_discovery_provider(provider, cx);
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            ))
+                        }),
+                    ),
+                ));
         }
         let source_picker = div()
             .flex()
-            .flex_col()
-            .min_w_0()
-            .w_full()
+            .items_center()
+            .flex_wrap()
             .gap_3()
+            .flex_shrink_0()
             .child(
                 div()
                     .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Source type"),
+                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child("Self-Hosted  ›"),
             )
-            .child(modes);
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(panel.provider.card().1),
+            )
+            .when(enabled, |row| {
+                row.child(
+                    AppButton::sized(
+                        "discovery-change-source",
+                        "Change source",
+                        ButtonVariant::Secondary,
+                        ButtonSize::Sm,
+                    )
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        if let Some(panel) = app.discovery_mut().filter(|panel| {
+                            !panel.busy
+                                && panel.pending_switch_key.is_none()
+                                && panel.identity_draft.is_none()
+                        }) {
+                            panel.reset_preview(cx);
+                            panel.source_selected = false;
+                            panel.source_focus[4].focus(window);
+                            cx.notify();
+                        }
+                    })),
+                )
+            });
         if let Some(state) = panel.jumpserver.as_ref() {
             return div()
                 .w_full()
-                .max_w(px(jumpserver::JUMPSERVER_WIDTH))
                 .min_w_0()
                 .flex_1()
                 .flex()
                 .flex_col()
                 .min_h_0()
                 .gap_3()
-                .when(!state.has_inventory(), |view| {
-                    view.child(
-                        discovery_section_title(
-                            "Connect to a source",
-                            "Read JumpServer assets and accounts without importing anything.",
-                        )
-                        .flex_shrink_0(),
-                    )
-                    .child(source_picker.flex_shrink_0())
-                })
+                .child(source_picker)
                 .child(self.render_jumpserver(panel, state, cx));
         }
         let cdp = panel.provider == Provider::Cdp;
@@ -2651,19 +2726,18 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
             panel.source_focus[0].focus(window);
         })
         .unwrap();
-    for (key, expected) in [("right", Provider::Esxi), ("home", Provider::Cdp)] {
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.draw(cx).clear();
-            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
-            window.draw(cx).clear();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, _, _| {
+            let panel = app.discovery_mut().unwrap();
+            assert!(panel.source_selected && panel.provider == Provider::Cdp);
         })
         .unwrap();
-        handle
-            .update(cx, |app, _, _| {
-                assert!(app.discovery_mut().unwrap().provider == expected)
-            })
-            .unwrap();
-    }
     handle
         .update(cx, |app, window, _| {
             app.identities = [(101, "Core network"), (102, "Branch network")]

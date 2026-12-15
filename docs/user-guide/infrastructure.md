@@ -140,56 +140,45 @@ still pending.
 
 ## JumpServer import (experimental)
 
-Choose **Discovery → Self-Hosted → JumpServer**. Enter the HTTPS origin,
-your JumpServer username and password, and an organization UUID if needed.
-Select **Sign in**, then enter the current authenticator code if JumpServer
-requests one. Enter or paste all six digits into one masked field. A
-display-only space groups the digits in threes. Shellumi obtains the API token itself; you do not
-need to generate one. The **Use an API token instead** switch below the
-connection fields supports Bearer and private tokens for deployments that
-permit them.
+Open **Discovery → Self-Hosted** and choose the **JumpServer** card. To start
+with a different provider, select **Change source**. The discovery steps are
+progress indicators, not a second set of provider tabs.
 
-Shellumi supports 3.10 LTS, 4.10 LTS and 5.x through REST v1. After sign-in
-(including OTP when required), Shellumi checks the server's settings API for
-the installed product version and starts inventory automatically if it finds
-a supported release. Choose the installed release only if detection cannot
-identify it. See the [JumpServer REST API guide](https://www.jumpserver.com/docs/developer-guide/rest-api)
-for account and organization permissions. Password sign-in and authenticators
-require verified HTTPS (install your private CA if needed). **Skip TLS
-verification once** is available only for token-based inventory; it never
-permits password retrieval.
+1. **Connect.** Enter the HTTPS origin and your JumpServer username and
+   password. Optionally specify an organization UUID. Choose the installed
+   release (3.10 LTS, 4.10 LTS, or 5.x) before signing in. Shellumi does not
+   auto-detect it in this flow. If JumpServer requests a sign-in OTP, the
+   connection details lock and the six-digit code field activates. Paste or
+   type into one field; Shellumi displays the digits in groups of three.
+   **Cancel & edit** lets you change the details and start a new sign-in.
+2. **Credentials.** Review account usage, then choose **Read and compare
+   passwords** if you want to verify exact matches. If JumpServer requires a
+   separate confirmation before releasing saved passwords, **Verify access**
+   appears here. This is not a second sign-in. Passwords are never displayed or
+   retained by comparison. Set an exact match to **Reusable identity** when
+   you want the imported hosts to share it; otherwise passwords stay
+   host-specific. A shared username or account template is not proof of a
+   match. Shellumi checks the selected passwords still match before committing.
+3. **Assets.** Filter one scrollable list by text, protocol, or selected assets.
+   **Select filtered assets** selects all matches, not only the rows on
+   screen. Choose a credential where several are available and configure any
+   ambiguous protocol. Enter the **Group name** and review the totals below
+   the list before choosing **Import**. Existing hosts are not overwritten.
+   Shellumi does not probe or connect to assets during discovery.
 
-The setup, credential review, and asset selection use the same compact
-column. Authentication switches stay next to their labels. The review lists
-scroll separately and keep the main action for each row in the same column.
+You do not need to create an API token for username/password sign-in. **Use an
+API token instead** supports Bearer and private tokens in deployments that
+permit them. Password sign-in and password retrieval require verified HTTPS.
+**Skip TLS verification once** is only for token-based inventory; it never
+permits password retrieval. See the [JumpServer REST API guide](https://www.jumpserver.com/docs/developer-guide/rest-api)
+for account and organization permissions.
 
-1. Read inventory and review account usage. Repeat usernames can appear
-   together as a hint, not a verified match. To verify actual credentials
-   before choosing assets, select **Read and compare passwords**. Shellumi
-   requests the passwords for discovered password accounts in this inventory
-   over verified HTTPS, prompts for account-secret OTP if required, and
-   excludes secrets the server does not release. It displays the matching groups
-   and their assets, not the passwords. Compared passwords are discarded and
-   nothing is imported by this action.
-2. Choose assets and resolve each ambiguous protocol or account. SSH and RDP
-   use the ports advertised by JumpServer. Shellumi does not probe or connect
-   to assets during discovery. Hosts without an account can be imported with
-   Ask when connecting.
-3. Review the counts beside the destination group. **Import hosts with
-   passwords** requests the selected password accounts over verified HTTPS
-   and saves the results in the active vault. If prompted, enter the current
-   account password confirmation code and choose **Verify code and import**.
-   No rows are written if any requested password is unavailable. Use the
-   account settings to supply a manual password or choose **Ask when
-   connecting** for an exception. With TLS verification skipped, switch to
-   verified HTTPS or make one of those choices for each affected account.
-   **Group matching usernames and passwords** re-checks passwords supplied or
-   authorized for the selected import and creates an inherited identity only
-   for exact matches on the same connection protocol. A shared username or
-   JumpServer account template alone does not prove that passwords match.
-4. Name the destination group and import. Existing hosts are not overwritten.
-   Passwords are encrypted in the active personal vault with the same storage
-   as manually saved passwords. The login password, API token, OTP and temporary session are not saved.
+If the password confirmation expires before import, Shellumi returns you to
+Credentials to verify again and keeps your asset selections. Nothing is saved
+when a requested password is unavailable. Configure the affected account to
+enter an authorized password manually or **Ask when connecting**. The login
+password, API token, OTP and temporary session are never saved. Imported asset
+passwords are encrypted in the active personal vault.
 
 SSH keys, certificates, browser-only sign-in and non-OTP MFA methods, non-SSH/RDP asset protocols,
 and shared Shellumi Server vaults are not supported by this importer. A

@@ -40,3 +40,9 @@ Generated art is not guaranteed to match brand identity perfectly or remain legi
 
 ## Additional v10 correction: grid overflow
 The generated source images were not perfectly aligned to the grid: parts of one icon occasionally crossed a cell boundary. Previous fixed-cell slicing lost part of those icons or captured pieces of adjacent icons. v10 identifies connected illustrated objects over the **whole sheet** and assigns each object to the closest intended icon center; antialiased edge pixels belong to the closest illustrated object. This recovers content that straddled cell lines, while removing neighbor spill.
+
+### Self-Hosted provider icons
+
+JumpServer uses a silver gateway console with a sapphire route arrow. VMware vCenter uses a controller and two managed hosts, distinct from the standalone ESXi cabinet. Both ship at all five pixel sizes with regular and hover states.
+
+Regenerate them with `python3 resources/icon_pack/generate_discovery_icons.py provider_jumpserver provider_vmware_vcenter`.

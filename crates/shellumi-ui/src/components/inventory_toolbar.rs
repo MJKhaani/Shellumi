@@ -1,7 +1,7 @@
 //! Shared two-sided toolbar for desktop inventory views.
 
 use crate::theme::{rgb, ShellumiTheme};
-use gpui::{div, prelude::*, px, Div, ElementId, Stateful};
+use gpui::{div, prelude::*, px, Div, ElementId, FocusHandle, FontWeight, SharedString, Stateful};
 
 /// The shared inventory header height, inset and bottom rule.
 pub fn inventory_header(id: impl Into<ElementId>) -> Stateful<Div> {
@@ -46,4 +46,56 @@ pub fn filter_and_view(filter: impl IntoElement, view: impl IntoElement) -> Div 
         .max_w_full()
         .child(div().w(px(200.0)).min_w_0().child(filter))
         .child(view)
+}
+
+/// A focusable source choice, not a tab: selecting it opens a setup flow.
+pub fn inventory_source_card(
+    id: impl Into<ElementId>,
+    focus: &FocusHandle,
+    icon: impl IntoElement,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    kind: impl Into<SharedString>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .track_focus(focus)
+        .w(px(310.0))
+        .max_w_full()
+        .min_h(px(130.0))
+        .p_4()
+        .rounded_lg()
+        .border_1()
+        .border_color(rgb(ShellumiTheme::SEPARATOR))
+        .bg(rgb(ShellumiTheme::SURFACE))
+        .cursor_pointer()
+        .hover(|card| {
+            card.bg(rgb(ShellumiTheme::SURFACE_HOVER))
+                .border_color(crate::theme::accent_blue())
+        })
+        .focus(|card| card.border_color(crate::theme::accent_blue()))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(icon)
+                .child(div().text_color(crate::theme::accent_blue()).child("→")),
+        )
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title.into()))
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(ShellumiTheme::TEXT_SECONDARY))
+                .child(detail.into()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(ShellumiTheme::TEXT_SECONDARY))
+                .child(kind.into()),
+        )
 }

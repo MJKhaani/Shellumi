@@ -1,4 +1,4 @@
-//! Generated embedded icon asset fallback for all 176 Shellumi icons across all resolutions.
+//! Generated embedded icon asset fallback for all 178 Shellumi icons across all resolutions.
 //! Automatically generated from resources/icon_pack/manifest.json.
 
 pub fn get_embedded_icon(name: &str, is_hover: bool, size_px: u32) -> Option<&'static [u8]> {
@@ -5291,6 +5291,66 @@ pub fn get_embedded_icon(name: &str, is_hover: bool, size_px: u32) -> Option<&'s
         ("os_proxmox", "hover", 256) => Some(include_bytes!(
             "../../../resources/icon_pack/icons/256/hover/os_proxmox.png"
         )),
+        ("provider_jumpserver", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/provider_jumpserver.png"
+        )),
+        ("provider_jumpserver", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/provider_jumpserver.png"
+        )),
+        ("provider_jumpserver", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/provider_jumpserver.png"
+        )),
+        ("provider_jumpserver", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/provider_jumpserver.png"
+        )),
+        ("provider_jumpserver", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/provider_jumpserver.png"
+        )),
+        ("provider_jumpserver", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/provider_jumpserver.png"
+        )),
+        ("provider_jumpserver", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/provider_jumpserver.png"
+        )),
+        ("provider_jumpserver", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/provider_jumpserver.png"
+        )),
+        ("provider_jumpserver", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/provider_jumpserver.png"
+        )),
+        ("provider_jumpserver", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/provider_jumpserver.png"
+        )),
+        ("provider_vmware_vcenter", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/provider_vmware_vcenter.png"
+        )),
+        ("provider_vmware_vcenter", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/provider_vmware_vcenter.png"
+        )),
+        ("provider_vmware_vcenter", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/provider_vmware_vcenter.png"
+        )),
+        ("provider_vmware_vcenter", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/provider_vmware_vcenter.png"
+        )),
+        ("provider_vmware_vcenter", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/provider_vmware_vcenter.png"
+        )),
+        ("provider_vmware_vcenter", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/provider_vmware_vcenter.png"
+        )),
+        ("provider_vmware_vcenter", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/provider_vmware_vcenter.png"
+        )),
+        ("provider_vmware_vcenter", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/provider_vmware_vcenter.png"
+        )),
+        ("provider_vmware_vcenter", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/provider_vmware_vcenter.png"
+        )),
+        ("provider_vmware_vcenter", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/provider_vmware_vcenter.png"
+        )),
         _ => None,
     }
 }
@@ -5306,6 +5366,8 @@ mod tests {
             "os_cisco_nxos",
             "os_vmware_esxi",
             "os_proxmox",
+            "provider_jumpserver",
+            "provider_vmware_vcenter",
         ] {
             assert!(crate::ui::icon::IconName::from_name(name).is_some());
             for size in [32u32, 48, 64, 128, 256] {

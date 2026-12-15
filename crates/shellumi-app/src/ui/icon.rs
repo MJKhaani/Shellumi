@@ -1,5 +1,5 @@
 //! Shellumi Unified Icon System
-//! Provides type-safe GPUI elements and asset resolution for all 175 icons across 5 resolutions and 2 visual states.
+//! Provides type-safe GPUI elements and asset resolution for all 178 icons across 5 resolutions and 2 visual states.
 
 use gpui::prelude::*;
 use gpui::{div, img, px, AnyElement, AssetSource, SharedString};
@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// All 175 official Shellumi icons.
+/// All 178 official Shellumi icons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IconName {
     /// Hosts / Servers (`hosts`)
@@ -359,6 +359,10 @@ pub enum IconName {
     OsCiscoNxos,
     /// VMware ESXi (`os_vmware_esxi`)
     OsVmwareEsxi,
+    /// JumpServer gateway
+    ProviderJumpserver,
+    /// VMware vCenter cluster
+    ProviderVmwareVcenter,
     /// Proxmox VE (`os_proxmox`)
     OsProxmox,
 }
@@ -540,6 +544,8 @@ impl IconName {
         IconName::OsCiscoIos,
         IconName::OsCiscoNxos,
         IconName::OsVmwareEsxi,
+        IconName::ProviderJumpserver,
+        IconName::ProviderVmwareVcenter,
         IconName::OsProxmox,
     ];
 
@@ -720,6 +726,8 @@ impl IconName {
             IconName::OsCiscoIos => "os_cisco_ios",
             IconName::OsCiscoNxos => "os_cisco_nxos",
             IconName::OsVmwareEsxi => "os_vmware_esxi",
+            IconName::ProviderJumpserver => "provider_jumpserver",
+            IconName::ProviderVmwareVcenter => "provider_vmware_vcenter",
             IconName::OsProxmox => "os_proxmox",
         }
     }
@@ -901,6 +909,8 @@ impl IconName {
             IconName::OsCiscoIos => "Cisco IOS / IOS XE",
             IconName::OsCiscoNxos => "Cisco NX-OS",
             IconName::OsVmwareEsxi => "VMware ESXi",
+            IconName::ProviderJumpserver => "JumpServer",
+            IconName::ProviderVmwareVcenter => "VMware vCenter",
             IconName::OsProxmox => "Proxmox VE",
         }
     }
@@ -1082,6 +1092,8 @@ impl IconName {
             "os_cisco_ios" => Some(IconName::OsCiscoIos),
             "os_cisco_nxos" => Some(IconName::OsCiscoNxos),
             "os_vmware_esxi" => Some(IconName::OsVmwareEsxi),
+            "provider_jumpserver" => Some(IconName::ProviderJumpserver),
+            "provider_vmware_vcenter" => Some(IconName::ProviderVmwareVcenter),
             "os_proxmox" => Some(IconName::OsProxmox),
             _ => None,
         }
