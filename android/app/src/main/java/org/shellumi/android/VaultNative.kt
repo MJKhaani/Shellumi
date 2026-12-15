@@ -5,10 +5,13 @@ internal object VaultNative {
     @JvmStatic external fun state(root: String): String
     @JvmStatic external fun epoch(): Long
     fun open(root: String, name: String, password: ByteArray, create: Boolean, expectedEpoch: Long,
-        backend: AndroidCredentialBackend, selectedId: String, backup: ByteArray = ByteArray(0), publication: String = ""): String =
-        openNative(root, name, password, create, expectedEpoch, backend, selectedId, backup, publication)
+        backend: AndroidCredentialBackend, selectedId: String, backup: ByteArray = ByteArray(0), publication: String = "",
+        driveAccess: ByteArray = ByteArray(0), driveHistory: String = "", driveCode: String = ""): String =
+        openNative(root, name, password, create, expectedEpoch, backend, selectedId, backup, publication, driveAccess, driveHistory, driveCode)
     @JvmStatic private external fun openNative(root: String, name: String, password: ByteArray, create: Boolean,
-        expectedEpoch: Long, backend: AndroidCredentialBackend, selectedId: String, backup: ByteArray, publication: String): String
+        expectedEpoch: Long, backend: AndroidCredentialBackend, selectedId: String, backup: ByteArray, publication: String,
+        driveAccess: ByteArray, driveHistory: String, driveCode: String): String
+    @JvmStatic external fun listDriveBackups(backend: AndroidCredentialBackend, access: ByteArray): String
     @JvmStatic external fun exportBackup(token: Long, password: ByteArray): String
     @JvmStatic external fun inventory(token: Long): String
     @JvmStatic external fun addSsh(token: Long, name: String, target: String): String
