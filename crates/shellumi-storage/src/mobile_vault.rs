@@ -392,6 +392,122 @@ impl MobileLocalVault {
         Ok((vault, code))
     }
 
+    /// Download the authenticated current Drive history, not an arbitrary
+    /// latest file, and stage a fresh local default vault. The transport must
+    /// be scoped to the explicitly selected Drive history by the caller.
+    pub async fn restore_drive_default<T: shellumi_core::sync::HttpTransport>(
+        root: &Path,
+        drive: &shellumi_core::sync::GoogleDriveSyncClient<T>,
+        access_token: &str,
+        password: &str,
+    ) -> Result<(Self, String), MobileVaultError> {
+        if default_vault_state(root)? != LocalVaultState::Missing {
+            return Err(MobileVaultError::AlreadyExists);
+        }
+        if password.is_empty() || password.len() > 1024 {
+            return Err(MobileVaultError::InvalidPassword);
+        }
+        let id = default_id();
+        let snapshot = drive
+            .download_current_vault(access_token, id.as_str(), password)
+            .map_err(|_| MobileVaultError::InvalidBackup)?;
+        let envelope = snapshot
+            .key_envelope
+            .as_ref()
+            .ok_or(MobileVaultError::InvalidBackup)?;
+        let key = VaultKey::unwrap_with_password(&id, password, envelope)
+            .map_err(|_| MobileVaultError::UnlockFailed)?;
+        let (db, manifest_path) = paths_for(root, &id);
+        let db_dir = db.parent().ok_or(MobileVaultError::Io)?;
+        let manifest_dir = manifest_path.parent().ok_or(MobileVaultError::Io)?;
+        std::fs::create_dir_all(db_dir).map_err(|_| MobileVaultError::Io)?;
+        std::fs::create_dir_all(manifest_dir).map_err(|_| MobileVaultError::Io)?;
+        let stage = tempfile::tempdir_in(db_dir).map_err(|_| MobileVaultError::Io)?;
+        let staged_db = stage.path().join("restore.db");
+        let staged_manifest = stage.path().join(format!("{}.manifest.json", id.as_str()));
+        let options = crate::RestoreVaultOptions {
+            vault_id: &id,
+            vault_name: "Default Vault",
+            password,
+            target_db_path: &staged_db,
+            manifests_dir: stage.path(),
+            cred_store: None,
+            remember_in_keychain: false,
+        };
+        let mut restored = HostStore::restore_vault_from_sync(&snapshot, &options)
+            .await
+            .map_err(|_| MobileVaultError::InvalidBackup)?;
+        if let Some(directory) = &snapshot.encrypted_directory {
+            restored
+                .import_encrypted_vault_directory(&id, Some(&key), directory)
+                .await
+                .map_err(|_| MobileVaultError::InvalidBackup)?;
+        }
+        let context = shellumi_core::VaultContext::new(id.clone(), shellumi_core::VaultLocation::Local);
+        restored
+            .register_vault_context("Default Vault", &context)
+            .await
+            .map_err(|_| MobileVaultError::Storage)?;
+        restored
+            .checkpoint_truncate()
+            .await
+            .map_err(|_| MobileVaultError::Storage)?;
+        drop(restored);
+        let code = VaultKey::generate_recovery_code().map_err(|_| MobileVaultError::Storage)?;
+        let mut manifest = VaultManifest::load_from_path(&staged_manifest)
+            .map_err(|_| MobileVaultError::InvalidManifest)?;
+        manifest
+            .set_recovery_key(&key, &code)
+            .map_err(|_| MobileVaultError::Storage)?;
+        manifest
+            .save_to_path(&staged_manifest)
+            .map_err(|_| MobileVaultError::Io)?;
+        let recovered = VaultManifest::load_from_path(&staged_manifest)
+            .and_then(|manifest| manifest.unlock_with_recovery(&code))
+            .map_err(|_| MobileVaultError::InvalidManifest)?;
+        if recovered.expose_bytes() != key.expose_bytes() {
+            return Err(MobileVaultError::InvalidManifest);
+        }
+        let mut verified = HostStore::open_existing_with_key(
+            staged_db.to_str().ok_or(MobileVaultError::Io)?,
+            Some(&recovered),
+        )
+        .await
+        .map_err(|_| MobileVaultError::Storage)?;
+        verified.set_vault_id(id);
+        verified
+            .build_vault_directory()
+            .await
+            .map_err(|_| MobileVaultError::Storage)?;
+        verified
+            .checkpoint_truncate()
+            .await
+            .map_err(|_| MobileVaultError::Storage)?;
+        drop(verified);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&staged_db)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| MobileVaultError::Io)?;
+        // Both destinations are create-only. Never remove a pre-existing file.
+        if default_vault_state(root)? != LocalVaultState::Missing {
+            return Err(MobileVaultError::AlreadyExists);
+        }
+        std::fs::hard_link(&staged_manifest, &manifest_path)
+            .map_err(|_| MobileVaultError::Io)?;
+        if std::fs::hard_link(&staged_db, &db).is_err() {
+            if same_file::is_same_file(&staged_manifest, &manifest_path).unwrap_or(false) {
+                let _ = std::fs::remove_file(&manifest_path);
+            }
+            return Err(MobileVaultError::Io);
+        }
+        #[cfg(unix)]
+        for dir in [db_dir, manifest_dir] {
+            let _ = std::fs::File::open(dir).and_then(|file| file.sync_all());
+        }
+        Ok((Self::unlock_default(root, password).await?, code))
+    }
+
     /// Reuse the actual shared storage API for inventory, groups, identities,
     /// snippets, workspaces, tunnels and other vault-scoped objects.
     pub fn store(&self) -> &HostStore {
