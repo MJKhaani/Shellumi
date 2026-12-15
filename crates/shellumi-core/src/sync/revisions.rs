@@ -278,7 +278,7 @@ impl SyncVault {
     /// until its reader, dependency checks, and mixed-client plan are available.
     pub(super) fn validate_drive_format(&self) -> Result<(), SyncError> {
         self.validate_snapshot_version()?;
-        if self.schema_version == crate::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+        if crate::sync::drive_schema_has_credentials(self.schema_version)
             && self.key_envelope.is_none()
         {
             return Err(protocol_error(

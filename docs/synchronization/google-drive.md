@@ -15,16 +15,16 @@ Shellumi's optional Google Drive integration synchronizes personal vaults end-to
 
 > [!IMPORTANT]
 > **Encryption vs. Device-Local Metadata (`SYNC-004`, `SYNC-005`):**
-> Each personal vault has one Drive sync setting. It includes saved host and reusable identity passwords with that vault’s supported encrypted records. There is no separate password-sync switch. The default vault carries only registry metadata about other vaults. Server-bound vaults sync exclusively with their bound server.
+> Each personal vault has one Drive sync setting. It includes saved passwords and, for the Default Personal vault, private SSH keys explicitly stored as Vault. File-linked keys remain device-local. There is no separate password-sync switch. The default vault carries only registry metadata about other vaults. Server-bound vaults sync exclusively with their bound server.
 
 ## Payload & Data Classification
 
 | Artifact / Mechanism | Plaintext Secrets | Encrypted Secret Material | Device-Local Credential Refs (`keychain://`) | Portable Auth Metadata |
 | --- | --- | --- | --- | --- |
-| **Google Drive Incremental / Snapshot Sync** | Never | Vault-bound AES-256-GCM record envelopes, including saved passwords | OS login credential references are not exported | Stable identity associations, nested groups, and supported host settings |
+| **Google Drive Incremental / Snapshot Sync** | Never | Vault-bound AES-256-GCM record envelopes, including saved passwords and Vault SSH keys | OS login credential references are not exported | Stable identity associations, nested groups, and supported host settings |
 | **Shellumi Server Incremental Sync** | Never | Encrypted under vault DEK (`aes256gcm_dek_v1`) | Filtered/reconciled on `merge_synced_protocol_config` (`SYNC-005` cleanup pending) | `sync_id`, `identity_sync_id`, auth method |
 | **Full-Vault Export / Encrypted Backup** | Never | Authenticated backup format; CLI legacy format has separate limitations | No new OS host password references | Coverage varies by export path; see [Known Issues](../project/known-issues.md) |
-| **Google Drive Restoration** | Never in storage or transit | Decrypted locally using the recovered vault key | OS host password references are not restored | Supported records and encrypted password envelopes; external key paths are device-local |
+| **Google Drive Restoration** | Never in storage or transit | Decrypted locally using the recovered vault key | OS host password references are not restored | Supported records and encrypted password and Vault SSH key envelopes; file links are device-local |
 
 ```mermaid
 sequenceDiagram
@@ -59,7 +59,7 @@ sequenceDiagram
 
 For a personal vault, open **Settings → Synchronization**, connect Google Drive, explicitly enable consent for the active vault, and select **Sync with Google Drive now**. Both the vault and the default registry must be unlocked. Authentication alone does not enable uploads. Manual sync is experimental until the applicable data-integrity and live acceptance gates pass.
 
-Sync exchanges encrypted records, not a copy of a live SQLite database. Recordings, device-local settings, and imported SSH keys are not covered by this Drive path. CLI coverage and real two-device Drive acceptance are tracked separately.
+Sync exchanges encrypted records, not a copy of a live SQLite database. Recordings, device-local settings, and keys stored as File are not covered by this Drive path. Vault SSH keys require a v5-capable Shellumi build on each device. Older backups remain readable on newer builds; older builds refuse a v5 publication. Previous immutable backups may still contain a key after it is moved to File or removed. CLI coverage and real two-device Drive acceptance are tracked separately.
 
 **Automatic sync** is off by default. After granting consent, enable it under **Settings → Synchronization** for the active personal vault and choose **5, 15, 30, or 60 minutes** (15 by default). Shellumi starts a background run once that vault and its default registry are unlocked, then waits the selected interval between runs while Shellumi is open. It does not run while the app is closed, start a sync for inactive vaults, or sync after every edit. **Sync with Google Drive now** remains available. Conflicts pause the timer until reviewed; errors are shown without retrying faster than the selected interval. Unlock-envelope changes require manual sync.
 

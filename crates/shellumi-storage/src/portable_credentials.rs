@@ -601,7 +601,7 @@ mod tests {
         assert!(source
             .set_vault_sync_enabled(crate::LEGACY_LOCAL_VAULT_ID, true)
             .await
-            .is_err());
+            .unwrap());
         let ordinary = NewIdentity::new("Switch identity", "operator", AuthMethod::Agent).unwrap();
         let imported = source
             .get_identity_by_name("Switch identity")

@@ -147,7 +147,7 @@ fn validate_snapshot_groups(
     pass: &str,
 ) -> Result<(), SyncError> {
     let dek_pass = BASE64_STANDARD.encode(key.expose_bytes());
-    let extended = vault.schema_version == super::VAULT_PASSWORD_SNAPSHOT_SCHEMA;
+    let extended = super::drive_schema_has_credentials(vault.schema_version);
     let mut parents = std::collections::BTreeMap::new();
     for group in vault
         .records

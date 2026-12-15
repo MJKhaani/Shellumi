@@ -22,9 +22,9 @@ impl PasswordUpdate {
     pub(crate) fn decode(schema: u32, payload: &Value) -> Result<Self, StorageError> {
         match payload.get(FIELD) {
             None => Ok(Self::Unchanged), // An earlier client cannot request clearing a password.
-            Some(_) if schema != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA => Err(
-                reject("Password records require a supported authenticated snapshot version."),
-            ),
+            Some(_) if !shellumi_core::sync::drive_schema_has_credentials(schema) => Err(reject(
+                "Password records require a supported authenticated snapshot version.",
+            )),
             Some(Value::Null) => Ok(Self::Clear),
             Some(envelope) => serde_json::from_value::<EncryptedEnvelope>(envelope.clone())
                 .map(|value| Self::Replace(Box::new(value)))

@@ -617,6 +617,16 @@ pub struct SyncVault {
 /// Authenticated password-bearing records. Clients that know only v1/v2
 /// reject this schema rather than overwriting credentials they cannot read.
 pub const VAULT_PASSWORD_SNAPSHOT_SCHEMA: u32 = 4;
+/// v5 adds optional vault-encrypted software SSH key envelopes. Older clients
+/// must decline these publications rather than treating them as metadata only.
+pub const VAULT_SSH_KEY_SNAPSHOT_SCHEMA: u32 = 5;
+
+pub fn drive_schema_has_credentials(schema: u32) -> bool {
+    matches!(
+        schema,
+        VAULT_PASSWORD_SNAPSHOT_SCHEMA | VAULT_SSH_KEY_SNAPSHOT_SCHEMA
+    )
+}
 
 impl SyncVault {
     pub fn new(vault_id: impl Into<String>, created_at: u64) -> Self {
@@ -635,9 +645,10 @@ impl SyncVault {
 
     /// Refuse an unknown record schema before publishing or importing a snapshot.
     pub fn validate_snapshot_version(&self) -> Result<(), SyncError> {
-        if !matches!(self.schema_version, 1 | 2 | VAULT_PASSWORD_SNAPSHOT_SCHEMA)
+        if (!matches!(self.schema_version, 1 | 2)
+            && !drive_schema_has_credentials(self.schema_version))
             || self.staged_credential_inventory.is_some()
-            || (self.schema_version == VAULT_PASSWORD_SNAPSHOT_SCHEMA && self.cloud_state.is_none())
+            || (drive_schema_has_credentials(self.schema_version) && self.cloud_state.is_none())
         {
             return Err(revisions::protocol_error(
                 "Unsupported vault snapshot schema. Update Shellumi before synchronizing this vault.",
@@ -1963,6 +1974,7 @@ fn conflict_changed_fields(
                 ],
             ),
             ("saved password", &["vault_password", "password_secret_ref"]),
+            ("vault SSH key", &["vault_ssh_key"]),
         ],
         _ => return Vec::new(),
     };

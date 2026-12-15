@@ -248,7 +248,7 @@ pub(crate) fn persist_review_decision(
                 &bytes,
             ).await.map_err(|_| {
                 tracing::warn!("Could not import the reviewed encrypted SSH key");
-                "This key could not be imported. Import requires the encrypted default personal vault with standard sync off and a supported OpenSSH software key."
+                "This key could not be imported. Import requires the encrypted default personal vault and a supported OpenSSH software key."
             })?;
             return Ok(());
         }
@@ -536,7 +536,7 @@ impl crate::Shellumi {
                 "Using a key on this device links to the existing file. It does not copy or sync the private key."));
             if import_scope && review.entries.iter().any(|entry| entry.import_eligible) {
                 panel = panel.child(notice_card(NoticeKind::Info, None,
-                    "Import stores an encrypted copy and includes it in manual credential backups. An existing key passphrase is kept and is not saved. Keys without one are still encrypted in the vault. Team sharing and standard Drive sync are not supported for imported SSH keys."));
+                    "Vault keys are encrypted and sync with the personal vault when Google Drive sync is enabled. An original key passphrase is kept and is not saved. Team sharing is not supported."));
             }
             for (idx, entry) in review.entries.iter().enumerate() {
                 let link_entry = entry.clone();

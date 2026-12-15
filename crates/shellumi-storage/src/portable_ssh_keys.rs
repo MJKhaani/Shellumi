@@ -8,14 +8,36 @@ use shellumi_core::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+pub(crate) const DRIVE_FIELD: &str = "vault_ssh_key";
 const MARKER: &str = "shellumi-portable-ssh-key-v1";
 const MAX_ENVELOPE_JSON: usize = 96 * 1024;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PortableSshKeyRecord {
     pub(crate) fingerprint: String,
     envelope: EncryptedEnvelope,
+}
+
+pub(crate) enum DriveSshKeyUpdate {
+    Unchanged,
+    Clear,
+    Replace(Box<PortableSshKeyRecord>),
+}
+
+impl DriveSshKeyUpdate {
+    pub(crate) fn decode(schema: u32, payload: &serde_json::Value) -> Result<Self, StorageError> {
+        match payload.get(DRIVE_FIELD) {
+            None => Ok(Self::Unchanged),
+            Some(_) if schema != shellumi_core::sync::VAULT_SSH_KEY_SNAPSHOT_SCHEMA => {
+                Err(rejected())
+            }
+            Some(serde_json::Value::Null) => Ok(Self::Clear),
+            Some(value) => serde_json::from_value(value.clone())
+                .map(|record| Self::Replace(Box::new(record)))
+                .map_err(|_| rejected()),
+        }
+    }
 }
 
 fn rejected() -> StorageError {
@@ -32,8 +54,7 @@ fn portable_method() -> AuthMethod {
 fn import_unavailable() -> StorageError {
     tracing::warn!("Vault does not support private SSH key import");
     StorageError::Serialization(
-        "Vault key storage requires the encrypted Default Personal vault with standard sync off."
-            .into(),
+        "Vault key storage requires the encrypted Default Personal vault.".into(),
     )
 }
 
@@ -73,11 +94,10 @@ impl HostStore {
         Ok(())
     }
 
-    /// Imported private-key envelopes still lack a normal Drive transport.
+    /// Personal Drive sync preserves these envelopes; server vaults do not.
     pub async fn supports_imported_ssh_key_storage(&self) -> Result<bool, StorageError> {
         Ok(self.vault_id().as_str() == crate::LEGACY_LOCAL_VAULT_ID
-            && self.supports_vault_host_passwords().await?
-            && !self.is_vault_sync_enabled(self.vault_id().as_str()).await?)
+            && self.supports_vault_host_passwords().await?)
     }
 
     /// Explicitly import a reviewed OpenSSH software key into a personal vault.
@@ -148,6 +168,105 @@ impl HostStore {
                 Err(error)
             }
         }
+    }
+
+    /// Include the existing DEK-bound ciphertext byte-for-byte. Re-sealing
+    /// unchanged keys would create spurious changes on every device.
+    pub(crate) async fn export_drive_ssh_key(
+        &self,
+        identity: &SavedIdentity,
+        key: &VaultKey,
+    ) -> Result<Option<PortableSshKeyRecord>, StorageError> {
+        if !identity.is_imported_ssh_key() {
+            return Ok(None);
+        }
+        let (stable, record) = self.portable_ssh_record(identity).await?;
+        record.open(&VaultCipher::new(key, self.vault_id()), stable)?;
+        Ok(Some(record))
+    }
+
+    /// The enclosing Drive import owns the write transaction. The sealed
+    /// envelope, metadata, and stable identity must succeed or roll back together.
+    pub(crate) async fn import_drive_ssh_key(
+        &mut self,
+        mut identity: NewIdentity,
+        previous: Option<&SavedIdentity>,
+        sync_id: Option<&str>,
+        update: DriveSshKeyUpdate,
+        key: Option<&VaultKey>,
+    ) -> Result<(), StorageError> {
+        self.ensure_personal_drive_sync_scope().await?;
+        let key = key.ok_or_else(rejected)?;
+        let sync_id = sync_id.ok_or_else(rejected)?;
+        let stable = stable_id(sync_id)?;
+        if previous.is_some_and(|prior| {
+            !matches!(prior.auth_method, AuthMethod::PublicKey { .. })
+                || prior.password_secret_ref.is_some()
+                || prior.certificate_path.is_some()
+        }) {
+            return Err(rejected());
+        }
+        let record = match update {
+            DriveSshKeyUpdate::Replace(record) if is_portable_ssh_method(&identity.auth_method) => {
+                record.open(&VaultCipher::new(key, self.vault_id()), stable)?;
+                Some(record)
+            }
+            DriveSshKeyUpdate::Clear
+                if previous.is_some_and(SavedIdentity::is_imported_ssh_key)
+                    && matches!(&identity.auth_method, AuthMethod::PublicKey { key_name }
+                    if key_name != MARKER && !key_name.contains(['/', '\\'])) =>
+            {
+                None
+            }
+            // An older device/backup cannot implicitly clear the key or
+            // create a no-secret placeholder for a vault-backed identity.
+            _ => return Err(rejected()),
+        };
+        identity.key_path = None;
+        identity.passphrase_secret_ref = None;
+        let id = if let Some(previous) = previous {
+            if self.portable_key_identity_id(previous.id).await? != stable {
+                return Err(rejected());
+            }
+            let method = serde_json::to_string(&identity.auth_method).map_err(|_| rejected())?;
+            let tags = crate::validated_tags(&identity.tags)?;
+            self.connection
+                .execute(
+                    "UPDATE identities SET name = ?1, username = ?2, auth_method = ?3,
+                 key_path = NULL, passphrase_secret_ref = NULL, tags = ?4, comment = ?5,
+                 updated_at = CURRENT_TIMESTAMP WHERE id = ?6 AND vault_id = ?7",
+                    (
+                        identity.name.as_str(),
+                        identity.username.as_str(),
+                        method.as_str(),
+                        tags.as_str(),
+                        identity.comment.as_deref(),
+                        previous.id,
+                        self.vault_id().as_str(),
+                    ),
+                )
+                .await?;
+            self.connection
+                .execute(
+                    "DELETE FROM vault_ssh_key_envelopes WHERE identity_id = ?1 AND vault_id = ?2",
+                    (previous.id, self.vault_id().as_str()),
+                )
+                .await?;
+            previous.id
+        } else {
+            let id = self.insert_identity(&identity).await?;
+            self.connection
+                .execute(
+                    "UPDATE identities SET sync_id = ?1 WHERE id = ?2 AND vault_id = ?3",
+                    (sync_id, id, self.vault_id().as_str()),
+                )
+                .await?;
+            id
+        };
+        if let Some(record) = record {
+            self.insert_portable_ssh_record(id, stable, &record).await?;
+        }
+        Ok(())
     }
 
     /// Convert a saved file key in place. Source bytes are read by the desktop
@@ -395,5 +514,31 @@ impl PortableSshKeyRecord {
     ) -> Result<Zeroizing<Vec<u8>>, StorageError> {
         open_encrypted_ssh_key(cipher, identity, &self.fingerprint, &self.envelope)
             .map_err(|_| rejected())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shellumi_core::sync::{VAULT_PASSWORD_SNAPSHOT_SCHEMA, VAULT_SSH_KEY_SNAPSHOT_SCHEMA};
+
+    #[test]
+    fn legacy_drive_payload_cannot_clear_or_inject_an_ssh_key() {
+        let absent = serde_json::json!({});
+        let clear = serde_json::json!({"vault_ssh_key": null});
+        assert!(matches!(
+            DriveSshKeyUpdate::decode(VAULT_PASSWORD_SNAPSHOT_SCHEMA, &absent).unwrap(),
+            DriveSshKeyUpdate::Unchanged
+        ));
+        assert!(DriveSshKeyUpdate::decode(VAULT_PASSWORD_SNAPSHOT_SCHEMA, &clear).is_err());
+        assert!(matches!(
+            DriveSshKeyUpdate::decode(VAULT_SSH_KEY_SNAPSHOT_SCHEMA, &clear).unwrap(),
+            DriveSshKeyUpdate::Clear
+        ));
+        assert!(DriveSshKeyUpdate::decode(
+            VAULT_SSH_KEY_SNAPSHOT_SCHEMA,
+            &serde_json::json!({"vault_ssh_key": {"fingerprint": "invalid"}}),
+        )
+        .is_err());
     }
 }

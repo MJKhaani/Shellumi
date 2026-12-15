@@ -256,6 +256,8 @@ impl Shellumi {
             "Old device password is not used. Edit and re-enter the password."
         } else if identity.key_path.is_some() {
             "Key file linked on this device"
+        } else if identity.ssh_key_storage_label() == Some("File") {
+            "Key file not linked on this device"
         } else if matches!(&identity.auth_method, shellumi_core::AuthMethod::Agent) {
             "Uses your SSH agent"
         } else {
@@ -552,7 +554,7 @@ impl Shellumi {
                     ));
                 } else if vault {
                     form_body = form_body.child(caption(
-                        "Vault: encrypts the key and includes it in manual encrypted credential backups. Standard sync is not supported for vault SSH keys yet.",
+                        "Vault: encrypts the key and syncs it with the personal vault when Google Drive sync is enabled.",
                     ));
                 } else {
                     form_body = form_body

@@ -81,10 +81,12 @@ A user-approved import stores the original OpenSSH software key inside a
 vault-authenticated encrypted envelope, whether or not the source has a passphrase. The envelope is bound
 to the vault, immutable identity UUID and reviewed public fingerprint. The
 private key's original path is not copied into the vault or credential backup.
-Only the dedicated encrypted credential backup carries these records; plain
-inventory, ordinary Drive sync and Shellumi Server linking reject unsupported
-formats rather than discarding them. Restoring a newly imported passphrase-free
-key requires a Shellumi build that supports this import format.
+Personal Google Drive sync and the separate encrypted credential backup
+carry the existing key envelope without re-encrypting unchanged credentials.
+The authenticated Drive v5 format binds the key to the same vault and
+identity on restore. Older clients reject v5 rather than stripping keys.
+Plain inventory and Shellumi Server linking remain blocked for these records.
+Update every client before syncing a Default Vault that contains a vault SSH key.
 
 Changing storage is explicit and transactional: the original file is never
 modified, and an existing vault envelope is removed only after a matching

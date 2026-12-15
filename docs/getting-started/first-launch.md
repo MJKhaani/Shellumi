@@ -48,7 +48,7 @@ On the **Appearance** step, choose an app theme (Follow system, Graphite Dark, L
 The wizard skips **SSH Keys** if none need a decision. Once the default personal vault is unlocked, this step lists undecided supported OpenSSH key files from the device's `~/.ssh` folder by filename and public fingerprint. Keys already linked or imported in this vault, and fingerprints you marked **Never store** on this device, are excluded. Each key requires its own choice:
 
 - **Use on this device** creates an identity linked to the original key file. No private key is copied.
-- **Import into vault** is offered for supported OpenSSH Ed25519 and RSA software keys in an eligible encrypted default personal vault with standard sync off. A file passphrase is optional; existing passphrases are preserved. [Credential backup](../security/credential-storage.md) covers portability and limits.
+- **Import into vault** is offered for supported OpenSSH Ed25519 and RSA software keys in the encrypted Default Personal vault. Keys are included when Google Drive sync is enabled. A file passphrase is optional; existing passphrases are preserved. [Credential backup](../security/credential-storage.md) covers portability and limits.
 - **Never store** remembers the public fingerprint on this device, including after renaming the file. It neither deletes the file nor prevents its use outside Shellumi. **Skip remaining keys** makes no decisions and leaves them available for later review in Keychain.
 
 Shellumi never automatically stores discovered files, reads agent-only keys into the vault, or copies private keys into team vaults through this review.

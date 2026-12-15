@@ -16,7 +16,6 @@ pub(super) struct WizardKeyReview {
     request: u64,
     writing: bool,
     import_supported: bool,
-    has_imported_key: bool,
     error: Option<&'static str>,
 }
 
@@ -27,10 +26,6 @@ impl SetupWizardView {
 
     pub(super) fn ssh_review_error(&self) -> Option<&'static str> {
         self.ssh_key_review.error
-    }
-
-    pub(super) fn ssh_review_blocks_standard_sync(&self) -> bool {
-        self.ssh_key_review.has_imported_key
     }
 
     pub(super) fn ssh_review_writing(&self) -> bool {
@@ -51,7 +46,6 @@ impl SetupWizardView {
         let request = self.ssh_key_review.request.wrapping_add(1);
         self.ssh_key_review = WizardKeyReview {
             request,
-            has_imported_key: self.ssh_key_review.has_imported_key,
             ..WizardKeyReview::default()
         };
         let Some(key) = self.active_vault_keys.get(LEGACY_LOCAL_VAULT_ID).cloned() else {
@@ -91,11 +85,7 @@ impl SetupWizardView {
                     .map_err(|_| "Could not check the vault's credential settings.")?;
                 Ok::<_, &'static str>((identities, import_supported))
             })?;
-            let has_imported_key = identities
-                .iter()
-                .any(|identity| identity.is_imported_ssh_key());
-            scan_review_entries(&identities)
-                .map(|entries| (entries, import_supported, has_imported_key))
+            scan_review_entries(&identities).map(|entries| (entries, import_supported))
         });
         cx.spawn(async move |view, cx| {
             let result = task.await;
@@ -108,10 +98,9 @@ impl SetupWizardView {
                     return;
                 }
                 match result {
-                    Ok((entries, import_supported, has_imported_key)) => {
+                    Ok((entries, import_supported)) => {
                         view.ssh_key_review.entries = entries;
                         view.ssh_key_review.import_supported = import_supported;
-                        view.ssh_key_review.has_imported_key = has_imported_key;
                     }
                     Err(error) => {
                         tracing::warn!("Could not discover local SSH identities during setup");
@@ -128,7 +117,7 @@ impl SetupWizardView {
     }
 
     fn wizard_key_import_enabled(&self, entry: &Candidate) -> bool {
-        self.ssh_key_review.import_supported && entry.import_eligible && !self.sync_default_opt_in
+        self.ssh_key_review.import_supported && entry.import_eligible
     }
 
     fn decide_wizard_ssh_key(
@@ -164,9 +153,6 @@ impl SetupWizardView {
                 view.ssh_key_review.writing = false;
                 match result {
                     Ok(()) => {
-                        if decision == ReviewDecision::Import {
-                            view.ssh_key_review.has_imported_key = true;
-                        }
                         view.ssh_key_review
                             .entries
                             .retain(|entry| entry.fingerprint != fingerprint);
@@ -194,7 +180,7 @@ impl SetupWizardView {
             .gap_4()
             .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child("Review local SSH keys"))
             .child(div().text_sm().text_color(rgb(MacTheme::TEXT_SECONDARY)).child(
-                "Only undecided OpenSSH file keys are listed. Link a file without copying it, explicitly import a supported encrypted key into your default personal vault, or choose Never store. Skipping leaves the keys available for review later.",
+                "Only undecided OpenSSH file keys are listed. Link a file without copying it, import a supported key into your default personal vault (syncs if you enable Google Drive), or choose Never store. Skipping leaves the keys available for review later.",
             ));
         if let Some(error) = review.error {
             section = section.child(notice_card(NoticeKind::Warning, None, error));

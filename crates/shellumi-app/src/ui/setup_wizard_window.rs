@@ -1608,13 +1608,6 @@ impl SetupWizardView {
                 d.child(notice_card(NoticeKind::Info, None, comparison.message()))
             })
             .when(connected && !before_vault, |d| {
-                if self.ssh_review_blocks_standard_sync() {
-                    return d.child(notice_card(
-                        NoticeKind::Info,
-                        None,
-                        "Standard Google Drive sync cannot carry imported SSH keys. Use an encrypted credential backup instead.",
-                    ));
-                }
                 d.child(
                     div().w_full().min_w_0().child(
                         toggle_switch(
@@ -1623,10 +1616,8 @@ impl SetupWizardView {
                             "Enable encrypted Google Drive sync for Default Vault",
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.ssh_review_blocks_standard_sync() {
-                                this.sync_default_opt_in = !this.sync_default_opt_in;
-                                cx.notify();
-                            }
+                            this.sync_default_opt_in = !this.sync_default_opt_in;
+                            cx.notify();
                         })),
                     ),
                 )

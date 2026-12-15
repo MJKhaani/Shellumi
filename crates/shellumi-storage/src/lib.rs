@@ -336,7 +336,10 @@ impl SavedIdentity {
     pub fn ssh_key_storage_label(&self) -> Option<&'static str> {
         if self.is_imported_ssh_key() {
             Some("Vault")
-        } else if self.can_link_ssh_key_file() {
+        } else if matches!(
+            self.auth_method,
+            shellumi_core::AuthMethod::PublicKey { .. }
+        ) {
             Some("File")
         } else {
             None
@@ -4454,15 +4457,6 @@ impl HostStore {
             None
         };
         let connection = tx.as_deref().unwrap_or(&self.connection);
-        if enabled && portable_ssh_keys::contains_portable_ssh_keys(connection, vault_id).await? {
-            if let Some(tx) = tx {
-                tx.rollback().await?;
-            }
-            tracing::warn!("Blocked standard Drive sync for a vault with imported SSH keys");
-            return Err(StorageError::Serialization(
-                "Standard Google Drive sync cannot carry imported SSH keys. Use an encrypted credential backup instead.".into(),
-            ));
-        }
         let rows = connection
             .execute(
                  "UPDATE vault_contexts SET sync_enabled = ?1 WHERE id = ?2 AND (?1 = 0 OR (server_connection_id IS NULL AND server_vault_id IS NULL))",
@@ -9680,7 +9674,6 @@ impl HostStore {
         if let Some(key) = password_key {
             self.verify_drive_password_key(key)?;
             self.ensure_personal_drive_sync_scope().await?;
-            self.ensure_legacy_ssh_key_format_allowed().await?;
         } else {
             self.ensure_vault_host_password_export_allowed().await?;
             self.ensure_portable_groups_supported().await?;
@@ -9690,11 +9683,14 @@ impl HostStore {
             .unwrap_or_default()
             .as_secs();
         let mut vault = shellumi_core::SyncVault::new(self.vault_id().as_str(), now);
-        vault.schema_version = if password_key.is_some() {
-            shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
-        } else {
-            2
-        };
+        vault.schema_version =
+            if password_key.is_some() && self.drive_key_snapshot_required().await? {
+                shellumi_core::sync::VAULT_SSH_KEY_SNAPSHOT_SCHEMA
+            } else if password_key.is_some() {
+                shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+            } else {
+                2
+            };
 
         // Include encrypted directory describing other vaults during default-vault sync
         if self.vault_id().as_str() == LEGACY_LOCAL_VAULT_ID {
@@ -9763,11 +9759,28 @@ impl HostStore {
         };
         let identities = self.list_identities().await?;
         for ident in identities {
+            if ident.is_imported_ssh_key()
+                && vault.schema_version != shellumi_core::sync::VAULT_SSH_KEY_SNAPSHOT_SCHEMA
+            {
+                tracing::warn!("SSH key storage changed during Drive export");
+                return Err(StorageError::Serialization(
+                    "Vault key storage changed during export. Run sync again.".into(),
+                ));
+            }
             let payload = SyncIdentityPayload {
                 sync_id: identity_ids.get(&ident.id).cloned(),
                 name: ident.name.clone(),
                 username: ident.username.clone(),
-                auth_method: ident.auth_method.clone(),
+                auth_method: match &ident.auth_method {
+                    shellumi_core::AuthMethod::PublicKey { key_name }
+                        if key_name.contains(['/', '\\']) =>
+                    {
+                        shellumi_core::AuthMethod::PublicKey {
+                            key_name: "File SSH key".into(),
+                        }
+                    }
+                    other => other.clone(),
+                },
                 password_secret_ref: None,
                 key_path: None,
                 passphrase_secret_ref: None,
@@ -9779,6 +9792,20 @@ impl HostStore {
                 StorageError::Serialization("Could not encode identity metadata.".into())
             })?;
             if let Some(key) = password_key {
+                if vault.schema_version == shellumi_core::sync::VAULT_SSH_KEY_SNAPSHOT_SCHEMA
+                    && matches!(
+                        ident.auth_method,
+                        shellumi_core::AuthMethod::PublicKey { .. }
+                    )
+                {
+                    let record = self.export_drive_ssh_key(&ident, key).await?;
+                    raw[portable_ssh_keys::DRIVE_FIELD] =
+                        serde_json::to_value(record).map_err(|_| {
+                            StorageError::Serialization(
+                                "Could not encode the encrypted SSH key.".into(),
+                            )
+                        })?;
+                }
                 let password = self
                     .export_drive_identity_password(&ident, payload.sync_id.as_deref(), key)
                     .await?;
@@ -10128,10 +10155,8 @@ impl HostStore {
         server_sync::owner_key_setup::require_legacy_inventory_writable(self).await?;
         self.connection.execute("BEGIN IMMEDIATE", ()).await?;
         let result = async {
-            if vault.schema_version != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA {
+            if !shellumi_core::sync::drive_schema_has_credentials(vault.schema_version) {
                 self.ensure_vault_host_password_export_allowed().await?;
-            } else {
-                self.ensure_legacy_ssh_key_format_allowed().await?;
             }
 
             self.import_vault_in_transaction(passphrase, vault).await
@@ -10158,12 +10183,12 @@ impl HostStore {
         vault: &shellumi_core::SyncVault,
     ) -> Result<ImportVaultSummary, StorageError> {
         vault.validate_snapshot_version()?;
-        if vault.schema_version != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA {
+        if !shellumi_core::sync::drive_schema_has_credentials(vault.schema_version) {
             self.ensure_portable_groups_supported().await?;
         }
         let revision_key = self.validate_drive_import(vault, passphrase).await?;
         let schema = vault.schema_version;
-        if schema == shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA {
+        if shellumi_core::sync::drive_schema_has_credentials(schema) {
             self.ensure_personal_drive_sync_scope().await?;
             self.verify_drive_password_key(revision_key.as_ref().ok_or_else(|| {
                 StorageError::Serialization(
@@ -10214,7 +10239,7 @@ impl HostStore {
                 let has = |field| raw.get(field).is_some_and(|value| !value.is_null());
                 if has("parent_id")
                     || has("windows_identity_id")
-                    || (schema != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+                    || (!shellumi_core::sync::drive_schema_has_credentials(schema)
                         && (has("parent_group") || has("windows_identity_sync_id")))
                 {
                     return Err(StorageError::Serialization(
@@ -10281,7 +10306,7 @@ impl HostStore {
                             // The desktop restore already owns a transaction.
                             // Avoid nested transactions and never bind a foreign
                             // numeric credential reference to a local row.
-                            if schema == shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+                            if shellumi_core::sync::drive_schema_has_credentials(schema)
                                 && (raw.get("parent_group").is_some()
                                     || raw.get("windows_identity_sync_id").is_some())
                             {
@@ -10538,10 +10563,16 @@ impl HostStore {
                     let raw: serde_json::Value =
                         shellumi_core::decrypt_entity(passphrase, envelope)?;
                     let password = drive_passwords::PasswordUpdate::decode(schema, &raw)?;
+                    let ssh_key = portable_ssh_keys::DriveSshKeyUpdate::decode(schema, &raw)?;
                     let payload = serde_json::from_value::<SyncIdentityPayload>(raw)
                         .map_err(|e| StorageError::Serialization(e.to_string()))?;
-                    self.import_inventory_identity(payload, password, revision_key.as_ref())
-                        .await?;
+                    self.import_inventory_identity(
+                        payload,
+                        password,
+                        ssh_key,
+                        revision_key.as_ref(),
+                    )
+                    .await?;
                 }
             }
         }
@@ -10567,6 +10598,12 @@ impl HostStore {
                 .collect();
             shellumi_core::group_sync::order_group_links(&groups)
                 .map_err(StorageError::Serialization)?;
+        }
+        if schema == shellumi_core::sync::VAULT_SSH_KEY_SNAPSHOT_SCHEMA {
+            if let Some(key) = revision_key.as_ref() {
+                self.apply_drive_ssh_key_deletions(vault, passphrase, key, &portable_ids)
+                    .await?;
+            }
         }
         // Restore encrypted vault directory envelope if present in sync payload
         if let Some(enc_dir) = &vault.encrypted_directory {
@@ -10669,6 +10706,7 @@ impl HostStore {
         &mut self,
         payload: SyncIdentityPayload,
         password: drive_passwords::PasswordUpdate,
+        ssh_key: portable_ssh_keys::DriveSshKeyUpdate,
         key: Option<&shellumi_core::VaultKey>,
     ) -> Result<(), StorageError> {
         let sync_id = payload
@@ -10710,6 +10748,21 @@ impl HostStore {
         } else {
             None
         };
+        if portable_ssh_keys::is_portable_ssh_method(&identity.auth_method)
+            || existing
+                .as_ref()
+                .is_some_and(SavedIdentity::is_imported_ssh_key)
+            || matches!(ssh_key, portable_ssh_keys::DriveSshKeyUpdate::Replace(_))
+        {
+            if matches!(password, drive_passwords::PasswordUpdate::Replace(_)) {
+                return Err(StorageError::Serialization(
+                    "Conflicting SSH identity credentials.".into(),
+                ));
+            }
+            return self
+                .import_drive_ssh_key(identity, existing.as_ref(), sync_id, ssh_key, key)
+                .await;
+        }
         let id = if let Some(existing) = existing {
             if existing.password_secret_ref.as_deref() == Some(VAULT_IDENTITY_PASSWORD_MARKER) {
                 use drive_passwords::PasswordUpdate;
@@ -10744,13 +10797,26 @@ impl HostStore {
                     ).await?;
                 }
             }
-            if existing.auth_method == identity.auth_method
-                && existing.username == identity.username
+            if existing.username == identity.username
+                && (existing.auth_method == identity.auth_method
+                    || (sync_id.is_some()
+                        && matches!(
+                            &existing.auth_method,
+                            shellumi_core::AuthMethod::PublicKey { .. }
+                        )
+                        && matches!(&identity.auth_method, shellumi_core::AuthMethod::PublicKey { key_name } if key_name == "File SSH key")))
             {
                 identity.password_secret_ref = existing
                     .password_secret_ref
                     .filter(|reference| reference != VAULT_IDENTITY_PASSWORD_MARKER);
-                identity.key_path = existing.key_path;
+                identity.key_path = existing.key_path.or_else(|| match &existing.auth_method {
+                    shellumi_core::AuthMethod::PublicKey { key_name }
+                        if key_name.contains(['/', '\\']) =>
+                    {
+                        Some(key_name.clone())
+                    }
+                    _ => None,
+                });
                 identity.passphrase_secret_ref = existing.passphrase_secret_ref;
                 identity.certificate_path = existing.certificate_path;
             }

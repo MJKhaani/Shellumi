@@ -113,14 +113,36 @@ impl HostStore {
             .transpose()
     }
 
-    /// True only after importing a validated published password-format revision.
-    /// Preparing a local export does not negotiate a cloud format.
+    /// Format floor advances only after accepting an authenticated publication.
+    async fn accepted_drive_schema(&self) -> Result<u32, StorageError> {
+        use shellumi_core::sync::{VAULT_PASSWORD_SNAPSHOT_SCHEMA, VAULT_SSH_KEY_SNAPSHOT_SCHEMA};
+        Ok(
+            match self
+                .get_encrypted_vault_directory(&password_format_id(self.vault_id().as_str()))
+                .await?
+                .as_deref()
+            {
+                Some("v5") => VAULT_SSH_KEY_SNAPSHOT_SCHEMA,
+                Some("v4") => VAULT_PASSWORD_SNAPSHOT_SCHEMA,
+                _ => 0,
+            },
+        )
+    }
+
     pub async fn drive_password_format_accepted(&self) -> Result<bool, StorageError> {
-        Ok(self
-            .get_encrypted_vault_directory(&password_format_id(self.vault_id().as_str()))
-            .await?
-            .as_deref()
-            == Some("v4"))
+        Ok(shellumi_core::sync::drive_schema_has_credentials(
+            self.accepted_drive_schema().await?,
+        ))
+    }
+
+    pub(super) async fn drive_key_snapshot_required(&self) -> Result<bool, StorageError> {
+        Ok(self.accepted_drive_schema().await?
+            >= shellumi_core::sync::VAULT_SSH_KEY_SNAPSHOT_SCHEMA
+            || crate::portable_ssh_keys::contains_portable_ssh_keys(
+                &self.connection,
+                self.vault_id().as_str(),
+            )
+            .await?)
     }
 
     async fn save_drive_cache(
@@ -148,9 +170,7 @@ impl HostStore {
         pass: &str,
         manifest: Option<&shellumi_core::VaultManifest>,
     ) -> Result<(), StorageError> {
-        if vault.schema_version != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
-            && self.drive_password_format_accepted().await?
-        {
+        if vault.schema_version < self.accepted_drive_schema().await? {
             return Err(error(
                 "This vault cannot publish an older password-free snapshot format.",
             ));
@@ -296,11 +316,9 @@ impl HostStore {
         if vault.vault_id != self.vault_id().as_str() {
             return Err(error("Sync import vault ownership mismatch"));
         }
-        if vault.schema_version != shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
-            && self.drive_password_format_accepted().await?
-        {
+        if vault.schema_version < self.accepted_drive_schema().await? {
             return Err(error(
-                "An older snapshot cannot replace this vault's accepted password format.",
+                "An older snapshot cannot replace this vault's accepted credential format.",
             ));
         }
         let cache = self.drive_cache().await?;
@@ -386,6 +404,112 @@ impl HostStore {
         Ok(Some(key))
     }
 
+    /// Tombstones have no payload. Only remove a vault key if the last
+    /// authenticated local publication binds that tombstone to its stable ID.
+    pub(super) async fn apply_drive_ssh_key_deletions(
+        &self,
+        incoming: &shellumi_core::SyncVault,
+        pass: &str,
+        key: &shellumi_core::VaultKey,
+        live_ids: &std::collections::BTreeSet<(String, String)>,
+    ) -> Result<(), StorageError> {
+        use shellumi_core::SyncEntityType::Identity;
+        let Some(cache) = self.drive_cache().await? else {
+            return Ok(());
+        };
+        let encoded_key = zeroize::Zeroizing::new(
+            base64::engine::general_purpose::STANDARD.encode(key.expose_bytes()),
+        );
+        for deleted in incoming
+            .records
+            .iter()
+            .filter(|record| record.deleted && record.entity_type == Identity)
+        {
+            let Some(previous) = cache.vault.records.iter().find(|prior| {
+                prior.entity_type == Identity
+                    && prior.object_id == deleted.object_id
+                    && !prior.deleted
+                    && prior.version < deleted.version
+            }) else {
+                continue;
+            };
+            let envelope = previous
+                .envelope
+                .as_ref()
+                .ok_or_else(|| error("Missing cached identity envelope"))?;
+            let payload: serde_json::Value = shellumi_core::decrypt_entity(
+                if envelope.salt.is_empty() && envelope.kdf_iterations == 0 {
+                    &encoded_key
+                } else {
+                    pass
+                },
+                envelope,
+            )?;
+            let crate::portable_ssh_keys::DriveSshKeyUpdate::Replace(previous_key) =
+                crate::portable_ssh_keys::DriveSshKeyUpdate::decode(
+                    cache.vault.schema_version,
+                    &payload,
+                )?
+            else {
+                continue;
+            };
+            let stable = payload
+                .get("sync_id")
+                .and_then(|value| value.as_str())
+                .ok_or_else(|| error("Missing portable key identity ID"))?;
+            if live_ids.contains(&(Identity.to_string(), stable.to_owned())) {
+                continue; // A rename has a tombstone and a live record for the same ID.
+            }
+            let row = self
+                .connection
+                .query(
+                    "SELECT id FROM identities WHERE sync_id = ?1 AND vault_id = ?2",
+                    (stable, self.vault_id().as_str()),
+                )
+                .await?
+                .next()
+                .await?;
+            let Some(id) = row.map(|row| row.get::<i64>(0)).transpose()? else {
+                continue;
+            };
+            let Some(identity) = self
+                .get_identity(id)
+                .await?
+                .filter(SavedIdentity::is_imported_ssh_key)
+            else {
+                continue;
+            };
+            let (_, current) = self.portable_ssh_record(&identity).await?;
+            if current != *previous_key {
+                return Err(error(
+                    "A locally changed SSH key cannot be removed by an older snapshot.",
+                ));
+            }
+            self.ensure_group_identity_unreferenced(id).await?;
+            self.connection
+                .execute(
+                    "UPDATE hosts SET identity_id = NULL, auth_dependency_unresolved = 1,
+                 unresolved_identity_sync_id = NULL, unresolved_identity_name = NULL
+                 WHERE identity_id = ?1 AND vault_id = ?2",
+                    (id, self.vault_id().as_str()),
+                )
+                .await?;
+            self.connection
+                .execute(
+                    "DELETE FROM vault_ssh_key_envelopes WHERE identity_id = ?1 AND vault_id = ?2",
+                    (id, self.vault_id().as_str()),
+                )
+                .await?;
+            self.connection
+                .execute(
+                    "DELETE FROM identities WHERE id = ?1 AND vault_id = ?2",
+                    (id, self.vault_id().as_str()),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn finish_drive_import(
         &self,
         vault: &shellumi_core::SyncVault,
@@ -394,7 +518,7 @@ impl HostStore {
     ) -> Result<(), StorageError> {
         if let Some(key) = key {
             self.save_drive_cache(vault, pass, key).await?;
-            if vault.schema_version == shellumi_core::sync::VAULT_PASSWORD_SNAPSHOT_SCHEMA
+            if shellumi_core::sync::drive_schema_has_credentials(vault.schema_version)
                 && vault.key_envelope.is_some()
                 && vault
                     .cloud_state
@@ -404,9 +528,18 @@ impl HostStore {
             {
                 self.connection
                     .execute(
-                        "INSERT INTO vault_directories(id, encrypted_data) VALUES (?1, 'v4')
+                        "INSERT INTO vault_directories(id, encrypted_data) VALUES (?1, ?2)
                     ON CONFLICT(id) DO UPDATE SET encrypted_data = excluded.encrypted_data",
-                        (password_format_id(self.vault_id().as_str()),),
+                        (
+                            password_format_id(self.vault_id().as_str()),
+                            if vault.schema_version
+                                == shellumi_core::sync::VAULT_SSH_KEY_SNAPSHOT_SCHEMA
+                            {
+                                "v5"
+                            } else {
+                                "v4"
+                            },
+                        ),
                     )
                     .await?;
             }

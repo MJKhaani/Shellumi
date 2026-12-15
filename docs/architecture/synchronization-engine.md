@@ -79,3 +79,7 @@ The GUI sees metadata only and masked, newly typed password input.
 ### Setup restore before creation
 
 The primary wizard checks Drive before it creates the local default vault. Normal default vault restores keep their selected cloud lineage. New default vaults use a random lineage in the portable manifest to route Drive files independently of legacy `legacy-local` filenames; the local vault ID and encrypted record scope are unchanged. A backup's preview is not trust evidence: decrypt and authenticate its snapshot selected by its Drive lineage. A staged database is imported under the current storage schema, checkpointed, reopened with the recovery key, and installed without overwriting existing paths. Older supported snapshots are upgraded only after installation, via the authenticated append-only sync path fenced to the restored parents. Upload failure does not roll back an installed local vault. No Drive update or delete is performed.
+
+### Vault SSH key snapshots
+
+Authenticated Drive schema 5 carries the existing encrypted SSH key envelope in the owning identity record. The stable identity UUID, vault, and fingerprint are authenticated before installing it; the receiver never restores a file path or original passphrase. Schema 4 (passwords only) remains readable, but once a device accepts v5 it cannot publish or apply an older format. Immutable historical copies are not deleted.

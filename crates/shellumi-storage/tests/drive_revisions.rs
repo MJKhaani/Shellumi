@@ -1011,3 +1011,227 @@ async fn fresh_default_drive_lineage_never_overwrites_an_existing_default_backup
         .iter()
         .any(|r| matches!(r.method.as_str(), "PATCH" | "DELETE")));
 }
+
+#[tokio::test]
+async fn drive_vault_ssh_key_sync_restores_private_material_but_not_file_keys() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use shellumi_core::{
+        sync::VAULT_SSH_KEY_SNAPSHOT_SCHEMA, AuthMethod, NewIdentity, SyncEntityType,
+    };
+
+    fn push(output: &mut Vec<u8>, value: &[u8]) {
+        output.extend((value.len() as u32).to_be_bytes());
+        output.extend(value);
+    }
+    // A structural encrypted fixture for storage and transport. Real OpenSSH
+    // authentication is exercised by the separate restored-key loopback CI.
+    let mut bytes = b"openssh-key-v1\0".to_vec();
+    push(&mut bytes, b"aes256-ctr");
+    push(&mut bytes, b"bcrypt");
+    let mut params = Vec::new();
+    push(&mut params, &[2; 16]);
+    params.extend(16u32.to_be_bytes());
+    push(&mut bytes, &params);
+    bytes.extend(1u32.to_be_bytes());
+    push(
+        &mut bytes,
+        &shellumi_core::identity::encode_openssh_public_key("ssh-ed25519", &[7; 32]),
+    );
+    push(&mut bytes, &[3; 96]);
+    let armor = format!(
+        "-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n",
+        STANDARD
+            .encode(bytes)
+            .as_bytes()
+            .chunks(70)
+            .map(|line| std::str::from_utf8(line).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let fingerprint = shellumi_core::vault_ssh_key::inspect_encrypted_ssh_key(armor.as_bytes())
+        .unwrap()
+        .fingerprint;
+    let drive = Drive::default();
+    let mut source = Device::new(LEGACY_LOCAL_VAULT_ID).await;
+    source.sync(&drive).await.unwrap(); // An existing older-format cloud vault.
+    let mut target = Device::restore(&latest(&drive, LEGACY_LOCAL_VAULT_ID, OLD), OLD).await;
+    let pass = hex::encode(source.key.expose_bytes());
+    let private = source
+        .store
+        .import_encrypted_ssh_identity(
+            &source.key,
+            "Vault key",
+            "user",
+            &fingerprint,
+            armor.as_bytes(),
+        )
+        .await
+        .unwrap();
+    let file_path = source.temp.path().join("device-only-file-key");
+    let mut linked = NewIdentity::new(
+        "File key",
+        "user",
+        AuthMethod::PublicKey {
+            key_name: file_path.to_str().unwrap().into(),
+        },
+    )
+    .unwrap();
+    linked.key_path = Some(file_path.to_str().unwrap().into());
+    source.store.create_identity(&linked).await.unwrap();
+    source
+        .store
+        .add_full(
+            "linked-host",
+            &shellumi_core::SshDestination::new("link.example.test", "user", 22).unwrap(),
+            None,
+            &[],
+            None,
+            None,
+            "ssh",
+            None,
+            Some(private),
+        )
+        .await
+        .unwrap();
+    let client = GoogleDriveSyncClient::new(drive.clone(), "test");
+    let outgoing = source
+        .store
+        .export_vault_with_passwords(&pass, "source", &source.key)
+        .await
+        .unwrap();
+    assert_eq!(outgoing.schema_version, VAULT_SSH_KEY_SNAPSHOT_SCHEMA);
+    assert!(!outgoing
+        .to_json()
+        .unwrap()
+        .contains("BEGIN OPENSSH PRIVATE KEY"));
+    let cycle = execute_cloud_vault_sync(&client, "token", &outgoing, &pass, None).unwrap();
+    source.apply(&cycle).await;
+    let published = latest(&drive, LEGACY_LOCAL_VAULT_ID, OLD);
+    let record = published
+        .records
+        .iter()
+        .find(|record| {
+            record.entity_type == SyncEntityType::Identity && record.object_id == "File key"
+        })
+        .unwrap();
+    let envelope = record.envelope.as_ref().unwrap();
+    let payload: serde_json::Value =
+        shellumi_core::decrypt_entity(&STANDARD.encode(source.key.expose_bytes()), envelope)
+            .or_else(|_| shellumi_core::decrypt_entity(&pass, envelope))
+            .unwrap();
+    assert!(!payload.to_string().contains("device-only-file-key"));
+    assert!(payload
+        .get("vault_ssh_key")
+        .is_none_or(serde_json::Value::is_null));
+
+    let baseline = target
+        .store
+        .export_vault_with_passwords(&pass, "target", &target.key)
+        .await
+        .unwrap();
+    let sync = execute_cloud_vault_sync(&client, "token", &baseline, &pass, None).unwrap();
+    let SyncCycleResult::Success { report, .. } = sync else {
+        panic!("key must reach target");
+    };
+    target
+        .store
+        .apply_automatic_drive_snapshot(
+            &pass,
+            "target",
+            &target.key,
+            &baseline,
+            report.snapshot.as_deref().unwrap(),
+            || Ok(()),
+        )
+        .await
+        .unwrap();
+    let received = target
+        .store
+        .get_identity_by_name("Vault key")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(received.is_imported_ssh_key());
+    assert_eq!(
+        target
+            .store
+            .read_encrypted_ssh_identity(&target.key, received.id)
+            .await
+            .unwrap()
+            .as_slice(),
+        armor.as_bytes()
+    );
+    let host = target
+        .store
+        .list()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|host| host.name == "linked-host")
+        .unwrap();
+    assert_eq!(host.identity_id, Some(received.id));
+    let received_file = target
+        .store
+        .get_identity_by_name("File key")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!received_file.is_imported_ssh_key() && received_file.key_path.is_none());
+
+    let fresh = Device::restore(&published, OLD).await;
+    let identity = fresh
+        .store
+        .get_identity_by_name("Vault key")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fresh
+            .store
+            .read_encrypted_ssh_identity(&fresh.key, identity.id)
+            .await
+            .unwrap()
+            .as_slice(),
+        armor.as_bytes()
+    );
+
+    // Switching back to File syncs a clear, not the selected path or passphrase.
+    let old = source.store.get_identity(private).await.unwrap().unwrap();
+    source
+        .store
+        .move_vault_ssh_identity_to_file(
+            &source.key,
+            &old,
+            file_path.to_str().unwrap(),
+            armor.as_bytes(),
+        )
+        .await
+        .unwrap();
+    let outgoing = source
+        .store
+        .export_vault_with_passwords(&pass, "source", &source.key)
+        .await
+        .unwrap();
+    assert_eq!(outgoing.schema_version, VAULT_SSH_KEY_SNAPSHOT_SCHEMA);
+    let cycle = execute_cloud_vault_sync(&client, "token", &outgoing, &pass, None).unwrap();
+    source.apply(&cycle).await;
+    let baseline = target
+        .store
+        .export_vault_with_passwords(&pass, "target", &target.key)
+        .await
+        .unwrap();
+    let cycle = execute_cloud_vault_sync(&client, "token", &baseline, &pass, None).unwrap();
+    target.apply(&cycle).await;
+    let cleared = target
+        .store
+        .get_identity(received.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!cleared.is_imported_ssh_key() && cleared.key_path.is_none());
+    assert!(target
+        .store
+        .read_encrypted_ssh_identity(&target.key, cleared.id)
+        .await
+        .is_err());
+}

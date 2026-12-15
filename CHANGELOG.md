@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Sync encrypted Vault SSH keys through normal Google Drive sync in the Default Personal vault; leave File keys on their original device. Update all devices before syncing a Vault SSH key.
 - Choose File or Vault for SSH key identities, show storage in the Keychain list and grid, and change it without replacing the identity. File remains device-local by default.
 - Import supported OpenSSH Ed25519 and RSA keys without a file passphrase into an encrypted personal vault; keep OpenSSH temporary copies encrypted.
 - Close idle SFTP browse connections when their workspace or pane closes, while preserving pending transfers.
