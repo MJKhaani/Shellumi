@@ -6,6 +6,7 @@ use shellumi_core::{
 };
 use shellumi_terminal::TerminalCommand;
 
+const IMPORTED_PASSPHRASE: &str = "SHELLUMI_ASKPASS_IMPORTED_PASSPHRASE";
 const VAULT_HANDOFF_PORT: &str = "SHELLUMI_ASKPASS_VAULT_PORT";
 const VAULT_HANDOFF_TICKET: &str = "SHELLUMI_ASKPASS_VAULT_TICKET";
 
@@ -44,6 +45,10 @@ fn environment_parts(plan: &ConnectionPlan) -> Result<Vec<(String, String)>, Str
     }
     // The helper performs the secure-store lookup itself. Doing it here as
     // well causes duplicate OS authorization prompts without proving delivery.
+    credential_environment(plan)
+}
+
+fn credential_environment(plan: &ConnectionPlan) -> Result<Vec<(String, String)>, String> {
     let executable = executable()?;
     let mut env = vec![
         ("SSH_ASKPASS".into(), executable),
@@ -73,6 +78,7 @@ fn environment_parts(plan: &ConnectionPlan) -> Result<Vec<(String, String)>, Str
     env.push(("SSH_ASKPASS_PROMPT".into(), String::new()));
     env.push(("SHELLUMI_ASKPASS_TRUST_REPORT".into(), String::new()));
     env.push(("SHELLUMI_ASKPASS_TRUST_APPROVAL".into(), String::new()));
+    env.push((IMPORTED_PASSPHRASE.into(), String::new()));
     env.push((VAULT_HANDOFF_PORT.into(), String::new()));
     env.push((VAULT_HANDOFF_TICKET.into(), String::new()));
     Ok(env)
@@ -145,6 +151,46 @@ pub(crate) fn process_credentials(plan: &ConnectionPlan) -> Result<ProcessCreden
     })
 }
 
+/// Only for the freshly generated password of an encrypted staging copy.
+pub(crate) fn imported_key_credentials(
+    plan: &ConnectionPlan,
+    passphrase: SecretString,
+) -> Result<ProcessCredentials, String> {
+    if plan.identity_file.is_none() || plan.passphrase_ref.is_some() || plan.uses_vault_password() {
+        return Err("Invalid imported SSH staging identity.".into());
+    }
+    let mut environment = credential_environment(plan)?;
+    let handoff = SshPasswordHandoff::new(passphrase, std::time::Duration::from_secs(45))
+        .map_err(|_| "Could not prepare the SSH staging passphrase.")?;
+    environment.retain(|(key, _)| {
+        key != VAULT_HANDOFF_PORT && key != VAULT_HANDOFF_TICKET && key != IMPORTED_PASSPHRASE
+    });
+    environment.push((IMPORTED_PASSPHRASE.into(), "1".into()));
+    environment.push((VAULT_HANDOFF_PORT.into(), handoff.port().to_string()));
+    environment.push((
+        VAULT_HANDOFF_TICKET.into(),
+        handoff.helper_ticket().expose_secret().to_owned(),
+    ));
+    Ok(ProcessCredentials {
+        environment,
+        handoff: Some(handoff),
+    })
+}
+
+fn allows_handoff_prompt(
+    prompt: &str,
+    kind: Option<&str>,
+    target: &str,
+    key: Option<&str>,
+    imported: bool,
+) -> bool {
+    if imported {
+        askpass_reference(prompt, kind, target, key, None, Some("staging")) == Some("staging")
+    } else {
+        askpass_reference(prompt, kind, target, None, Some("password"), None) == Some("password")
+    }
+}
+
 /// Only called after authorizing a foreground SSH operation and confirming trust.
 pub(super) fn authorized_foreground_ssh(
     arguments: Vec<String>,
@@ -171,17 +217,15 @@ pub(super) fn run() -> i32 {
         let kind = env("SSH_ASKPASS_PROMPT");
         let secret = match (env(VAULT_HANDOFF_PORT), env(VAULT_HANDOFF_TICKET)) {
             (Some(port), Some(ticket)) => {
-                // Handoff is deliberately password-only. Host trust, key passphrase,
-                // and keyboard-interactive prompts can never obtain a vault password.
-                if askpass_reference(
+                // Password and staging passphrase handoffs authorize disjoint
+                // prompts. No trust or keyboard-interactive prompt can use either.
+                if !allows_handoff_prompt(
                     &prompt,
                     kind.as_deref(),
                     &target,
-                    None,
-                    Some("password"),
-                    None,
-                ) != Some("password")
-                {
+                    key.as_deref(),
+                    env(IMPORTED_PASSPHRASE).as_deref() == Some("1"),
+                ) {
                     return Err("Unsupported authentication prompt.".into());
                 }
                 let port = port
@@ -235,5 +279,31 @@ pub(super) fn run() -> i32 {
             tracing::warn!(reason, "OpenSSH credential helper rejected request");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allows_handoff_prompt;
+
+    #[test]
+    fn imported_key_handoff_is_bound_to_the_staged_file_prompt() {
+        let target = "user@example.test";
+        let path = Some("/private/session/identity");
+        let correct = "Enter passphrase for key '/private/session/identity': ";
+        let other = "Enter passphrase for key '/private/other/identity': ";
+        let password = "user@example.test's password: ";
+        assert!(allows_handoff_prompt(correct, None, target, path, true));
+        assert!(!allows_handoff_prompt(correct, None, target, path, false));
+        assert!(!allows_handoff_prompt(
+            correct,
+            Some("confirm"),
+            target,
+            path,
+            true
+        ));
+        assert!(!allows_handoff_prompt(other, None, target, path, true));
+        assert!(!allows_handoff_prompt(password, None, target, path, true));
+        assert!(allows_handoff_prompt(password, None, target, path, false));
     }
 }

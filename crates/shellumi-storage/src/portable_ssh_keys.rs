@@ -1,4 +1,4 @@
-//! Schema-37 persistence for explicitly imported, still-encrypted SSH keys.
+//! Schema-37 persistence for explicitly imported, vault-encrypted SSH keys.
 use crate::{HostStore, SavedIdentity, StorageError};
 use serde::{Deserialize, Serialize};
 use shellumi_core::{
@@ -66,7 +66,7 @@ impl HostStore {
             && !self.is_vault_sync_enabled(self.vault_id().as_str()).await?)
     }
 
-    /// Explicitly import a reviewed, passphrase-encrypted key into a personal vault.
+    /// Explicitly import a reviewed OpenSSH software key into a personal vault.
     /// No source path or passphrase is saved. The identity and key commit together.
     pub async fn import_encrypted_ssh_identity(
         &mut self,
@@ -186,9 +186,9 @@ impl HostStore {
         ))
     }
 
-    /// Return the original still-passphrase-encrypted OpenSSH representation.
+    /// Return the original OpenSSH representation in zeroizing memory.
     /// The caller must enforce connection scope, use owner-private temporary
-    /// custody if materialized, and never capture the passphrase in recordings.
+    /// custody only for encrypted copies, and never capture passphrases in recordings.
     pub async fn read_encrypted_ssh_identity(
         &self,
         key: &VaultKey,

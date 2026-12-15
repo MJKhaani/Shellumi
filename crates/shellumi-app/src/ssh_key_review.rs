@@ -1,7 +1,7 @@
 //! Review local OpenSSH identities; portable import requires an explicit separate choice.
 use gpui::{div, prelude::*, Context, Div, IntoElement, SharedString};
 use shellumi_core::{
-    identity::openssh_public_fingerprint, vault_ssh_key::inspect_encrypted_ssh_key, AuthMethod,
+    identity::openssh_public_fingerprint, vault_ssh_key::inspect_portable_ssh_key, AuthMethod,
     NewIdentity,
 };
 use shellumi_storage::HostStore;
@@ -79,7 +79,7 @@ fn candidate(path: &Path) -> Option<Candidate> {
     let secret = read_review_key(path)?;
     let (algorithm, fingerprint) = openssh_public_fingerprint(&secret)?;
     let import_eligible =
-        inspect_encrypted_ssh_key(&secret).is_ok_and(|info| info.fingerprint == fingerprint);
+        inspect_portable_ssh_key(&secret).is_ok_and(|info| info.fingerprint == fingerprint);
     Some(Candidate {
         file: path.to_owned(),
         name: name.to_owned(),
@@ -248,7 +248,7 @@ pub(crate) fn persist_review_decision(
                 &bytes,
             ).await.map_err(|_| {
                 tracing::warn!("Could not import the reviewed encrypted SSH key");
-                "This key could not be imported. Import requires the encrypted default personal vault with standard sync off and a supported passphrase-protected key."
+                "This key could not be imported. Import requires the encrypted default personal vault with standard sync off and a supported OpenSSH software key."
             })?;
             return Ok(());
         }
@@ -536,7 +536,7 @@ impl crate::Shellumi {
                 "Using a key on this device links to the existing file. It does not copy or sync the private key."));
             if import_scope && review.entries.iter().any(|entry| entry.import_eligible) {
                 panel = panel.child(notice_card(NoticeKind::Info, None,
-                    "Import stores an encrypted copy and includes it in manual credential backups. The key stays protected by its original passphrase, which Shellumi does not save. Team sharing and standard Drive sync are not supported for imported SSH keys."));
+                    "Import stores an encrypted copy and includes it in manual credential backups. An existing key passphrase is kept and is not saved. Keys without one are still encrypted in the vault. Team sharing and standard Drive sync are not supported for imported SSH keys."));
             }
             for (idx, entry) in review.entries.iter().enumerate() {
                 let link_entry = entry.clone();

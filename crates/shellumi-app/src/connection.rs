@@ -467,9 +467,10 @@ impl Shellumi {
                     SavedSshLaunch::Imported(imported) => {
                         let mut custody = None;
                         let mut plan = imported.prepare(|bytes| {
-                            let file = crate::imported_ssh_file::ImportedKeyFile::stage(bytes)?;
+                            let (file, passphrase) =
+                                crate::imported_ssh_file::ImportedKeyFile::stage(bytes)?;
                             let path = file.ssh_path()?;
-                            custody = Some(file);
+                            custody = Some((file, passphrase));
                             Ok(path)
                         })?;
                         isolate_imported_ssh_identity(&mut plan);
@@ -533,9 +534,19 @@ impl Shellumi {
                         if let Some(socket) = &socket {
                             socket.foreground_args(&mut arguments);
                         }
-                        let command = if custody.is_some() {
-                            // This is a local, non-echo OpenSSH prompt. The pane
-                            // cannot record or forward its input to collaborators.
+                        let (custody, staging_passphrase) = match custody {
+                            Some((file, passphrase)) => (Some(file), passphrase),
+                            None => (None, None),
+                        };
+                        let command = if let Some(passphrase) = staging_passphrase {
+                            let (command, handoff) = askpass::imported_key_credentials(&plan, passphrase)?
+                                .attach(TerminalCommand::new(program).args(arguments));
+                            if let Some(handoff) = handoff {
+                                app.connection_ops.track_ssh_password_handoff(&op_ctx, handoff)?;
+                            }
+                            command
+                        } else if custody.is_some() {
+                            // Keep an original user passphrase in OpenSSH's non-echo prompt.
                             TerminalCommand::new(program).args(arguments).env("SSH_ASKPASS_REQUIRE", "never")
                         } else if plan.uses_vault_password() {
                             let (command, handoff) = askpass::process_credentials(&plan)?

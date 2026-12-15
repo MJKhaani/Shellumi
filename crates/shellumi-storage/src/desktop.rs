@@ -1490,7 +1490,7 @@ pub enum SavedSshLaunch {
     Imported(Box<ImportedSavedSsh>),
 }
 
-/// Holds only the original, independently encrypted container. Do not retain it
+/// Holds the original container in zeroizing memory. Do not retain it
 /// beyond connection preparation, or make it available to non-terminal callers.
 pub struct ImportedSavedSsh {
     destination: shellumi_core::SshDestination,

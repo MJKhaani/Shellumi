@@ -210,7 +210,7 @@ impl SetupWizardView {
             if !review.writing {
                 let choices = [
                     ("Link", "Use on this device", ReviewDecision::Link),
-                    ("Import", "Import encrypted key", ReviewDecision::Import),
+                    ("Import", "Import into vault", ReviewDecision::Import),
                     ("Ignore", "Never store", ReviewDecision::Ignore),
                 ];
                 for (id, label, decision) in choices {

@@ -29,8 +29,19 @@ fn generate_key(path: &Path) {
 #[test]
 #[ignore = "requires Linux OpenSSH and an isolated loopback sshd"]
 fn imported_ssh_key_restored_loopback() {
+    restored_key_loopback("ed25519", Some("portable synthetic fixture"));
+}
+
+#[test]
+#[ignore = "requires Linux OpenSSH and an isolated loopback sshd"]
+fn imported_ssh_key_restored_loopback_without_source_passphrase() {
+    restored_key_loopback("rsa", None);
+}
+
+fn restored_key_loopback(algorithm: &str, source_passphrase: Option<&str>) {
     use shellumi_core::{
-        vault_ssh_key::inspect_encrypted_ssh_key, EphemeralCredentialStore, VaultKey,
+        vault_ssh_key::{inspect_encrypted_ssh_key, inspect_portable_ssh_key},
+        EphemeralCredentialStore, SecretString, VaultKey,
     };
     use shellumi_storage::{
         desktop::{resolve_interactive_saved_ssh, SavedSshLaunch},
@@ -39,7 +50,6 @@ fn imported_ssh_key_restored_loopback() {
     use shellumi_terminal::{PtySession, TerminalCommand};
     use std::{io::Read, sync::mpsc};
 
-    const FIXTURE_PASSPHRASE: &str = "portable synthetic fixture";
     const SUCCESS: &str = "SHELLUMI_PORTABLE_KEY_OK";
     let root = tempfile::tempdir().unwrap();
     let original = root.path().join("portable_fixture");
@@ -49,7 +59,14 @@ fn imported_ssh_key_restored_loopback() {
         generate_key(key);
     }
     assert!(Command::new("ssh-keygen")
-        .args(["-q", "-t", "ed25519", "-N", FIXTURE_PASSPHRASE, "-f"])
+        .args([
+            "-q",
+            "-t",
+            algorithm,
+            "-N",
+            source_passphrase.unwrap_or(""),
+            "-f"
+        ])
         .arg(&original)
         .status()
         .unwrap()
@@ -98,14 +115,16 @@ fn imported_ssh_key_restored_loopback() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let (mut plan, custody) = runtime.block_on(async {
+    let (mut plan, custody, generated) = runtime.block_on(async {
         let source_path = root.path().join("source.db");
         let target_path = root.path().join("target.db");
         let mut source = HostStore::open_with_key(source_path.to_str().unwrap(), Some(&key))
             .await
             .unwrap();
         let data = zeroize::Zeroizing::new(fs::read(&original).unwrap());
-        let fingerprint = inspect_encrypted_ssh_key(&data).unwrap().fingerprint;
+        let info = inspect_portable_ssh_key(&data).unwrap();
+        assert_eq!(info.has_passphrase, source_passphrase.is_some());
+        let fingerprint = info.fingerprint;
         let identity = source
             .import_encrypted_ssh_identity(&key, "Ssh fixture", username, &fingerprint, &data)
             .await
@@ -155,14 +174,28 @@ fn imported_ssh_key_restored_loopback() {
         let mut custody = None;
         let plan = imported
             .prepare(|bytes| {
-                let lease = crate::imported_ssh_file::ImportedKeyFile::stage(bytes)?;
+                let (lease, generated) = crate::imported_ssh_file::ImportedKeyFile::stage(bytes)?;
+                assert_eq!(generated.is_none(), source_passphrase.is_some());
                 let path = lease.ssh_path()?;
-                custody = Some(lease);
+                let staged = fs::read(&path).map_err(|error| error.to_string())?;
+                assert_eq!(
+                    inspect_encrypted_ssh_key(&staged).unwrap().fingerprint,
+                    fingerprint
+                );
+                custody = Some((lease, generated));
                 Ok(path)
             })
             .unwrap();
-        (plan, custody.unwrap())
+        let (lease, generated) = custody.unwrap();
+        (plan, lease, generated)
     });
+    // The harness drives the real OpenSSH prompt using its PTY; the app's
+    // one-shot AskPass prompt check is covered separately by a unit test.
+    let passphrase = generated
+        .as_ref()
+        .map(SecretString::expose_secret)
+        .or(source_passphrase)
+        .unwrap();
     crate::connection::isolate_imported_ssh_identity(&mut plan);
     let known_hosts = root.path().join("known_hosts");
     let delimiter = plan.ssh_arguments.iter().position(|v| v == "--").unwrap();
@@ -191,7 +224,7 @@ fn imported_ssh_key_restored_loopback() {
         ("".to_owned(), None, false),
         (pinned(&wrong_key), None, false),
         (pinned(&host_key), Some(""), false),
-        (pinned(&host_key), Some(FIXTURE_PASSPHRASE), true),
+        (pinned(&host_key), Some(passphrase), true),
     ] {
         fs::write(&known_hosts, &trusted).unwrap();
         let mut pty = PtySession::spawn(&command, 24, 80).unwrap();
@@ -237,7 +270,7 @@ fn imported_ssh_key_restored_loopback() {
             "only correct trust and passphrase should work"
         );
         assert!(
-            !output.contains(FIXTURE_PASSPHRASE),
+            !output.contains(passphrase),
             "local passphrase must not be echoed"
         );
         assert_eq!(fs::read_to_string(&known_hosts).unwrap(), trusted);

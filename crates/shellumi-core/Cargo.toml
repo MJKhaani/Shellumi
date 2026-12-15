@@ -30,6 +30,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 tracing-os-layer = "0.2.1"
 tempfile = "3"
+ssh-key = { version = "=0.6.7", default-features = false, features = ["alloc", "encryption"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 serialport = { version = "=4.10.1", default-features = false }

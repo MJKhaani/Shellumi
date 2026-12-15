@@ -88,18 +88,18 @@ In **Keychain → Review new SSH keys** or **Keychain → New identity → SSH k
 file without copying it. The detected-key action stays visible in the SSH key
 form but is unavailable after you enter form values, or when there are no
 unreviewed keys. The detected-key picker creates an identity with the key filename and your device login; fill in the form manually if you want your own name or username. Use **Ignore** to stop Shellumi suggesting that fingerprint on this device. **Import into vault** is a separate choice for
-supported passphrase-protected OpenSSH Ed25519 or RSA software keys. It leaves
+supported OpenSSH Ed25519 or RSA software keys, with or without a file passphrase. It leaves
 the original file untouched. Imported identities are available for direct saved
 SSH hosts in the encrypted default personal vault, with standard Drive sync off.
 
 To move an imported key to another device, create an **encrypted credential
 backup** in Google Drive settings, then restore it with the backup code and
-original vault password. The new device still needs the key’s original
+original vault password. If the original key had a passphrase, the new device still needs that
 passphrase and its own verified server fingerprint.
 
-Connect in a new direct SSH tab, and enter the key passphrase at the local
+Connect in a new direct SSH tab. If the key has a passphrase, enter it at the local
 OpenSSH prompt. The app does not inherit custom OpenSSH routes for these keys.
 Recording, collaboration, broadcast input, snippets and monitoring are disabled in this tab. SSH jump
 hosts, workspaces, SFTP, Mosh and tunnels do not yet support imported keys.
-Team vaults, ordinary Drive sync, hardware-backed keys, and unencrypted keys
+Team vaults, ordinary Drive sync, hardware-backed keys, and legacy PEM or PuTTY files
 are not supported by this import action.

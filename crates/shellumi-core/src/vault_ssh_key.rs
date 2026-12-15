@@ -1,7 +1,7 @@
-//! Vault envelope codec for independently encrypted OpenSSH software keys.
+//! Vault envelope codec for OpenSSH software keys.
 //!
-//! The private section is never decrypted here. The clear public section
-//! identifies the candidate; OpenSSH still has to unlock and authenticate it.
+//! Passphrase-protected originals are not decrypted. Originals without a
+//! passphrase are parsed in memory and encrypted before any session staging.
 
 use base64::{
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
@@ -10,7 +10,9 @@ use base64::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{identity::compute_sha256_fingerprint, sync::EncryptedEnvelope, VaultCipher};
+use crate::{
+    identity::compute_sha256_fingerprint, sync::EncryptedEnvelope, SecretString, VaultCipher,
+};
 
 /// Maximum armored key size accepted at import, including line endings.
 pub const MAX_ARMORED_KEY_BYTES: usize = 64 * 1024;
@@ -28,7 +30,7 @@ pub enum VaultSshKeyError {
 impl std::fmt::Display for VaultSshKeyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::UnsupportedKey => "Invalid or unsupported encrypted OpenSSH software key",
+            Self::UnsupportedKey => "Invalid or unsupported OpenSSH software key",
             Self::InvalidBinding => "Invalid portable SSH key identity or fingerprint",
             Self::Envelope => "Could not seal or authenticate portable SSH key",
         })
@@ -40,6 +42,7 @@ impl std::error::Error for VaultSshKeyError {}
 /// Public metadata. Neither ciphertext nor private key data is included.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EncryptedSshKeyInfo {
+    pub has_passphrase: bool,
     pub algorithm: &'static str,
     pub fingerprint: String,
 }
@@ -99,7 +102,7 @@ fn software_algorithm(blob: &[u8]) -> Option<&'static str> {
     wire.done().then_some(algorithm)
 }
 
-fn inspect(bytes: &[u8]) -> Option<EncryptedSshKeyInfo> {
+fn inspect(bytes: &[u8], allow_unprotected: bool) -> Option<EncryptedSshKeyInfo> {
     if bytes.len() > MAX_ARMORED_KEY_BYTES {
         return None;
     }
@@ -127,23 +130,37 @@ fn inspect(bytes: &[u8]) -> Option<EncryptedSshKeyInfo> {
     let mut decoded = Zeroizing::new(vec![0; base64::decoded_len_estimate(b64.len())]);
     let len = STANDARD.decode_slice(b64.as_bytes(), &mut decoded).ok()?;
     let mut wire = Reader(decoded[..len].strip_prefix(b"openssh-key-v1\0")?);
-    if wire.string()? != b"aes256-ctr" || wire.string()? != b"bcrypt" {
-        return None;
-    }
-    let mut bcrypt = Reader(wire.string()?);
-    if bcrypt.string()?.len() != 16 || !(16..=256).contains(&bcrypt.u32()?) || !bcrypt.done() {
-        return None;
-    }
+    let has_passphrase = match (wire.string()?, wire.string()?, wire.string()?) {
+        (b"aes256-ctr", b"bcrypt", options) => {
+            let mut bcrypt = Reader(options);
+            if bcrypt.string()?.len() != 16
+                || !(16..=256).contains(&bcrypt.u32()?)
+                || !bcrypt.done()
+            {
+                return None;
+            }
+            true
+        }
+        (b"none", b"none", []) if allow_unprotected => false,
+        _ => return None,
+    };
     if wire.u32()? != 1 {
         return None;
     }
     let public = wire.string()?;
     let algorithm = software_algorithm(public)?;
-    let encrypted = wire.string()?;
-    if encrypted.len() < 32 || encrypted.len() % 16 != 0 || !wire.done() {
+    let private_section = wire.string()?;
+    if !wire.done()
+        || (has_passphrase && (private_section.len() < 32 || private_section.len() % 16 != 0))
+        || (!has_passphrase
+            && ssh_key::PrivateKey::from_openssh(bytes)
+                .ok()?
+                .is_encrypted())
+    {
         return None;
     }
     Some(EncryptedSshKeyInfo {
+        has_passphrase,
         algorithm,
         fingerprint: compute_sha256_fingerprint(public),
     })
@@ -154,10 +171,55 @@ fn inspect(bytes: &[u8]) -> Option<EncryptedSshKeyInfo> {
 /// This validates structure and bounded parameters, not the passphrase or
 /// encrypted private section; only OpenSSH can validate those when unlocked.
 pub fn inspect_encrypted_ssh_key(bytes: &[u8]) -> Result<EncryptedSshKeyInfo, VaultSshKeyError> {
-    inspect(bytes).ok_or_else(|| {
+    inspect(bytes, false).ok_or(VaultSshKeyError::UnsupportedKey)
+}
+
+/// Inspect a candidate for vault storage, including passphrase-free software
+/// keys. The unencrypted container must have a consistent private section.
+pub fn inspect_portable_ssh_key(bytes: &[u8]) -> Result<EncryptedSshKeyInfo, VaultSshKeyError> {
+    inspect(bytes, true).ok_or_else(|| {
         tracing::debug!("Rejected unsupported portable SSH key container");
         VaultSshKeyError::UnsupportedKey
     })
+}
+
+/// Produce an encrypted OpenSSH container for the child process. Only a
+/// previously unprotected key gets a fresh, non-persisted session passphrase.
+pub fn prepare_portable_ssh_key(
+    bytes: &[u8],
+) -> Result<(Zeroizing<Vec<u8>>, Option<SecretString>), VaultSshKeyError> {
+    use ring::rand::{SecureRandom, SystemRandom};
+
+    if inspect_portable_ssh_key(bytes)?.has_passphrase {
+        return Ok((Zeroizing::new(bytes.to_vec()), None));
+    }
+    let key =
+        ssh_key::PrivateKey::from_openssh(bytes).map_err(|_| VaultSshKeyError::UnsupportedKey)?;
+    let mut random = Zeroizing::new([0u8; 52]);
+    SystemRandom::new()
+        .fill(&mut *random)
+        .map_err(|_| VaultSshKeyError::Envelope)?;
+    let passphrase = SecretString::new(STANDARD_NO_PAD.encode(&random[..32]));
+    let kdf = ssh_key::Kdf::Bcrypt {
+        salt: random[32..48].to_vec(),
+        rounds: 16,
+    };
+    let encrypted = key
+        .encrypt_with(
+            ssh_key::Cipher::Aes256Ctr,
+            kdf,
+            u32::from_be_bytes(
+                random[48..]
+                    .try_into()
+                    .map_err(|_| VaultSshKeyError::Envelope)?,
+            ),
+            passphrase.expose_secret(),
+        )
+        .and_then(|key| key.to_openssh(ssh_key::LineEnding::LF))
+        .map_err(|_| VaultSshKeyError::Envelope)?;
+    let staged = Zeroizing::new(encrypted.as_bytes().to_vec());
+    inspect_encrypted_ssh_key(&staged)?;
+    Ok((staged, Some(passphrase)))
 }
 
 fn tag(identity: Uuid, fingerprint: &str) -> Result<String, VaultSshKeyError> {
@@ -173,7 +235,7 @@ fn tag(identity: Uuid, fingerprint: &str) -> Result<String, VaultSshKeyError> {
     Ok(format!("portable-ssh-key:v1:{identity}:{fingerprint}"))
 }
 
-/// Wrap the original, independently encrypted OpenSSH bytes with the
+/// Wrap the original OpenSSH bytes (with or without a passphrase) with the
 /// vault's AEAD. Bind the caller's reviewed fingerprint to the stable ID.
 pub fn seal_encrypted_ssh_key(
     cipher: &VaultCipher<'_>,
@@ -182,7 +244,7 @@ pub fn seal_encrypted_ssh_key(
     armored: &[u8],
 ) -> Result<EncryptedEnvelope, VaultSshKeyError> {
     let tag = tag(identity, fingerprint)?;
-    if inspect_encrypted_ssh_key(armored)?.fingerprint != fingerprint {
+    if inspect_portable_ssh_key(armored)?.fingerprint != fingerprint {
         tracing::debug!("Rejected portable SSH key fingerprint mismatch during sealing");
         return Err(VaultSshKeyError::InvalidBinding);
     }
@@ -192,8 +254,8 @@ pub fn seal_encrypted_ssh_key(
     })
 }
 
-/// Authenticate a bounded envelope and return only still-passphrase-encrypted
-/// OpenSSH bytes. No passphrase is requested or stored by the codec.
+/// Authenticate a bounded envelope and return the original bytes in zeroizing
+/// memory. Callers must prepare a still-encrypted copy before writing any file.
 pub fn open_encrypted_ssh_key(
     cipher: &VaultCipher<'_>,
     identity: Uuid,
@@ -219,7 +281,7 @@ pub fn open_encrypted_ssh_key(
         tracing::debug!("Rejected unauthenticated portable SSH key envelope");
         VaultSshKeyError::Envelope
     })?;
-    if inspect_encrypted_ssh_key(&armored)?.fingerprint != fingerprint {
+    if inspect_portable_ssh_key(&armored)?.fingerprint != fingerprint {
         tracing::debug!("Rejected portable SSH key fingerprint mismatch after opening");
         return Err(VaultSshKeyError::InvalidBinding);
     }
@@ -289,6 +351,56 @@ mod tests {
                 Err(VaultSshKeyError::UnsupportedKey)
             );
         }
+    }
+
+    fn passphrase_free_fixture() -> Zeroizing<String> {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let seed = [7u8; 32]; // Disposable test seed, never an authorized identity.
+        let pair = Ed25519KeyPair::from_seed_unchecked(&seed).unwrap();
+        let public: [u8; 32] = pair.public_key().as_ref().try_into().unwrap();
+        let private = ssh_key::private::Ed25519Keypair {
+            public: ssh_key::public::Ed25519PublicKey(public),
+            private: ssh_key::private::Ed25519PrivateKey::from_bytes(&seed),
+        };
+        ssh_key::PrivateKey::new(private.into(), "test")
+            .unwrap()
+            .to_openssh(ssh_key::LineEnding::LF)
+            .unwrap()
+    }
+
+    #[test]
+    fn passphrase_free_ssh_key_is_sealed_and_only_staged_with_ephemeral_encryption() {
+        let original = passphrase_free_fixture();
+        let info = inspect_portable_ssh_key(original.as_bytes()).unwrap();
+        assert!(!info.has_passphrase);
+        assert!(inspect_encrypted_ssh_key(original.as_bytes()).is_err());
+        assert!(inspect_portable_ssh_key(&armored(b"none", b"ssh-ed25519", 16, false)).is_err());
+
+        let key = VaultKey::generate().unwrap();
+        let vault = VaultId::new("portable-unprotected-test").unwrap();
+        let cipher = VaultCipher::new(&key, &vault);
+        let identity = Uuid::new_v4();
+        let envelope =
+            seal_encrypted_ssh_key(&cipher, identity, &info.fingerprint, original.as_bytes())
+                .unwrap();
+        let restored =
+            open_encrypted_ssh_key(&cipher, identity, &info.fingerprint, &envelope).unwrap();
+        assert_eq!(restored.as_slice(), original.as_bytes());
+
+        let (staged, passphrase) = prepare_portable_ssh_key(&restored).unwrap();
+        let (second, second_passphrase) = prepare_portable_ssh_key(&restored).unwrap();
+        let passphrase = passphrase.unwrap();
+        assert_ne!(passphrase, second_passphrase.unwrap());
+        assert_ne!(*staged, *second);
+        let decoded = ssh_key::PrivateKey::from_openssh(&*staged).unwrap();
+        assert!(decoded.is_encrypted());
+        assert!(decoded.decrypt("wrong").is_err());
+        let recovered = decoded.decrypt(passphrase.expose_secret()).unwrap();
+        let original = ssh_key::PrivateKey::from_openssh(original.as_bytes()).unwrap();
+        assert!(recovered.key_data() == original.key_data());
+        let staged_info = inspect_encrypted_ssh_key(&staged).unwrap();
+        assert!(staged_info.has_passphrase);
+        assert_eq!(staged_info.fingerprint, info.fingerprint);
     }
 
     #[test]

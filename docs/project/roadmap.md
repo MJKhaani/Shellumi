@@ -30,7 +30,7 @@ The updater must not request elevation automatically or overwrite package-manage
 
 Keychain review only links a local file or remembers an ignore decision. The next increment needs a versioned, vault-bound encrypted private-key record and a safe database upgrade. Keep the public fingerprint and stable identity ID authenticated with the encrypted record; old readers must reject the new credential-bearing backup format rather than silently omit keys.
 
-Start with explicitly selected, passphrase-protected software OpenSSH keys in personal vaults, manual encrypted Drive backup and restore, and a direct saved SSH session on a fresh device with the original file absent. OpenSSH may read an owner-private temporary copy only if it still contains the independently encrypted OpenSSH file. Never persist plaintext or record its passphrase. Ship shared vault support only when capability negotiation, enrolled-device authorization, explicit sharing consent and shared SSH launch are tested end to end. Agent-only and hardware-backed private material stays local.
+Start with explicitly selected software OpenSSH keys in personal vaults, manual encrypted credential backup and restore, and a direct saved SSH session on a fresh device with the original file absent. OpenSSH may read an owner-private temporary copy only if it is independently encrypted, including when the original lacks a passphrase. Never persist plaintext or record its passphrase. Ship shared vault support only when capability negotiation, enrolled-device authorization, explicit sharing consent and shared SSH launch are tested end to end. Agent-only and hardware-backed private material stays local.
 
 ## Settings redesign (incremental)
 

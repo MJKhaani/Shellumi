@@ -16,7 +16,18 @@ pub(crate) struct ImportedKeyFile {
 }
 
 impl ImportedKeyFile {
-    pub(crate) fn stage(bytes: &[u8]) -> Result<Self, String> {
+    pub(crate) fn stage(
+        bytes: &[u8],
+    ) -> Result<(Self, Option<shellumi_core::SecretString>), String> {
+        let (encrypted, passphrase) = shellumi_core::vault_ssh_key::prepare_portable_ssh_key(bytes)
+            .map_err(|_| {
+                tracing::warn!("Could not prepare an encrypted SSH session copy");
+                "Could not prepare the vault key for OpenSSH.".to_string()
+            })?;
+        Ok((Self::stage_encrypted(&encrypted)?, passphrase))
+    }
+
+    fn stage_encrypted(bytes: &[u8]) -> Result<Self, String> {
         shellumi_core::vault_ssh_key::inspect_encrypted_ssh_key(bytes)
             .map_err(|_| "The vault did not provide a supported encrypted SSH key.".to_string())?;
         Self::stage_in(&std::env::temp_dir(), bytes).map_err(|error| {
