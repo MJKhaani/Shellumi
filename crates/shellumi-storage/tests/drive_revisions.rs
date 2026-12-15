@@ -902,3 +902,42 @@ async fn named_drive_credential_backup_upload_restores_a_fresh_encrypted_databas
     .unwrap();
     assert_eq!(actual.as_deref(), Some(login));
 }
+
+#[tokio::test]
+async fn mobile_restore_reads_current_history_and_never_overwrites() {
+    use shellumi_storage::mobile_vault::{default_vault_state, LocalVaultState, MobileLocalVault};
+
+    let drive = Drive::default();
+    let mut desktop = Device::new(LEGACY_LOCAL_VAULT_ID).await;
+    desktop.sync(&drive).await.unwrap();
+    desktop.rotate(NEW);
+    desktop.sync(&drive).await.unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let client = GoogleDriveSyncClient::new(drive.clone(), "test");
+    let before = drive.0.lock().unwrap().files.clone();
+    assert!(
+        MobileLocalVault::restore_drive_default(target.path(), &client, "token", OLD)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        default_vault_state(target.path()),
+        Ok(LocalVaultState::Missing)
+    );
+    let (restored, code) =
+        MobileLocalVault::restore_drive_default(target.path(), &client, "token", NEW)
+            .await
+            .unwrap();
+    assert_eq!(restored.store().list().await.unwrap()[0].name, "host");
+    restored.lock().await.unwrap();
+    assert!(
+        MobileLocalVault::restore_drive_default(target.path(), &client, "token", NEW)
+            .await
+            .is_err()
+    );
+    let recovered = MobileLocalVault::unlock_default(target.path(), &code)
+        .await
+        .unwrap();
+    recovered.lock().await.unwrap();
+    assert_eq!(drive.0.lock().unwrap().files, before);
+}
