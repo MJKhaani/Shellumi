@@ -3,7 +3,7 @@ use super::*;
 use crate::ui::components::otp::Otp;
 use shellumi_core::infrastructure::jumpserver::{
     group_matching_passwords, sign_in, Account, CopyError, ImportHost, Inventory, LoginChallenge,
-    Release, SignIn, Source,
+    PasswordComparison, Release, SignIn, Source,
 };
 use shellumi_ui::components::form::{checkbox_control, inline_toggle_switch};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -141,6 +141,11 @@ pub(super) struct State {
     reviewed_endpoint: String,
     otp: Otp,
     otp_required: bool,
+    compare_otp: Otp,
+    compare_otp_required: bool,
+    comparing_passwords: bool,
+    exact_review: Option<PasswordComparison>,
+    asset_index: HashMap<Uuid, usize>,
     manual: Entity<TextInput>,
     release: Option<Release>,
     ask_release: bool,
@@ -183,7 +188,7 @@ impl State {
                     }
                 })))
             .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
-                .child("Only compares passwords supplied or authorized for selected assets. Different passwords stay host-specific."))
+                .child("During import, groups exact matches among the selected assets. Different passwords stay host-specific."))
     }
 
     fn auth_mode_switch(&self) -> gpui::Stateful<Div> {
@@ -261,6 +266,11 @@ impl State {
             reviewed_endpoint: String::new(),
             otp: Otp::new(cx),
             otp_required: false,
+            compare_otp: Otp::new(cx),
+            compare_otp_required: false,
+            comparing_passwords: false,
+            exact_review: None,
+            asset_index: HashMap::new(),
             manual: cx.new(|cx| TextInput::new(cx, "", "Enter a password if authorized").masked()),
             release: None,
             ask_release: false,
@@ -283,6 +293,25 @@ impl State {
             #[cfg(feature = "monitoring-acceptance")]
             layout: LayoutProbe::default(),
         }
+    }
+}
+
+fn jumpserver_password_error(error: CopyError) -> String {
+    match error {
+        CopyError::OtpRequired => {
+            "JumpServer requires an authenticator code to view these passwords.".into()
+        }
+        CopyError::OtpRejected(message) => message.into(),
+        CopyError::Reauthenticate => {
+            "JumpServer authorization expired or was rejected. Start over and sign in again.".into()
+        }
+        CopyError::RateLimited => {
+            "JumpServer rate-limited password access. Wait before retrying.".into()
+        }
+        CopyError::Unavailable => {
+            "JumpServer stopped responding to password requests. No passwords were saved.".into()
+        }
+        CopyError::Failed(message) => message,
     }
 }
 
@@ -451,6 +480,12 @@ impl Shellumi {
                             })
                             .collect();
                         state.credential_review = credential_review(&inventory);
+                        state.asset_index = inventory
+                            .assets
+                            .iter()
+                            .enumerate()
+                            .map(|(index, asset)| (asset.id, index))
+                            .collect();
                         state.inventory = Some(inventory);
                         panel.secret.update(cx, |input, cx| input.set_value("", cx));
                     }
@@ -535,6 +570,97 @@ impl Shellumi {
             *existing = *pick;
         }
         cx.notify();
+    }
+
+    fn compare_jumpserver_credentials(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.discovery_mut().filter(|panel| !panel.busy) else {
+            return;
+        };
+        let Some(state) = panel
+            .jumpserver
+            .as_mut()
+            .filter(|state| !state.reviewing_assets)
+        else {
+            return;
+        };
+        let (Some(mut source), Some(inventory)) = (state.source.clone(), &state.inventory) else {
+            return;
+        };
+        if !source.can_request_passwords() {
+            return self.discovery_error(
+                "Password comparison requires a trusted JumpServer certificate.",
+                cx,
+            );
+        }
+        let otp = if state.compare_otp_required {
+            let Some(code) = state.compare_otp.code(cx) else {
+                return self
+                    .discovery_error("Enter the six-digit JumpServer authenticator code.", cx);
+            };
+            Some(code)
+        } else {
+            None
+        };
+        let accounts = inventory
+            .assets
+            .iter()
+            .flat_map(|asset| {
+                asset
+                    .accounts
+                    .iter()
+                    .filter(|account| account.password)
+                    .cloned()
+            })
+            .collect();
+        state.compare_otp.clear(cx);
+        state.exact_review = None;
+        state.comparing_passwords = true;
+        let id = panel.id;
+        panel.busy = true;
+        panel.issue = None;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| CopyError::Failed("Could not start password comparison.".into()))?;
+            runtime.block_on(async move {
+                if let Some(otp) = otp {
+                    source.confirm_otp(&otp).await?;
+                }
+                let comparison = source.compare_discovered_passwords(accounts).await?;
+                Ok::<_, CopyError>((comparison, source))
+            })
+        });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                let Some(panel) = app.discovery_mut().filter(|panel| panel.id == id) else {
+                    return;
+                };
+                let Some(state) = &mut panel.jumpserver else {
+                    return;
+                };
+                panel.busy = false;
+                state.comparing_passwords = false;
+                match result {
+                    Ok((comparison, source)) => {
+                        state.source = Some(source);
+                        state.exact_review = Some(comparison);
+                        state.compare_otp_required = false;
+                    }
+                    Err(CopyError::OtpRequired) => {
+                        state.compare_otp_required = true;
+                    }
+                    Err(error) => {
+                        panel.issue = Some(jumpserver_password_error(error));
+                        tracing::warn!("JumpServer password comparison did not finish");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn import_jumpserver_preview(&mut self, cx: &mut Context<Self>) {
@@ -711,8 +837,7 @@ impl Shellumi {
                                 if let Some(state) = &mut panel.jumpserver { state.otp_required = true; }
                                 "JumpServer requires an authenticator code to view the selected passwords. Nothing was saved.".to_owned()
                             }
-                            CopyError::OtpRejected(message) => message.to_owned(),
-                            CopyError::Failed(message) => message,
+                            error => jumpserver_password_error(error),
                         };
                         panel.issue = Some(message);
                         tracing::warn!("JumpServer import was not committed");
@@ -721,6 +846,109 @@ impl Shellumi {
                 cx.notify();
             });
         }).detach();
+    }
+
+    fn jumpserver_compared_list(
+        &self,
+        comparison: &PasswordComparison,
+        panel: &DiscoveryPanel,
+        state: &State,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let query = state
+            .credential_filter
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let visible = comparison
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|(_, group)| query.is_empty() || group.username.to_lowercase().contains(&query))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let count = visible.len();
+        if count == 0 {
+            return div()
+                .p_3()
+                .text_sm()
+                .child("No verified credentials match this view.")
+                .into_any_element();
+        }
+        let weak = cx.entity().downgrade();
+        let id = panel.id;
+        gpui::uniform_list(
+            "jumpserver-verified-credentials",
+            count,
+            move |range, _, cx| {
+                weak.update(cx, |app, _| {
+                    let Some(state) = app
+                        .discovery_mut()
+                        .filter(|panel| panel.id == id)
+                        .and_then(|panel| panel.jumpserver.as_ref())
+                    else {
+                        return Vec::new();
+                    };
+                    let (Some(comparison), Some(inventory)) =
+                        (&state.exact_review, &state.inventory)
+                    else {
+                        return Vec::new();
+                    };
+                    range
+                        .filter_map(|position| {
+                            let group = comparison.groups.get(*visible.get(position)?)?;
+                            let examples = group
+                                .assets
+                                .iter()
+                                .take(2)
+                                .filter_map(|asset| {
+                                    state
+                                        .asset_index
+                                        .get(asset)
+                                        .and_then(|index| inventory.assets.get(*index))
+                                })
+                                .map(|asset| asset.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let names = if group.assets.len() > 2 {
+                                format!("{examples} …")
+                            } else {
+                                examples
+                            };
+                            let description = if group.account_count == 1 {
+                                names
+                            } else {
+                                format!("{} matching accounts · {names}", group.account_count)
+                            };
+                            let count = if group.assets.len() == 1 {
+                                "1 asset".to_owned()
+                            } else {
+                                format!("{} assets", group.assets.len())
+                            };
+                            Some(
+                                jumpserver_review_row()
+                                    .child(jumpserver_row_label(
+                                        group.username.clone(),
+                                        description,
+                                    ))
+                                    .child(
+                                        state.row_action(position).child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                                .child(count),
+                                        ),
+                                    ),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+            },
+        )
+        .size_full()
+        .into_any_element()
     }
 
     pub(super) fn render_jumpserver(
@@ -746,7 +974,11 @@ impl Shellumi {
             return view.child(notice_card(
                 NoticeKind::Info,
                 None,
-                "Working with JumpServer…",
+                if state.comparing_passwords {
+                    "Comparing authorized JumpServer passwords…"
+                } else {
+                    "Working with JumpServer…"
+                },
             ));
         }
         if let Some(result) = &panel.result {
@@ -991,6 +1223,27 @@ impl Shellumi {
                 },
             )
             .size_full();
+            let comparison = state.exact_review.as_ref().filter(|_| state.group_exact);
+            let authorize_compare = state.group_exact
+                && state
+                    .source
+                    .as_ref()
+                    .is_some_and(Source::can_request_passwords)
+                && inventory
+                    .credentials
+                    .iter()
+                    .any(|credential| credential.password);
+            let review_rows = if let Some(comparison) = comparison {
+                self.jumpserver_compared_list(comparison, panel, state, cx)
+            } else if visible_count == 0 {
+                div()
+                    .p_3()
+                    .text_sm()
+                    .child("No credentials match this view.")
+                    .into_any_element()
+            } else {
+                list.into_any_element()
+            };
             return view
                 .child(discovery_section_title(
                     "1. Review credentials",
@@ -1012,19 +1265,30 @@ impl Shellumi {
                         )),
                 )
                 .child(state.grouping_switch(cx))
+                .when(authorize_compare, |view| {
+                    view.child(div().flex().flex_col().items_start().gap_1().flex_shrink_0()
+                        .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child("Read the passwords JumpServer allows for all discovered accounts in this inventory. They’re discarded after comparison; nothing is imported."))
+                        .when(state.compare_otp_required, |view| view
+                            .child(state.compare_otp.field("Password review authenticator code")))
+                        .child(AppButton::sized("jumpserver-compare-passwords",
+                            if state.compare_otp_required { "Verify code and compare" }
+                            else if comparison.is_some() { "Compare again" }
+                            else { "Read and compare passwords" },
+                            ButtonVariant::Secondary, ButtonSize::Sm)
+                            .on_click(cx.listener(|app, _, _, cx| app.compare_jumpserver_credentials(cx)))))
+                })
+                .when_some(comparison, |view, result| {
+                    view.child(div().flex_shrink_0().text_xs()
+                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .child(format!("{} verified account passwords · {} matching groups across assets · {} passwords unavailable",
+                            result.compared, result.groups.iter().filter(|group| group.assets.len() > 1).count(), result.unavailable)))
+                })
                 .child(jumpserver_field().child(TextField::new(
                     "Filter credentials",
                     state.credential_filter.clone(),
                 )))
-                .child(state.review_list().child(if visible_count == 0 {
-                    div()
-                        .p_3()
-                        .text_sm()
-                        .child("No credentials match this view.")
-                        .into_any_element()
-                } else {
-                    list.into_any_element()
-                }))
+                .child(state.review_list().child(review_rows))
                 .child(
                     div()
                         .flex()

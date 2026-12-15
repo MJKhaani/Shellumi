@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Compare authorized JumpServer account passwords on demand before choosing assets, without saving or displaying any passwords.
 - Condense JumpServer credential review and group selected assets only when their actual username and password match.
 - Keep JumpServer discovery controls in a compact column with aligned credential and asset actions.
 - Use one compact, masked OTP input with visually grouped digits for JumpServer sign-in and password confirmation.

@@ -671,6 +671,57 @@ impl Source {
         }
     }
 
+    /// Compare discovered password accounts after an explicit review action.
+    /// No password is returned to the UI or stored. The same server-side
+    /// authorization, response binding, and MFA rules apply as at import.
+    pub async fn compare_discovered_passwords(
+        &self,
+        accounts: Vec<Account>,
+    ) -> Result<PasswordComparison, CopyError> {
+        use futures_util::{stream, StreamExt, TryStreamExt};
+        if self.skip_tls || accounts.len() > MAX_RECORDS {
+            return Err(CopyError::Failed(
+                "Password comparison requires verified TLS and an in-limit inventory.".into(),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        let accounts = accounts
+            .into_iter()
+            .filter(|account| account.password && seen.insert(account.id))
+            .collect::<Vec<_>>();
+        let requested = accounts.len();
+        let verified: Vec<Option<(Account, SecretString)>> = tokio::time::timeout(
+            Duration::from_secs(120),
+            stream::iter(accounts)
+                .map(|account| async move {
+                    match self.password(&account).await {
+                        Ok(password) => Ok(Some((account, password))),
+                        Err(CopyError::Failed(_)) => Ok(None),
+                        Err(error) => Err(error),
+                    }
+                })
+                .buffer_unordered(4)
+                .try_collect(),
+        ).await.map_err(|_| CopyError::Failed(
+            "JumpServer password comparison timed out. Narrow the organization scope and try again.".into(),
+        ))??;
+        let groups = summarize_password_matches(verified.into_iter().flatten().collect());
+        let compared = groups.iter().map(|group| group.account_count).sum();
+        let unavailable = requested - compared;
+        tracing::debug!(
+            requested,
+            compared,
+            unavailable,
+            groups = groups.len(),
+            "Compared JumpServer passwords without retaining them"
+        );
+        Ok(PasswordComparison {
+            groups,
+            compared,
+            unavailable,
+        })
+    }
+
     /// Resolve passwords only for explicitly selected, authorized credentials.
     pub async fn prepare_passwords(
         &self,
@@ -719,6 +770,10 @@ impl Source {
         let reply = match result {
             Ok(reply) => reply,
             Err(ReadError::Http(StatusCode::PRECONDITION_FAILED)) if self.offers_otp().await => return Err(CopyError::OtpRequired),
+            Err(ReadError::Http(StatusCode::UNAUTHORIZED)) => return Err(CopyError::Reauthenticate),
+            Err(ReadError::Http(StatusCode::TOO_MANY_REQUESTS)) => return Err(CopyError::RateLimited),
+            Err(ReadError::Transport) => return Err(CopyError::Unavailable),
+            Err(ReadError::Http(status)) if status.is_server_error() => return Err(CopyError::Unavailable),
             Err(_) => return Err(CopyError::Failed("JumpServer did not release this password. Enter it yourself or import with Ask when connecting.".into())),
         };
         if reply.id != account.id
@@ -740,7 +795,63 @@ impl Source {
 pub enum CopyError {
     OtpRequired,
     OtpRejected(&'static str),
+    Reauthenticate,
+    RateLimited,
+    Unavailable,
     Failed(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct PasswordComparison {
+    pub groups: Vec<VerifiedPasswordGroup>,
+    pub compared: usize,
+    pub unavailable: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct VerifiedPasswordGroup {
+    pub username: String,
+    pub assets: Vec<Uuid>,
+    pub account_count: usize,
+}
+
+fn summarize_password_matches(
+    mut rows: Vec<(Account, SecretString)>,
+) -> Vec<VerifiedPasswordGroup> {
+    rows.sort_unstable_by(|(a, a_password), (b, b_password)| {
+        a.username
+            .cmp(&b.username)
+            .then_with(|| a_password.expose_secret().cmp(b_password.expose_secret()))
+            .then_with(|| a.asset.cmp(&b.asset))
+    });
+    let mut groups = rows
+        .chunk_by(|(a, a_password), (b, b_password)| {
+            a.username == b.username && a_password == b_password
+        })
+        .map(|group| {
+            let mut assets = group
+                .iter()
+                .map(|(account, _)| account.asset)
+                .collect::<Vec<_>>();
+            assets.dedup();
+            VerifiedPasswordGroup {
+                username: group[0].0.username.clone(),
+                assets,
+                account_count: group.len(),
+            }
+        })
+        .collect::<Vec<_>>();
+    // Compare using public fields after classification; no password-dependent
+    // order is exposed when collections happen to contain the same username.
+    groups.sort_by(|a, b| {
+        b.assets
+            .len()
+            .cmp(&a.assets.len())
+            .then_with(|| a.username.cmp(&b.username))
+            .then_with(|| a.assets.cmp(&b.assets))
+            .then_with(|| a.account_count.cmp(&b.account_count))
+    });
+    groups
 }
 
 #[derive(Deserialize)]
@@ -1777,6 +1888,113 @@ mod tests {
         for value in ["example.org", "192.0.2.50", "2001:db8::1"] {
             assert!(usable_address(value), "{value}");
         }
+    }
+
+    #[tokio::test]
+    async fn password_comparison_respects_denied_and_non_password_accounts() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut observed = BTreeSet::new();
+            for _ in 0..3 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let path = first
+                    .split_whitespace()
+                    .nth(1)
+                    .expect("fixture request path");
+                let id = Uuid::parse_str(
+                    path.strip_prefix("/api/v1/accounts/account-secrets/")
+                        .unwrap()
+                        .trim_end_matches('/'),
+                )
+                .unwrap();
+                let index = id.as_u128();
+                assert!((1..=3).contains(&index) && observed.insert(index));
+                let mut bearer = false;
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    bearer |= line
+                        .eq_ignore_ascii_case("authorization: Bearer comparison-test-token\r\n");
+                }
+                assert!(bearer);
+                let (status, body) =
+                    if index == 3 {
+                        ("403 Forbidden", "{}".to_owned())
+                    } else {
+                        ("200 OK", serde_json::json!({
+                        "id": id, "asset": Uuid::from_u128(10 + index), "username": "operator",
+                        "secret_type": "password", "secret": "comparison-only-value",
+                    }).to_string())
+                    };
+                write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let source = Source {
+            origin,
+            org: None,
+            authority: bearer_header("comparison-test-token", false).unwrap(),
+            client: https_client(false).unwrap(),
+            skip_tls: false,
+            session: None,
+        };
+        let accounts = (1..=4)
+            .map(|id| Account {
+                id: Uuid::from_u128(id),
+                asset: Uuid::from_u128(10 + id),
+                name: format!("Account {id}"),
+                username: "operator".into(),
+                password: id != 4,
+                credential_key: id.to_string(),
+            })
+            .collect();
+        let comparison = source.compare_discovered_passwords(accounts).await.unwrap();
+        server.join().unwrap();
+        assert_eq!((comparison.compared, comparison.unavailable), (2, 1));
+        assert_eq!(comparison.groups.len(), 1);
+        assert_eq!(
+            comparison.groups[0].assets,
+            [Uuid::from_u128(11), Uuid::from_u128(12)]
+        );
+        assert!(!format!("{comparison:?}").contains("comparison-only-value"));
+    }
+
+    #[test]
+    fn compared_password_groups_return_only_public_metadata() {
+        let row = |id, asset, username: &str, password: &str| {
+            (
+                Account {
+                    id: Uuid::from_u128(id),
+                    asset: Uuid::from_u128(asset),
+                    name: "Account".into(),
+                    username: username.into(),
+                    password: true,
+                    credential_key: id.to_string(),
+                },
+                SecretString::new(password.into()),
+            )
+        };
+        let groups = summarize_password_matches(vec![
+            row(1, 1, "operator", "example-alpha-secret"),
+            row(2, 1, "operator", "example-alpha-secret"),
+            row(3, 2, "operator", "example-alpha-secret"),
+            row(4, 3, "operator", "example-beta-secret"),
+            row(5, 3, "Operator", "example-alpha-secret"),
+        ]);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].assets, [Uuid::from_u128(1), Uuid::from_u128(2)]);
+        assert_eq!(groups[0].account_count, 3);
+        assert!(!format!("{groups:?}").contains("-secret"));
     }
 
     #[test]

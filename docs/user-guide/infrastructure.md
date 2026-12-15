@@ -163,12 +163,13 @@ column. Authentication switches stay next to their labels. The review lists
 scroll separately and keep the main action for each row in the same column.
 
 1. Read inventory and review account usage. Repeat usernames can appear
-   together to make the list easier to review; that does not verify a password
-   match. **Group matching usernames and passwords** uses only passwords you
-   enter or explicitly authorize Shellumi to retrieve for selected assets.
-   Exact matches reuse a group identity for that connection protocol; different
-   passwords remain host-specific. Turn this option off for individual
-   assignments and manual review of JumpServer template accounts.
+   together as a hint, not a verified match. To verify actual credentials
+   before choosing assets, select **Read and compare passwords**. Shellumi
+   requests the passwords for discovered password accounts in this inventory
+   over verified HTTPS, prompts for account-secret OTP if required, and
+   excludes secrets the server does not release. It displays the matching groups
+   and their assets, not the passwords. Compared passwords are discarded and
+   nothing is imported by this action.
 2. Choose assets and resolve each ambiguous protocol or account. SSH and RDP
    use the ports advertised by JumpServer. Shellumi does not probe or connect
    to assets during discovery. Hosts without an account can be imported with
@@ -178,7 +179,9 @@ scroll separately and keep the main action for each row in the same column.
    JumpServer requires an authenticator code to reveal passwords, enter a
    current code in the import screen. This check is separate from sign-in. No rows are written if any requested password
    is unavailable; use manual entry or **Ask when connecting** for that account.
-   Matching is exact and local to the selected import. A shared username or
+   **Group matching usernames and passwords** re-checks passwords supplied or
+   authorized for the selected import and creates an inherited identity only
+   for exact matches on the same connection protocol. A shared username or
    JumpServer account template alone does not prove that passwords match.
 4. Name the destination group and import. Existing hosts are not overwritten.
    Passwords are encrypted in the active personal vault with the same storage
