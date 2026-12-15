@@ -91,5 +91,47 @@ internal class AndroidCredentialBackend(context: Context) {
         existed
     }
 
+    // Read-only network bridge for the shared Rust Drive client. Never follow
+    // redirects or transmit an OAuth token to an arbitrary host.
+    fun driveGet(url: String, bearer: ByteArray): ByteArray {
+        try {
+            val uri = java.net.URI(url)
+            require(uri.scheme == "https" && uri.host == "www.googleapis.com" &&
+                uri.port == -1 && uri.rawUserInfo == null && uri.rawFragment == null)
+            require(uri.path == "/drive/v3/files" ||
+                uri.path.matches(Regex("/drive/v3/files/[A-Za-z0-9_-]+")))
+            require(bearer.size in 1..8192)
+            val token = bearer.toString(Charsets.UTF_8)
+            require(token.none { it.isWhitespace() || it.isISOControl() })
+            val connection = uri.toURL().openConnection() as javax.net.ssl.HttpsURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 15000
+                connection.readTimeout = 20000
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("Authorization", "Bearer " + token)
+                connection.setRequestProperty("Accept", "application/json")
+                val status = connection.responseCode
+                val output = java.io.ByteArrayOutputStream()
+                output.write(status shr 8)
+                output.write(status and 255)
+                if (status == 200) {
+                    connection.inputStream.use { input ->
+                        val buffer = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count == -1) break
+                            total += count
+                            check(total <= 16 * 1024 * 1024) { "Drive response too large" }
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
+                return output.toByteArray()
+            } finally { connection.disconnect() }
+        } finally { bearer.fill(0) }
+    }
+
     companion object { private val lock = Any() }
 }
