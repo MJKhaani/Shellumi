@@ -19,6 +19,13 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
+import com.google.android.gms.common.api.ApiException
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
+import androidx.compose.foundation.text.selection.SelectionContainer
+import java.security.MessageDigest
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,6 +38,31 @@ private fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+
+internal fun driveAuthorizationError(status: Int?): String = when (status) {
+    10 -> "Google rejected the Android OAuth client. Verify the package name and signing SHA-1 in the Shellumi Google Cloud project."
+    7 -> "Google authorization encountered a network error. Check connectivity and retry."
+    4 -> "Google requires account sign-in. Sign in on this device and retry."
+    16, 12501 -> "Google authorization returned cancellation. If you selected an account without cancelling, verify the OAuth registration and consent-screen permissions."
+    12500 -> "Google sign-in failed. Check OAuth registration, consent-screen access and Google Play services."
+    8, 13, 17 -> "Google Play services could not complete authorization. Check account access and OAuth registration, then retry."
+    else -> "Google authorization did not complete. Verify account access, OAuth registration and Google Play services."
+} + if (status != null) " (Google status: $status)" else ""
+
+@Suppress("DEPRECATION")
+private fun signingSha1(context: Context): String = try {
+    val pm = context.packageManager
+    val signatures = if (Build.VERSION.SDK_INT >= 28) {
+        pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            .signingInfo?.apkContentsSigners
+    } else {
+        pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
+    }
+    signatures.orEmpty().joinToString("\n") { signature ->
+        MessageDigest.getInstance("SHA-1").digest(signature.toByteArray())
+            .joinToString(":") { String.format(Locale.ROOT, "%02X", it.toInt() and 255) }
+    }
+} catch (_: Exception) { "" }
 
 @Composable
 internal fun DriveSetupStep(
@@ -56,6 +88,8 @@ internal fun DriveSetupStep(
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    val certificate = remember(context) { signingSha1(context) }
     var confirmFresh by remember { mutableStateOf(false) }
     var requestEpoch by remember { mutableLongStateOf(-1L) }
 
@@ -67,6 +101,15 @@ internal fun DriveSetupStep(
             code = ""
             onPicking(false)
         }
+    }
+
+    fun reportAuthorizationFailure(failure: Throwable, stage: String) {
+        val status = (failure as? ApiException)?.statusCode
+        // Log only the API status and stage, never Intent contents or credentials.
+        Log.w("Shellumi", "event=drive_authorization_failed stage=$stage status=$status")
+        checking = false
+        error = driveAuthorizationError(status)
+        showDiagnostics = true
     }
 
     fun receive(result: AuthorizationResult) {
@@ -110,16 +153,26 @@ internal fun DriveSetupStep(
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { returned ->
         onPicking(false)
         if (active.get() && VaultNative.epoch() == requestEpoch) {
-            try {
-                if (returned.resultCode != Activity.RESULT_OK) {
-                    checking = false
-                    error = "Google authorization was cancelled. Try again or choose local-only setup."
-                } else {
-                    receive(Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(returned.data))
-                }
-            } catch (_: Exception) {
+            // Google's result parser carries the real ApiException status,
+            // including failures returned with RESULT_CANCELED.
+            val data = returned.data
+            if (data == null) {
                 checking = false
-                error = "Google authorization could not finish. Try again."
+                error = "Google returned no authorization result (activity result: ${returned.resultCode}). If you did not cancel, check the Android OAuth client and consent-screen access."
+                showDiagnostics = true
+                Log.w("Shellumi", "event=drive_authorization_no_result result=${returned.resultCode}")
+            } else {
+                try {
+                    val result = Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(data)
+                    if (returned.resultCode == Activity.RESULT_OK) receive(result)
+                    else {
+                        checking = false
+                        error = "Google did not confirm authorization (activity result: ${returned.resultCode}). Retry and check OAuth registration."
+                        showDiagnostics = true
+                    }
+                } catch (e: Exception) {
+                    reportAuthorizationFailure(e, "resolution")
+                }
             }
         }
     }
@@ -158,16 +211,14 @@ internal fun DriveSetupStep(
                         } else receive(result)
                     }
                 }
-                .addOnFailureListener {
+                .addOnFailureListener { e ->
                     if (active.get() && VaultNative.epoch() == epoch) {
                         onPicking(false)
-                        checking = false
-                        error = "Google authorization failed. This build must be registered with its Android signing certificate in the Shellumi Google Cloud project."
+                        reportAuthorizationFailure(e, "request")
                     }
                 }
-        } catch (_: Exception) {
-            checking = false
-            error = "Google Play services authorization is unavailable."
+        } catch (e: Exception) {
+            reportAuthorizationFailure(e, "launch")
         }
     }
 
@@ -230,6 +281,15 @@ internal fun DriveSetupStep(
     }
     if (checking) CircularProgressIndicator()
     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+    TextButton(onClick = { showDiagnostics = !showDiagnostics }) {
+        Text(if (showDiagnostics) "Hide OAuth configuration" else "Show OAuth configuration")
+    }
+    if (showDiagnostics) {
+        SelectionContainer {
+            Text("Android package: ${context.packageName}\nSigning SHA-1: ${certificate.ifEmpty { "Unavailable" }}", style = MaterialTheme.typography.bodySmall)
+        }
+        Text("Register these exact values as an Android OAuth client in the same Google Cloud project as Shellumi Desktop. Check Drive API and consent-screen test users.", style = MaterialTheme.typography.bodySmall)
+    }
     if (checked) TextButton(enabled = foreground && !busy && !checking, onClick = { authorize() }) { Text("Check Drive again") }
     OutlinedButton(enabled = foreground && !busy && !checking, onClick = onLocalRestore, modifier = Modifier.fillMaxWidth()) {
         Text("Restore a local encrypted file instead")
