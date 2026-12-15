@@ -95,7 +95,10 @@ subsequent discoveries. The development branch exposes the providers through a G
   cookie is not reused for account-secret confirmation. Use the v1 asset and
   account metadata lists on the operator's
   explicit HTTPS origin, capped at 10,000 records per collection. Never follow
-  response pagination URLs. Preserve advertised SSH/RDP ports. Account IDs or
+  response pagination URLs. Trace uses fixed resource labels, HTTP status,
+  pagination counts and structural decode locations; never log raw endpoint
+  URLs, error strings from the HTTP client, response bodies, or credentials.
+  Preserve advertised SSH/RDP ports. Account IDs or
   matching template references drive usage review; only exact matching password
   values can share a group identity. Request passwords only for selected
   accounts on explicit opt-in, and honor JumpServer's OTP challenge with

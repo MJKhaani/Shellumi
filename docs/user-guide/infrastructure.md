@@ -176,7 +176,16 @@ permits password retrieval.
 
 SSH keys, certificates, browser-only sign-in and non-OTP MFA methods, non-SSH/RDP asset protocols,
 and shared Shellumi Server vaults are not supported by this importer. A
-password policy denying secret view is always respected. These create direct
-host profiles, not connections brokered or audited by JumpServer, and the
+password policy denying secret view is always respected.
+
+The import creates direct host profiles, not connections brokered or audited
+by JumpServer, and the
 imported copies do not follow JumpServer password rotations. Only use the
 import for assets your policy permits managing outside JumpServer.
+
+If inventory fails after sign-in, set **Settings → Diagnostics → Log level**
+to **Trace**, retry, and look for **JumpServer inventory failed** and the
+preceding JumpServer API entries in Event Viewer. These distinguish a failed
+asset or account request, HTTP rejection, unreadable response, pagination
+problem, and timeout without logging passwords, tokens, codes, URLs, or
+response bodies. Restore your usual log level after troubleshooting.

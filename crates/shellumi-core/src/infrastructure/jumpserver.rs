@@ -332,6 +332,13 @@ impl Source {
         path: &str,
         offset: Option<usize>,
     ) -> Result<T, ReadError> {
+        let resource = match path {
+            "api/health/" => "release probe",
+            "api/v1/assets/assets/" => "assets",
+            "api/v1/accounts/accounts/" => "accounts",
+            "api/v1/authentication/confirm/?confirm_type=mfa" => "account OTP options",
+            _ => "selected account password",
+        };
         let mut url = self.origin.join(path).map_err(|_| ReadError::Shape)?;
         if let Some(offset) = offset {
             url.query_pairs_mut()
@@ -339,21 +346,50 @@ impl Source {
                 .append_pair("offset", &offset.to_string())
                 .append_pair("order", "id");
         }
+        tracing::trace!(resource, offset, "Requesting JumpServer API data");
         let request = self.request(reqwest::Method::GET, url);
-        let mut response = request.send().await.map_err(|_| ReadError::Transport)?;
+        let mut response = request
+            .send()
+            .await
+            .map_err(|error| trace_read_transport(resource, offset, "request", &error))?;
         let status = response.status();
+        tracing::trace!(
+            resource,
+            offset,
+            status = status.as_u16(),
+            "JumpServer API response received"
+        );
         if !status.is_success() {
-            tracing::debug!(status = status.as_u16(), "JumpServer rejected an API read");
+            tracing::debug!(
+                resource,
+                offset,
+                status = status.as_u16(),
+                "JumpServer rejected an API read"
+            );
             return Err(ReadError::Http(status));
         }
         let mut body = Zeroizing::new(Vec::new());
-        while let Some(chunk) = response.chunk().await.map_err(|_| ReadError::Transport)? {
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| trace_read_transport(resource, offset, "response body", &error))?
+        {
             if body.len() + chunk.len() > MAX_BODY {
+                tracing::debug!(
+                    resource,
+                    offset,
+                    limit_bytes = MAX_BODY,
+                    "JumpServer API response exceeded the size limit"
+                );
                 return Err(ReadError::Limit);
             }
             body.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&body).map_err(|_| ReadError::Shape)
+        serde_json::from_slice(&body).map_err(|error| {
+            // serde errors can include server-supplied values; log only structural metadata.
+            tracing::debug!(resource, offset, category = ?error.classify(), line = error.line(), column = error.column(), "Could not decode JumpServer API response");
+            ReadError::Shape
+        })
     }
 
     fn request(&self, method: reqwest::Method, url: Url) -> reqwest::RequestBuilder {
@@ -458,31 +494,29 @@ impl Source {
         Ok(())
     }
 
-    async fn paged<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>, ReadError> {
+    async fn paged<T: DeserializeOwned>(
+        &self,
+        resource: &'static str,
+        path: &'static str,
+    ) -> Result<Vec<T>, ReadError> {
         let mut all = Vec::new();
         loop {
-            let Page {
-                count,
-                next,
-                results,
-            } = self.read(path, Some(all.len())).await?;
-            if count > MAX_RECORDS || all.len() + results.len() > MAX_RECORDS {
-                return Err(ReadError::Limit);
-            }
-            if results.is_empty() && (next.is_some() || all.len() != count) {
-                return Err(ReadError::Shape);
-            }
-            all.extend(results);
+            let offset = all.len();
+            let page = self.read(path, Some(offset)).await?;
+            let next_offset = checked_page_end(resource, offset, &page)?;
+            let has_next = page.next.is_some();
+            all.extend(page.results);
+            tracing::trace!(
+                resource,
+                offset,
+                received = next_offset - offset,
+                total = page.count,
+                has_next,
+                "Read JumpServer inventory page"
+            );
             // Never follow pagination URLs or forward a token off the configured origin.
-            if next.is_none() {
-                return if all.len() == count {
-                    Ok(all)
-                } else {
-                    Err(ReadError::Shape)
-                };
-            }
-            if all.len() >= count {
-                return Err(ReadError::Shape);
+            if !has_next {
+                return Ok(all);
             }
         }
     }
@@ -506,23 +540,45 @@ impl Source {
 
     pub async fn discover(&self, release: Release) -> Result<Inventory, String> {
         // Both maintained release lines publish these resources under /api/v1/.
-        let read = async {
-            let assets = self.paged::<AssetWire>("api/v1/assets/assets/").await?;
-            let accounts = self
-                .paged::<AccountWire>("api/v1/accounts/accounts/")
+        let mut phase = "assets";
+        let result = tokio::time::timeout(Duration::from_secs(60), async {
+            let assets = self
+                .paged::<AssetWire>("assets", "api/v1/assets/assets/")
                 .await?;
+            phase = "accounts";
+            let accounts = self
+                .paged::<AccountWire>("accounts", "api/v1/accounts/accounts/")
+                .await?;
+            phase = "matching assets and accounts";
             build_inventory(assets, accounts).map_err(|_| ReadError::Shape)
-        };
-        let result = tokio::time::timeout(Duration::from_secs(60), read)
-            .await
-            .map_err(|_| "JumpServer inventory read timed out.")?
-            .map_err(ReadError::message);
-        tracing::debug!(
-            release = release.label(),
-            success = result.is_ok(),
-            "Completed JumpServer inventory read"
-        );
-        result
+        })
+        .await;
+        match result {
+            Ok(Ok(inventory)) => {
+                tracing::debug!(
+                    release = release.label(),
+                    assets = inventory.assets.len(),
+                    credentials = inventory.credentials.len(),
+                    "Completed JumpServer inventory read"
+                );
+                Ok(inventory)
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(release = release.label(), phase, reason = ?error, "JumpServer inventory failed");
+                Err(format!("{phase}: {}", error.message()))
+            }
+            Err(_) => {
+                tracing::warn!(
+                    release = release.label(),
+                    phase,
+                    reason = "deadline",
+                    "JumpServer inventory timed out"
+                );
+                Err(format!(
+                    "JumpServer inventory timed out while reading {phase}."
+                ))
+            }
+        }
     }
 
     /// Resolve passwords only for explicitly selected, authorized credentials.
@@ -630,6 +686,32 @@ fn session_cookie(header: &HeaderValue) -> Option<HeaderValue> {
     Some(cookie)
 }
 
+fn trace_read_transport(
+    resource: &'static str,
+    offset: Option<usize>,
+    stage: &'static str,
+    error: &reqwest::Error,
+) -> ReadError {
+    // The error itself can contain a URL; never format it or its source chain.
+    let reason = if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect() {
+        "connection or TLS"
+    } else if error.is_body() {
+        "body read"
+    } else {
+        "transport"
+    };
+    tracing::debug!(
+        resource,
+        offset,
+        stage,
+        reason,
+        "JumpServer API transport failed"
+    );
+    ReadError::Transport
+}
+
 #[derive(Debug)]
 enum ReadError {
     Transport,
@@ -666,6 +748,40 @@ struct Page<T> {
     count: usize,
     next: Option<String>,
     results: Vec<T>,
+}
+
+fn checked_page_end<T>(
+    resource: &'static str,
+    offset: usize,
+    page: &Page<T>,
+) -> Result<usize, ReadError> {
+    let end = offset.saturating_add(page.results.len());
+    let has_next = page.next.is_some();
+    let reason = if page.count > MAX_RECORDS || end > MAX_RECORDS {
+        "record limit"
+    } else if has_next && page.results.is_empty() {
+        "empty page with continuation"
+    } else if has_next && end >= page.count {
+        "unexpected continuation"
+    } else if !has_next && end != page.count {
+        "final count mismatch"
+    } else {
+        return Ok(end);
+    };
+    tracing::debug!(
+        resource,
+        offset,
+        total = page.count,
+        received = page.results.len(),
+        has_next,
+        reason,
+        "JumpServer inventory pagination rejected"
+    );
+    Err(if reason == "record limit" {
+        ReadError::Limit
+    } else {
+        ReadError::Shape
+    })
 }
 
 #[derive(Deserialize)]
@@ -947,6 +1063,38 @@ pub struct ImportHost {
 mod tests {
     use super::*;
 
+    #[test]
+    fn inventory_pagination_rejects_missing_rows_and_nonadvancing_pages() {
+        let mut page = Page {
+            count: 2,
+            next: Some("never followed".into()),
+            results: vec![()],
+        };
+        assert_eq!(checked_page_end("assets", 0, &page).unwrap(), 1);
+        assert!(matches!(
+            checked_page_end("assets", 1, &page),
+            Err(ReadError::Shape)
+        ));
+        page.next = None;
+        assert!(matches!(
+            checked_page_end("assets", 0, &page),
+            Err(ReadError::Shape)
+        ));
+        assert_eq!(checked_page_end("assets", 1, &page).unwrap(), 2);
+        page.count = MAX_RECORDS + 1;
+        assert!(matches!(
+            checked_page_end("assets", 0, &page),
+            Err(ReadError::Limit)
+        ));
+        page.count = 2;
+        page.next = Some("never followed".into());
+        page.results.clear();
+        assert!(matches!(
+            checked_page_end("assets", 0, &page),
+            Err(ReadError::Shape)
+        ));
+    }
+
     #[tokio::test]
     async fn login_otp_exchanges_session_without_resending_password_or_using_session_for_secrets() {
         use std::io::{BufRead, BufReader, Read, Write};
@@ -1065,6 +1213,8 @@ mod tests {
                         Err(error) => panic!("Missing mock request at step {step}: {error}"),
                     }
                 };
+                // Windows accepted sockets may inherit the listener's nonblocking mode.
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();

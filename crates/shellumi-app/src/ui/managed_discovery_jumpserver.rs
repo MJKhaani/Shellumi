@@ -87,6 +87,14 @@ impl State {
     }
 }
 
+fn jumpserver_otp_field(label: &'static str, input: Entity<TextInput>) -> Div {
+    div()
+        .w_full()
+        .max_w(px(420.0))
+        .flex_shrink_0()
+        .child(PasswordField::new(label, input).required(true))
+}
+
 fn default_pick(asset: &shellumi_core::infrastructure::jumpserver::Asset) -> Pick {
     Pick {
         profile: (asset.profiles.len() == 1).then_some(0),
@@ -563,9 +571,7 @@ impl Shellumi {
                     }))))
                 .when(state.login_challenge.is_some(), |view| view
                     .child(notice_card(NoticeKind::Info, None, "JumpServer requires an authenticator code to finish signing in."))
-                    .child(div().max_w(px(360.0)).child(
-                        PasswordField::new("Sign-in authenticator code", state.login_otp.clone()).required(true),
-                    )))
+                    .child(jumpserver_otp_field("Sign-in authenticator code", state.login_otp.clone())))
                 .when(skip, |view| view.child(notice_card(NoticeKind::Warning, None, "An unverified server could intercept the API token. Install its CA if possible. Automatic password retrieval is disabled for this preview.")))
                 .when(state.ask_release, |view| view.child(notice_card(NoticeKind::Info, None, "The API did not identify the installed release. Choose the version shown in JumpServer before reading inventory.")))
                 .when(state.ask_release, |view| view.child(div().flex().gap_2().children([Release::V4, Release::V5].into_iter().enumerate().map(|(i, release)| {
@@ -933,10 +939,10 @@ impl Shellumi {
                 .text_color(rgb(MacTheme::TEXT_SECONDARY))
                 .child("Passwords are copied into this vault. Direct connections do not use JumpServer’s rotation or session auditing.")))
             .when(state.otp_required && state.fetch_passwords, |view| {
-                view.child(
-                    PasswordField::new("JumpServer authenticator code", state.otp.clone())
-                        .required(true),
-                )
+                view.child(jumpserver_otp_field(
+                    "Account password confirmation code",
+                    state.otp.clone(),
+                ))
             })
             .child(
                 div()

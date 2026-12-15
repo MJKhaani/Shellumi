@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Widen both JumpServer authenticator fields and report where inventory failed without logging secrets.
 - Switch the title-bar sidebar button and keyboard shortcuts between full width and the compact icon rail, without hiding navigation.
 - Review Google Drive backups before asking to unlock an existing Default Vault in Setup.
 - Align JumpServer with Self-Hosted Discovery and add username/password sign-in with authenticator OTP when required.
