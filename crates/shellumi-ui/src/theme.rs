@@ -270,6 +270,7 @@ impl ShellumiTheme {
     pub const CONTROL_RADIUS: f32 = 8.0;
     pub const CONTROL_HEIGHT: f32 = 32.0;
     pub const SIDEBAR_WIDTH: f32 = 184.0;
+    pub const SIDEBAR_RAIL_WIDTH: f32 = 56.0;
     pub const ROW_HEIGHT: f32 = 40.0;
 }
 

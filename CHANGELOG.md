@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased — next-release
+- Switch the title-bar sidebar button and keyboard shortcuts between full width and the compact icon rail, without hiding navigation.
+- Review Google Drive backups before asking to unlock an existing Default Vault in Setup.
+- Align JumpServer with Self-Hosted Discovery and add username/password sign-in with authenticator OTP when required.
 - Add a categorized terminal-palette gallery with a pinned Settings live prompt preview; preserve existing palette choices.
 - Trace RDP channel setup, first PCM, and local audio output milestones without recording audio samples.
 - Run SSH port forwards as window-owned background workers, with listener state, redacted logs, and stop-before-vault-switch and delete behavior.

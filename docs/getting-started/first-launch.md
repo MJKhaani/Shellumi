@@ -13,6 +13,8 @@ On smaller windows, scroll the center of **Appearance** or **Connection Options*
 2. **Google Drive Personal Sync:** Opt-in end-to-end encrypted synchronization using your own Google Drive account. See [Google Drive Sync](../synchronization/google-drive.md).
 3. **Self-Hosted Shellumi Server:** Connect to a self-hosted Shellumi Server for multi-device sync and team collaboration. See [Shellumi Server](../synchronization/shellumi-server.md).
 
+When Setup opens for an existing Default Vault, it shows **Google Drive** before the application’s vault-password screen. An OS Keychain prompt may still appear while Shellumi checks stored authorization. With a connected account, Setup lists backups and compares their vault history identifier with the local manifest without unlocking or changing vault data. A history match does not mean the backup contains the same current data. **Skip** keeps the local path available, and the vault must still pass the normal unlock and verification before continuing.
+
 ## 2. Restore or Create the Default Vault
 
 Choose **Check Google Drive** before setting a new vault password, or **Start fresh offline** to skip sign-in. If Shellumi finds backups, select the one you want by name and date, enter its existing vault password, and choose **Restore Selected Vault**. A supported older snapshot is imported into the current encrypted database and reopened for verification. Shellumi then attempts to add an upgraded Drive revision without replacing the original. If the upload fails, keep working with the restored vault and retry via **Settings → Synchronization → Sync Now** after enabling sync.

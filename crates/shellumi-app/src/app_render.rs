@@ -164,7 +164,7 @@ impl Render for Shellumi {
                 app.reconnect_active_session(window, cx);
             }))
             .on_action(cx.listener(|app, _: &ToggleSidebar, _, cx| {
-                app.toggle_workspace_sidebar(cx);
+                app.toggle_sidebar_collapsed(cx);
             }))
             .on_action(cx.listener(|app, _: &GoToHosts, window, cx| {
                 app.page = None;
@@ -249,8 +249,7 @@ impl Render for Shellumi {
                     .is_some_and(|state| state.active_tab == SessionReplayTab::ReplayPlayer);
             let body = self.inventory_route_entrance(body, page, replay_canvas);
             let mut container = div().flex().flex_1().min_h_0().overflow_hidden();
-            let show_sidebar = self.sidebar_visible && self.workspace_sidebar_is_available();
-            if show_sidebar {
+            if self.workspace_sidebar_is_available() {
                 container = container.child(self.workspace_sidebar(page, cx));
             }
             if self.inspector_coordinator.is_open() && page != "Hosts" {

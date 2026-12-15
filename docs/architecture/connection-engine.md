@@ -88,7 +88,12 @@ subsequent discoveries. The development branch exposes the providers through a G
   [Proxmox API](https://pve.proxmox.com/wiki/Proxmox_VE_API) and
   [guest-agent permissions](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu/Agent.pm#L76-L79).
 
-- **JumpServer:** Use the v1 asset and account metadata lists on the operator's
+- **JumpServer:** Password login posts to the documented v1 authentication
+  endpoint over verified HTTPS. A server-reported authenticator challenge
+  uses its same-origin temporary session, then exchanges that session for
+  the bearer token without resending the password. The temporary sign-in
+  cookie is not reused for account-secret confirmation. Use the v1 asset and
+  account metadata lists on the operator's
   explicit HTTPS origin, capped at 10,000 records per collection. Never follow
   response pagination URLs. Preserve advertised SSH/RDP ports. Account IDs or
   matching template references drive usage review; only exact matching password

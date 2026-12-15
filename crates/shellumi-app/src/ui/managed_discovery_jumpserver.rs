@@ -1,7 +1,7 @@
 //! JumpServer setup → account review → asset selection → atomic vault import.
 use super::*;
 use shellumi_core::infrastructure::jumpserver::{
-    Account, CopyError, ImportHost, Inventory, Release, Source,
+    sign_in, Account, CopyError, ImportHost, Inventory, LoginChallenge, Release, SignIn, Source,
 };
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -14,6 +14,10 @@ struct Pick {
 
 pub(super) struct State {
     organization: Entity<TextInput>,
+    username: Entity<TextInput>,
+    login_otp: Entity<TextInput>,
+    login_challenge: Option<Box<LoginChallenge>>,
+    use_token: bool,
     reviewed_endpoint: String,
     otp: Entity<TextInput>,
     otp_required: bool,
@@ -46,6 +50,8 @@ impl State {
                 self.tls_exception = None;
             }
             if self.inventory.is_none() {
+                self.source = None;
+                self.login_challenge = None;
                 self.release = None;
                 self.ask_release = false;
             }
@@ -55,6 +61,10 @@ impl State {
     pub(super) fn new(cx: &mut Context<Shellumi>) -> Self {
         Self {
             organization: input(cx, "Default organization"),
+            username: input(cx, "JumpServer username"),
+            login_otp: cx.new(|cx| TextInput::new(cx, "", "Six-digit authenticator code").masked()),
+            login_challenge: None,
+            use_token: false,
             reviewed_endpoint: String::new(),
             otp: cx.new(|cx| TextInput::new(cx, "", "Six-digit authenticator code").masked()),
             otp_required: false,
@@ -85,8 +95,20 @@ fn default_pick(asset: &shellumi_core::infrastructure::jumpserver::Asset) -> Pic
 }
 
 enum ReadOutcome {
-    VersionRequired,
+    VersionRequired(Box<Source>),
+    LoginOtp(Box<LoginChallenge>),
     Preview(Release, Inventory, Box<Source>),
+}
+
+enum AuthInput {
+    Ready(Box<Source>),
+    Otp(Box<LoginChallenge>, SecretString),
+    Password {
+        endpoint: String,
+        organization: String,
+        username: String,
+        password: SecretString,
+    },
 }
 
 impl Shellumi {
@@ -107,18 +129,48 @@ impl Shellumi {
         if state.inventory.is_some() || (state.ask_release && state.release.is_none()) {
             return;
         }
-        let endpoint = panel.endpoint.read(cx).value().to_owned();
-        let token = SecretString::new(panel.secret.read(cx).value().to_owned());
-        let skip_tls = state.tls_exception.take().as_deref() == Some(endpoint.as_str());
-        let source = match Source::new(
-            endpoint.trim(),
-            state.organization.read(cx).value(),
-            &token,
-            state.private_token,
-            skip_tls,
-        ) {
-            Ok(source) => source,
-            Err(error) => return self.discovery_error(error, cx),
+        let endpoint = panel.endpoint.read(cx).value().trim().to_owned();
+        let organization = state.organization.read(cx).value().to_owned();
+        let auth = if let Some(source) = state.source.take() {
+            AuthInput::Ready(Box::new(source))
+        } else if let Some(challenge) = state.login_challenge.take() {
+            let otp = SecretString::new(state.login_otp.read(cx).value().trim().to_owned());
+            if otp.expose_secret().len() != 6
+                || !otp.expose_secret().bytes().all(|b| b.is_ascii_digit())
+            {
+                state.login_challenge = Some(challenge);
+                return self
+                    .discovery_error("Enter a six-digit JumpServer authenticator code.", cx);
+            }
+            state
+                .login_otp
+                .update(cx, |input, cx| input.clear_secret(cx));
+            AuthInput::Otp(challenge, otp)
+        } else if state.use_token {
+            let token = SecretString::new(panel.secret.read(cx).value().to_owned());
+            let skip_tls =
+                state.tls_exception.take().as_deref() == Some(panel.endpoint.read(cx).value());
+            let source = match Source::new(
+                &endpoint,
+                &organization,
+                &token,
+                state.private_token,
+                skip_tls,
+            ) {
+                Ok(source) => source,
+                Err(error) => return self.discovery_error(error, cx),
+            };
+            panel.secret.update(cx, |input, cx| input.clear_secret(cx));
+            AuthInput::Ready(Box::new(source))
+        } else {
+            let password = SecretString::new(panel.secret.read(cx).value().to_owned());
+            panel.secret.update(cx, |input, cx| input.clear_secret(cx));
+            AuthInput::Password {
+                endpoint,
+                organization,
+                username: state.username.read(cx).value().to_owned(),
+                password,
+            }
         };
         let chosen_release = state.release;
         let id = panel.id;
@@ -131,16 +183,29 @@ impl Shellumi {
                 .build()
                 .map_err(|_| "Could not start the JumpServer inventory task.")?;
             runtime.block_on(async move {
+                let source = match auth {
+                    AuthInput::Ready(source) => source,
+                    AuthInput::Otp(challenge, otp) => challenge.complete(&otp).await?,
+                    AuthInput::Password {
+                        endpoint,
+                        organization,
+                        username,
+                        password,
+                    } => match sign_in(&endpoint, &organization, &username, &password).await? {
+                        SignIn::Authorized(source) => source,
+                        SignIn::NeedOtp(challenge) => return Ok(ReadOutcome::LoginOtp(challenge)),
+                    },
+                };
                 let release = if let Some(release) = chosen_release {
                     Some(release)
                 } else {
                     source.release().await?
                 };
                 let Some(release) = release else {
-                    return Ok(ReadOutcome::VersionRequired);
+                    return Ok(ReadOutcome::VersionRequired(source));
                 };
                 let inventory = source.discover(release).await?;
-                Ok::<_, String>(ReadOutcome::Preview(release, inventory, Box::new(source)))
+                Ok::<_, String>(ReadOutcome::Preview(release, inventory, source))
             })
         });
         cx.spawn(async move |app, cx| {
@@ -154,7 +219,11 @@ impl Shellumi {
                 };
                 panel.busy = false;
                 match result {
-                    Ok(ReadOutcome::VersionRequired) => state.ask_release = true,
+                    Ok(ReadOutcome::LoginOtp(challenge)) => state.login_challenge = Some(challenge),
+                    Ok(ReadOutcome::VersionRequired(source)) => {
+                        state.source = Some(*source);
+                        state.ask_release = true;
+                    }
                     Ok(ReadOutcome::Preview(release, inventory, source)) => {
                         state.release = Some(release);
                         state.source = Some(*source);
@@ -410,6 +479,8 @@ impl Shellumi {
     ) -> gpui::Stateful<Div> {
         let mut view = div()
             .id("jumpserver-discovery")
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .flex_1()
@@ -427,42 +498,74 @@ impl Shellumi {
         }
         if let Some(result) = &panel.result {
             let result = notice_card(NoticeKind::Success, None, result.clone());
-            return view
-                .child(result)
-                .when(panel.imported_group.is_some(), |view| {
-                    view.child(
-                        AppButton::sized(
-                            "jumpserver-open-group",
-                            "Open group in Hosts",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Sm,
+            return view.child(result).child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .when(panel.imported_group.is_some(), |row| {
+                        row.child(
+                            AppButton::sized(
+                                "jumpserver-open-group",
+                                "Open group in Hosts",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Sm,
+                            )
+                            .on_click(cx.listener(
+                                |app, _, window, cx| app.open_imported_discovery_group(window, cx),
+                            )),
                         )
-                        .on_click(cx.listener(|app, _, window, cx| {
-                            app.open_imported_discovery_group(window, cx)
-                        })),
-                    )
-                })
-                .child(self.jump_restart_button(cx));
+                    })
+                    .child(self.jump_restart_button(cx)),
+            );
         }
         let Some(inventory) = &state.inventory else {
             let endpoint = panel.endpoint.read(cx).value();
             let skip = state.tls_exception.as_deref() == Some(endpoint);
             return view.overflow_y_scroll()
-                .child(discovery_section_title("JumpServer", "Read assets and account names first. Nothing is saved until you import."))
-                .child(TextField::new("JumpServer HTTPS origin", panel.endpoint.clone()).required(true))
-                .child(TextField::new("Organization UUID (optional)", state.organization.clone()))
-                .child(PasswordField::new("JumpServer REST API token", panel.secret.clone()).required(true))
-                .child(toggle_switch("jumpserver-private-token", state.private_token, "Use private token instead of Bearer").on_click(cx.listener(|app, _, _, cx| {
-                    if let Some(state) = app.jump_state_mut() { state.private_token = !state.private_token; cx.notify(); }
-                })))
-                .child(toggle_switch("jumpserver-skip-tls", skip, "Skip TLS verification once").on_click(cx.listener(|app, _, _, cx| {
-                    let Some(panel) = app.discovery_mut() else { return; };
-                    let typed = panel.endpoint.read(cx).value().to_owned();
-                    if https_origin_key(typed.trim(),443).is_none() { return app.discovery_error("Enter the JumpServer HTTPS origin first.", cx); }
-                    let Some(state) = &mut panel.jumpserver else { return; };
-                    state.tls_exception = (state.tls_exception.as_deref() != Some(typed.as_str())).then_some(typed);
-                    cx.notify();
-                })))
+                .when(state.source.is_none() && state.login_challenge.is_none(), |view| view
+                    .child(div().w_full().max_w(px(1000.0)).child(
+                        TextField::new("JumpServer HTTPS origin", panel.endpoint.clone()).required(true),
+                    ))
+                    .child(div().flex().flex_wrap().max_w(px(1000.0)).gap_3()
+                        .child(div().flex_1().min_w(px(190.0)).child(
+                            TextField::new("Organization UUID (optional)", state.organization.clone()),
+                        ))
+                        .when(!state.use_token, |row| row.child(div().flex_1().min_w(px(190.0)).child(
+                            TextField::new("JumpServer username", state.username.clone()).required(true),
+                        )))
+                        .child(div().flex_1().min_w(px(190.0)).child(
+                            PasswordField::new(
+                                if state.use_token { "JumpServer REST API token" } else { "JumpServer password" },
+                                panel.secret.clone(),
+                            ).required(true),
+                        )))
+                    .child(toggle_switch("jumpserver-use-token", state.use_token, "Use an API token instead").on_click(cx.listener(|app, _, _, cx| {
+                        let Some(panel) = app.discovery_mut() else { return; };
+                        let Some(state) = &mut panel.jumpserver else { return; };
+                        state.use_token = !state.use_token;
+                        state.tls_exception = None;
+                        panel.secret.update(cx, |input, cx| input.clear_secret(cx));
+                        cx.notify();
+                    }))))
+                .when(state.use_token && state.source.is_none(), |view| view
+                    .child(toggle_switch("jumpserver-private-token", state.private_token, "Use private token instead of Bearer").on_click(cx.listener(|app, _, _, cx| {
+                        if let Some(state) = app.jump_state_mut() { state.private_token = !state.private_token; cx.notify(); }
+                    })))
+                    .child(toggle_switch("jumpserver-skip-tls", skip, "Skip TLS verification once").on_click(cx.listener(|app, _, _, cx| {
+                        let Some(panel) = app.discovery_mut() else { return; };
+                        let typed = panel.endpoint.read(cx).value().to_owned();
+                        if https_origin_key(typed.trim(),443).is_none() { return app.discovery_error("Enter the JumpServer HTTPS origin first.", cx); }
+                        let Some(state) = &mut panel.jumpserver else { return; };
+                        state.tls_exception = (state.tls_exception.as_deref() != Some(typed.as_str())).then_some(typed);
+                        cx.notify();
+                    }))))
+                .when(state.login_challenge.is_some(), |view| view
+                    .child(notice_card(NoticeKind::Info, None, "JumpServer requires an authenticator code to finish signing in."))
+                    .child(div().max_w(px(360.0)).child(
+                        PasswordField::new("Sign-in authenticator code", state.login_otp.clone()).required(true),
+                    )))
                 .when(skip, |view| view.child(notice_card(NoticeKind::Warning, None, "An unverified server could intercept the API token. Install its CA if possible. Automatic password retrieval is disabled for this preview.")))
                 .when(state.ask_release, |view| view.child(notice_card(NoticeKind::Info, None, "The API did not identify the installed release. Choose the version shown in JumpServer before reading inventory.")))
                 .when(state.ask_release, |view| view.child(div().flex().gap_2().children([Release::V4, Release::V5].into_iter().enumerate().map(|(i, release)| {
@@ -471,8 +574,33 @@ impl Shellumi {
                             if let Some(state) = app.jump_state_mut() { state.release = Some(release); cx.notify(); }
                         }))
                 }))))
-                .child(AppButton::new("jumpserver-read", if skip { "Read without TLS verification" } else { "Read JumpServer inventory" }, ButtonVariant::Primary)
-                    .on_click(cx.listener(|app, _, _, cx| app.read_jumpserver(cx))));
+                .child(div().flex().flex_wrap().items_center().gap_2().child(
+                    AppButton::new("jumpserver-read",
+                        if state.login_challenge.is_some() { "Verify code" }
+                        else if skip { "Read without TLS verification" }
+                        else if state.use_token || state.source.is_some() { "Read JumpServer inventory" }
+                        else { "Sign in" },
+                        ButtonVariant::Primary)
+                        .on_click(cx.listener(|app, _, _, cx| app.read_jumpserver(cx))),
+                ).when(state.login_challenge.is_some() || state.source.is_some(), |row| row.child(
+                    AppButton::new("jumpserver-login-reset", "Cancel sign-in", ButtonVariant::Secondary)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            if let Some(state) = app.jump_state_mut() {
+                                state.source = None;
+                                state.login_challenge = None;
+                                state.login_otp.update(cx, |input, cx| input.clear_secret(cx));
+                                state.release = None;
+                                state.ask_release = false;
+                                cx.notify();
+                            }
+                        })),
+                )))
+                .when(state.source.is_none() && state.login_challenge.is_none(), |view| {
+                    view.child(
+                        div().w_full().flex_shrink_0().border_t_1().border_color(rgb(MacTheme::BORDER)).pt_3()
+                            .child(discovery_section_title("Results", "Results appear here after you read a source.")),
+                    )
+                });
         };
         let weak = cx.entity().downgrade();
         let id = panel.id;

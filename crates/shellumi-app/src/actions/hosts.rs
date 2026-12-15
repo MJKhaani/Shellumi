@@ -496,45 +496,66 @@ impl Shellumi {
     }
 
     pub(crate) fn workspace_sidebar_is_available(&self) -> bool {
-        self.page.is_some_and(|page| page != "SFTP Files")
+        match self.page {
+            Some(page) => page != "SFTP Files",
+            // The default Hosts route also uses the sidebar when no session
+            // tab is selected. Connected session canvases remain full-width.
+            None => self
+                .active_tab_idx
+                .and_then(|index| self.tabs.get(index))
+                .is_none(),
+        }
     }
 
-    pub(crate) fn toggle_workspace_sidebar(&mut self, cx: &mut Context<Self>) {
-        if self.workspace_sidebar_is_available() {
-            self.sidebar_visible = !self.sidebar_visible;
-            self.measured_workspace_width = None;
-            self.invalidate_layout();
-            cx.notify();
+    pub(crate) fn workspace_sidebar_width(&self) -> f32 {
+        if !self.workspace_sidebar_is_available() {
+            0.0
+        } else if self.sidebar_collapsed {
+            MacTheme::SIDEBAR_RAIL_WIDTH
+        } else {
+            MacTheme::SIDEBAR_WIDTH
         }
     }
 
     pub(crate) fn toggle_sidebar_collapsed(&mut self, cx: &mut Context<Self>) {
+        if !self.workspace_sidebar_is_available() {
+            return;
+        }
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+        self.measured_workspace_width = None;
+        self.invalidate_layout();
+        self.save_sidebar_width(cx);
+        cx.notify();
+    }
+
+    fn save_sidebar_width(&mut self, cx: &mut Context<Self>) {
         if self.sidebar_save_pending {
             return;
         }
-        let collapsed = !self.sidebar_collapsed;
-        self.sidebar_collapsed = collapsed;
-        self.measured_workspace_width = None;
-        self.invalidate_layout();
-        if let Some(database) = self.database.clone() {
-            self.sidebar_save_pending = true;
-            let task = cx
-                .background_executor()
-                .spawn(async move { crate::app_appearance::save_sidebar(&database, collapsed) });
-            cx.spawn(async move |app, cx| {
-                let result = task.await;
-                let _ = app.update(cx, |app, cx| {
-                    app.sidebar_save_pending = false;
-                    if result.is_err() {
-                        tracing::warn!("Could not save sidebar preference");
-                        app.desktop.message = Some("Could not save sidebar preference.".into());
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-        cx.notify();
+        let Some(database) = self.database.clone() else {
+            return;
+        };
+        self.sidebar_save_pending = true;
+        let collapsed = self.sidebar_collapsed;
+        let task = cx
+            .background_executor()
+            .spawn(async move { crate::app_appearance::save_sidebar(&database, collapsed) });
+        cx.spawn(async move |app, cx| {
+            let result = task.await;
+            let _ = app.update(cx, |app, cx| {
+                app.sidebar_save_pending = false;
+                if result.is_err() {
+                    tracing::warn!("Could not save sidebar preference");
+                    app.desktop.message = Some("Could not save sidebar preference.".into());
+                }
+                // Coalesce repeated clicks, but still apply each click immediately.
+                if app.sidebar_collapsed != collapsed {
+                    app.save_sidebar_width(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Unified mutation entry point for all non-text Host Inspector edits.

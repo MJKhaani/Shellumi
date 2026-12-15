@@ -113,10 +113,10 @@ The Keychain enrollment screen delegates to the installed OpenSSH internal FIDO 
 
 Asset and account inventory reads are metadata-only. An operator can enter
 a password or explicitly request the password of a selected account. JumpServer
-enforces its account-secret permissions and optional OTP confirmation. HTTPS
+enforces its account-secret permissions and optional OTP confirmation. Password sign-in and its optional OTP use verified HTTPS only; no redirects, proxies, or persistence. The transient sign-in cookie is not reused to confirm access to asset passwords. HTTPS
 verification is required for password retrieval and OTP submission even if an
 operator disabled TLS verification for the initial inventory read. The REST
-token, OTP and confirmation cookie are not written to the vault, Keychain or
+token, login password, OTP and session cookies are not written to the vault, Keychain or
 logs. Passwords that are deliberately imported are sealed as existing
 vault host/identity password records in the same transaction as the profiles.
 An imported password is an independent copy; it does not inherit JumpServer

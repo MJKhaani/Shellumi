@@ -84,6 +84,8 @@ pub struct SetupWizardView {
     pub cloud_vaults: Vec<CloudVaultSummary>,
     pub(crate) selected_cloud_vault: Option<CloudVaultSummary>,
     pub(crate) cloud_scan_complete: bool,
+    pub(crate) drive_default_comparison:
+        Option<crate::actions::setup_wizard_controller::DriveDefaultComparison>,
     pub(crate) cloud_upgrade_warning: Option<String>,
     pub(crate) cloud_vault_password_input: Entity<TextInput>,
     pub(crate) cloud_credential_backup_code: Entity<TextInput>,
@@ -225,6 +227,7 @@ impl SetupWizardView {
             cloud_vaults: Vec::new(),
             selected_cloud_vault: None,
             cloud_scan_complete: false,
+            drive_default_comparison: None,
             cloud_upgrade_warning: None,
             cloud_vault_password_input,
             cloud_credential_backup_code: cx
@@ -289,6 +292,12 @@ impl SetupWizardView {
                 let mut view = Self::new(base_dir, explicit_reentry, on_complete, cx);
                 if let Some(database) = device_preferences_db {
                     view.device_preferences_db = PathBuf::from(database);
+                }
+                if view.controller.current_page == WizardPage::GoogleDrive
+                    && view.cached_google_connected
+                    && view.cached_oauth_config.is_some()
+                {
+                    view.fetch_cloud_vaults(cx);
                 }
                 let path = view.device_preferences_db.clone();
                 let load = cx.background_executor().spawn(async move {
@@ -356,8 +365,8 @@ impl SetupWizardView {
             OnboardingRoute::ExistingVault
             | OnboardingRoute::CoexistingLegacyAndModern
             | OnboardingRoute::ExplicitReentry => vec![
-                (WizardPage::LocalUnlock, "Unlock Vault"),
                 (WizardPage::GoogleDrive, "Google Drive"),
+                (WizardPage::LocalUnlock, "Unlock Vault"),
                 (WizardPage::AdditionalVaults, "More Vaults"),
                 (WizardPage::Appearance, "Appearance"),
                 (WizardPage::ConnectionOptions, "Connection Options"),
@@ -1595,6 +1604,9 @@ impl SetupWizardView {
                         )
                     }),
             )
+            .when_some(self.drive_default_comparison, |d, comparison| {
+                d.child(notice_card(NoticeKind::Info, None, comparison.message()))
+            })
             .when(connected && !before_vault, |d| {
                 if self.ssh_review_blocks_standard_sync() {
                     return d.child(notice_card(
@@ -2208,7 +2220,7 @@ impl SetupWizardView {
                     ));
             }
             WizardPage::GoogleDrive => {
-                if self.cached_google_connected {
+                if self.cached_google_connected && self.controller.default_vault_unlocked {
                     right = right.child(btn_or_disabled(
                         "wizard-restore-more",
                         "Restore another vault",
@@ -2240,18 +2252,30 @@ impl SetupWizardView {
                                 this.set_local_validation_error(&e, cx);
                                 return;
                             }
-                            this.controller.navigate_to(WizardPage::AdditionalVaults);
+                            this.controller.continue_existing_after_drive();
                             cx.notify();
                         })),
                     ))
                     .child(btn_or_disabled(
                         "wizard-drive-next",
-                        "Continue",
+                        if self.cached_google_connected && !self.cloud_scan_complete {
+                            "Check for backups"
+                        } else if self.controller.reviews_drive_before_local_unlock()
+                            && !self.controller.default_vault_unlocked
+                        {
+                            "Continue to unlock"
+                        } else {
+                            "Continue"
+                        },
                         ButtonVariant::Primary,
                         !is_busy,
                         Box::new(cx.listener(|this, _, _, cx| {
-                            this.controller.navigate_to(WizardPage::AdditionalVaults);
-                            cx.notify();
+                            if this.cached_google_connected && !this.cloud_scan_complete {
+                                this.fetch_cloud_vaults(cx);
+                            } else {
+                                this.controller.continue_existing_after_drive();
+                                cx.notify();
+                            }
                         })),
                     ));
             }

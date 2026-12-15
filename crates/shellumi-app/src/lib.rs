@@ -1081,10 +1081,10 @@ struct Shellumi {
     create_vault_modal: Option<CreateVaultModalState>,
     unlock_vault_modal: Option<UnlockVaultModalState>,
     pub(crate) setup_wizard_modal: Option<SetupWizardModalState>,
-    sidebar_visible: bool,
     #[cfg(target_os = "linux")]
     chrome_drag_start: Option<gpui::Point<gpui::Pixels>>,
     sidebar_collapsed: bool,
+    sidebar_toggle_focus: gpui::FocusHandle,
     sidebar_save_pending: bool,
     vault_dropdown_open: bool,
     active_vault: String,
@@ -2762,10 +2762,10 @@ impl Shellumi {
             create_vault_modal: None,
             unlock_vault_modal: None,
             setup_wizard_modal: None,
-            sidebar_visible: true,
             #[cfg(target_os = "linux")]
             chrome_drag_start: None,
             sidebar_collapsed,
+            sidebar_toggle_focus: cx.focus_handle().tab_stop(true),
             sidebar_save_pending: false,
             vault_dropdown_open: false,
             active_vault: vault_name.clone(),
@@ -3196,7 +3196,7 @@ impl Shellumi {
 
             return div()
                 .id("sidebar-rail")
-                .w(px(56.0))
+                .w(px(MacTheme::SIDEBAR_RAIL_WIDTH))
                 .h_full()
                 .flex_shrink_0()
                 .bg(rgb(MacTheme::SIDEBAR_BG))
@@ -3445,17 +3445,27 @@ impl Shellumi {
                 ui::icon::Icon::new(ui::icon::IconName::SidebarToggle)
                     .size(22.0)
                     .hover_switch(true),
-                if self.sidebar_visible {
-                    "Hide sidebar"
+                if self.sidebar_collapsed {
+                    "Expand sidebar"
                 } else {
-                    "Show sidebar"
+                    "Collapse sidebar"
                 },
                 shellumi_ui::components::button::ButtonVariant::Ghost,
-                self.sidebar_visible,
+                !self.sidebar_collapsed,
             )
             .w(px(30.0))
             .flex_shrink_0()
-            .on_click(cx.listener(|app, _, _, cx| app.toggle_workspace_sidebar(cx)))
+            .track_focus(&self.sidebar_toggle_focus)
+            .on_click(cx.listener(|app, _, _, cx| {
+                cx.stop_propagation();
+                app.toggle_sidebar_collapsed(cx);
+            }))
+            .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
+                if !event.is_held && matches!(event.keystroke.key.as_str(), "space" | "enter") {
+                    cx.stop_propagation();
+                    app.toggle_sidebar_collapsed(cx);
+                }
+            }))
         });
         let sidebar_toggle_width = if sidebar_toggle.is_some() { 38.0 } else { 0.0 };
 

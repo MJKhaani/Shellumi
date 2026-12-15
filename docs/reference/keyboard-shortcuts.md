@@ -17,8 +17,8 @@ All shortcuts below are extracted directly from registered GPUI `KeyBinding`s an
 | **New Host** | `Cmd + N` | `Ctrl + N` |
 | **Refresh Inventory** | `Cmd + R` | `Ctrl + R` |
 | **Settings / Preferences** | `Cmd + ,` | `Ctrl + ,` |
-| **Toggle Sidebar** | `Cmd + \` | `Ctrl + \` |
-| **Collapse Sidebar** | `Cmd + Shift + \` | `Ctrl + Shift + \` |
+| **Expand / collapse sidebar** | `Cmd + \` | `Ctrl + \` |
+| **Expand / collapse sidebar (alternate)** | `Cmd + Shift + \` | `Ctrl + Shift + \` |
 | **Open Vault in New Window** | `Cmd + Shift + N` | `Ctrl + Shift + N` |
 | **Go to Hosts** | `Cmd + Shift + H` | `Ctrl + Shift + H` |
 | **Go to Overview** | `Cmd + Shift + O` | `Ctrl + Shift + O` |

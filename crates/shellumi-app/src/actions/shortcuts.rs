@@ -441,9 +441,9 @@ impl Shellumi {
             return true;
         }
 
-        // 23. Toggle Sidebar: Cmd+\ / Ctrl+\
+        // 23. Expand or collapse sidebar: Cmd+\ / Ctrl+\
         if is_primary && !alt && (k == "\\" || k == "|") {
-            self.toggle_workspace_sidebar(cx);
+            self.toggle_sidebar_collapsed(cx);
             return true;
         }
 

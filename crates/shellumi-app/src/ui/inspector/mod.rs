@@ -300,14 +300,12 @@ impl Shellumi {
         if let Some(measured_w) = self.measured_workspace_width {
             crate::ui::layout::calculate_workspace_layout(measured_w, is_open, None)
         } else if let Some((width, _, _)) = self.last_window_geometry {
-            let sidebar = if !self.sidebar_visible {
-                0.0
-            } else if self.sidebar_collapsed {
-                56.0
-            } else {
-                crate::theme::MacTheme::SIDEBAR_WIDTH
-            };
-            crate::ui::layout::calculate_layout(width, sidebar, is_open, None)
+            crate::ui::layout::calculate_layout(
+                width,
+                self.workspace_sidebar_width(),
+                is_open,
+                None,
+            )
         } else if is_open {
             crate::ui::layout::LayoutGeometry {
                 presentation: crate::ui::layout::InspectorPresentation::FocusedContent,

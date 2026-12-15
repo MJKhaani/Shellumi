@@ -482,20 +482,10 @@ impl Shellumi {
         }))
     }
 
-    fn hosts_sidebar_width(&self) -> f32 {
-        if !self.sidebar_visible {
-            0.0
-        } else if self.sidebar_collapsed {
-            56.0
-        } else {
-            MacTheme::SIDEBAR_WIDTH
-        }
-    }
-
     pub(crate) fn quick_connect_is_compact(&self, window: &Window) -> bool {
         compact_quick_connect_at_width(
             window.viewport_size().width.to_f64() as f32,
-            self.hosts_sidebar_width(),
+            self.workspace_sidebar_width(),
         )
     }
 
@@ -748,7 +738,7 @@ impl Shellumi {
             bar
         });
 
-        let sidebar_width = self.hosts_sidebar_width();
+        let sidebar_width = self.workspace_sidebar_width();
         let is_inspector_open = self.inspector_coordinator.is_open();
         let viewport_w = window.viewport_size().width.to_f64() as f32;
         let layout_calc =
@@ -1348,12 +1338,13 @@ impl Shellumi {
             }
         }
 
-        let sidebar = self.workspace_sidebar("Hosts", cx);
-        let mut row = div().flex().flex_1().min_h_0();
-        if self.sidebar_visible {
-            row = row.child(sidebar);
-        }
-        let mut result = root.child(row.child(body.child(content)));
+        let row = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(self.workspace_sidebar("Hosts", cx))
+            .child(body.child(content));
+        let mut result = root.child(row);
         if let Some(guard) = self.render_unsaved_changes_guard(cx) {
             result = result.child(guard);
         }

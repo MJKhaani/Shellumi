@@ -31,6 +31,68 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DriveDefaultComparison {
+    NoDefaultBackup,
+    MatchingHistory,
+    DifferentHistory,
+    Unverified,
+}
+
+impl DriveDefaultComparison {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::NoDefaultBackup => "No Default Vault backup was found for this Google account. Your local vault is unchanged.",
+            Self::MatchingHistory => "Google Drive has a backup from this local vault’s history. Only the backup identity was checked; no data was restored or synced.",
+            Self::DifferentHistory => "The Default Vault backups belong to a different vault history. Setup will keep your local vault and those backups separate.",
+            Self::Unverified => "A Default Vault backup exists, but setup could not verify that it belongs to this local vault. No data was changed.",
+        }
+    }
+
+    fn compare(local_lineage: Option<Uuid>, backups: &[shellumi_core::CloudVaultSummary]) -> Self {
+        let mut defaults = backups.iter().filter(|backup| backup.is_default).peekable();
+        if defaults.peek().is_none() {
+            return Self::NoDefaultBackup;
+        }
+        let Some(lineage) = local_lineage else {
+            return Self::Unverified;
+        };
+        let mut unverified = false;
+        for backup in defaults {
+            match backup.default_lineage {
+                Some(value) if value == lineage => return Self::MatchingHistory,
+                Some(_) => {}
+                None => unverified = true,
+            }
+        }
+        if unverified {
+            Self::Unverified
+        } else {
+            Self::DifferentHistory
+        }
+    }
+}
+
+fn compare_local_drive_backup(
+    manifest: Option<std::path::PathBuf>,
+    backups: &[shellumi_core::CloudVaultSummary],
+) -> Option<DriveDefaultComparison> {
+    let path = manifest?;
+    let lineage = match VaultManifest::load_from_path(&path) {
+        Ok(manifest) => manifest.drive_default_lineage,
+        Err(_) => {
+            tracing::warn!("Could not read the local Default Vault lineage during onboarding");
+            None
+        }
+    };
+    let result = DriveDefaultComparison::compare(lineage, backups);
+    tracing::debug!(
+        ?result,
+        "Compared Drive backup identity with the local Default Vault"
+    );
+    Some(result)
+}
+
 fn cloud_restore_error(error: shellumi_core::sync::SyncError) -> String {
     use shellumi_core::sync::SyncError;
     match error {
@@ -716,8 +778,13 @@ impl SetupWizardView {
     }
 
     pub(crate) fn start_unlock_existing_vault(&mut self, cx: &mut Context<Self>) {
-        let secret = self.existing_unlock_input.read(cx).value().to_string();
-        if secret.is_empty() {
+        if self.controller.current_page != WizardPage::LocalUnlock {
+            return;
+        }
+        let secret = shellumi_core::SecretString::new(
+            self.existing_unlock_input.read(cx).value().to_string(),
+        );
+        if secret.expose_secret().is_empty() {
             self.set_local_validation_error(
                 if self.unlock_with_recovery_code {
                     "Please enter your 8-word recovery code."
@@ -760,11 +827,15 @@ impl SetupWizardView {
                 let rec = manifest
                     .recovery_envelope
                     .ok_or_else(|| "This vault manifest has no recovery envelope.".to_string())?;
-                VaultKey::recover(&vid, &secret, &rec)
+                VaultKey::recover(&vid, secret.expose_secret(), &rec)
                     .map_err(|_| "Invalid recovery code for default vault.".to_string())?
             } else {
-                VaultKey::unwrap_with_password(&vid, &secret, &manifest.primary_envelope)
-                    .map_err(|_| "Incorrect password for default vault.".to_string())?
+                VaultKey::unwrap_with_password(
+                    &vid,
+                    secret.expose_secret(),
+                    &manifest.primary_envelope,
+                )
+                .map_err(|_| "Incorrect password for default vault.".to_string())?
             };
 
             let db_path = base_dir.join("vaults/default.db");
@@ -817,7 +888,7 @@ impl SetupWizardView {
                                     server_url: None,
                                 })
                                 .collect();
-                            s.current_step = SetupStep::GoogleDrive;
+                            s.current_step = SetupStep::AdditionalVaults;
                         });
                         if let Err(cp_err) = cp_res {
                             this.controller.finish_operation_err(
@@ -838,7 +909,8 @@ impl SetupWizardView {
                                 .insert(LEGACY_LOCAL_VAULT_ID.to_string(), key);
                             this.controller.default_vault_unlocked = true;
                             this.controller.recovery_confirmed = already_confirmed;
-                            this.controller.current_page = WizardPage::GoogleDrive;
+                            this.existing_unlock_input.update(cx, |input, cx| input.set_value("", cx));
+                            this.controller.current_page = WizardPage::AdditionalVaults;
                         }
                     }
                     Err(e) => {
@@ -1175,6 +1247,11 @@ impl SetupWizardView {
         self.browser_launch_warning = open_system_browser(&auth_url).err();
         cx.notify();
 
+        self.drive_default_comparison = None;
+        let local_manifest = self
+            .inventory
+            .default_vault()
+            .and_then(|vault| vault.manifest_path.clone());
         let cancel_for_worker = cancel_flag.clone();
         let task = cx.background_executor().spawn(async move {
             let code = listener
@@ -1213,6 +1290,10 @@ impl SetupWizardView {
 
             let discovery_result = client
                 .discover_cloud_vaults(&bundle.access_token)
+                .map(|backups| {
+                    let comparison = compare_local_drive_backup(local_manifest, &backups);
+                    (backups, comparison)
+                })
                 .map_err(|e| format!("Signed in, but cloud vault discovery failed: {e}"));
 
             Ok::<_, String>(discovery_result)
@@ -1231,7 +1312,7 @@ impl SetupWizardView {
                 this.oauth_cancel_flag = None;
                 this.browser_launch_warning = None;
                 match result {
-                    Ok(Ok(discovered)) => {
+                    Ok(Ok((discovered, comparison))) => {
                         this.google_discovery_error = None;
                         let cp_res = this.persist_checkpoint(|s| {
                             s.google_drive_connected = true;
@@ -1261,6 +1342,7 @@ impl SetupWizardView {
                         ) {
                             this.refresh_oauth_cache();
                             this.cloud_vaults = discovered;
+                            this.drive_default_comparison = comparison;
                             this.cloud_scan_complete = true;
                             this.selected_cloud_vault = None;
                             if this.controller.mode
@@ -1355,7 +1437,12 @@ impl SetupWizardView {
             return;
         };
         self.cloud_scan_complete = false;
+        self.drive_default_comparison = None;
         cx.notify();
+        let local_manifest = self
+            .inventory
+            .default_vault()
+            .and_then(|vault| vault.manifest_path.clone());
 
         let task = cx.background_executor().spawn(async move {
             let store = shellumi_core::default_credential_store();
@@ -1370,6 +1457,10 @@ impl SetupWizardView {
                 .map_err(|e| format!("Google Drive authentication required: {e}"))?;
             client
                 .discover_cloud_vaults(&token)
+                .map(|backups| {
+                    let comparison = compare_local_drive_backup(local_manifest, &backups);
+                    (backups, comparison)
+                })
                 .map_err(|e| format!("Failed to list cloud backups: {e}"))
         });
 
@@ -1377,9 +1468,10 @@ impl SetupWizardView {
             let result = task.await;
             let _ = view.update(cx, |this, cx| {
                 match result {
-                    Ok(vaults) => {
+                    Ok((vaults, comparison)) => {
                         this.google_discovery_error = None;
                         this.cloud_vaults = vaults;
+                        this.drive_default_comparison = comparison;
                         this.cloud_scan_complete = true;
                         this.selected_cloud_vault = None;
                         this.refresh_oauth_cache();
@@ -1717,6 +1809,7 @@ impl SetupWizardView {
         }
         self.cloud_vaults.clear();
         self.cloud_scan_complete = false;
+        self.drive_default_comparison = None;
         self.selected_cloud_vault = None;
         self.sync_default_opt_in = false;
         self.google_discovery_error = None;
@@ -2519,4 +2612,42 @@ pub(crate) fn wizard_window_bounds(cx: &App) -> gpui::Bounds<gpui::Pixels> {
     let w = 920.0_f32.min((avail_w - 40.0).max(680.0));
     let h = 640.0_f32.min((avail_h - 60.0).max(500.0));
     Bounds::centered(None, size(px(w), px(h)), cx)
+}
+
+#[cfg(test)]
+mod drive_default_comparison_tests {
+    use super::*;
+
+    #[test]
+    fn drive_comparison_does_not_equate_legacy_or_unrelated_backups() {
+        let local = Uuid::from_u128(1);
+        let backup = |is_default, default_lineage| shellumi_core::CloudVaultSummary {
+            id: "fixture".into(),
+            name: "Fixture".into(),
+            updated_at: 0,
+            record_count: 0,
+            has_key_envelope: true,
+            is_default,
+            default_lineage,
+        };
+        assert_eq!(
+            DriveDefaultComparison::compare(Some(local), &[backup(false, Some(local))]),
+            DriveDefaultComparison::NoDefaultBackup
+        );
+        assert_eq!(
+            DriveDefaultComparison::compare(Some(local), &[backup(true, Some(Uuid::from_u128(2)))]),
+            DriveDefaultComparison::DifferentHistory
+        );
+        assert_eq!(
+            DriveDefaultComparison::compare(None, &[backup(true, None)]),
+            DriveDefaultComparison::Unverified
+        );
+        assert_eq!(
+            DriveDefaultComparison::compare(
+                Some(local),
+                &[backup(true, None), backup(true, Some(local))]
+            ),
+            DriveDefaultComparison::MatchingHistory
+        );
+    }
 }

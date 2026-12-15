@@ -140,15 +140,19 @@ still pending.
 
 ## JumpServer import (experimental)
 
-Choose **Discovery → Self-Hosted → JumpServer**. Enter the HTTPS origin
-and a scoped REST API token, with an organization UUID if needed. Bearer and
-private-token authentication are supported. Shellumi supports the JumpServer
-4.10 LTS and 5.x server lines via their REST v1 API. When the API does not
-report the installed release, choose it in the import screen. See the
-[JumpServer REST API guide](https://www.jumpserver.com/docs/developer-guide/rest-api)
-for token and organization permissions. Prefer a trusted certificate or
-install your internal CA; **Skip TLS verification once** is provider- and
-endpoint-specific. It permits inventory reads but not password or OTP requests.
+Choose **Discovery → Self-Hosted → JumpServer**. Enter the HTTPS origin,
+your JumpServer username and password, and an organization UUID if needed.
+Select **Sign in**, then enter the current six-digit authenticator code if
+JumpServer requests one. Shellumi obtains the API token itself; you do not
+need to generate one. **Use an API token instead** supports Bearer and private
+tokens for deployments that permit them.
+
+Shellumi supports 4.10 LTS and 5.x through REST v1. Choose the installed
+release if the API cannot identify it. See the [JumpServer REST API guide](https://www.jumpserver.com/docs/developer-guide/rest-api)
+for account and organization permissions. Password sign-in and authenticators
+require verified HTTPS (install your private CA if needed). **Skip TLS
+verification once** is available only for token-based inventory; it never
+permits password retrieval.
 
 1. Read inventory and review each account's asset usage. Linked template
    accounts are listed together; the count is the number of distinct eligible
@@ -161,16 +165,16 @@ endpoint-specific. It permits inventory reads but not password or OTP requests.
    Ask when connecting.
 3. Optionally enter a password in the selected asset's account settings and
    apply it, or enable **Request passwords for selected accounts**. If
-   JumpServer requires an authenticator code, enter the current code in the
-   import screen and retry. No rows are written if any requested password
+   JumpServer requires an authenticator code to reveal passwords, enter a
+   current code in the import screen. This check is separate from sign-in. No rows are written if any requested password
    is unavailable; use manual entry or **Ask when connecting** for that account.
    A shared identity is created only when the selected usernames and passwords
    match. An account template alone does not prove that secrets match.
 4. Name the destination group and import. Existing hosts are not overwritten.
    Passwords are encrypted in the active personal vault with the same storage
-   as manually saved passwords. The API token and OTP are not saved.
+   as manually saved passwords. The login password, API token, OTP and temporary session are not saved.
 
-SSH keys, certificates, non-OTP MFA methods, non-SSH/RDP asset protocols,
+SSH keys, certificates, browser-only sign-in and non-OTP MFA methods, non-SSH/RDP asset protocols,
 and shared Shellumi Server vaults are not supported by this importer. A
 password policy denying secret view is always respected. These create direct
 host profiles, not connections brokered or audited by JumpServer, and the

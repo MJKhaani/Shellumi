@@ -391,7 +391,7 @@ pub fn verify_command_palette_keyboard(cx: &mut App) {
     handle
         .update(cx, |app, window, cx| {
             app.hosts = crate::HostState::Loaded(Vec::new());
-            app.sidebar_visible = false;
+            app.sidebar_collapsed = true;
             window.focus(&app.focus);
             cx.notify();
         })
@@ -630,18 +630,46 @@ fn verify_compact_settings_pages(cx: &mut App) {
             |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
         )
         .unwrap();
-    handle
+    let toggle = handle
         .update(cx, |app, window, cx| {
             app.navigate_page("About", Some(window), cx);
-            assert!(app.workspace_sidebar_is_available());
-            let collapsed = app.sidebar_collapsed;
-            app.toggle_workspace_sidebar(cx);
-            assert!(!app.sidebar_visible);
-            app.toggle_workspace_sidebar(cx);
-            assert!(app.sidebar_visible);
-            assert_eq!(app.sidebar_collapsed, collapsed);
-            println!("CHROME_SIDEBAR_VISIBILITY_RESTORES_PREVIOUS_MODE");
+            assert_eq!(
+                app.workspace_sidebar_width(),
+                crate::theme::MacTheme::SIDEBAR_WIDTH
+            );
             app.desktop.about_license_index = 2;
+            app.sidebar_toggle_focus.clone()
+        })
+        .unwrap();
+    for expected_width in [
+        crate::theme::MacTheme::SIDEBAR_RAIL_WIDTH,
+        crate::theme::MacTheme::SIDEBAR_WIDTH,
+    ] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.draw(cx).clear();
+            window.focus(&toggle);
+            window.draw(cx).clear();
+            assert!(window.dispatch_keystroke(gpui::Keystroke::parse("space").unwrap(), cx));
+            window.draw(cx).clear();
+        })
+        .unwrap();
+        handle
+            .update(cx, |app, _, _| {
+                assert_eq!(app.workspace_sidebar_width(), expected_width)
+            })
+            .unwrap();
+    }
+    handle
+        .update(cx, |app, _, cx| {
+            app.page = Some("SFTP Files");
+            app.toggle_sidebar_collapsed(cx);
+            assert_eq!(app.workspace_sidebar_width(), 0.0);
+            app.page = Some("Settings");
+            assert_eq!(
+                app.workspace_sidebar_width(),
+                crate::theme::MacTheme::SIDEBAR_WIDTH
+            );
+            println!("CHROME_SIDEBAR_SWITCHES_BETWEEN_RAIL_AND_FULL_WIDTH");
         })
         .unwrap();
     cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())

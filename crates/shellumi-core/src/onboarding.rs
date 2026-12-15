@@ -1180,7 +1180,7 @@ impl OnboardingController {
                 | OnboardingRoute::CoexistingLegacyAndModern
                 | OnboardingRoute::ExplicitReentry => (
                     SetupWizardMode::RestoreSetup,
-                    WizardPage::LocalUnlock,
+                    WizardPage::GoogleDrive,
                     false,
                     false,
                 ),
@@ -1359,6 +1359,28 @@ impl OnboardingController {
         true
     }
 
+    /// Existing setups inspect Drive before requesting the local vault password.
+    pub fn reviews_drive_before_local_unlock(&self) -> bool {
+        matches!(
+            self.route,
+            OnboardingRoute::ExistingVault
+                | OnboardingRoute::CoexistingLegacyAndModern
+                | OnboardingRoute::ExplicitReentry
+        )
+    }
+
+    pub fn continue_existing_after_drive(&mut self) -> bool {
+        if self.current_page != WizardPage::GoogleDrive {
+            return false;
+        }
+        let next = if self.reviews_drive_before_local_unlock() && !self.default_vault_unlocked {
+            WizardPage::LocalUnlock
+        } else {
+            WizardPage::AdditionalVaults
+        };
+        self.navigate_to(next)
+    }
+
     /// Only visit key review if discovery found an undecided key.
     pub fn finish_connection_options(&mut self, has_undecided_keys: bool) -> bool {
         self.current_page == WizardPage::ConnectionOptions
@@ -1391,6 +1413,10 @@ impl OnboardingController {
         {
             return false;
         }
+        if self.current_page == WizardPage::GoogleDrive && self.reviews_drive_before_local_unlock()
+        {
+            return false;
+        }
         !matches!(
             self.current_page,
             WizardPage::FreshWelcome
@@ -1414,6 +1440,9 @@ impl OnboardingController {
                 _ => WizardPage::FreshWelcome,
             },
             WizardPage::RecoveryCode => WizardPage::VaultPassword,
+            WizardPage::LocalUnlock if self.reviews_drive_before_local_unlock() => {
+                WizardPage::GoogleDrive
+            }
             WizardPage::LocalUnlock => WizardPage::FreshWelcome,
             WizardPage::GoogleDrive => {
                 if self.recovery_confirmed && self.default_vault_unlocked {
@@ -1457,6 +1486,31 @@ impl OnboardingController {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn existing_vault_routes_review_drive_before_local_unlock() {
+        for route in [
+            OnboardingRoute::ExistingVault,
+            OnboardingRoute::CoexistingLegacyAndModern,
+            OnboardingRoute::ExplicitReentry,
+        ] {
+            let mut controller = OnboardingController::from_resolution(&RouteResolution {
+                route,
+                reconcile_checkpoint: false,
+                needs_recovery_confirmation: false,
+                diagnostics: Vec::new(),
+            });
+            assert_eq!(controller.current_page, WizardPage::GoogleDrive);
+            assert!(!controller.go_back());
+            assert!(controller.continue_existing_after_drive());
+            assert_eq!(controller.current_page, WizardPage::LocalUnlock);
+            assert!(controller.go_back());
+            assert_eq!(controller.current_page, WizardPage::GoogleDrive);
+            controller.default_vault_unlocked = true;
+            assert!(controller.continue_existing_after_drive());
+            assert_eq!(controller.current_page, WizardPage::AdditionalVaults);
+        }
+    }
 
     #[test]
     fn fresh_wizard_can_review_drive_then_start_fresh_without_reentering_creation() {

@@ -1500,14 +1500,33 @@ impl Shellumi {
                         ))
                 }));
         }
+        let source_picker = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .w_full()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Source type"),
+            )
+            .child(modes);
         if let Some(state) = panel.jumpserver.as_ref() {
             return div()
+                .w_full()
+                .min_w_0()
+                .flex_1()
                 .flex()
                 .flex_col()
-                .size_full()
                 .min_h_0()
                 .gap_3()
-                .child(modes)
+                .child(discovery_section_title(
+                    "Connect to a source",
+                    "Read JumpServer assets and accounts without importing anything.",
+                ))
+                .child(source_picker.flex_shrink_0())
                 .child(self.render_jumpserver(panel, state, cx));
         }
         let cdp = panel.provider == Provider::Cdp;
@@ -1616,13 +1635,7 @@ impl Shellumi {
             .min_w_0()
             .w_full()
             .gap_3()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Source type"),
-            )
-            .child(modes);
+            .child(source_picker);
         if cdp {
             source = source
                 .child(

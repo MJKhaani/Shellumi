@@ -32,6 +32,262 @@ impl Release {
     }
 }
 
+/// A same-origin password sign-in may require a second, user-entered factor.
+pub enum SignIn {
+    Authorized(Box<Source>),
+    NeedOtp(Box<LoginChallenge>),
+}
+
+struct LoginEndpoint {
+    origin: Url,
+    org: Option<Uuid>,
+    client: Client,
+}
+
+pub struct LoginChallenge {
+    endpoint: LoginEndpoint,
+    cookie: HeaderValue,
+}
+
+#[derive(Deserialize)]
+struct LoginReply {
+    #[serde(default, deserialize_with = "decode_token")]
+    token: Option<Zeroizing<String>>,
+    keyword: Option<String>,
+    error: Option<String>,
+    data: Option<LoginMethods>,
+}
+
+fn decode_token<'de, D: serde::Deserializer<'de>>(
+    data: D,
+) -> Result<Option<Zeroizing<String>>, D::Error> {
+    Option::<String>::deserialize(data).map(|value| value.map(Zeroizing::new))
+}
+
+#[derive(Deserialize)]
+struct LoginMethods {
+    choices: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct VerifyReply {
+    msg: Option<String>,
+    error: Option<String>,
+}
+
+impl LoginEndpoint {
+    async fn post<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        payload: impl serde::Serialize,
+        session: Option<&HeaderValue>,
+    ) -> Result<(StatusCode, T, Option<HeaderValue>), String> {
+        let target = self
+            .origin
+            .join(path)
+            .map_err(|_| "Invalid JumpServer sign-in endpoint.")?;
+        let payload =
+            serde_json::to_vec(&payload).map_err(|_| "Could not prepare JumpServer sign-in.")?;
+        let mut request = self
+            .client
+            .post(target)
+            .header(ACCEPT, "application/json")
+            .header(CONTENT_TYPE, "application/json")
+            .body(payload);
+        if let Some(cookie) = session {
+            request = request.header(COOKIE, cookie.clone());
+        }
+        let mut response = request.send().await.map_err(|_| {
+            "Could not reach JumpServer over verified HTTPS. Check the address and its certificate."
+        })?;
+        let status = response.status();
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Err("JumpServer rate-limited sign-in. Wait before trying again.".into());
+        }
+        if matches!(
+            status,
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+        ) {
+            return Err("This JumpServer does not expose the password sign-in API. Use a supported deployment or the API token option.".into());
+        }
+        if !status.is_success() {
+            tracing::debug!(status = status.as_u16(), "JumpServer sign-in or OTP denied");
+            return Err("JumpServer rejected sign-in or the authenticator code. Check your account and sign-in policy.".into());
+        }
+        let mut cookies = response
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .filter_map(session_cookie);
+        let cookie = cookies.next();
+        if cookies.next().is_some() {
+            return Err("JumpServer returned ambiguous sign-in session cookies.".into());
+        }
+        let mut body = Zeroizing::new(Vec::new());
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| "Could not read the JumpServer sign-in reply.")?
+        {
+            if body.len() + chunk.len() > 256 * 1024 {
+                return Err("JumpServer sign-in reply was too large.".into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let data = serde_json::from_slice(&body)
+            .map_err(|_| "JumpServer returned an unexpected sign-in reply. Browser-only login is not supported here.")?;
+        Ok((status, data, cookie))
+    }
+
+    async fn finish(
+        self,
+        payload: impl serde::Serialize,
+        cookie: Option<&HeaderValue>,
+    ) -> Result<SignIn, String> {
+        let (status, response, returned_cookie) = self
+            .post::<LoginReply>("api/v1/authentication/auth/", payload, cookie)
+            .await?;
+        if status == StatusCode::CREATED
+            && response.error.is_none()
+            && response.keyword.as_deref() == Some("Bearer")
+        {
+            let token = response
+                .token
+                .ok_or("JumpServer did not return a sign-in token.")?;
+            let authority = bearer_header(&token, false)?;
+            tracing::debug!("JumpServer password sign-in succeeded");
+            // A sign-in session is not authorization to read stored account passwords.
+            return Ok(SignIn::Authorized(Box::new(Source {
+                origin: self.origin,
+                org: self.org,
+                client: self.client,
+                authority,
+                skip_tls: false,
+                session: None,
+            })));
+        }
+        if status == StatusCode::OK && response.error.as_deref() == Some("mfa_required") {
+            if !response
+                .data
+                .is_some_and(|info| info.choices.iter().any(|method| method == "otp"))
+            {
+                return Err("This account requires a sign-in method other than an authenticator code. Use the API token option if your administrator permits it.".into());
+            }
+            let cookie =
+                returned_cookie.ok_or("JumpServer did not return a usable sign-in session.")?;
+            return Ok(SignIn::NeedOtp(Box::new(LoginChallenge {
+                endpoint: self,
+                cookie,
+            })));
+        }
+        Err("JumpServer requires a login step Shellumi cannot perform, or denied API sign-in. Check the server’s sign-in policy.".into())
+    }
+}
+
+impl LoginChallenge {
+    pub async fn complete(self, otp: &SecretString) -> Result<Box<Source>, String> {
+        let code = otp.expose_secret();
+        if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("Enter a six-digit JumpServer authenticator code.".into());
+        }
+        let (_status, result, rotated) = self
+            .endpoint
+            .post::<VerifyReply>(
+                "api/v1/authentication/mfa/verify/",
+                serde_json::json!({"type": "otp", "code": code}),
+                Some(&self.cookie),
+            )
+            .await?;
+        if result.error.is_some() || result.msg.as_deref() != Some("ok") {
+            return Err("JumpServer did not accept the sign-in code.".into());
+        }
+        let session = rotated.unwrap_or(self.cookie);
+        // Both supported lines accept an empty auth request after MFA, using
+        // the verified password identity in this same server-held session.
+        match self
+            .endpoint
+            .finish(serde_json::json!({}), Some(&session))
+            .await?
+        {
+            SignIn::Authorized(source) => Ok(source),
+            SignIn::NeedOtp(_) => {
+                Err("JumpServer requested sign-in verification again. Start a new sign-in.".into())
+            }
+        }
+    }
+}
+
+fn origin_and_org(endpoint: &str, organization: &str) -> Result<(Url, Option<Uuid>), String> {
+    let key = super::managed_discovery::https_origin_key(endpoint, 443)
+        .ok_or("Enter a JumpServer HTTPS origin without a path or username.")?;
+    let origin =
+        Url::parse(&format!("https://{key}/")).map_err(|_| "Invalid JumpServer origin.")?;
+    let org = if organization.trim().is_empty() {
+        None
+    } else {
+        Some(
+            Uuid::parse_str(organization.trim())
+                .map_err(|_| "Enter a valid JumpServer organization UUID.")?,
+        )
+    };
+    Ok((origin, org))
+}
+
+fn https_client(skip_tls: bool) -> Result<Client, String> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(20))
+        .danger_accept_invalid_certs(skip_tls)
+        .build()
+        .map_err(|_| "Could not initialize the JumpServer HTTPS client.".into())
+}
+
+fn bearer_header(token: &str, private_token: bool) -> Result<HeaderValue, String> {
+    if token.is_empty() || token.len() > 4096 || token.bytes().any(|ch| !ch.is_ascii_graphic()) {
+        return Err("Enter a valid JumpServer REST API token.".into());
+    }
+    let prefix = if private_token { "Token" } else { "Bearer" };
+    let value = Zeroizing::new(format!("{prefix} {token}"));
+    let mut authority =
+        HeaderValue::from_str(&value).map_err(|_| "Invalid JumpServer REST API token.")?;
+    authority.set_sensitive(true);
+    Ok(authority)
+}
+
+/// The public password route cannot be configured with unverified TLS.
+pub async fn sign_in(
+    endpoint: &str,
+    organization: &str,
+    username: &str,
+    password: &SecretString,
+) -> Result<SignIn, String> {
+    let username = username.trim();
+    let password = password.expose_secret();
+    if username.is_empty()
+        || username.len() > 320
+        || username.chars().any(char::is_control)
+        || password.is_empty()
+        || password.len() > 4096
+    {
+        return Err("Enter a valid JumpServer username and password.".into());
+    }
+    let (origin, org) = origin_and_org(endpoint, organization)?;
+    #[derive(serde::Serialize)]
+    struct Credentials<'a> {
+        username: &'a str,
+        password: &'a str,
+    }
+    LoginEndpoint {
+        origin,
+        org,
+        client: https_client(false)?,
+    }
+    .finish(Credentials { username, password }, None)
+    .await
+}
+
 #[derive(Clone)]
 pub struct Source {
     origin: Url,
@@ -50,40 +306,9 @@ impl Source {
         private_token: bool,
         skip_tls: bool,
     ) -> Result<Self, String> {
-        let key = super::managed_discovery::https_origin_key(endpoint, 443)
-            .ok_or("Enter a JumpServer HTTPS origin without a path or username.")?;
-        let origin =
-            Url::parse(&format!("https://{key}/")).map_err(|_| "Invalid JumpServer origin.")?;
-        let org = if organization.trim().is_empty() {
-            None
-        } else {
-            Some(
-                Uuid::parse_str(organization.trim())
-                    .map_err(|_| "Enter a valid JumpServer organization UUID.")?,
-            )
-        };
-        if token.expose_secret().is_empty()
-            || token.expose_secret().len() > 4096
-            || token
-                .expose_secret()
-                .bytes()
-                .any(|value| !value.is_ascii_graphic())
-        {
-            return Err("Enter a valid JumpServer REST API token.".into());
-        }
-        let prefix = if private_token { "Token" } else { "Bearer" };
-        let value = Zeroizing::new(format!("{prefix} {}", token.expose_secret()));
-        let mut authority =
-            HeaderValue::from_str(&value).map_err(|_| "Invalid JumpServer REST API token.")?;
-        authority.set_sensitive(true);
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(20))
-            .danger_accept_invalid_certs(skip_tls)
-            .build()
-            .map_err(|_| "Could not initialize the JumpServer HTTPS client.")?;
+        let (origin, org) = origin_and_org(endpoint, organization)?;
+        let authority = bearer_header(token.expose_secret(), private_token)?;
+        let client = https_client(skip_tls)?;
         Ok(Self {
             origin,
             org,
@@ -721,6 +946,99 @@ pub struct ImportHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn login_otp_exchanges_session_without_resending_password_or_using_session_for_secrets() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let endpoint = LoginEndpoint {
+            origin: Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap(),
+            org: None,
+            client: https_client(false).unwrap(),
+        };
+        let fake = std::thread::spawn(move || {
+            for step in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut headers = BTreeMap::new();
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    let (key, value) = line.split_once(':').unwrap();
+                    headers.insert(key.to_ascii_lowercase(), value.trim().to_owned());
+                }
+                let mut body = vec![0; headers["content-length"].parse().unwrap()];
+                reader.read_exact(&mut body).unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let cookie = headers.get("cookie").map(String::as_str);
+                assert!(!headers.contains_key("authorization"));
+                let (status, cookie_header, response) = match step {
+                    0 => {
+                        assert!(first.starts_with("POST /api/v1/authentication/auth/ "));
+                        assert_eq!(cookie, None);
+                        assert_eq!(
+                            body,
+                            serde_json::json!({"username":"operator","password":"disposable"})
+                        );
+                        (
+                            "200 OK",
+                            "Set-Cookie: jms_sessionid=login-start; Secure; HttpOnly; Path=/\r\n",
+                            r#"{"error":"mfa_required","data":{"choices":["otp"],"url":"https://other.example/"}}"#,
+                        )
+                    }
+                    1 => {
+                        assert!(first.starts_with("POST /api/v1/authentication/mfa/verify/ "));
+                        assert_eq!(cookie, Some("jms_sessionid=login-start"));
+                        assert_eq!(body, serde_json::json!({"type":"otp","code":"123456"}));
+                        (
+                            "200 OK",
+                            "Set-Cookie: jms_sessionid=login-rotated; Secure; HttpOnly; Path=/\r\n",
+                            r#"{"msg":"ok"}"#,
+                        )
+                    }
+                    _ => {
+                        assert!(first.starts_with("POST /api/v1/authentication/auth/ "));
+                        assert_eq!(cookie, Some("jms_sessionid=login-rotated"));
+                        assert_eq!(body, serde_json::json!({}));
+                        (
+                            "201 Created",
+                            "",
+                            r#"{"token":"issued-token","keyword":"Bearer"}"#,
+                        )
+                    }
+                };
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{cookie_header}Content-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+            }
+        });
+        let SignIn::NeedOtp(challenge) = endpoint
+            .finish(
+                serde_json::json!({"username":"operator","password":"disposable"}),
+                None,
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("fixture must require a second sign-in factor")
+        };
+        let source = challenge
+            .complete(&SecretString::new("123456".into()))
+            .await
+            .unwrap();
+        assert_eq!(source.authority, "Bearer issued-token");
+        assert!(source.authority.is_sensitive());
+        assert!(source.session.is_none());
+        assert!(source.can_request_passwords());
+        fake.join().unwrap();
+    }
 
     #[tokio::test]
     async fn otp_confirmation_retries_only_the_selected_account_with_the_same_session() {
