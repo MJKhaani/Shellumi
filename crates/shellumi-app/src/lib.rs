@@ -1081,7 +1081,7 @@ struct Shellumi {
     create_vault_modal: Option<CreateVaultModalState>,
     unlock_vault_modal: Option<UnlockVaultModalState>,
     pub(crate) setup_wizard_modal: Option<SetupWizardModalState>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     chrome_drag_start: Option<gpui::Point<gpui::Pixels>>,
     sidebar_collapsed: bool,
     sidebar_toggle_focus: gpui::FocusHandle,
@@ -2762,7 +2762,7 @@ impl Shellumi {
             create_vault_modal: None,
             unlock_vault_modal: None,
             setup_wizard_modal: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             chrome_drag_start: None,
             sidebar_collapsed,
             sidebar_toggle_focus: cx.focus_handle().tab_stop(true),
@@ -3595,12 +3595,9 @@ impl Shellumi {
                         app.vault_dropdown_open = !app.vault_dropdown_open;
                         cx.notify();
                     }))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MacTheme::TEXT_TERTIARY))
-                            .child("⌵"),
-                    ),
+                    .child(shellumi_ui::components::chevron::down(rgb(
+                        MacTheme::TEXT_SECONDARY,
+                    ))),
             );
 
         // 2. SFTP Tab

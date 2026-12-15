@@ -147,9 +147,7 @@ impl Shellumi {
                             .map_err(SftpError::ProcessSpawn)?;
                         let gate = controller.auth_gate.clone();
                         let auth_scope = scoped_connect;
-                        if plan.uses_vault_password() {
-                            remote_endpoint.destination = plan.destination.clone();
-                        }
+                        remote_endpoint.destination = plan.destination.clone();
                         crate::saved_sftp_options(plan, &opts, move || {
                             gate.is_authorized(&auth_scope)
                         })?

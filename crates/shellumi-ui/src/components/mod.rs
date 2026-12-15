@@ -1,5 +1,6 @@
 pub mod action_icon;
 pub mod button;
+pub mod chevron;
 pub mod form;
 pub mod inspector_shell;
 pub mod inventory_toolbar;

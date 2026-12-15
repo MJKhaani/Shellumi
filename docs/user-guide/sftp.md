@@ -48,3 +48,12 @@ Shellumi includes a dual-pane SFTP file manager (`shellumi-core::sftp` and `shel
 - **`sftp-server` Subsystem Error:** Ensure `Subsystem sftp` is enabled in `/etc/ssh/sshd_config` on the remote host.
 - **Permission Denied:** Check remote directory ownership/permissions or `chmod` settings.
 - **CLI Verification:** Test connectivity directly with `shellumi-cli ~/vault.db sftp remote-ls user@host /tmp`.
+
+An unlocked vault does not require a second unlock for SFTP. If the host list
+refreshes, previously scoped SFTP panes and transfers are invalidated; after
+Hosts finishes loading, select the host again. No application restart is required.
+
+A working SSH terminal does not prove that the server offers the SFTP subsystem.
+If the startup banner reports a missing subsystem, verify it using an SFTP client
+with the same host, port, and account. Shellumi reports a safe failure category
+when OpenSSH identifies the cause; raw SSH stderr is not shown or logged.

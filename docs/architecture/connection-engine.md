@@ -194,3 +194,9 @@ can still close its own foreground session independently.
 ### Terminal snippet targeting
 
 The desktop terminal panel matches package OS and shell metadata against its selected pane. Local profile classification uses the executable actually launched. Saved host OS hints and the existing Cisco monitoring dialect are advisory; exact monitor results take precedence over artwork. Optional prompt hooks report allowlisted shell names via `OSC 133;A;shell=…`, and a generic prompt clears the previous hook report. This targeting neither sends input nor opens a network connection. The per-pane OS/shell override and All packages toggle affect only display; they do not authorize or execute commands.
+
+Desktop SFTP authorizes operations against the last successfully loaded vault
+generation. A host inventory refresh revokes the previous SFTP generation before
+loading; a successful, current result installs the replacement scope. The
+handshake classifies bounded OpenSSH diagnostic input before discarding it,
+and reports only an application-defined category.

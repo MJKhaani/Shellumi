@@ -16,6 +16,10 @@ Saved host and identity passwords belong to the selected vault, not the default 
 
 ## Multi-Window Vault Binding
 
+The chevron beside the vault name opens the vault menu; clicking the name
+opens Hosts. On Windows, drag the Shellumi logo area or empty title bar to move
+the window. Double-click the same area to maximize or restore it.
+
 - Open any vault in an independent window using `Cmd+Shift+N` (macOS), the **Vault Switcher** dropdown (`🗗`), or the **Command Palette** (`vault:open-new-window`).
 - Each window displays its active vault badge (and server chip for remote vaults) in the top bar.
 - Switching vaults or closing one window never alters or terminates another window's sessions.

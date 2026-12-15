@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Restore Windows title-bar dragging without losing double-click maximize; draw the vault chevron without relying on a font glyph.
+- Reauthorize SFTP after a successful Hosts refresh and show safe SSH startup failure categories instead of redacted diagnostic text.
 - Complete the RDP audio companion handshake when no folder is shared, without redirecting devices.
 - Support reliable dynamic RDP audio playback alongside static RDPSND, with channel and format negotiation diagnostics.
 - Replace the JumpServer password toggle with an explicit import action and a count of hosts with and without saved passwords.

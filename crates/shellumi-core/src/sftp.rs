@@ -461,6 +461,7 @@ pub enum SftpError {
     Io(std::io::Error),
     ProcessSpawn(String),
     HandshakeFailed(String),
+    SshStartup(SftpErrorKind),
     UnexpectedResponse(String),
     FileNotFound(String),
     PermissionDenied(String),
@@ -487,6 +488,7 @@ impl fmt::Display for SftpError {
             Self::Io(err) => write!(f, "I/O error during SFTP transfer: {err}"),
             Self::ProcessSpawn(msg) => write!(f, "failed to spawn SSH subsystem: {msg}"),
             Self::HandshakeFailed(msg) => write!(f, "SFTP initialization failed: {msg}"),
+            Self::SshStartup(kind) => write!(f, "SFTP could not start: {kind}"),
             Self::UnexpectedResponse(msg) => write!(f, "unexpected SFTP response: {msg}"),
             Self::FileNotFound(path) => write!(f, "remote file or directory not found: {path}"),
             Self::PermissionDenied(path) => write!(f, "permission denied for path: {path}"),
@@ -601,7 +603,6 @@ pub struct SftpClient {
     writer: transport::PacketWriter,
     active_control: Option<TransferControl>,
     child_process: Option<std::process::Child>,
-    stderr_buffer: std::sync::Arc<std::sync::Mutex<String>>,
     next_request_id: u32,
     server_version: u32,
     server_extensions: Vec<(String, String)>,
@@ -697,41 +698,35 @@ impl SftpClient {
         let stdout = child.stdout.take().ok_or_else(|| {
             SftpError::ProcessSpawn("failed to open stdout pipe from ssh".to_string())
         })?;
-        let stderr = child.stderr.take();
-        let stderr_buffer = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        if let Some(mut err_pipe) = stderr {
-            let buf_ref = std::sync::Arc::clone(&stderr_buffer);
-            let _ = std::thread::Builder::new()
+        let (reason_tx, reason_rx) = std::sync::mpsc::channel();
+        if let Some(mut err_pipe) = child.stderr.take() {
+            if let Err(error) = std::thread::Builder::new()
                 .name("sftp-stderr-drain".into())
                 .spawn(move || {
-                    let mut chunk = [0u8; 4096];
-                    const MAX_STDERR_BYTES: usize = 64 * 1024;
-                    while let Ok(n) = err_pipe.read(&mut chunk) {
-                        if n == 0 {
-                            break;
-                        }
-                        if let Ok(mut guard) = buf_ref.lock() {
-                            if guard.len() < MAX_STDERR_BYTES {
-                                let text = String::from_utf8_lossy(&chunk[..n]);
-                                let sanitized = crate::logging::redact_sensitive(&text);
-                                let remain = MAX_STDERR_BYTES.saturating_sub(guard.len());
-                                if sanitized.len() <= remain {
-                                    guard.push_str(sanitized);
-                                } else {
-                                    guard.push_str(&sanitized[..remain]);
-                                }
-                            }
-                        }
-                    }
-                });
+                    const MAX_STDERR_BYTES: u64 = 64 * 1024;
+                    let mut prefix = zeroize::Zeroizing::new(Vec::new());
+                    let _ = (&mut err_pipe)
+                        .take(MAX_STDERR_BYTES)
+                        .read_to_end(&mut prefix);
+                    // Do not forward child stderr to tracing, UI, or returned errors.
+                    let reason = if let Ok(text) = std::str::from_utf8(&prefix) {
+                        connection::ssh_startup_reason(text)
+                    } else {
+                        SftpErrorKind::Other
+                    };
+                    drop(prefix);
+                    let _ = reason_tx.send(reason);
+                    let _ = std::io::copy(&mut err_pipe, &mut std::io::sink());
+                })
+            {
+                tracing::debug!(reason = ?error.kind(), "Could not start SFTP stderr reader");
+            }
         }
-
         let mut client = Self {
             reader: transport::PacketReader::Direct(Box::new(std::io::empty())),
             writer: transport::PacketWriter::Direct(Box::new(std::io::sink())),
             active_control: Some(control.clone()),
             child_process: Some(child),
-            stderr_buffer,
             next_request_id: 1,
             server_version: 0,
             server_extensions: Vec::new(),
@@ -743,11 +738,24 @@ impl SftpClient {
         client.reader = transport::PacketReader::process(stdout, timeout)?;
         client.writer = transport::PacketWriter::process(stdin, timeout)?;
         if let Err(err) = client.init() {
-            let diag = client.stderr_diagnostics();
-            if !diag.is_empty() {
-                tracing::warn!(stderr = %diag, "SFTP handshake failed");
-                return Err(SftpError::HandshakeFailed(format!("{err} ({diag})")));
+            control.check()?;
+            if matches!(&err, SftpError::Io(io) if matches!(io.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::BrokenPipe))
+            {
+                let reason = reason_rx
+                    .recv_timeout(std::time::Duration::from_millis(200))
+                    .unwrap_or(SftpErrorKind::Other);
+                tracing::warn!(
+                    ?reason,
+                    "SFTP handshake ended before the server version reply"
+                );
+                return Err(if reason == SftpErrorKind::Other {
+                    SftpError::HandshakeFailed("SSH closed before the SFTP subsystem replied. Check whether the server enables SFTP for this account.".into())
+                } else {
+                    SftpError::SshStartup(reason)
+                });
             }
+            let (reason, _) = classify_ssh_error(&err, "");
+            tracing::warn!(?reason, "SFTP handshake failed");
             return Err(err);
         }
         control.check()?;
@@ -765,7 +773,6 @@ impl SftpClient {
             writer: transport::PacketWriter::Direct(writer),
             active_control: None,
             child_process: None,
-            stderr_buffer: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
             next_request_id: 1,
             server_version: 0,
             server_extensions: Vec::new(),
@@ -800,14 +807,6 @@ impl SftpClient {
     /// Returns true if the channel has experienced framing desynchronization or transport loss.
     pub fn is_corrupted(&self) -> bool {
         self.corrupted
-    }
-
-    /// Sanitized bounded stderr diagnostics captured from the SSH child process.
-    pub fn stderr_diagnostics(&self) -> String {
-        self.stderr_buffer
-            .lock()
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
     }
 
     fn next_id(&mut self) -> u32 {

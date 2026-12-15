@@ -2006,6 +2006,7 @@ impl Shellumi {
         let Some(path) = self.active_vault_db_path() else {
             return;
         };
+        self.enforce_sftp_vault_scope(true);
         let active_vault_id = self.active_vault_id.clone();
         let active_vault_id_task = active_vault_id.clone();
         let vault_key = self.active_vault_key();
@@ -2042,7 +2043,11 @@ impl Shellumi {
             let _ = app.update(cx, |app, cx| {
                 if app.active_vault_id == active_vault_id && app.vault_load_generation == gen {
                     app.hosts = match result {
-                        Ok(hosts) => HostState::Loaded(hosts),
+                        Ok(hosts) => {
+                            // Publish this generation only after the current vault was read.
+                            app.enforce_sftp_vault_scope(false);
+                            HostState::Loaded(hosts)
+                        }
                         Err(error) => HostState::Error(error),
                     };
                     cx.notify();

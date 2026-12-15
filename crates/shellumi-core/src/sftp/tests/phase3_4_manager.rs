@@ -40,6 +40,46 @@ fn ssh_error_classification_and_option_allowlist() {
 }
 
 #[test]
+fn sftp_startup_error_classifies_openssh_without_echoing_child_stderr() {
+    use crate::sftp::connection::ssh_startup_reason;
+
+    let secret = "example-sensitive-child-text";
+    for (stderr, expected) in [
+        (
+            "subsystem request failed on channel 0",
+            SftpErrorKind::MissingSubsystem,
+        ),
+        (
+            "Permission denied (publickey,password).",
+            SftpErrorKind::AuthFailed,
+        ),
+        (
+            "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!",
+            SftpErrorKind::ChangedHostKey,
+        ),
+        (
+            "Unable to negotiate: no matching host key type found. Their offer: ssh-rsa",
+            SftpErrorKind::AlgorithmMismatch,
+        ),
+        (
+            "Host key verification failed.",
+            SftpErrorKind::UnknownHostKey,
+        ),
+        (
+            "Connection closed by remote host",
+            SftpErrorKind::Disconnected,
+        ),
+    ] {
+        let kind = ssh_startup_reason(&format!("{stderr}\r\n{secret}"));
+        let err = SftpError::SshStartup(kind);
+        assert_eq!(classify_ssh_error(&err, "").0, expected);
+        assert!(!err.to_string().contains(secret));
+        assert!(!err.to_string().contains(stderr));
+    }
+    assert_eq!(ssh_startup_reason(secret), SftpErrorKind::Other);
+}
+
+#[test]
 fn unified_transfer_manager_executes_local_to_local_and_enforces_vault_scope() {
     let dir = TempDir::new().unwrap();
     let src = dir.path().join("src.txt");

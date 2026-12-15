@@ -53,6 +53,7 @@ pub enum SftpErrorKind {
     ChangedHostKey,
     ProxyError,
     MissingSubsystem,
+    AlgorithmMismatch,
     Timeout,
     ProtocolError,
     Disconnected,
@@ -70,6 +71,9 @@ impl std::fmt::Display for SftpErrorKind {
             Self::ChangedHostKey => f.write_str("Host key changed — connection blocked"),
             Self::ProxyError => f.write_str("Jump host / proxy connection failed"),
             Self::MissingSubsystem => f.write_str("Remote SFTP subsystem not available"),
+            Self::AlgorithmMismatch => {
+                f.write_str("SSH client and server have no matching algorithm")
+            }
             Self::Timeout => f.write_str("Connection or operation timed out"),
             Self::ProtocolError => f.write_str("SFTP protocol error"),
             Self::Disconnected => f.write_str("Session disconnected"),
@@ -107,8 +111,8 @@ pub enum SftpConnectionState {
 
 /// Classify an `SftpError` + sanitized SSH stderr into a typed `SftpErrorKind`.
 pub fn classify_ssh_error(err: &SftpError, stderr: &str) -> (SftpErrorKind, String) {
-    let lower = stderr.to_lowercase();
     let kind = match err {
+        SftpError::SshStartup(kind) => *kind,
         SftpError::Cancelled => SftpErrorKind::Cancelled,
         SftpError::PermissionDenied(_)
         | SftpError::Status {
@@ -119,44 +123,8 @@ pub fn classify_ssh_error(err: &SftpError, stderr: &str) -> (SftpErrorKind, Stri
         SftpError::Io(io_err) if io_err.kind() == std::io::ErrorKind::TimedOut => {
             SftpErrorKind::Timeout
         }
-        _ => {
-            if lower.contains("remote host identification has changed")
-                || lower.contains("host key verification failed") && lower.contains("offending")
-            {
-                SftpErrorKind::ChangedHostKey
-            } else if lower.contains("host key verification failed")
-                || lower.contains("are you sure you want to continue connecting")
-            {
-                SftpErrorKind::UnknownHostKey
-            } else if lower.contains("permission denied (")
-                || lower.contains("authentication failed")
-                || lower.contains("too many authentication failures")
-            {
-                SftpErrorKind::AuthFailed
-            } else if lower.contains("subsystem request failed") || lower.contains("sftp-server") {
-                SftpErrorKind::MissingSubsystem
-            } else if lower.contains("proxyjump")
-                || lower.contains("kex_exchange_identification")
-                || lower.contains("stdio forwarding")
-            {
-                SftpErrorKind::ProxyError
-            } else if lower.contains("could not resolve hostname")
-                || lower.contains("name or service not known")
-                || lower.contains("connection refused")
-                || lower.contains("no route to host")
-                || lower.contains("network is unreachable")
-            {
-                SftpErrorKind::UnreachableOrDns
-            } else if lower.contains("timed out") || lower.contains("operation timed out") {
-                SftpErrorKind::Timeout
-            } else if lower.contains("connection closed") || lower.contains("broken pipe") {
-                SftpErrorKind::Disconnected
-            } else {
-                SftpErrorKind::Other
-            }
-        }
+        _ => ssh_startup_reason(stderr),
     };
-
     let sanitized_stderr = crate::logging::redact_sensitive(stderr.trim());
     let detail = if sanitized_stderr.is_empty() {
         err.to_string()
@@ -164,6 +132,49 @@ pub fn classify_ssh_error(err: &SftpError, stderr: &str) -> (SftpErrorKind, Stri
         format!("{err} ({sanitized_stderr})")
     };
     (kind, detail)
+}
+
+/// Return only an allowlisted category; never display or log arbitrary child stderr.
+pub(super) fn ssh_startup_reason(stderr: &str) -> SftpErrorKind {
+    let lower = zeroize::Zeroizing::new(stderr.to_ascii_lowercase());
+    if lower.contains("remote host identification has changed")
+        || lower.contains("host key verification failed") && lower.contains("offending")
+    {
+        SftpErrorKind::ChangedHostKey
+    } else if lower.contains("host key verification failed")
+        || lower.contains("are you sure you want to continue connecting")
+    {
+        SftpErrorKind::UnknownHostKey
+    } else if lower.contains("permission denied (")
+        || lower.contains("authentication failed")
+        || lower.contains("too many authentication failures")
+    {
+        SftpErrorKind::AuthFailed
+    } else if lower.contains("subsystem request failed") || lower.contains("sftp-server") {
+        SftpErrorKind::MissingSubsystem
+    } else if lower.contains("no matching")
+        && (lower.contains("offer") || lower.contains("unable to negotiate"))
+    {
+        SftpErrorKind::AlgorithmMismatch
+    } else if lower.contains("proxyjump")
+        || lower.contains("kex_exchange_identification")
+        || lower.contains("stdio forwarding")
+    {
+        SftpErrorKind::ProxyError
+    } else if lower.contains("could not resolve hostname")
+        || lower.contains("name or service not known")
+        || lower.contains("connection refused")
+        || lower.contains("no route to host")
+        || lower.contains("network is unreachable")
+    {
+        SftpErrorKind::UnreachableOrDns
+    } else if lower.contains("timed out") || lower.contains("operation timed out") {
+        SftpErrorKind::Timeout
+    } else if lower.contains("connection closed") || lower.contains("broken pipe") {
+        SftpErrorKind::Disconnected
+    } else {
+        SftpErrorKind::Other
+    }
 }
 
 /// Security allowlist for `extra_ssh_options` so user/config overrides cannot inject
