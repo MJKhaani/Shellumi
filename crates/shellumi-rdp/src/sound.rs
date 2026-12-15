@@ -599,6 +599,7 @@ pub struct ShellumiRdpsndHandler {
     transport: PlaybackTransport,
     owner: PlaybackOwner,
     owns_output: bool,
+    saw_protocol_data: bool,
 }
 
 impl std::fmt::Debug for ShellumiRdpsndHandler {
@@ -641,6 +642,7 @@ impl ShellumiRdpsndHandler {
             transport,
             owner,
             owns_output: false,
+            saw_protocol_data: false,
         }
     }
 
@@ -685,6 +687,13 @@ impl RdpsndClientHandler for ShellumiRdpsndHandler {
 
     fn channel_started(&mut self) {
         debug!(transport = ?self.transport, "RDP audio channel opened");
+    }
+
+    fn protocol_data(&mut self, bytes: usize) {
+        if !self.saw_protocol_data {
+            self.saw_protocol_data = true;
+            debug!(transport = ?self.transport, bytes, "RDP audio received first channel message");
+        }
     }
 
     fn formats_negotiated(&mut self, version: Version, offered: usize, matched: usize) {

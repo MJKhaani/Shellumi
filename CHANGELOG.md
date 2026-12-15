@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Complete the RDP audio companion handshake when no folder is shared, without redirecting devices.
 - Support reliable dynamic RDP audio playback alongside static RDPSND, with channel and format negotiation diagnostics.
 - Replace the JumpServer password toggle with an explicit import action and a count of hosts with and without saved passwords.
 - Keep JumpServer sign-in switches on one line so they do not overlap the form.

@@ -257,6 +257,13 @@ impl RdpClientConfig {
             });
         }
 
+        if self.enable_audio && drive_control.is_none() {
+            // The audio compatibility handshake is not permission to redirect devices.
+            tracing::debug!("RDP audio registering a device companion with no shared devices");
+            builder = builder
+                .with_static_channel(|_ps| Some(crate::audio_devices::AudioDeviceCompanion::new()));
+        }
+
         if let Some(drive_state) = drive_control {
             let drive_state_clone = drive_state.clone();
             let tx_clone = worker_tx.clone();

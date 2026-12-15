@@ -19,6 +19,8 @@ pub trait RdpsndClientHandler: Send + core::fmt::Debug {
 
     fn channel_started(&mut self) {}
 
+    fn protocol_data(&mut self, _bytes: usize) {}
+
     fn formats_negotiated(&mut self, _version: pdu::Version, _offered: usize, _matched: usize) {}
 
     fn wave(&mut self, format_no: usize, ts: u32, data: Cow<'_, [u8]>);
@@ -187,6 +189,7 @@ impl SvcProcessor for Rdpsnd {
     }
 
     fn process(&mut self, payload: &[u8]) -> PduResult<Vec<SvcMessage>> {
+        self.handler.protocol_data(payload.len());
         let pdu = pdu::ServerAudioOutputPdu::decode(&mut ReadCursor::new(payload)).map_err(|e| decode_err!(e))?;
 
         debug!(?pdu, ?self.state);

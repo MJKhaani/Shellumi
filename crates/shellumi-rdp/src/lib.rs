@@ -1,5 +1,6 @@
 //! Embedded RDP (Remote Desktop Protocol) client implementation for Shellumi powered by IronRDP.
 
+mod audio_devices;
 pub mod client;
 pub mod clipboard;
 pub mod config;
