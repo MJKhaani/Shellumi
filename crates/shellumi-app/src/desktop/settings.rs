@@ -59,7 +59,6 @@ impl Shellumi {
                     }
                     app.desktop.settings_section = section;
                     app.desktop.settings_font_menu = false;
-                    app.desktop.settings_theme_menu = false;
                     app.desktop.settings_scheme_menu = false;
                     app.desktop.settings_log_level_menu = false;
                     app.desktop.settings_shell_menu = false;
@@ -286,39 +285,14 @@ impl Shellumi {
                     ));
             }
             "Terminal" => {
-                let palette = crate::terminal_theme::Palette::from(prefs.terminal_theme);
-                content = content
-                    .child(row(
-                        "Default local shell",
-                        "Applies to new local terminals, splits and restored workspaces. Automatic prefers PowerShell on Windows and the login shell on macOS/Linux.".into(),
-                        self.local_shell_profile_picker(cx).into_any_element(),
-                    ))
-                    .child(row(
-                        "Terminal theme",
-                        "Choose a terminal palette independently of the application appearance.".into(),
-                        self.terminal_theme_picker(cx).into_any_element(),
-                    ))
-                    .child(row(
-                        "Font family",
-                        format!(
-                            "Effective font: {}. The same family is used for glyphs and cell geometry.",
-                            crate::terminal_fonts::effective(prefs.terminal_font)
-                        ),
-                        self.terminal_font_picker(cx).into_any_element(),
-                    ))
-                    .child(
-                        div()
-                            .font_family(crate::terminal_fonts::effective(prefs.terminal_font))
-                            .text_size(px(f32::from(prefs.terminal_font_size)))
-                            .bg(gpui::rgb(palette.background))
-                            .text_color(gpui::rgb(palette.foreground))
-                            .rounded_md()
-                            .p_3()
-                            .child("admin@server:~$  ls -la  \u{e0b0} \u{f07b}  0123456789")
-                            .child(div().flex().gap_1().children(palette.ansi.map(|color| {
-                                div().size(px(14.0)).rounded_sm().bg(gpui::rgb(color))
-                            }))),
-                    )
+                content = content.child(row(
+                    "Font family",
+                    format!(
+                        "Effective font: {}. The same family is used for glyphs and cell geometry.",
+                        crate::terminal_fonts::effective(prefs.terminal_font)
+                    ),
+                    self.terminal_font_picker(cx).into_any_element(),
+                ))
                     .child(row(
                         "Line height",
                         "Vertical spacing as a percentage of font size.".into(),
@@ -341,6 +315,12 @@ impl Shellumi {
                             cx,
                         )
                         .into_any_element(),
+                    ))
+                    .child(self.terminal_theme_picker(stack_controls, cx))
+                    .child(row(
+                        "Default local shell",
+                        "Applies to new local terminals, splits and restored workspaces. Automatic prefers PowerShell on Windows and the login shell on macOS/Linux.".into(),
+                        self.local_shell_profile_picker(cx).into_any_element(),
                     ))
                     .child(row(
                         "Scrollback lines",
@@ -901,7 +881,25 @@ impl Shellumi {
                             .overflow_y_scroll()
                             .child(categories),
                     )
-                    .child(content_scroll),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .when(self.desktop.settings_section == "Terminal", |pane| {
+                                pane.child(div().flex_shrink_0().px_4().pb_1().child(
+                                    crate::ui::terminal_theme_gallery::prompt_preview(
+                                        prefs.terminal_theme,
+                                        prefs.terminal_font,
+                                        prefs.terminal_font_size,
+                                        prefs.terminal_line_height_percent,
+                                    ),
+                                ))
+                            })
+                            .child(content_scroll),
+                    ),
             )
     }
 
@@ -1199,33 +1197,45 @@ impl Shellumi {
             .child(combo_box(trigger, menu, 240.0))
     }
 
-    fn terminal_theme_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
-        use shellumi_ui::components::form::{combo_box, combo_box_option, combo_box_trigger};
+    fn terminal_theme_picker(&self, stacked: bool, cx: &mut Context<Self>) -> gpui::Div {
         let selected = self.desktop.preferences.terminal_theme;
-        let expanded = self.desktop.settings_theme_menu;
-        let trigger = combo_box_trigger("terminal-theme-trigger", selected.label(), expanded)
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.desktop.settings_theme_menu = !app.desktop.settings_theme_menu;
-                app.desktop.settings_font_menu = false;
-                cx.notify();
-            }));
-        let menu = expanded.then(|| {
-            let mut menu = div().id("terminal-theme-options").flex().flex_col();
-            for (index, theme) in TerminalTheme::ALL.into_iter().enumerate() {
-                let option = combo_box_option(
-                    ("terminal-theme-option", index),
-                    theme.label(),
-                    selected == theme,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| app.set_terminal_theme(theme, cx)));
-                menu = menu.child(option);
-            }
-            menu
-        });
-        div()
-            .w(px(220.0))
-            .max_w_full()
-            .child(combo_box(trigger, menu, 240.0))
+        let columns = if self.inspector_coordinator.is_open() {
+            1
+        } else if stacked {
+            2
+        } else {
+            3
+        };
+        panel()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .p_3()
+            .gap_2()
+            .child(heading("Terminal theme"))
+            .child(muted(
+                "Choose a palette independently of the application appearance.",
+            ))
+            .child(
+                crate::ui::terminal_theme_gallery::Gallery {
+                    id: "settings-theme-card",
+                    selected,
+                    category: self
+                        .desktop
+                        .theme_gallery_category
+                        .unwrap_or_else(|| selected.category()),
+                    columns,
+                    compact: false,
+                    focus: &self.desktop.theme_gallery_focus,
+                    choose_category: Self::browse_terminal_theme_category,
+                    choose_theme: Self::set_terminal_theme,
+                    #[cfg(feature = "monitoring-acceptance")]
+                    bounds: None,
+                }
+                .render(cx),
+            )
     }
 
     fn local_shell_profile_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -1241,7 +1251,6 @@ impl Shellumi {
         let trigger = combo_box_trigger("local-shell-trigger", label, expanded).on_click(
             cx.listener(|app, _, _, cx| {
                 app.desktop.settings_shell_menu = !app.desktop.settings_shell_menu;
-                app.desktop.settings_theme_menu = false;
                 app.desktop.settings_font_menu = false;
                 cx.notify();
             }),
@@ -1273,7 +1282,6 @@ impl Shellumi {
         let trigger = combo_box_trigger("terminal-font-trigger", selected.label(), expanded)
             .on_click(cx.listener(|app, _, _, cx| {
                 app.desktop.settings_font_menu = !app.desktop.settings_font_menu;
-                app.desktop.settings_theme_menu = false;
                 app.desktop.settings_shell_menu = false;
                 cx.notify();
             }));
@@ -1353,7 +1361,7 @@ fn settings_keywords(section: &str) -> &'static str {
         "Notifications" => "notifications native os test alerts permissions",
         "General" => "general startup overview hosts local data setup wizard tray icon background keep running",
         "Appearance" => "appearance interface ui font size color scheme theme animations reduce motion",
-        "Terminal" => "terminal theme dracula nord solarized font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection",
+        "Terminal" => "terminal theme palette dark light dimmed high contrast color blind legacy dracula nord solarized font family nerd font jetbrains fira hack ligatures line height scrollback cursor blink bell volume copy selection",
         SHELL_INTEGRATION_SETTINGS => "shell integration autocomplete hooks bash zsh fish osc 133 osc133 prompt directory cwd password",
         "Connections" => "connections ssh sshv1 plink legacy algorithms cisco rdp vnc mosh telnet serial open ssh agent forwarding protocol",
         "Files" => "files sftp hidden files browser",

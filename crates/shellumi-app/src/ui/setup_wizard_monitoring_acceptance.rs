@@ -55,18 +55,26 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
                     ..initial
                 },
             };
-            cx.notify();
+            view.choose_terminal_category(TerminalTheme::SolarizedLight.category(), cx);
             database
         })
+        .unwrap();
+    let light_index = TerminalTheme::ALL
+        .iter()
+        .position(|theme| *theme == TerminalTheme::SolarizedLight)
         .unwrap();
     cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
         .unwrap();
     let before = handle
-        .update(cx, |view, _, _| *view.terminal_choice_bounds.borrow())
+        .update(cx, |view, _, _| {
+            view.terminal_choice_bounds.borrow().clone()
+        })
         .unwrap();
-    assert!(before[4].is_some(), "Solarized Light rendered");
+    assert!(before[light_index].is_some(), "Solarized Light rendered");
     let terminal_focus = handle
-        .update(cx, |view, _, _| view.terminal_theme_focus[4].clone())
+        .update(cx, |view, _, _| {
+            view.terminal_gallery_focus.themes[light_index].clone()
+        })
         .unwrap();
     cx.update_window(handle.into(), |_, window, cx| {
         window.focus(&terminal_focus);
@@ -82,7 +90,7 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
                 Some(TerminalTheme::SolarizedLight)
             );
             assert_eq!(
-                *view.terminal_choice_bounds.borrow(),
+                view.terminal_choice_bounds.borrow().clone(),
                 before,
                 "the choice buttons must not move on selection"
             );

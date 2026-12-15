@@ -62,7 +62,9 @@ For a trusted direct SSH host, select a Cisco icon or use a Cisco host imported 
 
 ## Appearance & Keyboard Shortcuts
 
-- Configure font family, font size, cursor shape/blink, color theme (Dark / Light / High Contrast / System), and scrollback limits in **Settings → Terminal** and **Settings → Appearance**.
+- In **Settings → Terminal**, choose a palette card by category and compare it with your selected font, size, and line height in the pinned prompt preview. **Terminal tools → Visual** has a compact version of the same gallery, and Setup offers the categorized palettes before you launch. App colors in **Settings → Appearance** are independent.
+- **Color Blind** palettes are designed to make common ANSI roles easier to distinguish through hue and brightness. The authored color-blind palettes use orange for errors and blue for success instead of relying on red versus green. They aren’t a guarantee for every color vision difference or for applications that send their own true-color values.
+- The 100 new palettes are original Shellumi designs. The five previously bundled themes keep their original names and colors.
 - See [Keyboard Shortcuts](../reference/keyboard-shortcuts.md) for all verified registered bindings (note: macOS `Cmd+C`/`Cmd+V` copy/paste inside terminal buffers uses context/selection actions rather than overriding raw terminal `Ctrl+C` `SIGINT`).
 
 ---

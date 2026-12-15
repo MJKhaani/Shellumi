@@ -55,7 +55,8 @@ pub(super) struct DesktopUi {
     pub settings_section: &'static str,
     pub settings_search: Entity<TextInput>,
     pub settings_font_menu: bool,
-    pub settings_theme_menu: bool,
+    pub theme_gallery_category: Option<shellumi_storage::desktop::TerminalThemeCategory>,
+    pub theme_gallery_focus: crate::ui::terminal_theme_gallery::GalleryFocus,
     pub settings_scheme_menu: bool,
     pub settings_log_level_menu: bool,
     pub settings_shell_menu: bool,
@@ -167,7 +168,8 @@ impl DesktopUi {
             settings_section: "General",
             settings_search,
             settings_font_menu: false,
-            settings_theme_menu: false,
+            theme_gallery_category: None,
+            theme_gallery_focus: crate::ui::terminal_theme_gallery::GalleryFocus::new(cx),
             settings_scheme_menu: false,
             settings_log_level_menu: false,
             settings_shell_menu: false,
@@ -517,7 +519,6 @@ impl Shellumi {
         self.desktop.key_review = Default::default();
         self.desktop.fido_enrollment_scope = None;
         self.desktop.settings_font_menu = false;
-        self.desktop.settings_theme_menu = false;
         self.desktop.settings_scheme_menu = false;
         self.desktop.settings_log_level_menu = false;
         self.desktop.settings_shell_menu = false;
@@ -1076,9 +1077,21 @@ impl Shellumi {
         cx.notify();
     }
 
+    pub(crate) fn browse_terminal_theme_category(
+        &mut self,
+        category: shellumi_storage::desktop::TerminalThemeCategory,
+        cx: &mut Context<Self>,
+    ) {
+        self.desktop.theme_gallery_category = Some(category);
+        self.desktop.settings_font_menu = false;
+        self.desktop.settings_shell_menu = false;
+        cx.notify();
+    }
+
     pub(crate) fn set_terminal_theme(&mut self, theme: TerminalTheme, cx: &mut Context<Self>) {
-        self.desktop.settings_theme_menu = false;
-        if self.desktop.busy {
+        self.desktop.settings_font_menu = false;
+        self.desktop.settings_shell_menu = false;
+        if self.desktop.busy || theme == self.desktop.preferences.terminal_theme {
             cx.notify();
             return;
         }

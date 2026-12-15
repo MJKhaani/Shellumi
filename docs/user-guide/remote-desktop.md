@@ -84,3 +84,7 @@ On first connection over TLS (RDP CredSSP/TLS or VNC `VeNCrypt`), Shellumi displ
 
 
 When reconnecting a saved host after disconnection or a connection error, Shellumi resolves its credentials again from the original unlocked vault. Explicitly editing credentials or recovering from rejected authentication opens the manual prompt instead. Select and unlock the original vault before retrying a saved connection.
+
+### Diagnose silent RDP playback
+
+Set **Settings → Diagnostics → Log level** to **Trace**, enable Audio Redirection for the RDP host, reconnect, and play a sound in Windows. In the Event Viewer, look for `RDP audio`: channel registration, PCM format advertisement, first valid PCM packet, output setup, native callback, and first consumed frame identify how far playback got. The last marker confirms the local audio callback received a frame, not that the speakers were audible. Repeated queue problems are summarized rather than logged per packet. The diagnostics do not include audio samples. Restore your usual log level after collecting the trace.

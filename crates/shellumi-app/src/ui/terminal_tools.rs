@@ -4,11 +4,11 @@ use crate::{
     theme::{rgb, MacTheme},
     SessionKind, SessionTab, Shellumi, TerminalPane, MONOSPACE_FONT,
 };
-use gpui::{div, prelude::*, px, Context, Div, ElementId, FontWeight, SharedString, Stateful};
+use gpui::{div, prelude::*, Context, Div, ElementId, FontWeight, SharedString, Stateful};
 use shellumi_core::snippet::{
     snippet_package_name, SnippetPlatform, SnippetShell, SnippetTerminalContext,
 };
-use shellumi_storage::desktop::{TerminalFont, TerminalTheme};
+use shellumi_storage::desktop::TerminalFont;
 use shellumi_terminal::shell_integration::ReportedShell;
 use shellumi_ui::components::{
     action_icon::ActionIcon,
@@ -141,51 +141,6 @@ fn section_title(value: &'static str) -> Div {
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .child(value)
-}
-
-fn theme_preview(palette: crate::terminal_theme::Palette) -> Div {
-    let chip = |color: u32, width: f32| {
-        div()
-            .w(px(width))
-            .h(px(3.0))
-            .rounded_sm()
-            .bg(gpui::rgb(color))
-    };
-    div()
-        .w(px(66.0))
-        .h(px(34.0))
-        .flex_shrink_0()
-        .rounded_md()
-        .border_1()
-        .border_color(gpui::Hsla::from(gpui::rgb(palette.foreground)).opacity(0.32))
-        .bg(gpui::rgb(palette.background))
-        .px_1p5()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap_1()
-        .child(div().flex().gap_1().child(chip(palette.foreground, 38.0)))
-        .child(
-            div()
-                .flex()
-                .gap_1()
-                .child(chip(palette.ansi[2], 24.0))
-                .child(chip(palette.ansi[4], 20.0)),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_1()
-                .child(chip(palette.ansi[6], 14.0))
-                .child(chip(palette.ansi[3], 24.0))
-                .child(
-                    div()
-                        .w(px(3.0))
-                        .h(px(6.0))
-                        .rounded_sm()
-                        .bg(gpui::rgb(palette.cursor)),
-                ),
-        )
 }
 
 fn hint(value: &'static str) -> Div {
@@ -662,6 +617,12 @@ impl Shellumi {
             .flex_col()
             .gap_1()
             .child(hint("Applies to terminals on this device."))
+            .child(crate::ui::terminal_theme_gallery::prompt_preview(
+                prefs.terminal_theme,
+                prefs.terminal_font,
+                prefs.terminal_font_size,
+                prefs.terminal_line_height_percent,
+            ))
             .child(section_title("Font"));
         for (i, font) in TerminalFont::ALL.into_iter().enumerate() {
             if crate::terminal_fonts::available(font) {
@@ -687,31 +648,24 @@ impl Shellumi {
                 cx,
             ))
             .child(section_title("Terminal theme"));
-        for (i, theme) in TerminalTheme::ALL.into_iter().enumerate() {
-            let palette = crate::terminal_theme::Palette::from(theme);
-            panel = panel.child(
-                AppButton::control(
-                    ("terminal-tool-theme", i),
-                    ButtonVariant::Ghost,
-                    ButtonSize::Sm,
-                    prefs.terminal_theme == theme,
-                )
-                .w_full()
-                .h(px(46.0))
-                .gap_2()
-                .tab_index(0)
-                .justify_start()
-                .child(theme_preview(palette))
-                .child(div().flex_1().min_w_0().text_sm().child(theme.label()))
-                .children((prefs.terminal_theme == theme).then(|| {
-                    div()
-                        .flex_shrink_0()
-                        .text_color(rgb(MacTheme::ACCENT_BLUE))
-                        .child("✓")
-                }))
-                .on_click(cx.listener(move |app, _, _, cx| app.set_terminal_theme(theme, cx))),
-            );
-        }
+        panel = panel.child(
+            crate::ui::terminal_theme_gallery::Gallery {
+                id: "terminal-tools-theme-card",
+                selected: prefs.terminal_theme,
+                category: self
+                    .desktop
+                    .theme_gallery_category
+                    .unwrap_or_else(|| prefs.terminal_theme.category()),
+                columns: 1,
+                compact: true,
+                focus: &self.desktop.theme_gallery_focus,
+                choose_category: Self::browse_terminal_theme_category,
+                choose_theme: Self::set_terminal_theme,
+                #[cfg(feature = "monitoring-acceptance")]
+                bounds: None,
+            }
+            .render(cx),
+        );
         panel
             .child(section_title("Monitoring"))
             .child(self.terminal_visual_stepper(

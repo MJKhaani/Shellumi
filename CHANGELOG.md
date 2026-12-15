@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased — next-release
+- Add a categorized terminal-palette gallery with a pinned Settings live prompt preview; preserve existing palette choices.
+- Trace RDP channel setup, first PCM, and local audio output milestones without recording audio samples.
 - Run SSH port forwards as window-owned background workers, with listener state, redacted logs, and stop-before-vault-switch and delete behavior.
 - Add experimental JumpServer discovery and reviewed SSH/RDP import, including account usage, group identities, and JumpServer OTP confirmation.
 - Add an update dialog with release notes, cancellable verified downloads, deferred restart, and platform-specific installer handoff.

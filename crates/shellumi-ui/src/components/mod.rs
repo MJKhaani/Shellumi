@@ -5,6 +5,7 @@ pub mod inspector_shell;
 pub mod inventory_toolbar;
 pub mod notice;
 pub mod page_tabs;
+pub mod palette_card;
 pub mod popover;
 pub mod range_slider;
 pub mod safety_alert;

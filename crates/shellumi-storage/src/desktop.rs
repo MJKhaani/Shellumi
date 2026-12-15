@@ -5,37 +5,9 @@ use shellumi_core::snippet::SnippetPackageRecord;
 use shellumi_core::{Snippet, WorkspaceSession};
 use std::path::{Path, PathBuf};
 
-/// Independent terminal color schemes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TerminalTheme {
-    #[default]
-    Shellumi,
-    Dracula,
-    Nord,
-    SolarizedDark,
-    SolarizedLight,
-}
-
-impl TerminalTheme {
-    pub const ALL: [Self; 5] = [
-        Self::Shellumi,
-        Self::Dracula,
-        Self::Nord,
-        Self::SolarizedDark,
-        Self::SolarizedLight,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Shellumi => "Shellumi Dark",
-            Self::Dracula => "Dracula",
-            Self::Nord => "Nord",
-            Self::SolarizedDark => "Solarized Dark",
-            Self::SolarizedLight => "Solarized Light",
-        }
-    }
-}
+#[path = "terminal_theme_catalog.rs"]
+mod terminal_theme_catalog;
+pub use terminal_theme_catalog::{TerminalTheme, TerminalThemeCategory, TerminalThemeColors};
 
 /// Terminal families have stable serialized identifiers, not platform-dependent names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -195,8 +195,15 @@ impl RdpClientConfig {
             });
         }
 
+        tracing::trace!(
+            audio_requested = self.enable_audio,
+            playback_control_present = sound_control.is_some(),
+            event_sink_present = worker_tx.is_some(),
+            "RDP audio evaluating playback channel configuration"
+        );
         if self.enable_audio {
             if let (Some(ctrl), Some(tx)) = (sound_control, worker_tx.as_ref()) {
+                tracing::trace!("RDP audio registering RDPSND playback channel");
                 let ctrl_clone = ctrl.clone();
                 let tx_clone = tx.clone();
                 builder = builder.with_static_channel(move |_ps| {

@@ -416,6 +416,7 @@ fn build_native_output<T: cpal::SizedSample + cpal::FromSample<f32>>(
     let failed = Arc::new(AtomicBool::new(false));
     let output_failed = Arc::clone(&failed);
     let mut reported_start = false;
+    let mut reported_callback = false;
     device.build_output_stream(
         config,
         move |output: &mut [T], _| {
@@ -425,10 +426,23 @@ fn build_native_output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                 volume_control.is_muted(),
                 volume_control.volume(),
             );
+            if !reported_callback {
+                reported_callback = true;
+                trace!(
+                    output_samples = output.len(),
+                    consumed,
+                    "RDP audio first native output callback"
+                );
+            }
             // WASAPI play() queues Start asynchronously. Require the output
             // callback to consume a remote frame before reporting playback.
             if !reported_start && consumed {
                 reported_start = true;
+                trace!(
+                    muted = volume_control.is_muted(),
+                    volume = volume_control.volume(),
+                    "RDP audio native output consumed first decoded PCM frame"
+                );
                 observe_output_callback(&volume_control, &output_failed);
                 let _ = playback_events.try_send(volume_control.current_status_snapshot());
             }
@@ -462,6 +476,9 @@ pub struct ShellumiRdpsndHandler {
     control: ShellumiRdpsndControl,
     worker_tx: async_channel::Sender<SessionEvent>,
     last_status_sent: Instant,
+    queue_full: u64,
+    queue_disconnected: u64,
+    reported_muted: bool,
 }
 
 impl std::fmt::Debug for ShellumiRdpsndHandler {
@@ -484,6 +501,9 @@ impl ShellumiRdpsndHandler {
             control,
             worker_tx,
             last_status_sent: Instant::now() - AUDIO_STATUS_THROTTLE,
+            queue_full: 0,
+            queue_disconnected: 0,
+            reported_muted: false,
         }
     }
 
@@ -498,6 +518,7 @@ impl ShellumiRdpsndHandler {
             playback.close();
         }
         self.tried_playback = false;
+        self.reported_muted = false;
         self.current_format = None;
         self.control.set_active(false);
     }
@@ -515,6 +536,10 @@ impl RdpsndClientHandler for ShellumiRdpsndHandler {
     }
 
     fn get_formats(&self) -> &[AudioFormat] {
+        trace!(
+            format_count = PCM_FORMATS.len(),
+            "RDP audio advertising supported PCM formats"
+        );
         &PCM_FORMATS
     }
 
@@ -537,6 +562,13 @@ impl RdpsndClientHandler for ShellumiRdpsndHandler {
         if self.current_format != Some(format_no) {
             self.close_output();
             self.current_format = Some(format_no);
+            trace!(
+                format_no,
+                sample_rate = format.n_samples_per_sec,
+                channels = format.n_channels,
+                bits_per_sample = format.bits_per_sample,
+                "RDP audio received first valid PCM packet for selected format"
+            );
             self.control
                 .set_negotiated_format("PCM", format.n_samples_per_sec, format.n_channels);
             self.last_status_sent = Instant::now() - AUDIO_STATUS_THROTTLE;
@@ -545,17 +577,39 @@ impl RdpsndClientHandler for ShellumiRdpsndHandler {
         // A muted session need not open an output device; unmuting lets the next wave start it.
         if !self.tried_playback && !self.control.is_muted() {
             self.tried_playback = true;
+            trace!("RDP audio starting native playback worker");
             match NativePlayback::spawn(format, self.control.clone(), self.worker_tx.clone()) {
                 Ok(playback) => self.playback = Some(playback),
                 Err(error) => warn!(%error, "Could not start RDP audio playback worker"),
             }
         }
+        if !self.tried_playback && !self.reported_muted && self.control.is_muted() {
+            self.reported_muted = true;
+            trace!("RDP audio received PCM but is waiting for local unmute");
+        }
         if let Some(playback) = &self.playback {
             // Keep the RDP worker responsive if the local device is slow or fails.
-            let _ = playback.samples.try_send(data.into_owned());
+            match playback.samples.try_send(data.into_owned()) {
+                Ok(()) => {}
+                Err(mpsc::TrySendError::Full(_)) => {
+                    self.queue_full = self.queue_full.saturating_add(1)
+                }
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    self.queue_disconnected = self.queue_disconnected.saturating_add(1)
+                }
+            }
         }
         if self.last_status_sent.elapsed() >= AUDIO_STATUS_THROTTLE {
             self.last_status_sent = Instant::now();
+            if self.queue_full != 0 || self.queue_disconnected != 0 {
+                let full = std::mem::take(&mut self.queue_full);
+                let disconnected = std::mem::take(&mut self.queue_disconnected);
+                trace!(
+                    full,
+                    disconnected,
+                    "RDP audio dropped packets at native output queue"
+                );
+            }
             self.publish_status();
         }
     }

@@ -110,12 +110,12 @@ pub struct SetupWizardView {
     theme_preview_revision: usize,
     previous_theme_preview: Option<shellumi_ui::theme::AppScheme>,
     monitoring_focus: [gpui::FocusHandle; 4],
-    terminal_theme_focus: [gpui::FocusHandle; 5],
+    terminal_gallery_category: Option<shellumi_storage::desktop::TerminalThemeCategory>,
+    terminal_gallery_focus: crate::ui::terminal_theme_gallery::GalleryFocus,
     content_scroll_page: Option<WizardPage>,
     content_scroll: gpui::ScrollHandle,
     #[cfg(feature = "monitoring-acceptance")]
-    terminal_choice_bounds:
-        std::rc::Rc<std::cell::RefCell<[Option<gpui::Bounds<gpui::Pixels>>; 5]>>,
+    terminal_choice_bounds: crate::ui::terminal_theme_gallery::CardBounds,
     ssh_key_review: WizardKeyReview,
 }
 
@@ -248,11 +248,15 @@ impl SetupWizardView {
             theme_preview_revision: 0,
             previous_theme_preview: None,
             monitoring_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-            terminal_theme_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            terminal_gallery_category: None,
+            terminal_gallery_focus: crate::ui::terminal_theme_gallery::GalleryFocus::new(cx),
             content_scroll_page: None,
             content_scroll: gpui::ScrollHandle::new(),
             #[cfg(feature = "monitoring-acceptance")]
-            terminal_choice_bounds: Default::default(),
+            terminal_choice_bounds: std::rc::Rc::new(std::cell::RefCell::new(vec![
+                None;
+                shellumi_storage::desktop::TerminalTheme::ALL.len()
+            ])),
             ssh_key_review: WizardKeyReview::default(),
         }
     }

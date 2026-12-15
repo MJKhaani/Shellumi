@@ -33,7 +33,7 @@ The following preferences are stored per vault database in `database.with_extens
 
 ## Settings Sections
 
-- **Appearance & Terminal:** Adjust UI/terminal font sizes, scrollback depth, and theme presentation.
+- **Appearance & Terminal:** Adjust UI text and colors, and try terminal palettes and fonts with a pinned live prompt.
 - **Shell Integration:** Select Zsh, Bash, or Fish under **Set up a shell hook**, then choose **Copy setup command** or **Preview script**. Scroll down for prompt markers, password prompt samples, and offline autocomplete examples on the same page. The Command Palette action **Open Shell Integration Settings** opens this page directly; use it from an active terminal to inspect that pane's prompt markers. Nothing is installed automatically.
 - **About Shellumi:** Find the installed version and build, **What's New**, and project links under **System**. Choose a bundled license under **Licenses and notices** to read or copy its text. The menu opens over the page without moving the text. The application menu's **About Shellumi** action opens the same category.
 - **Connections & Security:** Review TOFU host-key policy (always enforced) and OS credential-store status.
@@ -53,7 +53,7 @@ The active-vault preference file is still the persistence authority in this incr
 
 ### Navigation, terminal themes and Google Drive
 
-Overview is the default for new preference files; explicit existing Hosts preferences are retained. Overview and Workspaces are available in both sidebar modes. Settings has icon navigation, groups and cards. Terminal themes include Shellumi Dark, Dracula, Nord and Solarized Dark/Light; these apply to live terminal rendering independently of application colors. About Shellumi contains third-party font notices.
+Overview is the default for new preference files; explicit existing Hosts preferences are retained. Overview and Workspaces are available in both sidebar modes. Settings has icon navigation, groups and cards. The Terminal theme gallery has Dark and Light categories, each with standard, Dimmed, High Contrast, Color Blind, and Legacy choices. Each category contains at least ten palettes. The prompt preview stays pinned above the Terminal settings while you browse. The original Shellumi Dark, Dracula, Nord and Solarized Dark/Light choices remain available; switching palettes updates open terminals independently of the application theme. About Shellumi contains third-party font notices.
 
 In Settings → Synchronization → Google Drive, select Connect / Reauthenticate. Official builds use packaged credentials; self-built clients can expand Custom OAuth configuration. Authentication uses the system browser and secure credential store without rerunning onboarding. It does not change vault synchronization consent. Live Google OAuth and native rendering acceptance remain NOT TESTED.
 

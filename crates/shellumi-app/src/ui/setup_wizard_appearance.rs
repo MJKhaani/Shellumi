@@ -1,9 +1,8 @@
 //! Device-local setup appearance draft and semantic theme previews.
 use super::{SetupWizardView, WizardPage};
 use crate::app_appearance::{load_device_preferences, SetupAppearanceChanges};
-use crate::terminal_theme::Palette;
 use gpui::{div, prelude::*, px, Context, Div, FontWeight};
-use shellumi_storage::desktop::{TerminalFont, TerminalTheme};
+use shellumi_storage::desktop::{TerminalFont, TerminalTheme, TerminalThemeCategory};
 use shellumi_ui::{
     components::{
         button::{AppButton, ButtonSize, ButtonVariant},
@@ -223,6 +222,15 @@ impl SetupWizardView {
         }
     }
 
+    fn choose_terminal_category(
+        &mut self,
+        category: TerminalThemeCategory,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal_gallery_category = Some(category);
+        cx.notify();
+    }
+
     fn choose_terminal_theme(&mut self, terminal: TerminalTheme, cx: &mut Context<Self>) {
         if let AppearanceState::Ready { draft, .. } = &mut self.appearance {
             draft.terminal = terminal;
@@ -254,6 +262,12 @@ impl SetupWizardView {
             }
         };
 
+        page = page.child(crate::ui::terminal_theme_gallery::prompt_preview(
+            draft.terminal,
+            TerminalFont::default(),
+            14,
+            150,
+        ));
         let mut schemes = div()
             .w_full()
             .flex()
@@ -295,51 +309,6 @@ impl SetupWizardView {
         }
         page = page.child(schemes);
 
-        let mut terminals = div().w_full().min_w_0().flex().flex_wrap().gap_2();
-        for (i, terminal) in TerminalTheme::ALL.into_iter().enumerate() {
-            let selected = terminal == draft.terminal;
-            let option = AppButton::control(
-                ("wizard-terminal-theme", i),
-                ButtonVariant::Secondary,
-                ButtonSize::Sm,
-                selected,
-            )
-            .relative()
-            .track_focus(&self.terminal_theme_focus[i])
-            .child(terminal.label())
-            // Keep the checkmark's space in every state so selecting a
-            // terminal theme never rearranges the wrapped buttons.
-            .child(
-                div()
-                    .w(px(12.0))
-                    .flex_shrink_0()
-                    .text_center()
-                    .opacity(if selected { 1.0 } else { 0.0 })
-                    .child("✓"),
-            )
-            .on_click(cx.listener(move |view, _, _, cx| view.choose_terminal_theme(terminal, cx)))
-            .on_key_down(cx.listener(
-                move |view, event: &gpui::KeyDownEvent, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "space" | "enter") && !event.is_held {
-                        view.choose_terminal_theme(terminal, cx);
-                        cx.stop_propagation();
-                    }
-                },
-            ));
-            #[cfg(feature = "monitoring-acceptance")]
-            let option = {
-                let bounds = self.terminal_choice_bounds.clone();
-                option.child(
-                    gpui::canvas(
-                        move |rect, _, _| bounds.borrow_mut()[i] = Some(rect),
-                        |_, (), _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-            };
-            terminals = terminals.child(option);
-        }
         page.child(
             div()
                 .w_full()
@@ -348,8 +317,23 @@ impl SetupWizardView {
                 .flex_col()
                 .gap_2()
                 .child(section_label("Terminal style"))
-                .child(terminals)
-                .child(terminal_preview(draft.terminal)),
+                .child(
+                    crate::ui::terminal_theme_gallery::Gallery {
+                        id: "wizard-terminal-theme",
+                        selected: draft.terminal,
+                        category: self
+                            .terminal_gallery_category
+                            .unwrap_or_else(|| draft.terminal.category()),
+                        columns: 2,
+                        compact: false,
+                        focus: &self.terminal_gallery_focus,
+                        choose_category: Self::choose_terminal_category,
+                        choose_theme: Self::choose_terminal_theme,
+                        #[cfg(feature = "monitoring-acceptance")]
+                        bounds: Some(&self.terminal_choice_bounds),
+                    }
+                    .render(cx),
+                ),
         )
     }
 
@@ -495,42 +479,6 @@ fn theme_preview(scheme: AppScheme) -> Div {
                     .bg(scheme.preview_color(Theme::TEXT_SECONDARY)),
             ),
     )
-}
-
-fn terminal_preview(terminal: TerminalTheme) -> Div {
-    let palette = Palette::from(terminal);
-    let mut colors = div().flex().items_center().gap_1p5();
-    for color in &palette.ansi[1..=6] {
-        colors = colors.child(
-            div()
-                .w(px(10.0))
-                .h(px(5.0))
-                .rounded_sm()
-                .bg(gpui::rgb(*color)),
-        );
-    }
-    div()
-        .w_full()
-        .min_w_0()
-        .rounded_md()
-        .p_3()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .bg(gpui::rgb(palette.background))
-        .text_color(gpui::rgb(palette.foreground))
-        .font_family(crate::terminal_fonts::effective(TerminalFont::default()))
-        .text_xs()
-        .child(colors)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child("ops@switch  $ show status")
-                .child(div().w(px(7.0)).h(px(12.0)).bg(gpui::rgb(palette.cursor))),
-        )
-        .child("Link status    Up")
 }
 
 #[cfg(test)]

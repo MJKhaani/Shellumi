@@ -59,6 +59,17 @@ impl From<TerminalTheme> for Palette {
                     ],
                 }
             }
+            authored => {
+                let colors = authored.authored_colors().unwrap_or_else(|| {
+                    unreachable!("every non-legacy built-in has authored palette data")
+                });
+                Self {
+                    background: colors.background,
+                    foreground: colors.foreground,
+                    cursor: colors.cursor,
+                    ansi: colors.ansi,
+                }
+            }
         }
     }
 }
