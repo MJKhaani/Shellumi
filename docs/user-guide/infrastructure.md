@@ -158,6 +158,10 @@ require verified HTTPS (install your private CA if needed). **Skip TLS
 verification once** is available only for token-based inventory; it never
 permits password retrieval.
 
+The setup, credential review, and asset selection use the same compact
+column. Authentication switches stay next to their labels. The review lists
+scroll separately and keep the main action for each row in the same column.
+
 1. Read inventory and review each account's asset usage. Linked template
    accounts are listed together; the count is the number of distinct eligible
    assets. **Create group identity** assigns a reusable password identity to a

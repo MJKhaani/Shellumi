@@ -1516,16 +1516,20 @@ impl Shellumi {
         if let Some(state) = panel.jumpserver.as_ref() {
             return div()
                 .w_full()
+                .max_w(px(jumpserver::JUMPSERVER_WIDTH))
                 .min_w_0()
                 .flex_1()
                 .flex()
                 .flex_col()
                 .min_h_0()
                 .gap_3()
-                .child(discovery_section_title(
-                    "Connect to a source",
-                    "Read JumpServer assets and accounts without importing anything.",
-                ))
+                .child(
+                    discovery_section_title(
+                        "Connect to a source",
+                        "Read JumpServer assets and accounts without importing anything.",
+                    )
+                    .flex_shrink_0(),
+                )
                 .child(source_picker.flex_shrink_0())
                 .child(self.render_jumpserver(panel, state, cx));
         }
@@ -2987,6 +2991,7 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
             window.remove_window();
         })
         .unwrap();
+    jumpserver::verify_jumpserver_geometry(cx);
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Keep JumpServer discovery controls in a compact column with aligned credential and asset actions.
 - Use one compact, masked OTP input with visually grouped digits for JumpServer sign-in and password confirmation.
 - Detect JumpServer product versions after sign-in and OTP, with a manual fallback and 3.10 LTS compatibility.
 - Enable the Win32 threading definitions required by the tunnel supervisor in standalone Windows builds.

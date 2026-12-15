@@ -278,14 +278,7 @@ pub fn toggle_switch(
     enabled: bool,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    let bg_color = if enabled {
-        crate::theme::accent_blue()
-    } else {
-        rgb(ShellumiTheme::SEPARATOR)
-    };
-
-    let circle_margin = if enabled { px(18.0) } else { px(2.0) };
-
+    let contrast_label = switch_label(label).flex_1();
     div()
         .id(id)
         .w_full()
@@ -295,31 +288,61 @@ pub fn toggle_switch(
         .gap_2()
         .justify_between()
         .py_1()
+        .child(contrast_label)
+        .child(switch_indicator(enabled))
+}
+
+/// An inline switch with its label beside it, for bounded forms.
+pub fn inline_toggle_switch(
+    id: impl Into<ElementId>,
+    enabled: bool,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let mut row = div()
+        .id(id)
+        .min_w_0()
+        .max_w_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .py_1()
+        .cursor_pointer()
+        .child(switch_indicator(enabled))
+        .child(switch_label(label));
+    row.style().align_self = Some(gpui::AlignSelf::FlexStart);
+    row
+}
+
+fn switch_label(label: impl Into<SharedString>) -> Div {
+    div()
+        .min_w_0()
+        .text_sm()
+        .text_color(text_primary())
+        .child(label.into())
+}
+
+fn switch_indicator(enabled: bool) -> Div {
+    let bg_color = if enabled {
+        crate::theme::accent_blue()
+    } else {
+        rgb(ShellumiTheme::SEPARATOR)
+    };
+    let circle_margin = if enabled { px(18.0) } else { px(2.0) };
+    div()
+        .w(px(38.0))
+        .h(px(22.0))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(bg_color)
+        .flex()
+        .items_center()
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .text_color(text_primary())
-                .child(label.into()),
-        )
-        .child(
-            div()
-                .w(px(38.0))
-                .h(px(22.0))
-                .flex_shrink_0()
+                .w(px(18.0))
+                .h(px(18.0))
                 .rounded_full()
-                .bg(bg_color)
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .w(px(18.0))
-                        .h(px(18.0))
-                        .rounded_full()
-                        .bg(rgb(0xffffff))
-                        .ml(circle_margin),
-                ),
+                .bg(rgb(0xffffff))
+                .ml(circle_margin),
         )
 }
 

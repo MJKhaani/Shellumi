@@ -4,8 +4,55 @@ use crate::ui::components::otp::Otp;
 use shellumi_core::infrastructure::jumpserver::{
     sign_in, Account, CopyError, ImportHost, Inventory, LoginChallenge, Release, SignIn, Source,
 };
+use shellumi_ui::components::form::inline_toggle_switch;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
+
+pub(super) const JUMPSERVER_WIDTH: f32 = 780.0;
+const JUMPSERVER_FIELD_WIDTH: f32 = 480.0;
+const JUMPSERVER_ACTION_WIDTH: f32 = 154.0;
+
+fn jumpserver_field() -> Div {
+    div()
+        .w_full()
+        .max_w(px(JUMPSERVER_FIELD_WIDTH))
+        .flex_shrink_0()
+}
+
+fn jumpserver_review_row() -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .h(px(48.0))
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .border_b_1()
+        .border_color(rgb(MacTheme::SEPARATOR))
+}
+
+fn jumpserver_row_label(title: String, detail: String) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_xs()
+                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child(detail),
+        )
+}
 
 #[derive(Clone, Copy)]
 struct Pick {
@@ -28,6 +75,7 @@ pub(super) struct State {
     tls_exception: Option<String>,
     private_token: bool,
     inventory: Option<Inventory>,
+    credential_asset_names: HashMap<String, String>,
     source: Option<Source>,
     reviewing_assets: bool,
     fetch_passwords: bool,
@@ -37,9 +85,58 @@ pub(super) struct State {
     passwords: HashMap<Uuid, SecretString>,
     editing: Option<usize>,
     ask: HashSet<Uuid>,
+    #[cfg(feature = "monitoring-acceptance")]
+    layout: LayoutProbe,
+}
+
+#[cfg(feature = "monitoring-acceptance")]
+#[derive(Default)]
+struct LayoutProbe {
+    token_switch: gpui::ScrollHandle,
+    review_list: gpui::ScrollHandle,
+    action: [gpui::ScrollHandle; 2],
 }
 
 impl State {
+    fn auth_mode_switch(&self) -> gpui::Stateful<Div> {
+        let control = inline_toggle_switch(
+            "jumpserver-use-token",
+            self.use_token,
+            "Use an API token instead",
+        );
+        #[cfg(feature = "monitoring-acceptance")]
+        let control = control.track_scroll(&self.layout.token_switch);
+        control
+    }
+
+    fn review_list(&self) -> gpui::Stateful<Div> {
+        let review = div()
+            .id("jumpserver-review-list")
+            .w_full()
+            .flex_1()
+            .min_h(px(112.0))
+            .overflow_hidden()
+            .border_1()
+            .rounded_md()
+            .border_color(rgb(MacTheme::SEPARATOR))
+            .bg(rgb(MacTheme::SURFACE));
+        #[cfg(feature = "monitoring-acceptance")]
+        let review = review.track_scroll(&self.layout.review_list);
+        review
+    }
+
+    fn row_action(&self, index: usize) -> gpui::Stateful<Div> {
+        let action = div()
+            .id(("jumpserver-row-action", index))
+            .w(px(JUMPSERVER_ACTION_WIDTH))
+            .flex_shrink_0();
+        #[cfg(feature = "monitoring-acceptance")]
+        let action = action.when_some(self.layout.action.get(index), |action, bounds| {
+            action.track_scroll(bounds)
+        });
+        action
+    }
+
     pub(super) fn endpoint_changed(&mut self, value: &str) {
         if self.reviewed_endpoint != value {
             self.reviewed_endpoint = value.to_owned();
@@ -75,6 +172,7 @@ impl State {
             tls_exception: None,
             private_token: false,
             inventory: None,
+            credential_asset_names: HashMap::new(),
             source: None,
             reviewing_assets: false,
             fetch_passwords: false,
@@ -84,6 +182,8 @@ impl State {
             passwords: HashMap::new(),
             editing: None,
             ask: HashSet::new(),
+            #[cfg(feature = "monitoring-acceptance")]
+            layout: LayoutProbe::default(),
         }
     }
 }
@@ -231,6 +331,27 @@ impl Shellumi {
                         state.ask_release = false;
                         state.release = Some(release);
                         state.source = Some(*source);
+                        let single_use: HashSet<_> = inventory
+                            .credentials
+                            .iter()
+                            .filter(|credential| credential.usage == 1)
+                            .map(|credential| credential.key.as_str())
+                            .collect();
+                        state.credential_asset_names = inventory
+                            .assets
+                            .iter()
+                            .flat_map(|asset| {
+                                asset
+                                    .accounts
+                                    .iter()
+                                    .filter(|account| {
+                                        single_use.contains(account.credential_key.as_str())
+                                    })
+                                    .map(|account| {
+                                        (account.credential_key.clone(), asset.name.clone())
+                                    })
+                            })
+                            .collect();
                         state.inventory = Some(inventory);
                         panel.secret.update(cx, |input, cx| input.set_value("", cx));
                     }
@@ -492,7 +613,8 @@ impl Shellumi {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .gap_3();
+            .gap_3()
+            .overflow_y_scroll();
         if let Some(error) = &panel.issue {
             view = view.child(self.discovery_error_label(error.clone(), cx));
         }
@@ -530,12 +652,12 @@ impl Shellumi {
         let Some(inventory) = &state.inventory else {
             let endpoint = panel.endpoint.read(cx).value();
             let skip = state.tls_exception.as_deref() == Some(endpoint);
-            return view.overflow_y_scroll()
+            return view
                 .when(state.source.is_none() && state.login_challenge.is_none(), |view| view
-                    .child(div().w_full().max_w(px(1000.0)).child(
+                    .child(jumpserver_field().child(
                         TextField::new("JumpServer HTTPS origin", panel.endpoint.clone()).required(true),
                     ))
-                    .child(div().flex().flex_wrap().max_w(px(1000.0)).gap_3()
+                    .child(div().w_full().flex_shrink_0().flex().flex_wrap().gap_3()
                         .child(div().flex_1().min_w(px(190.0)).child(
                             TextField::new("Organization UUID (optional)", state.organization.clone()),
                         ))
@@ -548,7 +670,7 @@ impl Shellumi {
                                 panel.secret.clone(),
                             ).required(true),
                         )))
-                    .child(toggle_switch("jumpserver-use-token", state.use_token, "Use an API token instead").on_click(cx.listener(|app, _, _, cx| {
+                    .child(state.auth_mode_switch().on_click(cx.listener(|app, _, _, cx| {
                         let Some(panel) = app.discovery_mut() else { return; };
                         let Some(state) = &mut panel.jumpserver else { return; };
                         state.use_token = !state.use_token;
@@ -556,11 +678,11 @@ impl Shellumi {
                         panel.secret.update(cx, |input, cx| input.clear_secret(cx));
                         cx.notify();
                     }))))
-                .when(state.use_token && state.source.is_none(), |view| view
-                    .child(toggle_switch("jumpserver-private-token", state.private_token, "Use private token instead of Bearer").on_click(cx.listener(|app, _, _, cx| {
+                .when(state.use_token && state.source.is_none() && state.login_challenge.is_none(), |view| view
+                    .child(inline_toggle_switch("jumpserver-private-token", state.private_token, "Use private token instead of Bearer").on_click(cx.listener(|app, _, _, cx| {
                         if let Some(state) = app.jump_state_mut() { state.private_token = !state.private_token; cx.notify(); }
                     })))
-                    .child(toggle_switch("jumpserver-skip-tls", skip, "Skip TLS verification once").on_click(cx.listener(|app, _, _, cx| {
+                    .child(inline_toggle_switch("jumpserver-skip-tls", skip, "Skip TLS verification once").on_click(cx.listener(|app, _, _, cx| {
                         let Some(panel) = app.discovery_mut() else { return; };
                         let typed = panel.endpoint.read(cx).value().to_owned();
                         if https_origin_key(typed.trim(),443).is_none() { return app.discovery_error("Enter the JumpServer HTTPS origin first.", cx); }
@@ -579,7 +701,7 @@ impl Shellumi {
                             if let Some(state) = app.jump_state_mut() { state.release = Some(release); cx.notify(); }
                         }))
                 }))))
-                .child(div().flex().flex_wrap().items_center().gap_2().child(
+                .child(div().flex().flex_shrink_0().flex_wrap().items_center().gap_2().child(
                     AppButton::new("jumpserver-read",
                         if state.login_challenge.is_some() { "Verify code" }
                         else if skip { "Read without TLS verification" }
@@ -607,15 +729,22 @@ impl Shellumi {
                     )
                 });
         };
-        if inventory.asset_repeats.were_found() || inventory.account_repeats.were_found() {
+        let asset_conflicts = inventory.asset_repeats.conflicting;
+        let account_conflicts = inventory.account_repeats.conflicting;
+        if asset_conflicts != 0 || account_conflicts != 0 {
             view = view.child(div().flex_shrink_0().child(notice_card(
                 NoticeKind::Warning,
                 None,
-                format!(
-                    "JumpServer returned repeated IDs. Matching copies were combined. Conflicting records omitted: {} assets, {} accounts. The preview may be incomplete.",
-                    inventory.asset_repeats.conflicting, inventory.account_repeats.conflicting,
-                ),
+                format!("Conflicting records omitted: {asset_conflicts} assets, {account_conflicts} accounts. The preview may be incomplete."),
             )));
+        } else if inventory.asset_repeats.were_found() || inventory.account_repeats.were_found() {
+            view = view.child(
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                    .child("Repeated copies were combined. The preview may be incomplete."),
+            );
         }
         let weak = cx.entity().downgrade();
         let id = panel.id;
@@ -638,49 +767,51 @@ impl Shellumi {
                             .filter_map(|i| {
                                 let credential = inventory.credentials.get(i)?;
                                 let bucket = credential.key.clone();
-                                Some(
+                                let detail = if let Some(asset) =
+                                    state.credential_asset_names.get(&bucket)
+                                {
+                                    format!("{} · {asset}", credential.username)
+                                } else if credential.usage == 1 {
+                                    format!("{} · 1 asset", credential.username)
+                                } else {
+                                    format!("{} · {} assets", credential.username, credential.usage)
+                                };
+                                let action = if credential.password {
+                                    AppButton::control(
+                                        ("jumpserver-share", i),
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                        state.shared.contains(&bucket),
+                                    )
+                                    .w_full()
+                                    .child(if state.shared.contains(&bucket) {
+                                        "Group identity ✓"
+                                    } else {
+                                        "Create group identity"
+                                    })
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        if let Some(state) = app.jump_state_mut() {
+                                            if !state.shared.remove(&bucket) {
+                                                state.shared.insert(bucket.clone());
+                                            }
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .into_any_element()
+                                } else {
                                     div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_3()
-                                        .px_3()
-                                        .h(px(46.0))
-                                        .child(div().flex_1().min_w_0().truncate().text_sm().child(
-                                            format!(
-                                                "{} · {} · {} assets",
-                                                credential.label,
-                                                credential.username,
-                                                credential.usage
-                                            ),
+                                        .text_xs()
+                                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                        .child("Not a password account")
+                                        .into_any_element()
+                                };
+                                Some(
+                                    jumpserver_review_row()
+                                        .child(jumpserver_row_label(
+                                            credential.label.clone(),
+                                            detail,
                                         ))
-                                        .child(if credential.password {
-                                            AppButton::control(
-                                                ("jumpserver-share", i),
-                                                ButtonVariant::Secondary,
-                                                ButtonSize::Sm,
-                                                state.shared.contains(&bucket),
-                                            )
-                                            .child(if state.shared.contains(&bucket) {
-                                                "Group identity ✓"
-                                            } else {
-                                                "Create group identity"
-                                            })
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                if let Some(state) = app.jump_state_mut() {
-                                                    if !state.shared.remove(&bucket) {
-                                                        state.shared.insert(bucket.clone());
-                                                    }
-                                                    cx.notify();
-                                                }
-                                            }))
-                                            .into_any_element()
-                                        } else {
-                                            AppButton::disabled(
-                                                "Not a password account",
-                                                ButtonSize::Sm,
-                                            )
-                                            .into_any_element()
-                                        }),
+                                        .child(state.row_action(i).child(action)),
                                 )
                             })
                             .collect()
@@ -693,8 +824,12 @@ impl Shellumi {
                 .child(format!("JumpServer {} · {} accounts or template groups · {} eligible assets",
                     state.release.map(Release::label).unwrap_or(""),
                     inventory.credentials.len(), inventory.assets.len()))
-                .child(div().flex_1().min_h_0().overflow_hidden().child(list))
-                .child(div().flex().gap_2().child(self.jump_restart_button(cx))
+                .child(state.review_list().child(if inventory.credentials.is_empty() {
+                    div().p_3().text_sm().child("No credentials were returned.").into_any_element()
+                } else {
+                    list.into_any_element()
+                }))
+                .child(div().flex().flex_shrink_0().flex_wrap().items_center().gap_2().child(self.jump_restart_button(cx))
                     .child(AppButton::new("jumpserver-review-assets", "Choose assets", ButtonVariant::Primary)
                         .on_click(cx.listener(|app,_,_,cx| {
                             if let Some(state) = app.jump_state_mut() { state.reviewing_assets = true; cx.notify(); }
@@ -713,7 +848,8 @@ impl Shellumi {
             })
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
-        let list = gpui::uniform_list("jumpserver-assets", visible.len(), move |range, _, cx| {
+        let visible_count = visible.len();
+        let list = gpui::uniform_list("jumpserver-assets", visible_count, move |range, _, cx| {
             weak.update(cx, |app, cx| {
                 let Some(panel) = app.discovery_mut().filter(|p| p.id == id) else {
                     return Vec::new();
@@ -746,51 +882,51 @@ impl Shellumi {
                             |account| account.name.clone(),
                         );
                         Some(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_3()
-                                .h(px(44.0))
+                            jumpserver_review_row()
                                 .child(
-                                    AppButton::control(
-                                        ("jumpserver-asset-select", index),
-                                        ButtonVariant::Secondary,
-                                        ButtonSize::Sm,
-                                        selected,
-                                    )
-                                    .child(if selected { "Selected" } else { "Select" })
-                                    .on_click(cx.listener(
-                                        move |app, _, _, cx| app.jump_toggle_asset(index, cx),
-                                    )),
+                                    div().w(px(76.0)).flex_shrink_0().child(
+                                        AppButton::control(
+                                            ("jumpserver-asset-select", index),
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                            selected,
+                                        )
+                                        .w_full()
+                                        .child(if selected { "Selected" } else { "Select" })
+                                        .on_click(
+                                            cx.listener(move |app, _, _, cx| {
+                                                app.jump_toggle_asset(index, cx)
+                                            }),
+                                        ),
+                                    ),
                                 )
+                                .child(jumpserver_row_label(
+                                    asset.name.clone(),
+                                    asset.address.clone(),
+                                ))
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_sm()
-                                        .child(format!("{} · {}", asset.name, asset.address)),
-                                )
-                                .child(
-                                    AppButton::sized(
-                                        ("jumpserver-asset-edit", index),
-                                        account_status,
-                                        ButtonVariant::Secondary,
-                                        ButtonSize::Sm,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |app, _, _, cx| {
-                                            if let Some(state) = app.jump_state_mut() {
-                                                state.editing =
-                                                    (state.editing != Some(index)).then_some(index);
-                                                state.manual.update(cx, |field, cx| {
-                                                    field.set_value("", cx)
-                                                });
-                                                cx.notify();
-                                            }
-                                        },
-                                    )),
+                                    state.row_action(position).child(
+                                        AppButton::control(
+                                            ("jumpserver-asset-edit", index),
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Sm,
+                                            state.editing == Some(index),
+                                        )
+                                        .w_full()
+                                        .child(div().min_w_0().truncate().child(account_status))
+                                        .on_click(
+                                            cx.listener(move |app, _, _, cx| {
+                                                if let Some(state) = app.jump_state_mut() {
+                                                    state.editing = (state.editing != Some(index))
+                                                        .then_some(index);
+                                                    state.manual.update(cx, |field, cx| {
+                                                        field.clear_secret(cx)
+                                                    });
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ),
+                                    ),
                                 ),
                         )
                     })
@@ -804,10 +940,12 @@ impl Shellumi {
                 "Choose assets",
                 "Choose a connection profile and one account for each host you want to import.",
             ))
-            .child(TextField::new("Filter assets", panel.filter.clone()))
+            .child(jumpserver_field().child(TextField::new("Filter assets", panel.filter.clone())))
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
+                    .flex_wrap()
                     .gap_2()
                     .items_center()
                     .child(format!("{} selected", state.selected.len()))
@@ -863,7 +1001,15 @@ impl Shellumi {
                         })),
                     ),
             )
-            .child(div().flex_1().min_h_0().overflow_hidden().child(list));
+            .child(state.review_list().child(if visible_count == 0 {
+                div()
+                    .p_3()
+                    .text_sm()
+                    .child("No assets match this view.")
+                    .into_any_element()
+            } else {
+                list.into_any_element()
+            }));
         if let Some(index) = state.editing {
             if let Some(asset) = inventory.assets.get(index) {
                 let pick = state
@@ -874,7 +1020,12 @@ impl Shellumi {
                 let mut editor = div()
                     .id("jumpserver-asset-options")
                     .max_h(px(185.0))
+                    .flex_shrink_0()
                     .overflow_y_scroll()
+                    .border_1()
+                    .rounded_md()
+                    .border_color(rgb(MacTheme::SEPARATOR))
+                    .bg(rgb(MacTheme::SURFACE))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -920,7 +1071,7 @@ impl Shellumi {
         if let Some(limitation) = self.managed_discovery_import_limitation() {
             view = view.child(notice_card(NoticeKind::Warning, None, limitation));
         }
-        view.child(TextField::new("Destination group", panel.group.clone()).required(true))
+        view.child(jumpserver_field().child(TextField::new("Destination group", panel.group.clone()).required(true)))
             .when(
                 state
                     .source
@@ -928,7 +1079,7 @@ impl Shellumi {
                     .is_some_and(Source::can_request_passwords),
                 |view| {
                     view.child(
-                        toggle_switch(
+                        inline_toggle_switch(
                             "jumpserver-fetch-passwords",
                             state.fetch_passwords,
                             "Request passwords for selected accounts",
@@ -955,6 +1106,9 @@ impl Shellumi {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .flex_shrink_0()
+                    .items_center()
                     .gap_2()
                     .child(
                         AppButton::sized(
@@ -1001,45 +1155,47 @@ impl Shellumi {
             .flex_col()
             .gap_2()
             .when(account.password, |row| {
-                row.child(PasswordField::new(
+                row.child(jumpserver_field().child(PasswordField::new(
                     "Optional password",
                     state.manual.clone(),
-                ))
+                )))
                 .child(
-                    AppButton::sized(
-                        "jumpserver-apply-password",
-                        if state.passwords.contains_key(&id) {
-                            "Replace entered password"
-                        } else {
-                            "Use entered password"
-                        },
-                        ButtonVariant::Secondary,
-                        ButtonSize::Sm,
-                    )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        let Some(state) = app.jump_state_mut() else {
-                            return;
-                        };
-                        let password = state.manual.read(cx).value();
-                        if password.len() > 4096
-                            || !shellumi_core::connection::is_askpass_secret_supported(password)
-                        {
-                            return app.discovery_error(
-                                "Enter a nonempty supported password, at most 4096 bytes.",
-                                cx,
-                            );
-                        }
-                        state
-                            .passwords
-                            .insert(id, SecretString::new(password.to_owned()));
-                        state.ask.remove(&id);
-                        state.manual.update(cx, |input, cx| input.set_value("", cx));
-                        cx.notify();
-                    })),
+                    div().flex().items_start().child(
+                        AppButton::sized(
+                            "jumpserver-apply-password",
+                            if state.passwords.contains_key(&id) {
+                                "Replace entered password"
+                            } else {
+                                "Use entered password"
+                            },
+                            ButtonVariant::Secondary,
+                            ButtonSize::Sm,
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            let Some(state) = app.jump_state_mut() else {
+                                return;
+                            };
+                            let password = state.manual.read(cx).value();
+                            if password.len() > 4096
+                                || !shellumi_core::connection::is_askpass_secret_supported(password)
+                            {
+                                return app.discovery_error(
+                                    "Enter a nonempty supported password, at most 4096 bytes.",
+                                    cx,
+                                );
+                            }
+                            state
+                                .passwords
+                                .insert(id, SecretString::new(password.to_owned()));
+                            state.ask.remove(&id);
+                            state.manual.update(cx, |input, cx| input.set_value("", cx));
+                            cx.notify();
+                        })),
+                    ),
                 )
             })
             .child(
-                toggle_switch(
+                inline_toggle_switch(
                     "jumpserver-ask-password",
                     state.ask.contains(&id),
                     "Ask when connecting for this account",
@@ -1072,4 +1228,116 @@ impl Shellumi {
             }
         }))
     }
+}
+
+#[cfg(feature = "monitoring-acceptance")]
+pub(super) fn verify_jumpserver_geometry(cx: &mut App) {
+    use gpui::{size, WindowBounds, WindowOptions};
+    use shellumi_core::infrastructure::jumpserver::{Asset, Credential};
+
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(gpui::Bounds::centered(
+                    None,
+                    size(px(1280.0), px(770.0)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+        )
+        .unwrap();
+    handle
+        .update(cx, |app, window, cx| {
+            app.hosts = HostState::Loaded(Vec::new());
+            app.open_infrastructure_tab(InfraModalTab::Managed, window, cx);
+            app.select_discovery_provider(Provider::JumpServer, cx);
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, _, cx| {
+            let state = app.jump_state_mut().unwrap();
+            let bounds = state.layout.token_switch.bounds();
+            assert!(
+                bounds.size.width > px(38.0) && bounds.size.width < px(320.0),
+                "{bounds:?}"
+            );
+            state.release = Some(Release::V4);
+            state.inventory = Some(Inventory {
+                assets: (0..20)
+                    .map(|i| Asset {
+                        id: Uuid::from_u128(i + 1),
+                        name: if i == 1 {
+                            "A very long synthetic asset name ".repeat(5)
+                        } else {
+                            format!("Asset {i}")
+                        },
+                        address: "asset.example".into(),
+                        profiles: vec![(ConnectionProtocol::Ssh, 22)],
+                        accounts: Vec::new(),
+                        icon: None,
+                    })
+                    .collect(),
+                credentials: (0..20)
+                    .map(|i| Credential {
+                        key: format!("credential-{i}"),
+                        label: if i == 1 {
+                            "A long synthetic credential name ".repeat(5)
+                        } else {
+                            format!("Account {i}")
+                        },
+                        username: "operator".into(),
+                        password: true,
+                        usage: 1,
+                    })
+                    .collect(),
+                asset_repeats: Default::default(),
+                account_repeats: Default::default(),
+            });
+            cx.notify();
+        })
+        .unwrap();
+    for assets in [false, true] {
+        handle
+            .update(cx, |app, _, cx| {
+                let state = app.jump_state_mut().unwrap();
+                state.reviewing_assets = assets;
+                state.layout.action = Default::default();
+                cx.notify();
+            })
+            .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+        handle
+            .update(cx, |app, window, _| {
+                let probe = &app.jump_state_mut().unwrap().layout;
+                let list = probe.review_list.bounds();
+                let [first, second] = probe.action.each_ref().map(gpui::ScrollHandle::bounds);
+                assert!(
+                    list.size.width <= px(JUMPSERVER_WIDTH) && list.size.width > px(350.0),
+                    "{list:?}"
+                );
+                assert!(
+                    list.size.height >= px(112.0) && list.bottom() <= window.viewport_size().height,
+                    "{list:?}"
+                );
+                assert!(
+                    first.size.width == px(JUMPSERVER_ACTION_WIDTH)
+                        && second.size.width == first.size.width
+                );
+                assert_eq!(
+                    first.origin.x, second.origin.x,
+                    "row actions must align at different label lengths"
+                );
+                assert!(first.right() <= list.right() && second.top() > first.top());
+            })
+            .unwrap();
+    }
+    handle
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    println!("JUMPSERVER_REVIEW_LAYOUT_COMPACT_AND_ALIGNED");
 }
