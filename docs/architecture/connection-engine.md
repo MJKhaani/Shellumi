@@ -80,8 +80,12 @@ subsequent discoveries. The development branch exposes the providers through a G
   data without running VMware Tools as unavailable. [VMware inventory API](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.ServiceInstance.html)
   and [guest metadata](https://developer.broadcom.com/xapis/vsphere-web-services-api/latest/vim.vm.GuestInfo.html).
 - **Proxmox VE:** Read scoped QEMU VM inventory from the explicit HTTPS API
-  endpoint. Prefer a privilege-separated API token, VM.Audit, and the
-  read-only guest-agent inventory permission on supported versions. Do not
+  endpoint. Accept a privilege-separated API token or exchange a realm-qualified
+  username and password for a temporary PVE session ticket. For modern TOTP
+  challenges, keep only the short-lived signed challenge and its original
+  client; verification sends the code without the password. No API token
+  is created. Use VM.Audit and the guest-agent inventory permission
+  (VM.GuestAgent.Audit on VE 9; VM.Monitor on VE 8). Do not
   run commands via the agent. Guest addresses may be missing, inaccessible or
   ambiguous, in which case the user may enter or choose an address in the
   preview. VM migration between nodes must not create a duplicate profile.
@@ -122,7 +126,7 @@ subsequent discoveries. The development branch exposes the providers through a G
 
 Hypervisor HTTPS verifies the management certificate and hostname by default,
 supports OS-trusted private CAs, and does not follow redirects. Only the
-VMware Discovery forms (vCenter and standalone ESXi) can request a one-attempt certificate exception for
+Proxmox and VMware Discovery forms (vCenter and standalone ESXi) can request a one-attempt certificate exception for
 the exact reviewed origin; the client still uses direct HTTPS, but the
 server identity is not verified. Keep management passwords or tokens separate from guest
 identities. The source credentials are operation-scoped and never written to

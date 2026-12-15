@@ -73,16 +73,25 @@ key**, and then choose **Read neighbor** again. Changed keys stay blocked.
 No neighbors are contacted or trusted automatically.
 
 For ESXi or vCenter use the HTTPS management origin and a scoped read-only
-account. Proxmox requires a privilege-separated API token. Use the server's
-certificate hostname and trust its certificate chain in the OS, including
-your private CA if needed. For vCenter and standalone ESXi, enter the HTTPS origin and select
-**Skip TLS verification once**, then **Read VM inventory without verification**.
-This exception clears after each attempt or endpoint/provider change.
-An intermediary could intercept the management password while verification is
-off. Prefer installing the trusted CA. If VMware discovery fails, the error
+account. For Proxmox VE, enter its HTTPS management origin (default port
+8006) and choose **Username & password** (include the realm, such as
+`operator@pve`) or **API token** (a scoped token ID and secret). If the server
+requires a supported authenticator code, enter it in the same Connect stage.
+Shellumi uses a temporary ticket for password sign-in; it does not create an API
+token or keep the management credential. For other MFA methods, use a scoped token.
+
+Use the certificate hostname and trust the server's certificate chain in the
+OS. Proxmox, vCenter, and standalone ESXi can opt into **Skip TLS verification
+once** for one discovery attempt. Only enable this for a server you already
+trust: an impostor could capture your sign-in details. The exception clears
+when the attempt starts or the endpoint/source changes. If VMware discovery fails, the error
 identifies the API operation where the server rejected the request or returned
 an unexpected response. You can report the operation without sharing credentials
 or the raw response. Separately select or create the identities for VM SSH or RDP.
+Proxmox lists QEMU VMs, not LXC containers, with a 256-VM limit. If a VM
+has no reported IP, check QEMU Guest Agent and the account or token's guest-agent
+permissions (`VM.GuestAgent.Audit` on VE 9, `VM.Monitor` on VE 8), or enter
+a verified IP. These permissions are separate from `VM.Audit` for inventory.
 A missing or ambiguous guest IP needs manual selection in the preview. VMware
 shows up to 128 reported address hints per VM, keeping the primary IP when
 available. Use the scrollable IP picker for multiple hints, or enter another verified

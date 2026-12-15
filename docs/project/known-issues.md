@@ -22,6 +22,13 @@ list of hints per guest, requests smaller pages, and distinguishes response-size
 XML, page, and inventory-object limits. Native acceptance against live ESXi and
 vCenter is pending; the desktop preview still caps results at 1,024 rows.
 
+### Proxmox Discovery acceptance
+
+Native testing on a live Proxmox VE 8 and 9 cluster is pending. The read-only
+import lists QEMU VMs only (maximum 256) and cannot infer a guest IP when the
+agent is unavailable or unauthorized. Enter a verified address when needed.
+Modern authenticator TOTP is supported; for other MFA types use an API token.
+
 ### `LOGS-UI-001` — Session Logs used replay-dialog layout (fixed; native acceptance pending)
 
 Session Logs now uses the standard inventory background, searchable List and Grid views, and a replay-only Back action in the top toolbar. The legacy bottom strip and empty Replay Viewer tab were removed. Verify focus, playback and inventory layout at the minimum window size on a native desktop.

@@ -84,11 +84,14 @@ to an interactive shell. Its fixed command reads a bounded tail of the default
 Bash or Zsh history file. Contents may include secrets; they are not logged,
 inserted in terminal output, added to recordings, shared, or synchronized.
 
-## VMware Discovery HTTPS exception (Experimental)
+## Proxmox and VMware Discovery HTTPS exception (Experimental)
 
-The [vCenter and standalone ESXi Discovery forms](../user-guide/infrastructure.md#managed-discovery-experimental)
+The [Proxmox, vCenter and standalone ESXi Discovery forms](../user-guide/infrastructure.md#managed-discovery-experimental)
 can opt out of server certificate and hostname verification for a single
-explicit request to its reviewed origin. This does not change the OS trust
+explicit discovery attempt to the reviewed origin. For Proxmox, this can
+include the same-origin TOTP continuation; the client never sends the original
+password again. The exception is consumed at the start and is neither saved as a
+preference nor reused on another attempt. This does not change the OS trust
 store or other providers. An intermediary could intercept the management
 credentials. Prefer trusting the management CA and using the certificate
 hostname. HTTPS remains mandatory and redirects and proxies are disabled.

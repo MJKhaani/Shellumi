@@ -5,13 +5,18 @@ mod jumpserver;
 
 use super::managed_discovery_cdp::{CdpHostKeyReview, CdpRead};
 use super::*;
+use crate::ui::components::otp::Otp;
 use crate::ui::components::{
     notice_card, AppButton, ButtonSize, ButtonVariant, NoticeKind, PasswordField, TextField,
 };
 use gpui::Div;
 use shellumi_core::infrastructure::managed_discovery::{https_origin_key, ImportRow, VmCandidate};
+use shellumi_core::infrastructure::proxmox_discovery::{
+    AuthenticatorChallenge, CertificateVerification, Discovery as ProxmoxDiscovery, SignInMethod,
+};
 use shellumi_core::infrastructure::vmware_discovery::DiscoveryTarget;
 use shellumi_core::{ConnectionProtocol, ProtocolCapabilities, SecretString, VaultScope};
+use shellumi_ui::components::segmented_control::{segment, segmented_group, SegmentSize};
 use shellumi_ui::components::{
     button::AppTooltip,
     form::{combo_box, combo_box_option, combo_box_trigger, toggle_switch},
@@ -191,6 +196,7 @@ struct PendingSwitchKey {
 enum ReadResult {
     Inventory(Vec<VmCandidate>),
     SwitchKey(CdpHostKeyReview),
+    ProxmoxAuthenticator(AuthenticatorChallenge),
 }
 
 pub(crate) struct DiscoveryPanel {
@@ -200,6 +206,10 @@ pub(crate) struct DiscoveryPanel {
     source_selected: bool,
     source_focus: [FocusHandle; 5],
     jumpserver: Option<jumpserver::State>,
+    proxmox_auth: SignInMethod,
+    proxmox_otp: Otp,
+    proxmox_challenge: Option<(AuthenticatorChallenge, CertificateVerification)>,
+    proxmox_auth_focus: [FocusHandle; 2],
     endpoint: Entity<TextInput>,
     reviewed_source: Option<String>,
     pending_switch_key: Option<PendingSwitchKey>,
@@ -215,7 +225,7 @@ pub(crate) struct DiscoveryPanel {
     address_trigger_bounds: gpui::ScrollHandle,
     address_menu_scroll: gpui::ScrollHandle,
     /// Exact reviewed form value, never saved or applied to another provider.
-    unverified_vmware_endpoint: Option<(Provider, String)>,
+    unverified_management_endpoint: Option<(Provider, String)>,
     username: Entity<TextInput>,
     secret: Entity<TextInput>,
     group: Entity<TextInput>,
@@ -298,18 +308,21 @@ impl DiscoveryPanel {
                 .filter(|panel| panel.endpoint == changed)
             {
                 if panel
-                    .unverified_vmware_endpoint
+                    .unverified_management_endpoint
                     .as_ref()
                     .is_some_and(|(_, reviewed)| reviewed != changed.read(cx).value())
                 {
-                    panel.unverified_vmware_endpoint = None;
+                    panel.unverified_management_endpoint = None;
                 }
                 if let Some(state) = &mut panel.jumpserver {
                     state.endpoint_changed(changed.read(cx).value());
                     cx.notify();
                 }
                 // Recalculate VMware certificate control validity as the endpoint is edited.
-                if matches!(panel.provider, Provider::Esxi | Provider::Vcenter) {
+                if matches!(
+                    panel.provider,
+                    Provider::Esxi | Provider::Vcenter | Provider::Proxmox
+                ) {
                     cx.notify();
                 }
             }
@@ -323,6 +336,10 @@ impl DiscoveryPanel {
             source_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             endpoint,
             jumpserver: None,
+            proxmox_auth: SignInMethod::default(),
+            proxmox_otp: Otp::new(cx),
+            proxmox_challenge: None,
+            proxmox_auth_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             reviewed_source: None,
             pending_switch_key: None,
             filter,
@@ -336,7 +353,7 @@ impl DiscoveryPanel {
             import_settings_expanded: false,
             address_trigger_bounds: gpui::ScrollHandle::new(),
             address_menu_scroll: gpui::ScrollHandle::new(),
-            unverified_vmware_endpoint: None,
+            unverified_management_endpoint: None,
             username: input(cx, "Management user or API token ID"),
             secret: cx
                 .new(|cx| TextInput::new(cx, "", "Management password or token secret").masked()),
@@ -430,9 +447,12 @@ impl DiscoveryPanel {
     }
 
     fn reset_preview(&mut self, cx: &mut Context<Shellumi>) {
-        self.unverified_vmware_endpoint = None;
+        self.unverified_management_endpoint = None;
         self.rows.clear();
         self.jumpserver = None;
+        self.proxmox_auth = SignInMethod::default();
+        self.proxmox_otp.clear(cx);
+        self.proxmox_challenge = None;
         self.reset_result_position();
         self.only_addressed = false;
         self.only_multiple_ips = false;
@@ -456,6 +476,21 @@ impl DiscoveryPanel {
         self.result = None;
         self.imported_group = None;
         self.secret.update(cx, |input, cx| input.set_value("", cx));
+    }
+}
+
+fn proxmox_verification(
+    provider: Provider,
+    raw_endpoint: &str,
+    reviewed: Option<&(Provider, String)>,
+) -> CertificateVerification {
+    if provider == Provider::Proxmox
+        && reviewed.is_some_and(|(p, endpoint)| *p == provider && endpoint == raw_endpoint)
+        && https_origin_key(raw_endpoint.trim(), 8006).is_some()
+    {
+        CertificateVerification::SkipForAttempt
+    } else {
+        CertificateVerification::Required
     }
 }
 
@@ -544,8 +579,28 @@ impl Shellumi {
         let vmware_target = vmware_target(
             provider,
             typed_endpoint,
-            panel.unverified_vmware_endpoint.as_ref(),
+            panel.unverified_management_endpoint.as_ref(),
         );
+        let proxmox_tls = proxmox_verification(
+            provider,
+            typed_endpoint,
+            panel.unverified_management_endpoint.as_ref(),
+        );
+        let proxmox_auth = panel.proxmox_auth;
+        let resume_proxmox = provider == Provider::Proxmox && panel.proxmox_challenge.is_some();
+        let otp = if resume_proxmox {
+            let Some(code) = panel.proxmox_otp.code(cx) else {
+                self.discovery_error("Enter the six-digit authenticator code.", cx);
+                return;
+            };
+            Some(code)
+        } else {
+            None
+        };
+        let proxmox_challenge = panel
+            .proxmox_challenge
+            .take()
+            .map(|(challenge, _)| challenge);
         let endpoint = typed_endpoint.trim().to_owned();
         let username = panel.username.read(cx).value().trim().to_owned();
         let id = panel.id;
@@ -582,7 +637,7 @@ impl Shellumi {
             )
             .is_none()
                 || username.is_empty()
-                || panel.secret.read(cx).value().is_empty()
+                || (!resume_proxmox && panel.secret.read(cx).value().is_empty())
             {
                 self.discovery_error(
                     "Enter the HTTPS management endpoint and its discovery credentials.",
@@ -663,11 +718,12 @@ impl Shellumi {
             panel.identity_picker = None;
             panel.busy = true;
             panel.address_picker = None;
-            panel.unverified_vmware_endpoint = None;
+            panel.unverified_management_endpoint = None;
             panel.issue = None;
             panel.result = None;
             panel.imported_group = None;
-            panel.secret.update(cx, |input, cx| input.set_value("", cx));
+            panel.secret.update(cx, |input, cx| input.clear_secret(cx));
+            panel.proxmox_otp.clear(cx);
             if follow.is_none() {
                 panel.rows.clear();
                 panel.reset_result_position();
@@ -763,8 +819,24 @@ impl Shellumi {
                         .await?
                     }
                     (Provider::Proxmox, _, _) => {
-                        proxmox_discovery::discover(&endpoint, &username, secret.expose_secret())
+                        if let (Some(challenge), Some(code)) = (proxmox_challenge, otp) {
+                            challenge.verify(code.expose_secret()).await?
+                        } else {
+                            match proxmox_discovery::discover(
+                                &endpoint,
+                                &username,
+                                secret.expose_secret(),
+                                proxmox_auth,
+                                proxmox_tls,
+                            )
                             .await?
+                            {
+                                ProxmoxDiscovery::Inventory(items) => items,
+                                ProxmoxDiscovery::Authenticator(challenge) => {
+                                    return Ok(ReadResult::ProxmoxAuthenticator(challenge));
+                                }
+                            }
+                        }
                     }
                     _ => return Err("Missing switch identity.".into()),
                 };
@@ -795,6 +867,10 @@ impl Shellumi {
                 };
                 panel.busy = false;
                 match result {
+                    Ok(ReadResult::ProxmoxAuthenticator(challenge)) => {
+                        panel.proxmox_challenge = Some((challenge, proxmox_tls));
+                        panel.source_expanded = true;
+                    }
                     Ok(ReadResult::SwitchKey(challenge)) => {
                         panel.pending_switch_key = Some(PendingSwitchKey { challenge, neighbor: follow, legacy });
                     }
@@ -833,7 +909,7 @@ impl Shellumi {
                             panel.filter.update(cx, |input, cx| input.set_value("", cx));
                         }
                         panel.source_expanded = panel.rows.is_empty();
-                        panel.import_settings_expanded = matches!(panel.provider, Provider::Esxi | Provider::Vcenter)
+                        panel.import_settings_expanded = matches!(panel.provider, Provider::Esxi | Provider::Vcenter | Provider::Proxmox)
                             && !panel.rows.is_empty();
                         panel.result = panel.rows.is_empty().then(|| "No import candidates were returned. Check the source or try a different endpoint.".into());
                         tracing::debug!(
@@ -1771,13 +1847,15 @@ impl Shellumi {
                         .text_color(rgb(MacTheme::TEXT_SECONDARY))
                         .child("Choose which reported neighbors to read in the preview."),
                 );
+        } else if panel.provider == Provider::Proxmox {
+            source = source.child(self.proxmox_sign_in_fields(panel, cx));
         } else {
             source = source.child(div().max_w(px(1000.0)).child(
                 TextField::new("HTTPS management origin", panel.endpoint.clone()).required(true),
             )).child(
                 div().flex().flex_wrap().max_w(px(1000.0)).gap_3()
-                    .child(div().flex_1().min_w(px(190.0)).child(TextField::new(if panel.provider == Provider::Proxmox { "API token ID (user@realm!token)" } else { "Discovery username" }, panel.username.clone()).required(true)))
-                    .child(div().flex_1().min_w(px(190.0)).child(PasswordField::new(if panel.provider == Provider::Proxmox { "API token secret" } else { "Discovery password" }, panel.secret.clone()).required(true))),
+                    .child(div().flex_1().min_w(px(190.0)).child(TextField::new("Discovery username", panel.username.clone()).required(true)))
+                    .child(div().flex_1().min_w(px(190.0)).child(PasswordField::new("Discovery password", panel.secret.clone()).required(true))),
             )
                 .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
                     .child("Use an OS-trusted HTTPS certificate. Management credentials are not stored or assigned to VMs."));
@@ -1787,7 +1865,7 @@ impl Shellumi {
             let certificate_skip = vmware_target(
                 panel.provider,
                 endpoint,
-                panel.unverified_vmware_endpoint.as_ref(),
+                panel.unverified_management_endpoint.as_ref(),
             )
             .skips_certificate_verification();
             if https_origin_key(endpoint.trim(), 443).is_some() {
@@ -1813,9 +1891,9 @@ impl Shellumi {
                                 let target = vmware_target(
                                     panel.provider,
                                     endpoint,
-                                    panel.unverified_vmware_endpoint.as_ref(),
+                                    panel.unverified_management_endpoint.as_ref(),
                                 );
-                                panel.unverified_vmware_endpoint = (!target
+                                panel.unverified_management_endpoint = (!target
                                     .skips_certificate_verification())
                                 .then(|| (panel.provider, endpoint.to_owned()));
                                 cx.notify();
@@ -1920,6 +1998,12 @@ impl Shellumi {
                 )
                 .child(actions)
         });
+        let proxmox_otp_pending = panel.proxmox_challenge.is_some();
+        let proxmox_skip = proxmox_verification(
+            panel.provider,
+            panel.endpoint.read(cx).value(),
+            panel.unverified_management_endpoint.as_ref(),
+        ) == CertificateVerification::SkipForAttempt;
         let collect_action =
             (!panel.busy && panel.identity_draft.is_none() && panel.pending_switch_key.is_none())
                 .then(|| {
@@ -1927,10 +2011,18 @@ impl Shellumi {
                         "discovery-collect",
                         if cdp {
                             "Discover neighbors"
+                        } else if proxmox_otp_pending {
+                            "Verify & read inventory"
+                        } else if proxmox_skip {
+                            "Connect without verification"
+                        } else if panel.provider == Provider::Proxmox
+                            && panel.proxmox_auth == SignInMethod::Password
+                        {
+                            "Connect & read inventory"
                         } else if vmware_target(
                             panel.provider,
                             panel.endpoint.read(cx).value(),
-                            panel.unverified_vmware_endpoint.as_ref(),
+                            panel.unverified_management_endpoint.as_ref(),
                         )
                         .skips_certificate_verification()
                         {
@@ -1960,7 +2052,20 @@ impl Shellumi {
                 .when(!has_preview, |row| row.child(
                     div().w(px(330.0)).max_w_full().p_3().rounded_lg().border_1()
                         .border_color(rgb(MacTheme::SEPARATOR)).bg(rgb(MacTheme::SURFACE))
-                        .child(if cdp {
+                        .child(if proxmox_otp_pending {
+                            div().flex().flex_col().gap_3()
+                                .child(discovery_section_title(
+                                    "Verify your sign-in",
+                                    "Proxmox requires an authenticator code.",
+                                ))
+                                .child(panel.proxmox_otp.field("Authenticator code"))
+                                .when(
+                                    panel.proxmox_challenge.as_ref().is_some_and(|(_, verification)| *verification == CertificateVerification::SkipForAttempt),
+                                    |card| card.child(notice_card(
+                                        NoticeKind::Warning, None, "Server identity is not verified for this attempt.",
+                                    )),
+                                )
+                        } else if cdp {
                             discovery_section_title(
                                 "SSH host-key verification",
                                 "Review unfamiliar fingerprints before saving a key. Use Read neighbor on each additional switch. Changed keys remain blocked.",
@@ -2045,20 +2150,66 @@ impl Shellumi {
                         .border_t_1()
                         .border_color(rgb(MacTheme::SEPARATOR))
                         .child(discovery_section_title(
-                            if panel.result.is_some() {
+                            if proxmox_otp_pending {
+                                "Waiting for verification"
+                            } else if panel.result.is_some() {
                                 "No profiles to import"
                             } else {
                                 "No inventory read yet"
                             },
                             "Profiles are created only after you review and import.",
                         ))
-                        .child(action),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .when(proxmox_otp_pending, |actions| {
+                                    actions.child(
+                                        AppButton::sized(
+                                            "proxmox-cancel-otp",
+                                            "Cancel & edit",
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Md,
+                                        )
+                                        .on_click(
+                                            cx.listener(|app, _, _, cx| {
+                                                if let Some(panel) =
+                                                    app.discovery_mut().filter(|p| !p.busy)
+                                                {
+                                                    panel.proxmox_challenge = None;
+                                                    panel.proxmox_otp.clear(cx);
+                                                    panel.issue = None;
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ),
+                                    )
+                                })
+                                .child(action),
+                        ),
                 );
             }
             return container;
         }
         if has_preview {
-            if cdp {
+            if panel.provider == Provider::Proxmox {
+                let missing = panel
+                    .rows
+                    .iter()
+                    .filter(|row| !row.has_usable_address(cx))
+                    .count();
+                if missing > 0 {
+                    container = container.child(notice_card(
+                        NoticeKind::Warning,
+                        None,
+                        format!("{missing} {} no usable IP. Check QEMU Guest Agent and discovery permissions, or enter a verified IP.",
+                            if missing == 1 { "VM has" } else { "VMs have" }),
+                    ));
+                }
+            }
+            if cdp && panel.recursive {
                 let seed = panel.reviewed_source.as_deref().unwrap_or("Seed switch");
                 let identity = panel
                     .ssh_identity
@@ -2082,7 +2233,7 @@ impl Shellumi {
                             .truncate()
                             .child(summary),
                     );
-                if panel.recursive {
+                {
                     let queued = panel
                         .rows
                         .iter()
@@ -2362,6 +2513,149 @@ impl Shellumi {
 }
 
 impl Shellumi {
+    fn proxmox_sign_in_fields(&self, panel: &DiscoveryPanel, cx: &mut Context<Self>) -> Div {
+        let token = panel.proxmox_auth == SignInMethod::ApiToken;
+        let locked = panel.busy || panel.proxmox_challenge.is_some();
+        let endpoint = panel.endpoint.read(cx).value();
+        let skip = proxmox_verification(
+            panel.provider,
+            endpoint,
+            panel.unverified_management_endpoint.as_ref(),
+        ) == CertificateVerification::SkipForAttempt;
+        let account_label = if token {
+            "API token ID (user@realm!token)"
+        } else {
+            "Username (with realm)"
+        };
+        let secret_label = if token {
+            "API token secret"
+        } else {
+            "Password"
+        };
+        let fields = div().flex().flex_col().gap_3();
+        if locked {
+            return fields
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child("HTTPS management origin")
+                        .child(div().text_sm().truncate().child(endpoint.to_owned())),
+                )
+                .child(
+                    div().flex().flex_col().gap_1().child(account_label).child(
+                        div()
+                            .text_sm()
+                            .truncate()
+                            .child(panel.username.read(cx).value().to_owned()),
+                    ),
+                )
+                .child(discovery_section_title(
+                    secret_label,
+                    if panel.proxmox_challenge.is_some() {
+                        "Password accepted. Fields are locked while you verify."
+                    } else {
+                        "Reading from this source…"
+                    },
+                ));
+        }
+        let row = [
+            (
+                "proxmox-auth-password",
+                "Username & password",
+                SignInMethod::Password,
+            ),
+            ("proxmox-auth-token", "API token", SignInMethod::ApiToken),
+        ]
+        .into_iter()
+        .enumerate()
+        .fold(
+            segmented_group("proxmox-auth-method", SegmentSize::Standard).max_w(px(320.0)),
+            |row, (index, (id, label, method))| {
+                row.child(
+                    segment(
+                        id,
+                        label,
+                        SegmentSize::Standard,
+                        method == panel.proxmox_auth,
+                        index == 0,
+                        true,
+                        &panel.proxmox_auth_focus[index],
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| app.select_proxmox_auth(method, cx)))
+                    .on_key_down(cx.listener(
+                        move |app, event: &gpui::KeyDownEvent, window, cx| {
+                            let index = match event.keystroke.key.as_str() {
+                                "enter" | "space" => index,
+                                "left" | "home" => 0,
+                                "right" | "end" => 1,
+                                _ => return,
+                            };
+                            app.select_proxmox_auth(
+                                if index == 0 {
+                                    SignInMethod::Password
+                                } else {
+                                    SignInMethod::ApiToken
+                                },
+                                cx,
+                            );
+                            if let Some(panel) = app.discovery_mut() {
+                                panel.proxmox_auth_focus[index].focus(window);
+                            }
+                            cx.stop_propagation();
+                        },
+                    )),
+                )
+            },
+        );
+        fields
+            .child(TextField::new("HTTPS management origin", panel.endpoint.clone()).required(true))
+            .child(div().flex().flex_col().gap_1()
+                .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY)).child("Sign-in method"))
+                .child(row))
+            .child(div().flex().flex_wrap().gap_3()
+                .child(div().flex_1().min_w(px(190.0)).child(TextField::new(account_label, panel.username.clone()).required(true)))
+                .child(div().flex_1().min_w(px(190.0)).child(PasswordField::new(secret_label, panel.secret.clone()).required(true))))
+            .when(https_origin_key(endpoint.trim(), 8006).is_some(), |fields| fields.child(
+                AppButton::control("proxmox-skip-certificate-verification", ButtonVariant::Secondary, ButtonSize::Sm, skip)
+                    .child(if skip { "Skip TLS verification once: On" } else { "Skip TLS verification once: Off" })
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        if let Some(panel) = app.discovery_mut().filter(|p| p.provider == Provider::Proxmox && !p.busy && p.proxmox_challenge.is_none()) {
+                            let endpoint = panel.endpoint.read(cx).value();
+                            if https_origin_key(endpoint.trim(), 8006).is_some() {
+                                let already_skips = proxmox_verification(panel.provider, endpoint, panel.unverified_management_endpoint.as_ref()) == CertificateVerification::SkipForAttempt;
+                                panel.unverified_management_endpoint = (!already_skips).then(|| (Provider::Proxmox, endpoint.to_owned()));
+                                cx.notify();
+                            }
+                        }
+                    })),
+            ))
+            .when(skip, |fields| fields.child(notice_card(
+                NoticeKind::Warning,
+                None,
+                "This discovery attempt will not verify the Proxmox server. An impostor could capture your password, code, or API token.",
+            )))
+    }
+
+    fn select_proxmox_auth(&mut self, method: SignInMethod, cx: &mut Context<Self>) {
+        if let Some(panel) = self.discovery_mut().filter(|p| {
+            p.provider == Provider::Proxmox
+                && !p.busy
+                && p.proxmox_challenge.is_none()
+                && p.proxmox_auth != method
+        }) {
+            panel.proxmox_auth = method;
+            panel.unverified_management_endpoint = None;
+            panel
+                .username
+                .update(cx, |input, cx| input.set_value("", cx));
+            panel.secret.update(cx, |input, cx| input.clear_secret(cx));
+            panel.issue = None;
+            cx.notify();
+        }
+    }
+
     fn render_discovery_result_row(
         &self,
         panel: &DiscoveryPanel,
@@ -2708,7 +3002,7 @@ impl Shellumi {
             .flex()
             .items_center()
             .gap_1()
-            .on_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, _, cx| {
                 let Some(panel) = app
                     .discovery_mut()
                     .filter(|panel| panel.id == panel_id && !panel.busy)
@@ -3001,6 +3295,31 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
             })
             .unwrap();
     }
+    handle
+        .update(cx, |app, window, cx| {
+            app.select_discovery_provider(Provider::Proxmox, cx);
+            let panel = app.discovery_mut().unwrap();
+            assert!(panel.proxmox_auth == SignInMethod::Password);
+            assert!(panel.proxmox_challenge.is_none());
+            assert!(panel.unverified_management_endpoint.is_none());
+            panel.proxmox_auth_focus[0].focus(window);
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.draw(cx).clear();
+        window.dispatch_keystroke(gpui::Keystroke::parse("right").unwrap(), cx);
+        window.draw(cx).clear();
+    })
+    .unwrap();
+    handle
+        .update(cx, |app, _, cx| {
+            let panel = app.discovery_mut().unwrap();
+            assert!(panel.proxmox_auth == SignInMethod::ApiToken);
+            panel.reset_preview(cx);
+            panel.source_selected = false;
+            cx.notify();
+        })
+        .unwrap();
     handle
         .update(cx, |app, window, _| {
             let panel = app.discovery_mut().unwrap();
@@ -3406,6 +3725,38 @@ mod tests {
             .unwrap()
             .contains("Server"));
         assert_eq!(discovery_import_limitation(false), None);
+    }
+
+    #[test]
+    fn proxmox_tls_exception_is_only_for_the_exact_reviewed_source() {
+        use super::{proxmox_verification, CertificateVerification};
+        let source = "https://pve.example:8006";
+        let reviewed = (Provider::Proxmox, source.to_string());
+        assert!(
+            proxmox_verification(Provider::Proxmox, source, Some(&reviewed))
+                == CertificateVerification::SkipForAttempt
+        );
+        for (provider, endpoint, approval) in [
+            (Provider::Proxmox, source, None),
+            (
+                Provider::Proxmox,
+                "https://pve.example:443",
+                Some(&reviewed),
+            ),
+            (
+                Provider::Proxmox,
+                "https://another.example:8006",
+                Some(&reviewed),
+            ),
+            (Provider::Vcenter, source, Some(&reviewed)),
+        ] {
+            assert!(
+                proxmox_verification(provider, endpoint, approval)
+                    == CertificateVerification::Required
+            );
+        }
+        assert!(!vmware_target(Provider::Vcenter, source, Some(&reviewed))
+            .skips_certificate_verification());
     }
 
     #[test]
