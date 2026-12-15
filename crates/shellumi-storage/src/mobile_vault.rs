@@ -443,7 +443,8 @@ impl MobileLocalVault {
                 .await
                 .map_err(|_| MobileVaultError::InvalidBackup)?;
         }
-        let context = shellumi_core::VaultContext::new(id.clone(), shellumi_core::VaultLocation::Local);
+        let context =
+            shellumi_core::VaultContext::new(id.clone(), shellumi_core::VaultLocation::Local);
         restored
             .register_vault_context("Default Vault", &context)
             .await
@@ -493,8 +494,7 @@ impl MobileLocalVault {
         if default_vault_state(root)? != LocalVaultState::Missing {
             return Err(MobileVaultError::AlreadyExists);
         }
-        std::fs::hard_link(&staged_manifest, &manifest_path)
-            .map_err(|_| MobileVaultError::Io)?;
+        std::fs::hard_link(&staged_manifest, &manifest_path).map_err(|_| MobileVaultError::Io)?;
         if std::fs::hard_link(&staged_db, &db).is_err() {
             if same_file::is_same_file(&staged_manifest, &manifest_path).unwrap_or(false) {
                 let _ = std::fs::remove_file(&manifest_path);
