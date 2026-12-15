@@ -203,16 +203,31 @@ impl RdpClientConfig {
         );
         if self.enable_audio {
             if let (Some(ctrl), Some(tx)) = (sound_control, worker_tx.as_ref()) {
-                tracing::trace!("RDP audio registering RDPSND playback channel");
+                tracing::trace!(
+                    "RDP audio registering static RDPSND and reliable dynamic playback"
+                );
+                let owner = crate::sound::PlaybackOwner::default();
+                let static_owner = owner.clone();
                 let ctrl_clone = ctrl.clone();
                 let tx_clone = tx.clone();
+                let dvc_ctrl = ctrl.clone();
+                let dvc_tx = tx.clone();
                 builder = builder.with_static_channel(move |_ps| {
                     Some(ironrdp_rdpsnd::client::Rdpsnd::new(Box::new(
-                        crate::sound::ShellumiRdpsndHandler::new(
+                        crate::sound::ShellumiRdpsndHandler::for_transport(
                             ctrl_clone.clone(),
                             tx_clone.clone(),
+                            static_owner.clone(),
+                            crate::sound::PlaybackTransport::Static,
                         ),
                     )))
+                });
+                builder = builder.with_dvc(move |_ps| {
+                    Some(crate::sound::DynamicPlayback::new(
+                        dvc_ctrl.clone(),
+                        dvc_tx.clone(),
+                        owner.clone(),
+                    ))
                 });
             }
         }

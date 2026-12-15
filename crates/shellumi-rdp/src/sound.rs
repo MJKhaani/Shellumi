@@ -11,8 +11,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
-use ironrdp_rdpsnd::client::RdpsndClientHandler;
-use ironrdp_rdpsnd::pdu::{AudioFormat, AudioFormatFlags, PitchPdu, VolumePdu, WaveFormat};
+use ironrdp_core::{ensure_size, impl_as_any, Encode, EncodeResult, WriteCursor};
+use ironrdp_dvc::{DvcClientProcessor, DvcEncode, DvcMessage, DvcProcessor};
+use ironrdp_pdu::{encode_err, pdu_other_err, PduResult};
+use ironrdp_rdpsnd::client::{Rdpsnd, RdpsndClientHandler};
+use ironrdp_rdpsnd::pdu::{
+    AudioFormat, AudioFormatFlags, PitchPdu, Version, VolumePdu, WaveFormat,
+};
+use ironrdp_svc::SvcProcessor;
 use shellumi_remote_desktop::SessionEvent;
 use tracing::{debug, trace, warn};
 
@@ -468,6 +474,117 @@ fn observe_output_callback(control: &ShellumiRdpsndControl, failed: &AtomicBool)
     }
 }
 
+/// Both transports may be opened, but only the first delivering valid audio owns the sink.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PlaybackTransport {
+    Static,
+    Dynamic,
+}
+
+pub(crate) type PlaybackOwner = Arc<Mutex<Option<PlaybackTransport>>>;
+
+impl PlaybackTransport {
+    fn claim(self, owner: &PlaybackOwner) -> bool {
+        let mut current = owner.lock().unwrap_or_else(|error| error.into_inner());
+        *current.get_or_insert(self) == self
+    }
+
+    fn release(self, owner: &PlaybackOwner) {
+        let mut current = owner.lock().unwrap_or_else(|error| error.into_inner());
+        if *current == Some(self) {
+            *current = None;
+        }
+    }
+}
+
+pub(crate) struct DynamicPlayback {
+    control: ShellumiRdpsndControl,
+    worker_tx: async_channel::Sender<SessionEvent>,
+    owner: PlaybackOwner,
+    processor: Option<Rdpsnd>,
+}
+
+impl DynamicPlayback {
+    pub(crate) fn new(
+        control: ShellumiRdpsndControl,
+        worker_tx: async_channel::Sender<SessionEvent>,
+        owner: PlaybackOwner,
+    ) -> Self {
+        Self {
+            control,
+            worker_tx,
+            owner,
+            processor: None,
+        }
+    }
+}
+
+impl_as_any!(DynamicPlayback);
+
+impl DvcProcessor for DynamicPlayback {
+    fn channel_name(&self) -> &str {
+        "AUDIO_PLAYBACK_DVC"
+    }
+
+    fn start(&mut self, _channel_id: u32) -> PduResult<Vec<DvcMessage>> {
+        drop(self.processor.take());
+        let mut processor = Rdpsnd::new(Box::new(ShellumiRdpsndHandler::for_transport(
+            self.control.clone(),
+            self.worker_tx.clone(),
+            self.owner.clone(),
+            PlaybackTransport::Dynamic,
+        )));
+        // The server speaks first. SVC and reliable DVC use the same audio PDUs.
+        processor.start()?;
+        self.processor = Some(processor);
+        Ok(Vec::new())
+    }
+
+    fn process(&mut self, _channel_id: u32, payload: &[u8]) -> PduResult<Vec<DvcMessage>> {
+        let processor = self
+            .processor
+            .as_mut()
+            .ok_or_else(|| pdu_other_err!("DynamicPlayback", "audio channel has not started"))?;
+        processor
+            .process(payload)?
+            .into_iter()
+            .map(|message| {
+                let data = message
+                    .encode_unframed_pdu()
+                    .map_err(|error| encode_err!(error))?;
+                Ok(Box::new(AudioReply(data)) as DvcMessage)
+            })
+            .collect()
+    }
+
+    fn close(&mut self, _channel_id: u32) {
+        drop(self.processor.take());
+        trace!("RDP audio dynamic channel closed");
+    }
+}
+
+impl DvcClientProcessor for DynamicPlayback {}
+
+struct AudioReply(Vec<u8>);
+
+impl Encode for AudioReply {
+    fn encode(&self, dst: &mut WriteCursor<'_>) -> EncodeResult<()> {
+        ensure_size!(in: dst, size: self.size());
+        dst.write_slice(&self.0);
+        Ok(())
+    }
+
+    fn name(&self) -> &'static str {
+        "RDPSND dynamic audio reply"
+    }
+
+    fn size(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl DvcEncode for AudioReply {}
+
 /// RDP sound client handler and actual playback telemetry.
 pub struct ShellumiRdpsndHandler {
     playback: Option<NativePlayback>,
@@ -479,6 +596,9 @@ pub struct ShellumiRdpsndHandler {
     queue_full: u64,
     queue_disconnected: u64,
     reported_muted: bool,
+    transport: PlaybackTransport,
+    owner: PlaybackOwner,
+    owns_output: bool,
 }
 
 impl std::fmt::Debug for ShellumiRdpsndHandler {
@@ -494,6 +614,20 @@ impl ShellumiRdpsndHandler {
         control: ShellumiRdpsndControl,
         worker_tx: async_channel::Sender<SessionEvent>,
     ) -> Self {
+        Self::for_transport(
+            control,
+            worker_tx,
+            PlaybackOwner::default(),
+            PlaybackTransport::Static,
+        )
+    }
+
+    pub(crate) fn for_transport(
+        control: ShellumiRdpsndControl,
+        worker_tx: async_channel::Sender<SessionEvent>,
+        owner: PlaybackOwner,
+        transport: PlaybackTransport,
+    ) -> Self {
         Self {
             playback: None,
             tried_playback: false,
@@ -504,6 +638,9 @@ impl ShellumiRdpsndHandler {
             queue_full: 0,
             queue_disconnected: 0,
             reported_muted: false,
+            transport,
+            owner,
+            owns_output: false,
         }
     }
 
@@ -520,19 +657,42 @@ impl ShellumiRdpsndHandler {
         self.tried_playback = false;
         self.reported_muted = false;
         self.current_format = None;
-        self.control.set_active(false);
+        if self.owns_output {
+            self.control.set_active(false);
+        }
+    }
+
+    fn release_output(&mut self) {
+        if self.owns_output {
+            self.close_output();
+            self.transport.release(&self.owner);
+            self.owns_output = false;
+            self.publish_status();
+        }
     }
 }
 
 impl Drop for ShellumiRdpsndHandler {
     fn drop(&mut self) {
-        self.close_output();
+        self.release_output();
     }
 }
 
 impl RdpsndClientHandler for ShellumiRdpsndHandler {
     fn get_flags(&self) -> AudioFormatFlags {
         AudioFormatFlags::empty()
+    }
+
+    fn channel_started(&mut self) {
+        debug!(transport = ?self.transport, "RDP audio channel opened");
+    }
+
+    fn formats_negotiated(&mut self, version: Version, offered: usize, matched: usize) {
+        if matched == 0 {
+            warn!(transport = ?self.transport, version = ?version, offered, "RDP audio found no compatible formats");
+        } else {
+            debug!(transport = ?self.transport, version = ?version, offered, matched, "RDP audio formats negotiated");
+        }
     }
 
     fn get_formats(&self) -> &[AudioFormat] {
@@ -559,10 +719,17 @@ impl RdpsndClientHandler for ShellumiRdpsndHandler {
             );
             return;
         }
+        if !self.owns_output {
+            if !self.transport.claim(&self.owner) {
+                return;
+            }
+            self.owns_output = true;
+        }
         if self.current_format != Some(format_no) {
             self.close_output();
             self.current_format = Some(format_no);
             trace!(
+                transport = ?self.transport,
                 format_no,
                 sample_rate = format.n_samples_per_sec,
                 channels = format.n_channels,
@@ -615,6 +782,9 @@ impl RdpsndClientHandler for ShellumiRdpsndHandler {
     }
 
     fn set_volume(&mut self, volume: VolumePdu) {
+        if !self.owns_output {
+            return;
+        }
         debug!("Remote server set RDPSND volume");
         let max_val = volume.volume_left.max(volume.volume_right);
         let pct = ((u32::from(max_val) * 100) / 0xFFFF) as u16;
@@ -627,15 +797,81 @@ impl RdpsndClientHandler for ShellumiRdpsndHandler {
     }
 
     fn close(&mut self) {
-        debug!("Closing RDP native audio output");
-        self.close_output();
-        self.publish_status();
+        debug!(transport = ?self.transport, "Closing RDP native audio output");
+        self.release_output();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reliable_dynamic_audio_negotiates_and_receives_pcm_without_duplicate_playback() {
+        use ironrdp_core::{encode_vec, Decode, ReadCursor};
+        use ironrdp_rdpsnd::pdu::{
+            ClientAudioOutputPdu, ServerAudioFormatPdu, ServerAudioOutputPdu, TrainingPdu, Wave2Pdu,
+        };
+
+        let control = ShellumiRdpsndControl::default();
+        // Test the wire path and accounting without a native device.
+        control.set_muted(true);
+        let (tx, _rx) = async_channel::bounded(8);
+        let owner = PlaybackOwner::default();
+        let mut dynamic = DynamicPlayback::new(control.clone(), tx.clone(), owner.clone());
+        assert_eq!(dynamic.channel_name(), "AUDIO_PLAYBACK_DVC");
+        assert!(dynamic.start(9).unwrap().is_empty());
+
+        let formats = encode_vec(&ServerAudioOutputPdu::AudioFormat(ServerAudioFormatPdu {
+            version: Version::V8,
+            formats: vec![PCM_FORMATS[0].clone()],
+        }))
+        .unwrap();
+        let replies = dynamic.process(9, &formats).unwrap();
+        assert_eq!(replies.len(), 2);
+        let reply = encode_vec(replies[0].as_ref()).unwrap();
+        let ClientAudioOutputPdu::AudioFormat(accepted) =
+            ClientAudioOutputPdu::decode(&mut ReadCursor::new(&reply)).unwrap()
+        else {
+            panic!("expected the unframed audio format reply");
+        };
+        assert_eq!(accepted.formats, vec![PCM_FORMATS[0].clone()]);
+        assert_eq!(accepted.dgram_port, 0);
+
+        let training = encode_vec(&ServerAudioOutputPdu::Training(TrainingPdu {
+            timestamp: 2,
+            data: Vec::new(),
+        }))
+        .unwrap();
+        assert_eq!(dynamic.process(9, &training).unwrap().len(), 1);
+
+        let samples = vec![0; usize::from(PCM_FORMATS[0].n_block_align)];
+        let wave = encode_vec(&ServerAudioOutputPdu::Wave2(Wave2Pdu {
+            timestamp: 3,
+            format_no: 0,
+            block_no: 1,
+            audio_timestamp: 3,
+            data: Cow::Borrowed(&samples),
+        }))
+        .unwrap();
+        assert_eq!(dynamic.process(9, &wave).unwrap().len(), 1);
+        assert_eq!(control.packets_received(), 1);
+        assert!(!control.is_active());
+
+        let mut fallback = ShellumiRdpsndHandler::for_transport(
+            control.clone(),
+            tx,
+            owner,
+            PlaybackTransport::Static,
+        );
+        fallback.wave(0, 3, Cow::Borrowed(&samples));
+        assert_eq!(control.packets_received(), 1);
+        dynamic.close(9);
+        fallback.wave(0, 4, Cow::Borrowed(&samples));
+        assert_eq!(control.packets_received(), 2);
+        assert!(dynamic.start(10).unwrap().is_empty());
+        assert_eq!(dynamic.process(10, &formats).unwrap().len(), 2);
+    }
 
     #[test]
     fn playback_status_stays_inactive_until_a_native_output_callback() {

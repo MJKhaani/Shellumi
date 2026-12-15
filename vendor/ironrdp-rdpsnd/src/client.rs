@@ -17,6 +17,10 @@ pub trait RdpsndClientHandler: Send + core::fmt::Debug {
 
     fn get_formats(&self) -> &[AudioFormat];
 
+    fn channel_started(&mut self) {}
+
+    fn formats_negotiated(&mut self, _version: pdu::Version, _offered: usize, _matched: usize) {}
+
     fn wave(&mut self, format_no: usize, ts: u32, data: Cow<'_, [u8]>);
 
     fn set_volume(&mut self, volume: VolumePdu);
@@ -120,8 +124,11 @@ impl Rdpsnd {
             debug!(formats = formats.len(), "Negotiated RDPSND audio formats");
         }
 
+        let version = self.version()?;
+        self.handler
+            .formats_negotiated(version, server_format.len(), formats.len());
         let pdu = pdu::ClientAudioFormatPdu {
-            version: self.version()?,
+            version,
             flags: self.handler.get_flags() | pdu::AudioFormatFlags::ALIVE,
             formats,
             volume_left: 0xFFFF,
@@ -174,6 +181,11 @@ impl SvcProcessor for Rdpsnd {
         CompressionCondition::Never
     }
 
+    fn start(&mut self) -> PduResult<Vec<SvcMessage>> {
+        self.handler.channel_started();
+        Ok(Vec::new())
+    }
+
     fn process(&mut self, payload: &[u8]) -> PduResult<Vec<SvcMessage>> {
         let pdu = pdu::ServerAudioOutputPdu::decode(&mut ReadCursor::new(payload)).map_err(|e| decode_err!(e))?;
 
@@ -224,7 +236,9 @@ impl SvcProcessor for Rdpsnd {
                     pdu::ServerAudioOutputPdu::Close => {
                         self.handler.close();
                     }
-                    pdu::ServerAudioOutputPdu::Training(pdu) => return Ok(self.training_confirm(&pdu)?.into()),
+                    pdu::ServerAudioOutputPdu::Training(pdu) => {
+                        return Ok(self.training_confirm(&pdu)?.into());
+                    }
                     pdu::ServerAudioOutputPdu::AudioFormat(af) => {
                         self.handler.close();
                         self.server_format = Some(af);
