@@ -137,3 +137,42 @@ importing; reviewing results and choosing credentials do not change sync setting
 Existing profiles are not overwritten or silently moved. This flow does not
 change the vault schema. Live-provider and native Windows acceptance are
 still pending.
+
+## JumpServer import (experimental)
+
+Choose **Discovery → Self-Hosted → JumpServer**. Enter the HTTPS origin
+and a scoped REST API token, with an organization UUID if needed. Bearer and
+private-token authentication are supported. Shellumi supports the JumpServer
+4.10 LTS and 5.x server lines via their REST v1 API. When the API does not
+report the installed release, choose it in the import screen. See the
+[JumpServer REST API guide](https://www.jumpserver.com/docs/developer-guide/rest-api)
+for token and organization permissions. Prefer a trusted certificate or
+install your internal CA; **Skip TLS verification once** is provider- and
+endpoint-specific. It permits inventory reads but not password or OTP requests.
+
+1. Read inventory and review each account's asset usage. Linked template
+   accounts are listed together; the count is the number of distinct eligible
+   assets. **Create group identity** assigns a reusable password identity to a
+   dedicated subgroup. Otherwise a password is saved directly on the selected
+   host, or the host asks at connect time if none is supplied.
+2. Choose assets and resolve each ambiguous protocol or account. SSH and RDP
+   use the ports advertised by JumpServer. Shellumi does not probe or connect
+   to assets during discovery. Hosts without an account can be imported with
+   Ask when connecting.
+3. Optionally enter a password in the selected asset's account settings and
+   apply it, or enable **Request passwords for selected accounts**. If
+   JumpServer requires an authenticator code, enter the current code in the
+   import screen and retry. No rows are written if any requested password
+   is unavailable; use manual entry or **Ask when connecting** for that account.
+   A shared identity is created only when the selected usernames and passwords
+   match. An account template alone does not prove that secrets match.
+4. Name the destination group and import. Existing hosts are not overwritten.
+   Passwords are encrypted in the active personal vault with the same storage
+   as manually saved passwords. The API token and OTP are not saved.
+
+SSH keys, certificates, non-OTP MFA methods, non-SSH/RDP asset protocols,
+and shared Shellumi Server vaults are not supported by this importer. A
+password policy denying secret view is always respected. These create direct
+host profiles, not connections brokered or audited by JumpServer, and the
+imported copies do not follow JumpServer password rotations. Only use the
+import for assets your policy permits managing outside JumpServer.

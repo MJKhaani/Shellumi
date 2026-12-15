@@ -108,3 +108,16 @@ loopback tests.
 ### FIDO2 OpenSSH handles
 
 The Keychain enrollment screen delegates to the installed OpenSSH internal FIDO provider. The signing secret remains on the authenticator, while the OpenSSH handle stays in the local file chosen in its prompt. Enrollment is not recorded or shared and does not feed the PIN into command arguments, a Shellumi credential store, or application logs. A linked handle is a device-local identity reference, not a portable vault key; authenticating with it does not bypass verification of the server's host key.
+
+### JumpServer import
+
+Asset and account inventory reads are metadata-only. An operator can enter
+a password or explicitly request the password of a selected account. JumpServer
+enforces its account-secret permissions and optional OTP confirmation. HTTPS
+verification is required for password retrieval and OTP submission even if an
+operator disabled TLS verification for the initial inventory read. The REST
+token, OTP and confirmation cookie are not written to the vault, Keychain or
+logs. Passwords that are deliberately imported are sealed as existing
+vault host/identity password records in the same transaction as the profiles.
+An imported password is an independent copy; it does not inherit JumpServer
+rotation, ACLs or connection auditing.

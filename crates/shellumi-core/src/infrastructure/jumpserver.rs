@@ -1,0 +1,922 @@
+//! JumpServer v4.10 LTS / v5 discovery. List calls never request account secrets.
+use crate::{ConnectionProtocol, SecretString, SshDestination};
+use reqwest::{
+    header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, COOKIE, SET_COOKIE},
+    Client, StatusCode,
+};
+use serde::{de::DeserializeOwned, Deserialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+use url::Url;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+const PAGE: usize = 200;
+const MAX_RECORDS: usize = 10_000;
+const MAX_BODY: usize = 4 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Release {
+    V4,
+    V5,
+}
+
+impl Release {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::V4 => "4.10 LTS",
+            Self::V5 => "5.x",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Source {
+    origin: Url,
+    org: Option<Uuid>,
+    client: Client,
+    authority: HeaderValue,
+    skip_tls: bool,
+    session: Option<HeaderValue>,
+}
+
+impl Source {
+    pub fn new(
+        endpoint: &str,
+        organization: &str,
+        token: &SecretString,
+        private_token: bool,
+        skip_tls: bool,
+    ) -> Result<Self, String> {
+        let key = super::managed_discovery::https_origin_key(endpoint, 443)
+            .ok_or("Enter a JumpServer HTTPS origin without a path or username.")?;
+        let origin =
+            Url::parse(&format!("https://{key}/")).map_err(|_| "Invalid JumpServer origin.")?;
+        let org = if organization.trim().is_empty() {
+            None
+        } else {
+            Some(
+                Uuid::parse_str(organization.trim())
+                    .map_err(|_| "Enter a valid JumpServer organization UUID.")?,
+            )
+        };
+        if token.expose_secret().is_empty()
+            || token.expose_secret().len() > 4096
+            || token
+                .expose_secret()
+                .bytes()
+                .any(|value| !value.is_ascii_graphic())
+        {
+            return Err("Enter a valid JumpServer REST API token.".into());
+        }
+        let prefix = if private_token { "Token" } else { "Bearer" };
+        let value = Zeroizing::new(format!("{prefix} {}", token.expose_secret()));
+        let mut authority =
+            HeaderValue::from_str(&value).map_err(|_| "Invalid JumpServer REST API token.")?;
+        authority.set_sensitive(true);
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(20))
+            .danger_accept_invalid_certs(skip_tls)
+            .build()
+            .map_err(|_| "Could not initialize the JumpServer HTTPS client.")?;
+        Ok(Self {
+            origin,
+            org,
+            client,
+            authority,
+            skip_tls,
+            session: None,
+        })
+    }
+
+    pub fn key(&self) -> String {
+        format!(
+            "{}|{}",
+            self.origin,
+            self.org.map(|id| id.to_string()).unwrap_or_default()
+        )
+    }
+
+    async fn read<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        offset: Option<usize>,
+    ) -> Result<T, ReadError> {
+        let mut url = self.origin.join(path).map_err(|_| ReadError::Shape)?;
+        if let Some(offset) = offset {
+            url.query_pairs_mut()
+                .append_pair("limit", &PAGE.to_string())
+                .append_pair("offset", &offset.to_string())
+                .append_pair("order", "id");
+        }
+        let request = self.request(reqwest::Method::GET, url);
+        let mut response = request.send().await.map_err(|_| ReadError::Transport)?;
+        let status = response.status();
+        if !status.is_success() {
+            tracing::debug!(status = status.as_u16(), "JumpServer rejected an API read");
+            return Err(ReadError::Http(status));
+        }
+        let mut body = Zeroizing::new(Vec::new());
+        while let Some(chunk) = response.chunk().await.map_err(|_| ReadError::Transport)? {
+            if body.len() + chunk.len() > MAX_BODY {
+                return Err(ReadError::Limit);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body).map_err(|_| ReadError::Shape)
+    }
+
+    fn request(&self, method: reqwest::Method, url: Url) -> reqwest::RequestBuilder {
+        let mut request = self
+            .client
+            .request(method, url)
+            .header(ACCEPT, "application/json")
+            .header(AUTHORIZATION, self.authority.clone());
+        if let Some(org) = self.org {
+            request = request.header("X-JMS-ORG", org.to_string());
+        }
+        if let Some(cookie) = &self.session {
+            request = request.header(COOKIE, cookie.clone());
+        }
+        request
+    }
+
+    pub fn can_request_passwords(&self) -> bool {
+        !self.skip_tls
+    }
+
+    async fn offers_otp(&self) -> bool {
+        if self.skip_tls {
+            return false;
+        }
+        self.read::<ConfirmationOptions>("api/v1/authentication/confirm/?confirm_type=mfa", None)
+            .await
+            .is_ok_and(|value| {
+                value.confirm_type == "mfa"
+                    && value
+                        .content
+                        .iter()
+                        .any(|method| method.name == "otp" && !method.disabled)
+            })
+    }
+
+    /// Submit only the code the operator entered, using JumpServer's confirmation API.
+    /// Keep only its same-origin session cookie for this import attempt.
+    pub async fn confirm_otp(&mut self, otp: &SecretString) -> Result<(), CopyError> {
+        let code = otp.expose_secret();
+        if self.skip_tls || code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(CopyError::OtpRejected(
+                "Enter a six-digit JumpServer authenticator code over verified TLS.",
+            ));
+        }
+        let target = self
+            .origin
+            .join("api/v1/authentication/confirm/")
+            .map_err(|_| CopyError::OtpRejected("Invalid confirmation endpoint."))?;
+        let request = serde_json::to_vec(&serde_json::json!({
+            "confirm_type": "mfa", "mfa_type": "otp", "secret_key": code,
+        }))
+        .map_err(|_| CopyError::OtpRejected("Could not prepare OTP confirmation."))?;
+        let response = self
+            .request(reqwest::Method::POST, target)
+            .header(CONTENT_TYPE, "application/json")
+            .body(request)
+            .send()
+            .await
+            .map_err(|_| {
+                CopyError::OtpRejected("Could not reach JumpServer to verify the code.")
+            })?;
+        let status = response.status();
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Err(CopyError::OtpRejected(
+                "JumpServer rate-limited confirmation attempts. Wait before trying again.",
+            ));
+        }
+        if status != StatusCode::OK {
+            tracing::debug!(
+                status = status.as_u16(),
+                "JumpServer OTP confirmation not accepted"
+            );
+            return Err(CopyError::OtpRejected("JumpServer rejected the code or the token cannot confirm MFA. Try a fresh code or enter the credential manually."));
+        }
+        let mut cookies = response
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .filter_map(session_cookie);
+        let cookie =
+            cookies
+                .next()
+                .filter(|_| cookies.next().is_none())
+                .ok_or(CopyError::OtpRejected(
+                    "JumpServer did not return a usable confirmation session.",
+                ))?;
+        self.session = Some(cookie);
+        let check = self
+            .read::<String>(
+                "api/v1/authentication/confirm/check/?confirm_type=mfa",
+                None,
+            )
+            .await;
+        if !check.is_ok_and(|answer| answer == "ok") {
+            self.session = None;
+            return Err(CopyError::OtpRejected(
+                "JumpServer did not verify the confirmation session.",
+            ));
+        }
+        tracing::debug!("JumpServer OTP confirmation accepted");
+        Ok(())
+    }
+
+    async fn paged<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>, ReadError> {
+        let mut all = Vec::new();
+        loop {
+            let Page {
+                count,
+                next,
+                results,
+            } = self.read(path, Some(all.len())).await?;
+            if count > MAX_RECORDS || all.len() + results.len() > MAX_RECORDS {
+                return Err(ReadError::Limit);
+            }
+            if results.is_empty() && (next.is_some() || all.len() != count) {
+                return Err(ReadError::Shape);
+            }
+            all.extend(results);
+            // Never follow pagination URLs or forward a token off the configured origin.
+            if next.is_none() {
+                return if all.len() == count {
+                    Ok(all)
+                } else {
+                    Err(ReadError::Shape)
+                };
+            }
+            if all.len() >= count {
+                return Err(ReadError::Shape);
+            }
+        }
+    }
+
+    pub async fn release(&self) -> Result<Option<Release>, String> {
+        // Health and Swagger normally describe the API, not the installed release.
+        // Honor only an explicit product-version value when a deployment exposes one.
+        let probe = self.read::<VersionProbe>("api/health/", None).await;
+        match probe {
+            Ok(VersionProbe {
+                version: Some(version),
+            }) if version.trim_start_matches('v').contains('.') => {
+                release_from(&version).map(Some).ok_or_else(|| {
+                    "This JumpServer release is unsupported. Use 4.10 LTS or 5.x.".into()
+                })
+            }
+            Err(ReadError::Transport) => Err(ReadError::Transport.message()),
+            _ => Ok(None),
+        }
+    }
+
+    pub async fn discover(&self, release: Release) -> Result<Inventory, String> {
+        // Both maintained release lines publish these resources under /api/v1/.
+        let read = async {
+            let assets = self.paged::<AssetWire>("api/v1/assets/assets/").await?;
+            let accounts = self
+                .paged::<AccountWire>("api/v1/accounts/accounts/")
+                .await?;
+            build_inventory(assets, accounts).map_err(|_| ReadError::Shape)
+        };
+        let result = tokio::time::timeout(Duration::from_secs(60), read)
+            .await
+            .map_err(|_| "JumpServer inventory read timed out.")?
+            .map_err(ReadError::message);
+        tracing::debug!(
+            release = release.label(),
+            success = result.is_ok(),
+            "Completed JumpServer inventory read"
+        );
+        result
+    }
+
+    /// Resolve passwords only for explicitly selected, authorized credentials.
+    pub async fn prepare_passwords(
+        &self,
+        rows: Vec<(ImportHost, Option<Account>)>,
+    ) -> Result<Vec<ImportHost>, CopyError> {
+        use futures_util::{stream, StreamExt, TryStreamExt};
+        tokio::time::timeout(
+            Duration::from_secs(120),
+            stream::iter(rows)
+                .map(|(mut row, account)| async move {
+                    if let Some(account) = account {
+                        row.password =
+                            Some(self.password(&account).await.map_err(|error| match error {
+                                CopyError::Failed(reason) => CopyError::Failed(format!(
+                                    "{} · {}: {reason}",
+                                    row.name, account.name
+                                )),
+                                other => other,
+                            })?);
+                    }
+                    Ok::<_, CopyError>(row)
+                })
+                .buffered(4)
+                .try_collect(),
+        )
+        .await
+        .map_err(|_| {
+            CopyError::Failed(
+                "JumpServer password retrieval timed out. No hosts were saved.".into(),
+            )
+        })?
+    }
+
+    /// Called only for a selected account after the user explicitly requests a copy.
+    /// The server still enforces its own secret-view permission and MFA.
+    async fn password(&self, account: &Account) -> Result<SecretString, CopyError> {
+        if !account.password || self.skip_tls {
+            return Err(CopyError::Failed("Enter this credential yourself. Automatic password retrieval requires verified TLS and a password account.".into()));
+        }
+        let result = self
+            .read::<PasswordWire>(
+                &format!("api/v1/accounts/account-secrets/{}/", account.id),
+                None,
+            )
+            .await;
+        let reply = match result {
+            Ok(reply) => reply,
+            Err(ReadError::Http(StatusCode::PRECONDITION_FAILED)) if self.offers_otp().await => return Err(CopyError::OtpRequired),
+            Err(_) => return Err(CopyError::Failed("JumpServer did not release this password. Enter it yourself or import with Ask when connecting.".into())),
+        };
+        if reply.id != account.id
+            || reply.asset.id() != account.asset
+            || reply.username != account.username
+            || reply.secret_type.value() != "password"
+            || reply.secret.is_empty()
+            || reply.secret.as_str() == "<REDACTED>"
+            || reply.secret.len() > 4096
+            || !crate::connection::is_askpass_secret_supported(&reply.secret)
+        {
+            return Err(CopyError::Failed("JumpServer returned no usable matching password. Enter it yourself or use Ask when connecting.".into()));
+        }
+        Ok(SecretString::new(reply.secret.to_string()))
+    }
+}
+
+#[derive(Debug)]
+pub enum CopyError {
+    OtpRequired,
+    OtpRejected(&'static str),
+    Failed(String),
+}
+
+#[derive(Deserialize)]
+struct ConfirmationOptions {
+    confirm_type: String,
+    content: Vec<ConfirmationMethod>,
+}
+
+#[derive(Deserialize)]
+struct ConfirmationMethod {
+    name: String,
+    disabled: bool,
+}
+
+fn session_cookie(header: &HeaderValue) -> Option<HeaderValue> {
+    let pair = header.to_str().ok()?.split(';').next()?.trim();
+    let (name, value) = pair.split_once('=')?;
+    if !name.ends_with("sessionid")
+        || name.len() > 128
+        || value.is_empty()
+        || value.len() > 256
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return None;
+    }
+    let mut cookie = HeaderValue::from_str(pair).ok()?;
+    cookie.set_sensitive(true);
+    Some(cookie)
+}
+
+#[derive(Debug)]
+enum ReadError {
+    Transport,
+    Http(StatusCode),
+    Limit,
+    Shape,
+}
+impl ReadError {
+    fn message(self) -> String {
+        match self {
+            Self::Transport => "Could not reach the JumpServer HTTPS API. Check the address and certificate trust.".into(),
+            Self::Http(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => "JumpServer denied inventory access. Check the token, organization, and asset/account read permissions.".into(),
+            Self::Http(_) => "JumpServer did not accept the inventory request. Check the API availability and release.".into(),
+            Self::Limit => "JumpServer inventory exceeds the import limit. Use a more narrowly scoped account or organization.".into(),
+            Self::Shape => "JumpServer returned an unexpected or incomplete inventory response.".into(),
+        }
+    }
+}
+#[derive(Deserialize)]
+struct VersionProbe {
+    #[serde(alias = "jumpserver_version")]
+    version: Option<String>,
+}
+fn release_from(version: &str) -> Option<Release> {
+    let mut parts = version.trim_start_matches('v').split('.');
+    match (parts.next()?, parts.next()?) {
+        ("4", "10") => Some(Release::V4),
+        ("5", minor) if minor.parse::<u32>().is_ok() => Some(Release::V5),
+        _ => None,
+    }
+}
+#[derive(Deserialize)]
+struct Page<T> {
+    count: usize,
+    next: Option<String>,
+    results: Vec<T>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Value {
+    Text(String),
+    Labeled { value: String },
+}
+impl Value {
+    fn value(&self) -> &str {
+        match self {
+            Self::Text(value) | Self::Labeled { value } => value,
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AssetRef {
+    Id(Uuid),
+    Object { id: Uuid },
+}
+impl AssetRef {
+    fn id(&self) -> Uuid {
+        match self {
+            Self::Id(id) | Self::Object { id } => *id,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct PasswordWire {
+    id: Uuid,
+    asset: AssetRef,
+    username: String,
+    secret_type: Value,
+    #[serde(deserialize_with = "zeroizing_string")]
+    secret: Zeroizing<String>,
+}
+
+fn zeroizing_string<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> Result<Zeroizing<String>, D::Error> {
+    String::deserialize(value).map(Zeroizing::new)
+}
+
+#[derive(Deserialize)]
+struct ProtocolWire {
+    name: Value,
+    port: u16,
+}
+#[derive(Deserialize)]
+struct AssetWire {
+    id: Uuid,
+    name: String,
+    address: String,
+    #[serde(default)]
+    protocols: Vec<ProtocolWire>,
+    #[serde(default = "yes")]
+    is_active: bool,
+    #[serde(rename = "type")]
+    kind: Option<Value>,
+}
+fn yes() -> bool {
+    true
+}
+#[derive(Deserialize)]
+struct AccountWire {
+    id: Uuid,
+    asset: AssetRef,
+    name: String,
+    username: String,
+    secret_type: Value,
+    source: Option<Value>,
+    source_id: Option<String>,
+    #[serde(default = "yes")]
+    is_active: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Account {
+    pub id: Uuid,
+    pub asset: Uuid,
+    pub name: String,
+    pub username: String,
+    pub password: bool,
+    pub credential_key: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Asset {
+    pub id: Uuid,
+    pub name: String,
+    pub address: String,
+    pub profiles: Vec<(ConnectionProtocol, u16)>,
+    pub accounts: Vec<Account>,
+    pub icon: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Credential {
+    pub key: String,
+    pub label: String,
+    pub username: String,
+    pub password: bool,
+    pub usage: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Inventory {
+    pub assets: Vec<Asset>,
+    pub credentials: Vec<Credential>,
+}
+
+fn safe_label(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= 255
+        && !value.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+}
+
+pub fn usable_address(address: &str) -> bool {
+    use std::net::IpAddr;
+    if let Ok(ip) = address.parse::<IpAddr>() {
+        let ip = ip.to_canonical();
+        return !ip.is_loopback()
+            && !ip.is_unspecified()
+            && !ip.is_multicast()
+            && match ip {
+                IpAddr::V4(ip) => !ip.is_broadcast() && !ip.is_link_local(),
+                IpAddr::V6(ip) => ip.segments()[0] & 0xffc0 != 0xfe80,
+            };
+    }
+    matches!(url::Host::parse(address), Ok(url::Host::Domain(_)))
+        && !address.eq_ignore_ascii_case("localhost.localdomain")
+        && !address.eq_ignore_ascii_case("localhost")
+        && !address
+            .to_ascii_lowercase()
+            .trim_end_matches('.')
+            .ends_with(".localhost")
+        && !address.eq_ignore_ascii_case("localhost.")
+        && (1..=253).contains(&address.len())
+        && address.trim_end_matches('.').split('.').all(|part| {
+            !part.is_empty()
+                && part.len() <= 63
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        && !address.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
+fn build_inventory(assets: Vec<AssetWire>, accounts: Vec<AccountWire>) -> Result<Inventory, ()> {
+    let mut by_asset = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for row in assets {
+        if !seen.insert(row.id) {
+            return Err(());
+        }
+        if !row.is_active || !safe_label(&row.name) || !usable_address(&row.address) {
+            continue;
+        }
+        let mut profiles = Vec::new();
+        for protocol in row.protocols {
+            let kind = match protocol.name.value() {
+                "ssh" => ConnectionProtocol::Ssh,
+                "rdp" => ConnectionProtocol::Rdp,
+                _ => continue,
+            };
+            if protocol.port != 0 && !profiles.contains(&(kind, protocol.port)) {
+                profiles.push((kind, protocol.port));
+            }
+        }
+        if profiles.is_empty() {
+            continue;
+        }
+        let icon = row
+            .kind
+            .as_ref()
+            .and_then(|v| super::managed_discovery::provider_os_icon(v.value()))
+            .map(str::to_owned);
+        by_asset.insert(
+            row.id,
+            Asset {
+                id: row.id,
+                name: row.name,
+                address: row.address,
+                profiles,
+                accounts: Vec::new(),
+                icon,
+            },
+        );
+    }
+    seen.clear();
+    let mut credentials = BTreeMap::<String, (Credential, BTreeSet<Uuid>)>::new();
+    for row in accounts {
+        if !seen.insert(row.id) {
+            return Err(());
+        }
+        let Some(asset) = by_asset.get_mut(&row.asset.id()) else {
+            continue;
+        };
+        if !row.is_active
+            || !safe_label(&row.name)
+            || !safe_label(&row.username)
+            || SshDestination::new(&asset.address, &row.username, 22).is_err()
+            || row.username.trim() != row.username
+            || row.username.starts_with('-')
+        {
+            continue;
+        }
+        let password = row.secret_type.value() == "password";
+        let template = row
+            .source
+            .filter(|v| v.value() == "template")
+            .and(row.source_id)
+            .and_then(|value| Uuid::parse_str(&value).ok());
+        // Accounts tied to one template form a review bucket, not proof that passwords match.
+        let key = template.map_or_else(
+            || row.id.to_string(),
+            |template| format!("{template}:{}:{}", row.username, row.secret_type.value()),
+        );
+        let (credential, usage) = credentials.entry(key.clone()).or_insert_with(|| {
+            (
+                Credential {
+                    key: key.clone(),
+                    label: row.name.clone(),
+                    username: row.username.clone(),
+                    password,
+                    usage: 0,
+                },
+                BTreeSet::new(),
+            )
+        });
+        usage.insert(asset.id);
+        credential.usage = usage.len();
+        asset.accounts.push(Account {
+            id: row.id,
+            asset: asset.id,
+            name: row.name,
+            username: row.username,
+            password,
+            credential_key: key,
+        });
+    }
+    let mut assets = by_asset.into_values().collect::<Vec<_>>();
+    assets.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    let mut credentials = credentials
+        .into_values()
+        .map(|(credential, _)| credential)
+        .collect::<Vec<_>>();
+    credentials.sort_by(|a, b| {
+        b.usage
+            .cmp(&a.usage)
+            .then(a.label.cmp(&b.label))
+            .then(a.key.cmp(&b.key))
+    });
+    Ok(Inventory {
+        assets,
+        credentials,
+    })
+}
+
+/// Immutable reviewed host row plus any password provided or explicitly retrieved for it.
+pub struct ImportHost {
+    pub asset: Uuid,
+    pub name: String,
+    pub address: String,
+    pub protocol: ConnectionProtocol,
+    pub port: u16,
+    pub icon: Option<String>,
+    pub username: String,
+    pub password: Option<SecretString>,
+    /// The reviewed reusable identity bucket; validated against actual password equality.
+    pub shared_credential: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn otp_confirmation_retries_only_the_selected_account_with_the_same_session() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let account_id = Uuid::from_u128(21);
+        let asset_id = Uuid::from_u128(22);
+        let selected_account = format!("/api/v1/accounts/account-secrets/{account_id}/");
+        let server = std::thread::spawn(move || {
+            for step in 0..5 {
+                let deadline = std::time::Instant::now() + Duration::from_secs(4);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error)
+                            if error.kind() == std::io::ErrorKind::WouldBlock
+                                && std::time::Instant::now() < deadline =>
+                        {
+                            std::thread::sleep(Duration::from_millis(5))
+                        }
+                        Err(error) => panic!("Missing mock request at step {step}: {error}"),
+                    }
+                };
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut first_line = String::new();
+                reader.read_line(&mut first_line).unwrap();
+                let mut headers = BTreeMap::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    let (name, value) = line.split_once(':').unwrap();
+                    headers.insert(name.to_ascii_lowercase(), value.trim().to_owned());
+                }
+                assert_eq!(
+                    headers.get("authorization").map(String::as_str),
+                    Some("Bearer test-only-token")
+                );
+                let mut body = vec![
+                    0;
+                    headers
+                        .get("content-length")
+                        .map_or(0, |v| v.parse::<usize>().unwrap())
+                ];
+                reader.read_exact(&mut body).unwrap();
+                let (status, cookie, response) = match step {
+                    0 => {
+                        assert!(first_line.starts_with(&format!("GET {selected_account} ")));
+                        assert!(!headers.contains_key("cookie"));
+                        ("412 Precondition Failed", "", r#"{"code":"mfa"}"#.into())
+                    }
+                    1 => {
+                        assert!(first_line
+                            .starts_with("GET /api/v1/authentication/confirm/?confirm_type=mfa "));
+                        (
+                            "200 OK",
+                            "",
+                            r#"{"confirm_type":"mfa","content":[{"name":"otp","disabled":false}]}"#
+                                .into(),
+                        )
+                    }
+                    2 => {
+                        assert!(first_line.starts_with("POST /api/v1/authentication/confirm/ "));
+                        assert_eq!(
+                            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                            serde_json::json!({"confirm_type":"mfa","mfa_type":"otp","secret_key":"123456"})
+                        );
+                        (
+                            "200 OK",
+                            "Set-Cookie: jms_sessionid=fictional123; Path=/; Secure; HttpOnly\r\n",
+                            r#""ok""#.into(),
+                        )
+                    }
+                    3 => {
+                        assert!(first_line.starts_with(
+                            "GET /api/v1/authentication/confirm/check/?confirm_type=mfa "
+                        ));
+                        assert_eq!(
+                            headers.get("cookie").map(String::as_str),
+                            Some("jms_sessionid=fictional123")
+                        );
+                        ("200 OK", "", r#""ok""#.into())
+                    }
+                    _ => {
+                        assert!(first_line.starts_with(&format!("GET {selected_account} ")));
+                        assert_eq!(
+                            headers.get("cookie").map(String::as_str),
+                            Some("jms_sessionid=fictional123")
+                        );
+                        ("200 OK", "", serde_json::json!({"id":account_id,"asset":{"id":asset_id},
+                         "username":"operator","secret_type":"password","secret":"test-only-password"}).to_string())
+                    }
+                };
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{cookie}Content-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+            }
+        });
+        let mut source = Source::new(
+            "https://127.0.0.1",
+            "",
+            &SecretString::new("test-only-token".into()),
+            false,
+            false,
+        )
+        .unwrap();
+        // The public constructor is HTTPS-only. This test changes the private transport
+        // to a disposable loopback fixture, without contacting a JumpServer deployment.
+        source.origin = Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+        let account = Account {
+            id: account_id,
+            asset: asset_id,
+            name: "reviewed account".into(),
+            username: "operator".into(),
+            password: true,
+            credential_key: account_id.to_string(),
+        };
+        assert!(matches!(
+            source.password(&account).await,
+            Err(CopyError::OtpRequired)
+        ));
+        source
+            .confirm_otp(&SecretString::new("123456".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            source.password(&account).await.unwrap().expose_secret(),
+            "test-only-password"
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn confirmation_cookie_is_sensitive_and_never_forwards_attributes() {
+        let response =
+            HeaderValue::from_static("jms_sessionid=fictional123; Path=/; Secure; HttpOnly");
+        let result = session_cookie(&response).unwrap();
+        assert_eq!(result.to_str().unwrap(), "jms_sessionid=fictional123");
+        assert!(result.is_sensitive());
+        assert!(session_cookie(&HeaderValue::from_static("csrftoken=sample; Path=/")).is_none());
+        assert!(session_cookie(&HeaderValue::from_static("jms_sessionid=; Max-Age=0")).is_none());
+        assert!(session_cookie(&HeaderValue::from_static("jms_sessionid=bad space")).is_none());
+    }
+
+    #[test]
+    fn maintained_release_lines_do_not_guess_from_swagger_version() {
+        assert_eq!(release_from("v4.10.22-lts"), Some(Release::V4));
+        assert_eq!(release_from("5.2.1"), Some(Release::V5));
+        assert_eq!(release_from("v1"), None);
+        assert_eq!(release_from("3.10.2"), None);
+    }
+
+    #[test]
+    fn import_rejects_local_or_option_like_addresses() {
+        for value in [
+            "localhost.",
+            "local.localhost",
+            "-oProxyCommand",
+            "127.0.0.1",
+            "::ffff:127.0.0.1",
+            "169.254.1.1",
+            "https://test",
+            "user@server",
+            "fe80::1",
+        ] {
+            assert!(!usable_address(value), "{value}");
+        }
+        for value in ["example.org", "192.0.2.50", "2001:db8::1"] {
+            assert!(usable_address(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn v4_v5_account_shapes_keep_template_usage_distinct_from_username() {
+        let a = "00000000-0000-0000-0000-000000000011";
+        let b = "00000000-0000-0000-0000-000000000012";
+        let template = "00000000-0000-0000-0000-000000000013";
+        let assets = serde_json::from_value(serde_json::json!([
+            {"id":a,"name":"first","address":"a.example","protocols":[{"name":"ssh","port":2222}]},
+            {"id":b,"name":"second","address":"b.example","protocols":[{"name":{"value":"rdp"},"port":3390}]}
+        ])).unwrap();
+        let accounts = serde_json::from_value(serde_json::json!([
+            {"id":"00000000-0000-0000-0000-000000000021","asset":a,"name":"root","username":"root","secret_type":"password","source":"template","source_id":template},
+            {"id":"00000000-0000-0000-0000-000000000022","asset":{"id":b},"name":"root","username":"root","secret_type":{"value":"password"},"source":{"value":"template"},"source_id":template},
+            {"id":"00000000-0000-0000-0000-000000000023","asset":{"id":b},"name":"other","username":"root","secret_type":{"value":"password"}}
+        ])).unwrap();
+        let view = build_inventory(assets, accounts).unwrap();
+        assert_eq!(view.credentials.len(), 2);
+        assert_eq!(view.credentials[0].usage, 2);
+        assert_eq!(view.assets[0].profiles, [(ConnectionProtocol::Ssh, 2222)]);
+        assert_eq!(view.assets[1].accounts.len(), 2);
+    }
+}

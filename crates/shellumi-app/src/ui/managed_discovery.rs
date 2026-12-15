@@ -1,5 +1,8 @@
 //! User-directed inventory and explicit vault import; management secrets never become guest credentials.
 
+#[path = "managed_discovery_jumpserver.rs"]
+mod jumpserver;
+
 use super::managed_discovery_cdp::{CdpHostKeyReview, CdpRead};
 use super::*;
 use crate::ui::components::{
@@ -35,10 +38,17 @@ enum Provider {
     Esxi,
     Vcenter,
     Proxmox,
+    JumpServer,
 }
 
 impl Provider {
-    const ALL: [Self; 4] = [Self::Cdp, Self::Esxi, Self::Vcenter, Self::Proxmox];
+    const ALL: [Self; 5] = [
+        Self::Cdp,
+        Self::Esxi,
+        Self::Vcenter,
+        Self::Proxmox,
+        Self::JumpServer,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -46,6 +56,7 @@ impl Provider {
             Self::Esxi => "Standalone ESXi",
             Self::Vcenter => "vCenter",
             Self::Proxmox => "Proxmox",
+            Self::JumpServer => "JumpServer",
         }
     }
 
@@ -55,6 +66,7 @@ impl Provider {
             Self::Esxi => "esxi",
             Self::Vcenter => "vcenter",
             Self::Proxmox => "proxmox",
+            Self::JumpServer => "jumpserver",
         }
     }
 }
@@ -161,7 +173,8 @@ pub(crate) struct DiscoveryPanel {
     scope: VaultScope,
     id: uuid::Uuid,
     provider: Provider,
-    source_focus: [FocusHandle; 4],
+    source_focus: [FocusHandle; 5],
+    jumpserver: Option<jumpserver::State>,
     endpoint: Entity<TextInput>,
     reviewed_source: Option<String>,
     pending_switch_key: Option<PendingSwitchKey>,
@@ -260,6 +273,10 @@ impl DiscoveryPanel {
                 {
                     panel.unverified_vmware_endpoint = None;
                 }
+                if let Some(state) = &mut panel.jumpserver {
+                    state.endpoint_changed(changed.read(cx).value());
+                    cx.notify();
+                }
                 // Recalculate VMware certificate control validity as the endpoint is edited.
                 if matches!(panel.provider, Provider::Esxi | Provider::Vcenter) {
                     cx.notify();
@@ -273,6 +290,7 @@ impl DiscoveryPanel {
             provider: Provider::Cdp,
             source_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             endpoint,
+            jumpserver: None,
             reviewed_source: None,
             pending_switch_key: None,
             filter,
@@ -378,6 +396,7 @@ impl DiscoveryPanel {
     fn reset_preview(&mut self, cx: &mut Context<Shellumi>) {
         self.unverified_vmware_endpoint = None;
         self.rows.clear();
+        self.jumpserver = None;
         self.reset_result_position();
         self.only_addressed = false;
         self.only_multiple_ips = false;
@@ -1168,6 +1187,9 @@ impl Shellumi {
         }) {
             panel.provider = provider;
             panel.reset_preview(cx);
+            if provider == Provider::JumpServer {
+                panel.jumpserver = Some(jumpserver::State::new(cx));
+            }
             tracing::debug!(provider = provider.key(), "Selected Discovery source type");
             cx.notify();
         }
@@ -1477,6 +1499,16 @@ impl Shellumi {
                             },
                         ))
                 }));
+        }
+        if let Some(state) = panel.jumpserver.as_ref() {
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .min_h_0()
+                .gap_3()
+                .child(modes)
+                .child(self.render_jumpserver(panel, state, cx));
         }
         let cdp = panel.provider == Provider::Cdp;
         let has_preview = !panel.rows.is_empty();

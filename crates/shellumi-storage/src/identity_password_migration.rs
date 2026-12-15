@@ -14,10 +14,10 @@ pub const VAULT_IDENTITY_PASSWORD_MARKER: &str = "vault://identity-password";
 const MAX_PASSWORD_BYTES: usize = 4096;
 const MAX_ENVELOPE_BYTES: usize = 12 * 1024;
 
-struct Source {
-    sync_id: String,
-    username: String,
-    reference: String,
+pub(crate) struct Source {
+    pub(crate) sync_id: String,
+    pub(crate) username: String,
+    pub(crate) reference: String,
 }
 
 impl Source {
@@ -161,7 +161,7 @@ async fn read_active(
     open_verified(vault, key, binding, &row.get::<String>(0)?)
 }
 
-async fn install_active(
+pub(crate) async fn install_active(
     connection: &Connection,
     vault: &VaultId,
     key: &VaultKey,
@@ -212,7 +212,7 @@ pub(crate) async fn contains_active_identity_passwords(
 }
 
 impl HostStore {
-    fn matches_identity_vault_key(&self, key: &VaultKey) -> bool {
+    pub(crate) fn matches_identity_vault_key(&self, key: &VaultKey) -> bool {
         let proposed = ring::digest::digest(&ring::digest::SHA256, key.expose_bytes());
         self.database_key_fingerprint
             .as_ref()

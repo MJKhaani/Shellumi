@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Add experimental JumpServer discovery and reviewed SSH/RDP import, including account usage, group identities, and JumpServer OTP confirmation.
 - Add an update dialog with release notes, cancellable verified downloads, deferred restart, and platform-specific installer handoff.
 - Move the sidebar toggle before the Shellumi logo and restore native title-bar double-click behavior.
 - Require a choice for every Drive conflict and show safe changed-field labels for hosts and identities.

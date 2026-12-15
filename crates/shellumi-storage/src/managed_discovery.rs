@@ -343,6 +343,305 @@ impl HostStore {
         }
         Ok(imported)
     }
+    /// Import a reviewed batch without altering existing profiles. Run credential and
+    /// inventory writes in one transaction so failures cannot leave orphan identities.
+    pub async fn import_jumpserver(
+        &mut self,
+        source: &str,
+        group: &str,
+        rows: &[shellumi_core::infrastructure::jumpserver::ImportHost],
+        key: &shellumi_core::VaultKey,
+    ) -> Result<usize, StorageError> {
+        if rows.is_empty()
+            || rows.len() > 10_000
+            || source.is_empty()
+            || source.len() > 512
+            || !self.matches_identity_vault_key(key)
+        {
+            return Err(rejected(
+                "Select hosts and unlock the owning encrypted personal vault.",
+            ));
+        }
+        self.connection.execute("BEGIN IMMEDIATE", ()).await?;
+        let result = self.write_jumpserver_import(source, group, rows, key).await;
+        match result {
+            Ok(count) if count > 0 => {
+                if let Err(error) = self.connection.execute("COMMIT", ()).await {
+                    if self.connection.execute("ROLLBACK", ()).await.is_err() {
+                        tracing::error!("Could not roll back JumpServer import");
+                    }
+                    return Err(error.into());
+                }
+                tracing::info!(count, "Imported reviewed JumpServer profiles");
+                Ok(count)
+            }
+            other => {
+                self.connection.execute("ROLLBACK", ()).await?;
+                other
+            }
+        }
+    }
+
+    async fn write_jumpserver_import(
+        &mut self,
+        source: &str,
+        group: &str,
+        rows: &[shellumi_core::infrastructure::jumpserver::ImportHost],
+        key: &shellumi_core::VaultKey,
+    ) -> Result<usize, StorageError> {
+        use crate::{
+            identity_password_migration::{install_active, Source},
+            VaultHostPasswordEdit, VAULT_HOST_PASSWORD_MARKER, VAULT_IDENTITY_PASSWORD_MARKER,
+        };
+        use shellumi_core::{infrastructure::jumpserver::usable_address, SecretString};
+        use std::collections::HashMap;
+
+        if !self.supports_vault_host_passwords().await? {
+            return Err(rejected(
+                "JumpServer import requires an encrypted personal vault.",
+            ));
+        }
+        let vault = self.vault_id().clone();
+        let group = label(group)?;
+        HostGroup::new(group, None, None, &[]).map_err(StorageError::InvalidGroup)?;
+        let root = origin_id(&["jumpserver-group-v1", vault.as_str(), source, group]);
+        let mut root_result = self.connection.query(
+            "SELECT sync_id, parent_group, identity_id, windows_identity_id, auth_dependency_unresolved FROM groups WHERE vault_id=?1 AND name=?2",
+            (vault.as_str(), group),
+        ).await?;
+        if let Some(existing) = root_result.next().await? {
+            if existing.get::<Option<String>>(0)?.as_deref() != Some(&root)
+                || existing.get::<Option<String>>(1)?.is_some()
+                || existing.get::<Option<i64>>(2)?.is_some()
+                || existing.get::<Option<i64>>(3)?.is_some()
+                || existing.get::<i64>(4)? != 0
+            {
+                return Err(rejected(
+                    "The group already exists with different settings. Choose a new group name.",
+                ));
+            }
+        } else {
+            self.connection
+                .execute(
+                    "INSERT INTO groups (name,tags,vault_id,sync_id) VALUES (?1,'',?2,?3)",
+                    (group, vault.as_str(), root.as_str()),
+                )
+                .await?;
+        }
+        drop(root_result);
+        let mut inputs = HashSet::new();
+        let mut shared = HashMap::<&str, (&str, &SecretString)>::new();
+        // Validate the whole plan, including reused template accounts, before writing anything.
+        for row in rows {
+            if !matches!(
+                row.protocol,
+                ConnectionProtocol::Ssh | ConnectionProtocol::Rdp
+            ) || !usable_address(&row.address)
+                || row.username.starts_with('-') && row.username != "-"
+                || row.username == INHERITED_USERNAME
+                || !inputs.insert((row.asset, row.protocol.as_str(), row.port))
+            {
+                return Err(rejected(
+                    "Invalid or repeated JumpServer connection profile.",
+                ));
+            }
+            if let Some(password) = &row.password {
+                if row.username == "-"
+                    || password.expose_secret().len() > 4096
+                    || !shellumi_core::connection::is_askpass_secret_supported(
+                        password.expose_secret(),
+                    )
+                {
+                    return Err(rejected(
+                        "Each saved password needs a supported nonempty username and password.",
+                    ));
+                }
+            }
+            if let Some(bucket) = row.shared_credential.as_deref() {
+                let Some(password) = row.password.as_ref() else {
+                    return Err(rejected(
+                        "A group identity needs a password for every selected account.",
+                    ));
+                };
+                let previous = shared
+                    .entry(bucket)
+                    .or_insert((row.username.as_str(), password));
+                if *previous != (row.username.as_str(), password) {
+                    return Err(rejected("Accounts selected for one identity have different passwords or usernames. Keep them host-specific instead."));
+                }
+            }
+        }
+
+        let mut count = 0;
+        let mut groups = HashMap::<(&str, &str), String>::new();
+        for row in rows {
+            let name = label(&row.name)?;
+            let protocol = row.protocol.as_str();
+            let port = row.port.to_string();
+            let asset = row.asset.to_string();
+            let id = origin_id(&[
+                "jumpserver-host-v1",
+                vault.as_str(),
+                source,
+                &asset,
+                protocol,
+                &port,
+            ]);
+            let mut prior = self.connection.query(
+                "SELECT 1 FROM hosts WHERE vault_id=?1 AND (sync_id=?2 OR (lower(hostname)=lower(?3) AND protocol=?4 AND port=?5)) LIMIT 1",
+                (vault.as_str(), id.as_str(), row.address.as_str(), protocol, i64::from(row.port)),
+            ).await?;
+            if prior.next().await?.is_some() {
+                continue;
+            }
+            drop(prior);
+            let subgroup = if let Some(bucket) = row.shared_credential.as_deref() {
+                let lookup = (bucket, protocol);
+                if let Some(name) = groups.get(&lookup) {
+                    name.clone()
+                } else {
+                    let subgroup_id =
+                        origin_id(&["jumpserver-subgroup-v1", &root, bucket, protocol]);
+                    let subgroup = fit_subgroup_name(
+                        &format!("{group} / {}", row.username),
+                        &format!(" · {protocol} {}", &subgroup_id[..8]),
+                    );
+                    let mut found = self.connection.query(
+                        "SELECT name,parent_group,identity_id,windows_identity_id,auth_dependency_unresolved FROM groups WHERE vault_id=?1 AND sync_id=?2",
+                        (vault.as_str(), subgroup_id.as_str()),
+                    ).await?;
+                    let subgroup = if let Some(existing) = found.next().await? {
+                        let identity = if protocol == "ssh" {
+                            existing.get::<Option<i64>>(2)?
+                        } else {
+                            existing.get::<Option<i64>>(3)?
+                        };
+                        if existing.get::<Option<String>>(1)?.as_deref() != Some(group)
+                            || existing.get::<i64>(4)? != 0
+                        {
+                            return Err(rejected(
+                                "The imported group changed. Choose a new group name.",
+                            ));
+                        }
+                        let identity = identity
+                            .ok_or_else(|| rejected("The imported group identity changed."))?;
+                        let existing_name = existing.get::<String>(0)?;
+                        drop(found);
+                        let saved = self
+                            .get_identity(identity)
+                            .await?
+                            .ok_or(StorageError::InvalidIdentityReference)?;
+                        if saved.username != row.username
+                            || saved.auth_method != AuthMethod::Password
+                            || Some(
+                                &self
+                                    .resolve_active_identity_password(
+                                        identity,
+                                        &row.username,
+                                        Some(key),
+                                    )
+                                    .await?,
+                            ) != row.password.as_ref()
+                        {
+                            return Err(rejected("The imported group identity no longer matches. Keep the import host-specific or choose a new group."));
+                        }
+                        existing_name
+                    } else {
+                        drop(found);
+                        let identity_name = fit_subgroup_name(
+                            &format!("JumpServer · {}", row.username),
+                            &format!(" · {protocol} {}", &subgroup_id[..8]),
+                        );
+                        let draft = shellumi_core::NewIdentity::new(
+                            &identity_name,
+                            &row.username,
+                            AuthMethod::Password,
+                        )
+                        .map_err(StorageError::InvalidIdentity)?;
+                        let identity = self.insert_identity(&draft).await?;
+                        let sync_id = self
+                            .connection
+                            .query(
+                                "SELECT sync_id FROM identities WHERE id=?1 AND vault_id=?2",
+                                (identity, vault.as_str()),
+                            )
+                            .await?
+                            .next()
+                            .await?
+                            .ok_or(StorageError::InvalidIdentityReference)?
+                            .get::<String>(0)?;
+                        install_active(
+                            &self.connection,
+                            &vault,
+                            key,
+                            identity,
+                            &Source {
+                                sync_id,
+                                username: row.username.clone(),
+                                reference: String::new(),
+                            },
+                            shared[bucket].1,
+                        )
+                        .await?;
+                        self.connection.execute("UPDATE identities SET password_secret_ref=?1 WHERE id=?2 AND vault_id=?3",
+                            (VAULT_IDENTITY_PASSWORD_MARKER, identity, vault.as_str())).await?;
+                        let (ssh, desktop) = if protocol == "ssh" {
+                            (Some(identity), None)
+                        } else {
+                            (None, Some(identity))
+                        };
+                        self.connection.execute(
+                            "INSERT INTO groups (name,tags,parent_group,vault_id,sync_id,identity_id,windows_identity_id) VALUES (?1,'',?2,?3,?4,?5,?6)",
+                            (subgroup.as_str(), group, vault.as_str(), subgroup_id.as_str(), ssh, desktop),
+                        ).await?;
+                        subgroup
+                    };
+                    groups.insert(lookup, subgroup.clone());
+                    subgroup
+                }
+            } else {
+                group.to_owned()
+            };
+            let inherited = row.shared_credential.is_some();
+            let username = if inherited {
+                INHERITED_USERNAME
+            } else {
+                row.username.as_str()
+            };
+            let destination = SshDestination::new(&row.address, username, row.port)
+                .map_err(StorageError::InvalidDestination)?;
+            let mut config = serde_json::Map::new();
+            if let Some(icon) = row.icon.as_deref().and_then(icon_name) {
+                config.insert(DISCOVERED_HOST_LOGO_KEY.into(), icon.into());
+            }
+            if inherited {
+                config.insert("auth_mode".into(), "inherit_group".into());
+            } else if row.password.is_some() {
+                config.insert(VAULT_HOST_PASSWORD_MARKER.into(), true.into());
+            } else {
+                config.insert("auth_mode".into(), "ask".into());
+            }
+            let config = serde_json::Value::Object(config).to_string();
+            self.connection.execute(
+                "INSERT INTO hosts (name,hostname,username,port,group_name,tags,protocol,vault_id,sync_id,protocol_config) VALUES (?1,?2,?3,?4,?5,'',?6,?7,?8,?9)",
+                (name,destination.host(),destination.username(),i64::from(row.port),subgroup.as_str(),protocol,vault.as_str(),id.as_str(),config.as_str()),
+            ).await?;
+            let host = self.connection.last_insert_rowid();
+            if let Some(password) = row.password.as_ref().filter(|_| !inherited) {
+                self.apply_vault_host_password_edit(
+                    VaultHostPasswordEdit::Replace(key, password),
+                    host,
+                    &id,
+                    &destination,
+                    protocol,
+                    Some(&config),
+                )
+                .await?;
+            }
+            count += 1;
+        }
+        Ok(count)
+    }
 }
 
 #[cfg(test)]
@@ -367,6 +666,89 @@ mod tests {
             .create_identity(&NewIdentity::new(name, "operator", AuthMethod::Password).unwrap())
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn jumpserver_import_saves_group_and_direct_passwords_atomically_and_deduplicates() {
+        use shellumi_core::{infrastructure::jumpserver::ImportHost, SecretString, VaultKey};
+        let dir = tempfile::tempdir().unwrap();
+        let key = VaultKey::generate().unwrap();
+        let path = dir.path().join("jumpserver-test.db");
+        let path = path.to_str().unwrap();
+        let mut store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        let host = |id, name: &str, password: &str, shared: Option<&str>| ImportHost {
+            asset: Uuid::from_u128(id),
+            name: name.into(),
+            address: format!("{name}.example"),
+            protocol: ConnectionProtocol::Ssh,
+            port: 2222,
+            icon: None,
+            username: "operator".into(),
+            password: Some(SecretString::new(password.into())),
+            shared_credential: shared.map(str::to_owned),
+        };
+        let mismatched = [
+            host(1, "first", "test-password-one", Some("template")),
+            host(2, "second", "different-test-password", Some("template")),
+        ];
+        assert!(store
+            .import_jumpserver("test-instance", "Imported", &mismatched, &key)
+            .await
+            .is_err());
+        assert!(store.list().await.unwrap().is_empty());
+        assert!(store.get_group("Imported").await.unwrap().is_none());
+        let rows = [
+            host(1, "first", "test-password-one", Some("template")),
+            host(2, "second", "test-password-one", Some("template")),
+            host(3, "third", "test-password-three", None),
+        ];
+        assert_eq!(
+            store
+                .import_jumpserver("test-instance", "Imported", &rows, &key)
+                .await
+                .unwrap(),
+            3
+        );
+        assert_eq!(
+            store
+                .import_jumpserver("test-instance", "Imported", &rows, &key)
+                .await
+                .unwrap(),
+            0
+        );
+        drop(store);
+        let store = HostStore::open_with_key(path, Some(&key)).await.unwrap();
+        let hosts = store.list().await.unwrap();
+        assert_eq!(hosts.len(), 3);
+        for host in &hosts {
+            assert_eq!(host.destination.port().get(), 2222);
+            let group = store
+                .effective_group(host.group_name.as_deref().unwrap())
+                .await
+                .unwrap()
+                .unwrap();
+            if host.name == "third" {
+                assert!(group
+                    .identity_for_protocol(ConnectionProtocol::Ssh)
+                    .is_none());
+                assert_eq!(
+                    store
+                        .resolve_vault_host_password(host, Some(&key))
+                        .await
+                        .unwrap(),
+                    rows[2].password
+                );
+            } else {
+                let id = group
+                    .identity_for_protocol(ConnectionProtocol::Ssh)
+                    .unwrap();
+                let password = store
+                    .resolve_active_identity_password(id, "operator", Some(&key))
+                    .await
+                    .unwrap();
+                assert_eq!(Some(password), rows[0].password);
+            }
+        }
     }
 
     #[tokio::test]

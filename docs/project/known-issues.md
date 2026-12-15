@@ -248,3 +248,11 @@ acceptance, shared-vault WinRM credentials and non-Windows clients remain open i
 ### Drive recovery compatibility
 
 The first-run wizard restores supported authenticated Drive snapshots into a staged vault before publishing an upgrade. An unsupported or unreadable backup can be left untouched while starting fresh. Fresh default vaults use an independent Drive history that older clients may not list. Live recovery across two Google Drive devices has not been verified.
+
+### JumpServer discovery acceptance
+
+The experimental importer is limited to personal encrypted vaults and
+SSH/RDP. Live compatibility, deployment-specific token policy and OTP
+confirmation with JumpServer 4.10 LTS and 5.x require native acceptance.
+Private keys, certificates, SMS/other MFA, and brokered sessions are not
+implemented. See the [JumpServer import guide](../user-guide/infrastructure.md#jumpserver-import-experimental).

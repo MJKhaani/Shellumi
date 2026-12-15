@@ -84,6 +84,16 @@ subsequent discoveries. The development branch exposes the providers through a G
   [Proxmox API](https://pve.proxmox.com/wiki/Proxmox_VE_API) and
   [guest-agent permissions](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu/Agent.pm#L76-L79).
 
+- **JumpServer:** Use the v1 asset and account metadata lists on the operator's
+  explicit HTTPS origin, capped at 10,000 records per collection. Never follow
+  response pagination URLs. Preserve advertised SSH/RDP ports. Account IDs or
+  matching template references drive usage review; only exact matching password
+  values can share a group identity. Request passwords only for selected
+  accounts on explicit opt-in, and honor JumpServer's OTP challenge with
+  its same-origin confirmation session. Commit the groups, hosts, and sealed
+  password records together. Scope import IDs to the origin, organization, and
+  asset ID. Reimport adds new profiles and never overwrites existing ones.
+
 Hypervisor HTTPS verifies the management certificate and hostname by default,
 supports OS-trusted private CAs, and does not follow redirects. Only the
 VMware Discovery forms (vCenter and standalone ESXi) can request a one-attempt certificate exception for
