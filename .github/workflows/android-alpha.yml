@@ -66,6 +66,8 @@ jobs:
             umask 077
             printf '%s' "$PREVIEW_KEYSTORE" | base64 --decode > "$HOME/.android/debug.keystore"
             keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          else
+            echo "::warning::No persistent Android debug keystore configured. This APK may have a different signing SHA-1 from previous builds; Google OAuth registration and in-place updates may fail."
           fi
       - name: Build debug APK
         working-directory: android
@@ -84,6 +86,7 @@ jobs:
           cd app/build/outputs/apk/debug
           sha256sum app-debug.apk > SHA256SUMS
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app-debug.apk > SIGNING-CERT.txt
+          { echo "### Android OAuth registration"; echo "Package: org.shellumi.android.vaultpreview"; echo ""; grep -F "certificate SHA-1 digest:" SIGNING-CERT.txt; } >> "$GITHUB_STEP_SUMMARY"
           printf 'Source commit: %s\nBranch: %s\nRun: %s\nShared core: 39f9257cfefffaa0937a0f13e6763cae7d44570b\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_RUN_ID" > BUILD-INFO.txt
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
