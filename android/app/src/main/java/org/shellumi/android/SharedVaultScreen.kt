@@ -37,7 +37,7 @@ private fun message(code: String): String = when (code) {
     "InvalidPassword", "invalid_password" -> "Use a password meeting the desktop vault password policy."
     "UnlockFailed" -> "Incorrect password or recovery code."
     "AlreadyExists", "MissingOrIncomplete" -> "Existing or incomplete vault data was preserved. No files were replaced."
-    "InvalidBackup" -> "The signed credential backup could not be verified or exported. Check the backup password, code and supported inventory."
+    "InvalidBackup" -> "The backup could not be verified. Check the password, backup code (if required), network access and snapshot compatibility."
     "InvalidManifest" -> "The vault manifest cannot be read or is incompatible."
     "vault_busy" -> "The previous vault operation is still closing. Try again."
     "locked" -> "The vault was locked."
@@ -67,6 +67,8 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
     var diskState by remember { mutableStateOf("checking") }
     var restoringBackup by remember { mutableStateOf(false) }
     var restoredRecoveryCode by remember { mutableStateOf("") }
+    var reviewRestored by remember { mutableStateOf(false) }
+    var recoveryAcknowledged by remember { mutableStateOf(false) }
     var selectedVaultId by remember { mutableStateOf("") }
     var selectedVaultName by remember { mutableStateOf("Default") }
     var token by remember { mutableLongStateOf(0L) }
@@ -99,11 +101,13 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
     }
 
     fun open(create: Boolean, backup: ByteArray = ByteArray(0), publication: String = "",
-             backupPassword: String? = null, deviceSecret: ByteArray? = null, deviceEpoch: Long? = null) {
-        if (!foreground || busy) { backup.fill(0); deviceSecret?.fill(0); return }
+             backupPassword: String? = null, deviceSecret: ByteArray? = null, deviceEpoch: Long? = null,
+             driveAccess: ByteArray = ByteArray(0), driveHistory: String = "", driveCode: String = "") {
+        if (!foreground || busy) { backup.fill(0); deviceSecret?.fill(0); driveAccess.fill(0); return }
         val epoch = deviceEpoch ?: VaultNative.epoch()
-        if (VaultNative.epoch() != epoch) { backup.fill(0); deviceSecret?.fill(0); return }
+        if (VaultNative.epoch() != epoch) { backup.fill(0); deviceSecret?.fill(0); driveAccess.fill(0); return }
         val bytes = deviceSecret ?: (backupPassword ?: password).toByteArray(Charsets.UTF_8)
+        val isRestore = backup.isNotEmpty() || driveHistory.isNotEmpty()
         val shouldEnroll = enrollDevice && deviceSecret == null && deviceAvailable && !deviceEnabled
         val vaultId = selectedVaultId
         password = ""
@@ -114,11 +118,14 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
             var handedOff = false
             try {
                 val result = withContext(Dispatchers.IO) {
-                    JSONObject(VaultNative.open(root, name.trim(), bytes, create, epoch, backend, vaultId, backup, publication))
+                    JSONObject(VaultNative.open(root, name.trim(), bytes, create, epoch, backend, vaultId, backup, publication, driveAccess, driveHistory, driveCode))
                 }
                 if (VaultNative.epoch() != epoch) return@launch
                 if (result.optBoolean("ok")) {
                     restoredRecoveryCode = if (result.isNull("recovery_code")) "" else result.optString("recovery_code")
+                    reviewRestored = isRestore
+                    recoveryAcknowledged = false
+                    if (driveHistory.isNotEmpty()) cloudChoice = "drive_restored"
                     val opened = result.getLong("token")
                     if (shouldEnroll) {
                         // The native engine has verified the supplied unlock secret.
@@ -141,7 +148,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
                     notice = message(result.optString("error"))
                     if (deviceSecret != null) notice = "Device unlock did not open the vault. Enter the vault password or recovery code."
                     diskState = if (vaultId.isNotEmpty()) "ready" else withContext(Dispatchers.IO) { VaultNative.state(root) }
-                    page = if (diskState == "missing" && publication.isEmpty()) 1 else 0
+                    page = if (diskState == "missing" && !isRestore) 1 else 0
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -150,6 +157,7 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
             } finally {
                 bytes.fill(0)
                 backup.fill(0)
+                driveAccess.fill(0)
                 if (!handedOff) busy = false
             }
         }
@@ -179,6 +187,33 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
             automaticPrompted = true
             unlockWithDevice()
         }
+    }
+
+    if (token > 0L && reviewRestored) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Image(painterResource(R.drawable.shellumi_logo), "Shellumi", Modifier.size(72.dp))
+            Text("Vault restored", style = MaterialTheme.typography.headlineMedium)
+            Text("Your encrypted default vault was restored and opened successfully.")
+            Text("Device unlock: " + if (deviceEnabled) "Enabled" else "Password / recovery code")
+            if (deviceNotice.isNotEmpty()) Text(deviceNotice, style = MaterialTheme.typography.bodySmall)
+            if (restoredRecoveryCode.isNotEmpty()) {
+                Text("New recovery code", style = MaterialTheme.typography.titleMedium)
+                Text(restoredRecoveryCode, style = MaterialTheme.typography.bodyLarge)
+                Text("Keep this code securely outside Shellumi. Your existing vault or backup password remains valid.")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = recoveryAcknowledged, onCheckedChange = { recoveryAcknowledged = it })
+                    Text("I have saved the recovery code")
+                }
+            }
+            if (cloudChoice == "drive_restored") Text("Drive restore is complete. Automatic synchronization and additional vault restoration are not enabled in this preview.", style = MaterialTheme.typography.bodySmall)
+            Button(enabled = foreground && (restoredRecoveryCode.isEmpty() || recoveryAcknowledged), onClick = {
+                restoredRecoveryCode = ""
+                deviceNotice = ""
+                reviewRestored = false
+            }, modifier = Modifier.fillMaxWidth()) { Text("Finish setup") }
+        }
+        return
     }
 
     if (token > 0L) {
@@ -229,14 +264,22 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
         when (diskState) {
             "checking" -> CircularProgressIndicator()
             "missing" -> {
-                Text("Setup wizard · Step ${page + 1} of 4", style = MaterialTheme.typography.labelMedium)
+                Text("Setup wizard · Step ${page + 1} of 3", style = MaterialTheme.typography.labelMedium)
                 when (page) {
                     0 -> {
-                        Text("Create your default vault", style = MaterialTheme.typography.titleLarge)
-                        Text("This preview uses the desktop encrypted database and password-wrapped key. No account is required.")
-                        Text("Set up locally or restore an encrypted backup. No Shellumi account is required.")
-                        Button(enabled = foreground && !busy, onClick = { page = 1 }, modifier = Modifier.fillMaxWidth()) { Text("Create local vault") }
-                        OutlinedButton(enabled = foreground && !busy, onClick = { restoringBackup = true }, modifier = Modifier.fillMaxWidth()) { Text("Restore encrypted backup file") }
+                        DriveSetupStep(backend, foreground, busy, onPicking,
+                            onContinue = { checkedDrive ->
+                                cloudChoice = if (checkedDrive) "drive_checked" else "local"
+                                notice = ""
+                                page = 1
+                            },
+                            onLocalRestore = { restoringBackup = true },
+                            onRestore = { access, history, code, secret ->
+                                open(true, backupPassword = secret, driveAccess = access, driveHistory = history, driveCode = code)
+                            },
+                            deviceOption = {
+                                DeviceUnlockOption(enrollDevice, deviceAvailable && !busy, deviceUnlock.methodsLabel()) { enrollDevice = it }
+                            })
                     }
                     1 -> {
                         Text("Vault security", style = MaterialTheme.typography.titleLarge)
@@ -253,29 +296,14 @@ internal fun SharedVaultRoot(foreground: Boolean, onPicking: (Boolean) -> Unit, 
                             onClick = { page = 2 }, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
                         TextButton(onClick = { password = ""; confirm = ""; page = 0 }, enabled = !busy) { Text("Back") }
                     }
-                    2 -> {
-                        Text("Backup & synchronization", style = MaterialTheme.typography.titleLarge)
-                        Text("Choose how to protect your vault across devices.")
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = cloudChoice == "local", onClick = { cloudChoice = "local" })
-                            Text("Local only")
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = cloudChoice == "drive", onClick = { cloudChoice = "drive" })
-                            Text("Google Drive backup")
-                        }
-                        Text(if (cloudChoice == "drive") "Save an encrypted backup to Google Drive through Android’s file picker after setup. Live automatic Google Drive sync is not connected in this build." else "You can change backup options later.", style = MaterialTheme.typography.bodySmall)
-                        Button(enabled = foreground && !busy, onClick = { page = 3 }, modifier = Modifier.fillMaxWidth()) { Text("Review") }
-                        TextButton(enabled = !busy, onClick = { page = 1 }) { Text("Back") }
-                    }
                     else -> {
                         Text("Review and finish", style = MaterialTheme.typography.titleLarge)
                         Text("Vault: $name")
-                        Text(if (cloudChoice == "drive") "Mode: local vault with optional Google Drive file backup" else "Mode: local encrypted vault")
+                        Text(if (cloudChoice == "drive_checked") "Mode: new local vault · Drive checked, no backup found. Live synchronization is not enabled yet." else "Mode: local encrypted vault")
                         Text("Device unlock: " + if (enrollDevice) "Enable after setup (system authentication required)" else "Off")
                         Text("The vault will lock when the app leaves the foreground. Keep your password safe. You can generate a recovery code from the Vaults section after setup.")
                         Button(enabled = foreground && !busy, onClick = { open(true) }, modifier = Modifier.fillMaxWidth()) { Text("Initialize vault") }
-                        TextButton(enabled = !busy, onClick = { page = 2 }) { Text("Back") }
+                        TextButton(enabled = !busy, onClick = { page = 1 }) { Text("Back") }
                     }
                 }
             }
