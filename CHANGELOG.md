@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Keep JumpServer sign-in switches on one line so they do not overlap the form.
 - Compare authorized JumpServer account passwords on demand before choosing assets, without saving or displaying any passwords.
 - Condense JumpServer credential review and group selected assets only when their actual username and password match.
 - Keep JumpServer discovery controls in a compact column with aligned credential and asset actions.

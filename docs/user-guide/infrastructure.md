@@ -145,8 +145,9 @@ your JumpServer username and password, and an organization UUID if needed.
 Select **Sign in**, then enter the current authenticator code if JumpServer
 requests one. Enter or paste all six digits into one masked field. A
 display-only space groups the digits in threes. Shellumi obtains the API token itself; you do not
-need to generate one. **Use an API token instead** supports Bearer and private
-tokens for deployments that permit them.
+need to generate one. The **Use an API token instead** switch below the
+connection fields supports Bearer and private tokens for deployments that
+permit them.
 
 Shellumi supports 3.10 LTS, 4.10 LTS and 5.x through REST v1. After sign-in
 (including OTP when required), Shellumi checks the server's settings API for

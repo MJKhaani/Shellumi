@@ -303,12 +303,14 @@ pub fn inline_toggle_switch(
         .min_w_0()
         .max_w_full()
         .flex()
+        .flex_shrink_0()
         .items_center()
         .gap_2()
         .py_1()
         .cursor_pointer()
         .child(switch_indicator(enabled))
-        .child(switch_label(label));
+        // Measure the label as one line even during an intrinsic-size layout pass.
+        .child(switch_label(label).whitespace_nowrap().overflow_hidden());
     row.style().align_self = Some(gpui::AlignSelf::FlexStart);
     row
 }

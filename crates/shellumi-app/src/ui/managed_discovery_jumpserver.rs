@@ -1788,8 +1788,12 @@ pub(super) fn verify_jumpserver_geometry(cx: &mut App) {
             let state = app.jump_state_mut().unwrap();
             let bounds = state.layout.token_switch.bounds();
             assert!(
-                bounds.size.width > px(38.0) && bounds.size.width < px(320.0),
-                "{bounds:?}"
+                bounds.size.width >= px(150.0) && bounds.size.width < px(320.0),
+                "token switch should fit its label without spanning the form: {bounds:?}"
+            );
+            assert!(
+                bounds.size.height >= px(22.0) && bounds.size.height <= px(36.0),
+                "token switch must stay on one line: {bounds:?}"
             );
             state.release = Some(Release::V4);
             state.group_exact = false;
