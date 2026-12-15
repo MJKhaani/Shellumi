@@ -15,7 +15,8 @@ use shellumi_core::{
     NewIdentity, Snippet, VaultCredentialStore,
 };
 use shellumi_storage::mobile_vault::{
-    additional_vault_state, default_vault_state, LocalVaultState, MobileLocalVault, MobileVaultError,
+    additional_vault_state, default_vault_state, LocalVaultState, MobileLocalVault,
+    MobileVaultError,
 };
 use shellumi_storage::{
     CredentialCleanupStatus, CredentialOpPhase, CredentialOperationRecord, HostStore, SavedHost,
@@ -920,7 +921,12 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
                 let result = match std::str::from_utf8(&password) {
                     Ok(password) if !drive_access.is_empty() => runtime
                         .block_on(restore_from_drive(
-                            &root, &backend, &drive_access, &drive_history, &drive_code, password,
+                            &root,
+                            &backend,
+                            &drive_access,
+                            &drive_history,
+                            &drive_code,
+                            password,
                         ))
                         .map(|(vault, code)| (vault, Some(code))),
                     Ok(password) if !backup.is_empty() => runtime
