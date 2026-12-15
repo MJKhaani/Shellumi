@@ -904,7 +904,7 @@ async fn named_drive_credential_backup_upload_restores_a_fresh_encrypted_databas
 }
 
 #[tokio::test]
-async fn mobile_restore_reads_current_history_and_never_overwrites() {
+async fn mobile_vault_restore_reads_current_history_and_never_overwrites() {
     use shellumi_storage::mobile_vault::{default_vault_state, LocalVaultState, MobileLocalVault};
 
     let drive = Drive::default();
