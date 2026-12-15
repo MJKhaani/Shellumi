@@ -86,7 +86,7 @@ inserted in terminal output, added to recordings, shared, or synchronized.
 
 ## VMware Discovery HTTPS exception (Experimental)
 
-The [vCenter and standalone ESXi Discovery forms](../user-guide/infrastructure.md#managed-discovery-experimental-development-branch)
+The [vCenter and standalone ESXi Discovery forms](../user-guide/infrastructure.md#managed-discovery-experimental)
 can opt out of server certificate and hostname verification for a single
 explicit request to its reviewed origin. This does not change the OS trust
 store or other providers. An intermediary could intercept the management

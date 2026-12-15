@@ -103,33 +103,6 @@ fn jump_table_header(assets: bool) -> Div {
         ))
 }
 
-fn jump_steps(active: usize) -> Div {
-    div().flex().flex_wrap().gap_2().flex_shrink_0().children(
-        ["Connect", "Credentials", "Assets"]
-            .into_iter()
-            .enumerate()
-            .map(|(index, label)| {
-                div()
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .text_sm()
-                    .when(index == active, |step| {
-                        step.bg(rgb(MacTheme::SURFACE_ACTIVE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(index != active, |step| {
-                        step.text_color(rgb(MacTheme::TEXT_SECONDARY))
-                    })
-                    .child(if index < active {
-                        format!("✓  {label}")
-                    } else {
-                        format!("{}  {label}", index + 1)
-                    })
-            }),
-    )
-}
-
 fn jump_read_only(label: &'static str, value: impl Into<SharedString>) -> Div {
     div()
         .flex()
@@ -1555,13 +1528,18 @@ impl Shellumi {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(jump_steps(if state.reviewing_assets {
-                2
-            } else if state.inventory.is_some() {
-                1
-            } else {
-                0
-            }));
+            .child(
+                shellumi_ui::components::inventory_toolbar::inventory_progress_steps(
+                    &["Connect", "Credentials", "Assets"],
+                    if state.reviewing_assets {
+                        2
+                    } else if state.inventory.is_some() {
+                        1
+                    } else {
+                        0
+                    },
+                ),
+            );
         if let Some(error) = &panel.issue {
             view = view.child(self.discovery_error_label(error.clone(), cx));
         }

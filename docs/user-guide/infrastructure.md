@@ -53,12 +53,11 @@ web-02 ansible_host=203.0.113.11 ansible_user=deploy ansible_port=22
   - *Parse Error:* Ensure AWS/Azure/DO files match standard CLI JSON output (`aws ec2 describe-instances`, `az vm list`, `doctl compute droplet list --output json`).
 
 
-## Managed Discovery (experimental development branch)
+## Managed Discovery (experimental)
 
-Open **Discovery** above **Session Logs** and select **Self-Hosted**.
-**Open Discovery** in the command palette opens the same tab. Choose Cisco CDP,
-Standalone ESXi, vCenter, or Proxmox with the **Source type** segmented control.
-Use Left/Right or Home/End when the control has focus. For CDP, enter one switch IP
+Open **Discovery → Self-Hosted** and choose a source card. **Open Discovery**
+in the command palette opens the same view. The two stages are **Connect** and
+**Review & import**. **Change source** returns to the cards. For CDP, enter one switch IP
 and use the searchable **SSH identity** combo box to select a compatible vault
 identity or choose **Create identity…**. VM import identities use the same picker. If the switch refuses an SSH
 exec request, Shellumi retries once using a normal Cisco CLI session on the
@@ -90,7 +89,10 @@ available. Use the scrollable IP picker for multiple hints, or enter another ver
 address by hand. If the page or
 object limit is reached, or the preview reaches its 1,024-row cap, use a
 management account with narrower inventory permissions.
-Reading inventory only makes a preview. In a large VM inventory, use
+Reading inventory only makes a preview. Scroll one list while the destination
+group, selection totals, and Import action stay at the bottom. vCenter shows
+the ESXi host in its own column; standalone ESXi does not create host subgroups.
+In a large VM inventory, use
 **Multiple IPs only** or the previous/next arrows to visit multi-address VMs
 one at a time. **Hide VMs without IPs** removes addressless VMs from the list
 and the current import without deleting anything. A powered-on VM can also
@@ -106,7 +108,7 @@ VMs with multiple address hints still need an explicit IP choice before bulk
 selection includes them. **Select none** clears picks even outside the filter.
 Name the destination group in the pinned footer. For VM discovery, use
 **Import settings** to assign a group identity for each selected connection
-type. Cisco imports use the shared SSH identity from the source settings.
+type. Discovery credentials and VM sign-in identities remain separate. Cisco imports use the shared SSH identity from the source settings.
 Filtered-out selections still count toward import unless you clear them or
 hide VMs with no IP. After saving, choose **Open group in Hosts**. Profiles with
 inherited credentials show **Group login** rather than a literal username.

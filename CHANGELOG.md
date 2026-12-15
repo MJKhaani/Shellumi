@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Match the JumpServer visual layout for vCenter, standalone ESXi, and Cisco CDP: clear Connect and Review stages, a scrollable result table, and a pinned import footer.
 - Use Self-Hosted source cards and a guided JumpServer import with manual version selection, separate OTP prompts, reusable identity choices, and a scrollable Assets list with a pinned import footer.
 - Sync encrypted Vault SSH keys through normal Google Drive sync in the Default Personal vault; leave File keys on their original device. Update all devices before syncing a Vault SSH key.
 - Choose File or Vault for SSH key identities, show storage in the Keychain list and grid, and change it without replacing the identity. File remains device-local by default.

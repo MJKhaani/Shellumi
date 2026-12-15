@@ -99,3 +99,31 @@ pub fn inventory_source_card(
                 .child(kind.into()),
         )
 }
+
+/// Show the current stage of an inventory workflow without adding tabs.
+pub fn inventory_progress_steps(labels: &[&str], active: usize) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .flex_shrink_0()
+        .children(labels.iter().enumerate().map(|(index, label)| {
+            div()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .text_sm()
+                .when(index == active, |step| {
+                    step.bg(rgb(ShellumiTheme::SURFACE_ACTIVE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(index != active, |step| {
+                    step.text_color(rgb(ShellumiTheme::TEXT_SECONDARY))
+                })
+                .child(if index < active {
+                    format!("✓  {label}")
+                } else {
+                    format!("{}  {label}", index + 1)
+                })
+        }))
+}

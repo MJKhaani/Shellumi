@@ -49,16 +49,6 @@ impl Provider {
         Self::JumpServer,
     ];
 
-    fn label(self) -> &'static str {
-        match self {
-            Self::Cdp => "Cisco CDP",
-            Self::Esxi => "Standalone ESXi",
-            Self::Vcenter => "vCenter",
-            Self::Proxmox => "Proxmox",
-            Self::JumpServer => "JumpServer",
-        }
-    }
-
     fn card(self) -> (&'static str, &'static str, &'static str, &'static str) {
         match self {
             Self::JumpServer => (
@@ -217,6 +207,7 @@ pub(crate) struct DiscoveryPanel {
     filter_value: String,
     address_picker: Option<(usize, Option<usize>)>,
     results_scroll: gpui::UniformListScrollHandle,
+    results_scroll_grab: std::rc::Rc<std::cell::Cell<Option<f32>>>,
     only_addressed: bool,
     only_multiple_ips: bool,
     ip_jump: Option<usize>,
@@ -245,6 +236,8 @@ pub(crate) struct DiscoveryPanel {
     imported_group: Option<String>,
     #[cfg(feature = "monitoring-acceptance")]
     import_footer_bounds: gpui::ScrollHandle,
+    #[cfg(feature = "monitoring-acceptance")]
+    result_header_bounds: gpui::ScrollHandle,
     #[cfg(feature = "monitoring-acceptance")]
     identity_actions_bounds: gpui::ScrollHandle,
     #[cfg(feature = "monitoring-acceptance")]
@@ -336,6 +329,7 @@ impl DiscoveryPanel {
             filter_value: String::new(),
             address_picker: None,
             results_scroll: gpui::UniformListScrollHandle::new(),
+            results_scroll_grab: Default::default(),
             only_addressed: false,
             only_multiple_ips: false,
             ip_jump: None,
@@ -365,6 +359,8 @@ impl DiscoveryPanel {
             #[cfg(feature = "monitoring-acceptance")]
             import_footer_bounds: gpui::ScrollHandle::new(),
             #[cfg(feature = "monitoring-acceptance")]
+            result_header_bounds: gpui::ScrollHandle::new(),
+            #[cfg(feature = "monitoring-acceptance")]
             identity_actions_bounds: gpui::ScrollHandle::new(),
             #[cfg(feature = "monitoring-acceptance")]
             rendered_result_rows: std::cell::Cell::new(0),
@@ -390,6 +386,7 @@ impl DiscoveryPanel {
         self.address_picker = None;
         self.ip_jump = None;
         self.results_scroll = gpui::UniformListScrollHandle::new();
+        self.results_scroll_grab.set(None);
     }
 
     fn visible_rows(&self, cx: &App) -> Vec<usize> {
@@ -836,6 +833,8 @@ impl Shellumi {
                             panel.filter.update(cx, |input, cx| input.set_value("", cx));
                         }
                         panel.source_expanded = panel.rows.is_empty();
+                        panel.import_settings_expanded = matches!(panel.provider, Provider::Esxi | Provider::Vcenter)
+                            && !panel.rows.is_empty();
                         panel.result = panel.rows.is_empty().then(|| "No import candidates were returned. Check the source or try a different endpoint.".into());
                         tracing::debug!(
                             count = panel.rows.len(),
@@ -1618,6 +1617,13 @@ impl Shellumi {
             .min_h_0()
             .flex_col()
             .gap_3()
+            .child(source_picker)
+            .child(
+                shellumi_ui::components::inventory_toolbar::inventory_progress_steps(
+                    &["Connect", "Review & import"],
+                    usize::from(has_preview),
+                ),
+            )
             .when(!has_preview, |body| body.flex_1().overflow_y_scroll())
             .when(has_preview, |body| body.flex_shrink_0())
             .child(
@@ -1627,27 +1633,7 @@ impl Shellumi {
                     .justify_between()
                     .flex_wrap()
                     .gap_2()
-                    .when(!has_preview, |header| {
-                        header.child(discovery_section_title(
-                        "Connect to a source",
-                        "Read inventory from one switch or hypervisor without importing anything.",
-                    ))
-                    })
-                    .when(has_preview, |header| {
-                        header.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_sm()
-                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .child(format!(
-                                    "{} · {}",
-                                    panel.provider.label(),
-                                    panel.reviewed_source.as_deref().unwrap_or_default()
-                                )),
-                        )
-                    })
+                    .child(managed_discovery_title(panel.provider, has_preview))
                     .when(has_preview && !panel.busy, |header| {
                         header.child(
                             AppButton::sized(
@@ -1714,33 +1700,77 @@ impl Shellumi {
             .flex()
             .flex_col()
             .min_w_0()
-            .w_full()
+            .w(px(540.0))
+            .max_w_full()
             .gap_3()
-            .child(source_picker);
+            .p_4()
+            .min_w(px(260.0))
+            .flex_1()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(MacTheme::SEPARATOR))
+            .bg(rgb(MacTheme::SURFACE))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(crate::ui::icon::render_icon(
+                        panel.provider.card().0,
+                        false,
+                        27.0,
+                    ))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(if cdp {
+                        "Seed switch & SSH settings"
+                    } else {
+                        "Management connection"
+                    })),
+            );
         if cdp {
             source = source
                 .child(
-                    div().flex().flex_wrap().items_end().max_w(px(1000.0)).gap_3()
-                        .child(div().flex_1().min_w(px(180.0)).child(
-                            TextField::new("Seed switch IP (SSH port 22)", panel.endpoint.clone())
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_end()
+                        .max_w(px(1000.0))
+                        .gap_3()
+                        .child(
+                            div().flex_1().min_w(px(180.0)).child(
+                                TextField::new(
+                                    "Seed switch IP (SSH port 22)",
+                                    panel.endpoint.clone(),
+                                )
                                 .required(true),
-                        ))
-                        .child(div().flex_1().min_w(px(180.0)).child(
-                            self.discovery_identity_choices(panel, false, cx),
-                        )),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(180.0))
+                                .child(self.discovery_identity_choices(panel, false, cx)),
+                        ),
                 )
                 .child(
                     toggle_switch("discovery-preview-hops", panel.recursive, "Multi-hop")
                         .w(px(130.0))
-                        .when(enabled, |control| control.on_click(cx.listener(|app, _, _, cx| {
-                            if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy && panel.pending_switch_key.is_none()) {
-                                panel.recursive = !panel.recursive;
-                                cx.notify();
-                            }
-                        }))),
+                        .when(enabled, |control| {
+                            control.on_click(cx.listener(|app, _, _, cx| {
+                                if let Some(panel) = app.discovery_mut().filter(|panel| {
+                                    !panel.busy && panel.pending_switch_key.is_none()
+                                }) {
+                                    panel.recursive = !panel.recursive;
+                                    cx.notify();
+                                }
+                            }))
+                        }),
                 )
-                .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
-                    .child("Choose which reported neighbors to read. Review unfamiliar SSH fingerprints before connecting."));
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .child("Choose which reported neighbors to read in the preview."),
+                );
         } else {
             source = source.child(div().max_w(px(1000.0)).child(
                 TextField::new("HTTPS management origin", panel.endpoint.clone()).required(true),
@@ -1890,11 +1920,9 @@ impl Shellumi {
                 )
                 .child(actions)
         });
-        if panel.busy {
-            body = body.child(notice_card(NoticeKind::Info, None, "Working…"));
-        } else if panel.identity_draft.is_none() && panel.pending_switch_key.is_none() {
-            source = source.child(
-                div().flex().items_center().child(
+        let collect_action =
+            (!panel.busy && panel.identity_draft.is_none() && panel.pending_switch_key.is_none())
+                .then(|| {
                     AppButton::new(
                         "discovery-collect",
                         if cdp {
@@ -1912,22 +1940,44 @@ impl Shellumi {
                         },
                         ButtonVariant::Primary,
                     )
-                    .on_click(cx.listener(|app, _, _, cx| app.collect_managed_inventory(None, cx))),
-                ),
-            );
+                    .on_click(cx.listener(|app, _, _, cx| app.collect_managed_inventory(None, cx)))
+                });
+        if panel.busy {
+            body = body.child(notice_card(NoticeKind::Info, None, "Working…"));
         }
+        let (source, connect_action) = if has_preview {
+            (source.children(collect_action), None)
+        } else {
+            (source, collect_action)
+        };
         let mut settings = div()
             .id("discovery-open-settings")
             .flex()
             .flex_col()
             .gap_2();
         if panel.source_expanded {
-            settings = settings.child(source);
-        } else if has_preview && panel.import_settings_expanded {
+            settings = settings.child(div().flex().flex_wrap().items_start().gap_3().child(source)
+                .when(!has_preview, |row| row.child(
+                    div().w(px(330.0)).max_w_full().p_3().rounded_lg().border_1()
+                        .border_color(rgb(MacTheme::SEPARATOR)).bg(rgb(MacTheme::SURFACE))
+                        .child(if cdp {
+                            discovery_section_title(
+                                "SSH host-key verification",
+                                "Review unfamiliar fingerprints before saving a key. Use Read neighbor on each additional switch. Changed keys remain blocked.",
+                            )
+                        } else {
+                            discovery_section_title(
+                                "Credentials stay separate",
+                                "Management credentials only read inventory. VM SSH and RDP identities are chosen in Import settings.",
+                            )
+                        }),
+                )));
+        } else if has_preview && panel.import_settings_expanded && !cdp {
             let mut review = div()
                 .flex()
-                .flex_col()
-                .gap_2()
+                .flex_wrap()
+                .items_end()
+                .gap_3()
                 .p_3()
                 .rounded_lg()
                 .border_1()
@@ -1937,12 +1987,20 @@ impl Shellumi {
                     "Group identities",
                     "Choose credentials for the imported hosts.",
                 ));
-            if !cdp {
-                if panel.rows.iter().any(|row| row.offers_ssh(panel.provider)) {
-                    review = review.child(self.discovery_identity_choices(panel, false, cx));
-                }
-                if panel.rows.iter().any(|row| row.offers_rdp(panel.provider)) {
-                    review = review.child(self.discovery_identity_choices(panel, true, cx));
+            for windows in [false, true] {
+                if panel.rows.iter().any(|row| {
+                    if windows {
+                        row.offers_rdp(panel.provider)
+                    } else {
+                        row.offers_ssh(panel.provider)
+                    }
+                }) {
+                    review = review.child(
+                        div()
+                            .flex_1()
+                            .min_w(px(165.0))
+                            .child(self.discovery_identity_choices(panel, windows, cx)),
+                    );
                 }
             }
             settings = settings.child(review);
@@ -1968,43 +2026,88 @@ impl Shellumi {
         }
         let visible_rows = panel.visible_rows(cx);
         let visible = visible_rows.len();
-        if !has_preview && !panel.busy && panel.pending_switch_key.is_none() {
-            body = body.child(
-                div()
-                    .mt_2()
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(rgb(MacTheme::SEPARATOR))
-                    .child(discovery_section_title(
-                        "Results",
-                        "Results appear here after you read a source.",
-                    )),
-            );
-        }
         let mut container = div().flex().flex_1().flex_col().min_h_0().child(body);
-        if has_preview {
-            if cdp && panel.recursive {
-                let queued = panel
-                    .rows
-                    .iter()
-                    .filter_map(|row| reviewed_ip(row.address.read(cx).value()))
-                    .filter(|address| !panel.visited.contains(address))
-                    .collect::<BTreeSet<_>>()
-                    .len();
-                let waiting = if panel.pending_switch_key.is_some() {
-                    " · SSH key review required"
-                } else if panel.visited.len() >= MAX_MANAGED_HOPS {
-                    " · Preview limit reached"
-                } else {
-                    ""
-                };
+        if !has_preview {
+            if let Some(review) = self.cdp_key_review(panel, cx) {
+                return container.child(review.flex_shrink_0());
+            }
+            if let Some(action) = connect_action {
                 container = container.child(
                     div()
-                        .pb_2()
-                        .text_xs()
-                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                        .child(format!("{queued} neighbors waiting for review{waiting}")),
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .flex_shrink_0()
+                        .justify_between()
+                        .gap_2()
+                        .mt_2()
+                        .pt_3()
+                        .border_t_1()
+                        .border_color(rgb(MacTheme::SEPARATOR))
+                        .child(discovery_section_title(
+                            if panel.result.is_some() {
+                                "No profiles to import"
+                            } else {
+                                "No inventory read yet"
+                            },
+                            "Profiles are created only after you review and import.",
+                        ))
+                        .child(action),
                 );
+            }
+            return container;
+        }
+        if has_preview {
+            if cdp {
+                let seed = panel.reviewed_source.as_deref().unwrap_or("Seed switch");
+                let identity = panel
+                    .ssh_identity
+                    .and_then(|id| self.identities.iter().find(|item| item.id == id))
+                    .map(|item| item.name.as_str());
+                let summary =
+                    identity.map_or_else(|| seed.to_owned(), |name| format!("{seed} · {name}"));
+                let mut details = div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(MacTheme::SEPARATOR))
+                    .bg(rgb(MacTheme::SURFACE))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(summary),
+                    );
+                if panel.recursive {
+                    let queued = panel
+                        .rows
+                        .iter()
+                        .filter_map(|row| reviewed_ip(row.address.read(cx).value()))
+                        .filter(|address| !panel.visited.contains(address))
+                        .collect::<BTreeSet<_>>()
+                        .len();
+                    let waiting = if panel.pending_switch_key.is_some() {
+                        " · SSH key review required"
+                    } else if panel.visited.len() >= MAX_MANAGED_HOPS {
+                        " · Preview limit reached"
+                    } else {
+                        ""
+                    };
+                    details = details.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child(format!(
+                                "{queued} {} waiting for review{waiting}",
+                                if queued == 1 { "neighbor" } else { "neighbors" }
+                            )),
+                    );
+                }
+                container = container.child(details);
             }
             container = container.child(self.discovery_results_toolbar(panel, &visible_rows, cx));
             if visible == 0 {
@@ -2048,6 +2151,9 @@ impl Shellumi {
                 )
                 .track_scroll(panel.results_scroll.clone())
                 .size_full();
+                let table_header = discovery_table_header(panel.provider, panel.recursive);
+                #[cfg(feature = "monitoring-acceptance")]
+                let table_header = table_header.track_scroll(&panel.result_header_bounds);
                 container = container.child(
                     div()
                         .flex_1()
@@ -2058,7 +2164,11 @@ impl Shellumi {
                         .rounded_md()
                         .border_color(rgb(MacTheme::SEPARATOR))
                         .bg(rgb(MacTheme::SURFACE))
-                        .child(results),
+                        .flex().flex_col()
+                        .child(table_header)
+                        .child(shellumi_ui::components::scrollbar::with_uniform_list_vertical_scrollbar(
+                            results, &panel.results_scroll, panel.results_scroll_grab.clone(),
+                        )),
                 );
             }
         }
@@ -2102,9 +2212,33 @@ impl Shellumi {
             .border_color(rgb(MacTheme::SEPARATOR))
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .child(status),
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Destination group"),
+                    )
+                    .child(div().w(px(235.0)).max_w_full().child(panel.group.clone()))
+                    .when(panel.provider == Provider::Vcenter, |row| {
+                        row.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child("ESXi subgroups are created for the selected VMs."),
+                        )
+                    })
+                    .when(cdp, |row| {
+                        row.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                .child("Imported switches inherit the seed SSH identity."),
+                        )
+                    }),
             );
         #[cfg(feature = "monitoring-acceptance")]
         {
@@ -2126,12 +2260,7 @@ impl Shellumi {
                     .child(limitation),
             );
         }
-        let mut actions = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(div().w(px(230.0)).max_w_full().child(panel.group.clone()));
+        let mut actions = div().flex().flex_wrap().items_center().gap_2();
         if interactive && visible > 0 {
             actions = actions.child(
                 AppButton::sized(
@@ -2194,7 +2323,40 @@ impl Shellumi {
                 ButtonSize::Md,
             ));
         }
-        container = container.child(footer.child(actions));
+        container = container.child(
+            footer.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(status),
+                            )
+                            .when(selected > 0 && panel.result.is_none(), |details| {
+                                details.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                                        .child(format!(
+                                            "{visible} of {} results match the current filter",
+                                            panel.rows.len()
+                                        )),
+                                )
+                            }),
+                    )
+                    .child(actions),
+            ),
+        );
         container
     }
 }
@@ -2217,31 +2379,11 @@ impl Shellumi {
             .os_icon
             .as_deref()
             .and_then(shellumi_core::host_logo::icon_name);
-        let description = [
-            row.reported_os()
-                .and_then(shellumi_core::host_logo::label)
-                .or((!cdp).then_some("OS unknown")),
-            row.item.host.as_ref().map(|(_, host)| host.as_str()),
-            (cdp && panel.recursive).then(|| {
-                if panel
-                    .pending_switch_key
-                    .as_ref()
-                    .is_some_and(|pending| pending.neighbor == Some(index))
-                {
-                    "SSH key review required"
-                } else {
-                    match reviewed_ip(row.address.read(cx).value()) {
-                        Some(ip) if panel.visited.contains(&ip) => "Read",
-                        Some(_) => "Not read",
-                        None => "Choose a management IP",
-                    }
-                }
-            }),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let description = row
+            .reported_os()
+            .and_then(shellumi_core::host_logo::label)
+            .or((!cdp).then_some("OS unknown"))
+            .unwrap_or_default();
         let name_cell = div().flex_1().min_w_0().child(
             div()
                 .flex()
@@ -2275,7 +2417,11 @@ impl Shellumi {
                         }),
                 ),
         );
-        let mut picks = div().flex().flex_shrink_0().gap_1p5();
+        let mut picks = div()
+            .w(px(discovery_profile_width(panel.provider)))
+            .flex()
+            .flex_shrink_0()
+            .gap_1p5();
         if !panel.busy && panel.pending_switch_key.is_none() {
             for windows in [false, true] {
                 if (windows && !row.offers_rdp(panel.provider))
@@ -2327,13 +2473,31 @@ impl Shellumi {
                     })),
                 );
             }
-            if cdp
-                && panel.recursive
+        }
+        let cdp_status = if cdp && panel.recursive {
+            let ip = reviewed_ip(row.address.read(cx).value());
+            let waiting_for_key = panel
+                .pending_switch_key
+                .as_ref()
+                .is_some_and(|pending| pending.neighbor == Some(index));
+            let already_read = ip.is_some_and(|address| panel.visited.contains(&address));
+            let status = div()
+                .w(px(CDP_REVIEW_WIDTH))
+                .min_w_0()
+                .px_1()
+                .text_xs()
+                .text_color(rgb(MacTheme::TEXT_SECONDARY));
+            Some(if waiting_for_key {
+                status.child("SSH key review required")
+            } else if already_read {
+                status.child("Read")
+            } else if ip.is_none() {
+                status.child("Choose a management IP")
+            } else if !panel.busy
+                && panel.pending_switch_key.is_none()
                 && panel.visited.len() < MAX_MANAGED_HOPS
-                && reviewed_ip(row.address.read(cx).value())
-                    .is_some_and(|address| !panel.visited.contains(&address))
             {
-                picks = picks.child(
+                status.child(
                     AppButton::sized(
                         ("discovery-read-neighbor", index),
                         "Read neighbor",
@@ -2343,9 +2507,13 @@ impl Shellumi {
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.collect_managed_inventory(Some(index), cx)
                     })),
-                );
-            }
-        }
+                )
+            } else {
+                status.child("Not read")
+            })
+        } else {
+            None
+        };
         div()
             .id(("discovery-result-row", index))
             .h(px(56.0))
@@ -2362,8 +2530,26 @@ impl Shellumi {
                 |line| line.bg(rgb(MacTheme::SURFACE_ACTIVE)),
             )
             .child(name_cell)
+            .when(panel.provider == Provider::Vcenter, |line| {
+                line.child(
+                    div()
+                        .w(px(ESXI_HOST_WIDTH))
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .truncate()
+                        .child(
+                            row.item
+                                .host
+                                .as_ref()
+                                .map_or("Unassigned", |(_, host)| host.as_str())
+                                .to_owned(),
+                        ),
+                )
+            })
             .child(self.discovery_address_field(panel, row, index, cx))
             .child(picks)
+            .children(cdp_status)
     }
 
     fn discovery_results_toolbar(
@@ -2473,8 +2659,10 @@ impl Shellumi {
         index: usize,
         cx: &mut Context<Self>,
     ) -> Div {
-        const WIDTH: f32 = 224.0;
-        let field = div().w(px(WIDTH)).max_w_full().min_w(px(110.0));
+        let field = div()
+            .w(px(DISCOVERY_IP_WIDTH))
+            .max_w_full()
+            .min_w(px(110.0));
         if panel.busy || row.item.addresses.len() < 2 {
             return field.child(row.address.clone());
         }
@@ -2597,7 +2785,7 @@ impl Shellumi {
             }
             menu
         });
-        field.child(combo_box(trigger, menu, WIDTH))
+        field.child(combo_box(trigger, menu, DISCOVERY_IP_WIDTH))
     }
 }
 
@@ -2605,6 +2793,99 @@ fn matches_discovery_filter(row: &Row, query: &str, cx: &App) -> bool {
     query.is_empty()
         || row.search_text.contains(query)
         || row.address.read(cx).value().contains(query)
+}
+
+const DISCOVERY_IP_WIDTH: f32 = 224.0;
+const ESXI_HOST_WIDTH: f32 = 162.0;
+const CDP_REVIEW_WIDTH: f32 = 132.0;
+
+fn discovery_profile_width(provider: Provider) -> f32 {
+    if provider == Provider::Cdp {
+        67.0
+    } else {
+        120.0
+    }
+}
+
+fn discovery_table_header(provider: Provider, multi_hop: bool) -> gpui::Stateful<Div> {
+    let cdp = provider == Provider::Cdp;
+    let column =
+        |width: f32, label: &'static str| div().w(px(width)).min_w_0().truncate().child(label);
+    div()
+        .id("managed-discovery-table-header")
+        .w_full()
+        .h(px(32.0))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+        .child(div().flex_1().min_w_0().truncate().child(if cdp {
+            "NEIGHBOR"
+        } else {
+            "VIRTUAL MACHINE"
+        }))
+        .when(provider == Provider::Vcenter, |row| {
+            row.child(column(ESXI_HOST_WIDTH, "ESXi HOST"))
+        })
+        .child(
+            column(
+                DISCOVERY_IP_WIDTH,
+                if cdp { "MANAGEMENT IP" } else { "GUEST IP" },
+            )
+            .min_w(px(110.0)),
+        )
+        .child(
+            column(
+                discovery_profile_width(provider),
+                if cdp { "PROFILE" } else { "IMPORT PROFILES" },
+            )
+            .flex_shrink_0(),
+        )
+        .when(cdp && multi_hop, |row| {
+            row.child(column(CDP_REVIEW_WIDTH, "CDP STATUS").px_1())
+        })
+}
+
+fn managed_discovery_title(provider: Provider, has_preview: bool) -> Div {
+    let (title, description) = match (provider, has_preview) {
+        (Provider::Cdp, true) => (
+            "Review discovered neighbors".into(),
+            "Choose management IPs and SSH profiles.",
+        ),
+        (Provider::Cdp, false) => (
+            "Read Cisco CDP neighbors".into(),
+            "Use a seed switch and an SSH identity to read its reported neighbors.",
+        ),
+        (_, true) => (
+            "Review VM inventory".into(),
+            "Choose a guest IP and the supported profiles to import.",
+        ),
+        (_, false) => (
+            format!("Connect to {}", provider.card().1),
+            "Read the inventory with management credentials. Nothing is imported yet.",
+        ),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .min_w_0()
+        .child(
+            div()
+                .text_xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child(description),
+        )
 }
 
 fn discovery_section_title(title: &'static str, description: &'static str) -> Div {
@@ -3036,6 +3317,12 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
                 "large list rendered {rendered} rows"
             );
             assert!(panel.results_scroll.is_scrollable());
+            let header = panel.result_header_bounds.bounds();
+            let footer = panel.import_footer_bounds.bounds();
+            assert!(
+                header.size.height > px(16.0) && header.bottom() < footer.top(),
+                "the review column header must remain visible above the pinned import footer"
+            );
             panel.jump_to_multiple_ip_row(true, cx);
             assert_eq!(panel.ip_jump, Some(10));
             panel.jump_to_multiple_ip_row(true, cx);
@@ -3055,6 +3342,11 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
             );
             let viewport = window.viewport_size().height;
             let footer = panel.import_footer_bounds.bounds();
+            let header = panel.result_header_bounds.bounds();
+            assert!(
+                header.top() >= px(0.0) && header.bottom() < footer.top(),
+                "scrolling to a distant VM must not scroll off the column header"
+            );
             assert!(
                 footer.bottom() <= viewport && viewport - footer.bottom() < px(22.0),
                 "empty notice lane must not leave a bottom gap"
