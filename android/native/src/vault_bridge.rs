@@ -1,7 +1,8 @@
 //! JNI bridge to the desktop-compatible vault. A single worker owns the
 //! database connection; Java receives opaque tokens, never the DEK.
 use crate::{
-    android_credentials::AndroidCredentials, jresult, jtext, start_ssh_session, valid_pin,
+    android_credentials::{backup_code, lineage_name, AndroidCredentials, DriveReadTransport},
+    jresult, jtext, start_ssh_session, valid_pin,
 };
 use jni::{
     objects::{JByteArray, JClass, JObject, JString},
@@ -14,7 +15,7 @@ use shellumi_core::{
     NewIdentity, Snippet, VaultCredentialStore,
 };
 use shellumi_storage::mobile_vault::{
-    additional_vault_state, default_vault_state, LocalVaultState, MobileLocalVault,
+    additional_vault_state, default_vault_state, LocalVaultState, MobileLocalVault, MobileVaultError,
 };
 use shellumi_storage::{
     CredentialCleanupStatus, CredentialOpPhase, CredentialOperationRecord, HostStore, SavedHost,
@@ -694,6 +695,106 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_state(
     jresult(&mut env, state)
 }
 
+fn drive_choices(files: Vec<shellumi_core::sync::DriveFileMetadata>) -> Value {
+    let mut choices = std::collections::BTreeMap::<String, (String, usize)>::new();
+    let mut unsupported = 0usize;
+    for file in files {
+        let name = file.name;
+        let history = if matches!(
+            name.as_str(),
+            "shellumi_vault.json" | "shellumi_vault_legacy-local.json"
+        ) {
+            "legacy".to_owned()
+        } else if lineage_name(&name) || backup_code(&name).is_some() {
+            name
+        } else {
+            if name.starts_with("shellumi_") {
+                unsupported += 1;
+            }
+            continue;
+        };
+        let entry = choices.entry(history).or_default();
+        entry.1 += 1;
+        if let Some(time) = file.modified_time {
+            if time > entry.0 {
+                entry.0 = time;
+            }
+        }
+    }
+    let choices = choices
+        .into_iter()
+        .map(|(history, (modified, count))| {
+            let kind = if backup_code(&history).is_some() {
+                "credential"
+            } else {
+                "history"
+            };
+            json!({"history": history, "kind": kind, "modified": modified, "count": count})
+        })
+        .collect::<Vec<_>>();
+    json!({"ok": true, "backups": choices, "unsupported": unsupported})
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_shellumi_android_VaultNative_listDriveBackups(
+    mut env: JNIEnv,
+    _: JClass,
+    backend: JObject,
+    access: JByteArray,
+) -> jstring {
+    let Ok(backend) = AndroidCredentials::new(&mut env, backend) else {
+        return reply(&mut env, failure("drive_unavailable"));
+    };
+    let Ok(access) = env.convert_byte_array(access) else {
+        return reply(&mut env, failure("drive_unavailable"));
+    };
+    let access = Zeroizing::new(access);
+    let Ok(token) = std::str::from_utf8(&access) else {
+        return reply(&mut env, failure("drive_unavailable"));
+    };
+    if token.is_empty() || token.len() > 8192 {
+        return reply(&mut env, failure("drive_unavailable"));
+    }
+    let client = shellumi_core::sync::GoogleDriveSyncClient::new(
+        DriveReadTransport::new(&backend, None),
+        "android",
+    );
+    let value = match client.list_vault_files(token) {
+        Ok(files) => drive_choices(files),
+        Err(_) => failure("drive_unavailable"),
+    };
+    reply(&mut env, value)
+}
+
+async fn restore_from_drive(
+    root: &std::path::Path,
+    backend: &AndroidCredentials,
+    access: &[u8],
+    history: &str,
+    code: &str,
+    password: &str,
+) -> Result<(MobileLocalVault, String), MobileVaultError> {
+    let token = std::str::from_utf8(access).map_err(|_| MobileVaultError::InvalidBackup)?;
+    let client = shellumi_core::sync::GoogleDriveSyncClient::new(
+        DriveReadTransport::new(backend, Some(history.to_owned())),
+        "android",
+    );
+    if let Some(expected) = backup_code(history) {
+        if expected != code {
+            return Err(MobileVaultError::InvalidBackup);
+        }
+        let id = shellumi_core::VaultId::new(shellumi_storage::LEGACY_LOCAL_VAULT_ID)
+            .map_err(|_| MobileVaultError::InvalidVaultId)?;
+        let (snapshot, _) = client
+            .download_credential_backup(token, &id, password, code)
+            .map_err(|_| MobileVaultError::InvalidBackup)?;
+        let bytes = serde_json::to_vec(&snapshot).map_err(|_| MobileVaultError::InvalidBackup)?;
+        MobileLocalVault::restore_default_snapshot(root, &bytes, password, code, backend).await
+    } else {
+        MobileLocalVault::restore_drive_default(root, &client, token, password).await
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
     mut env: JNIEnv,
@@ -707,7 +808,31 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
     selected_id: JString,
     backup: JByteArray,
     publication: JString,
+    drive_access: JByteArray,
+    drive_history: JString,
+    drive_code: JString,
 ) -> jstring {
+    let Ok(drive_access) = env.convert_byte_array(drive_access) else {
+        return reply(&mut env, failure("drive_unavailable"));
+    };
+    let drive_access = Zeroizing::new(drive_access);
+    let Some(drive_history) = jtext(&mut env, &drive_history).filter(|s| s.len() <= 128) else {
+        return reply(&mut env, failure("InvalidBackup"));
+    };
+    let Some(drive_code) = jtext(&mut env, &drive_code).filter(|s| s.len() <= 64) else {
+        return reply(&mut env, failure("InvalidBackup"));
+    };
+    if drive_access.len() > 8192
+        || (drive_access.is_empty() != drive_history.is_empty())
+        || (!drive_history.is_empty()
+            && (create != JNI_TRUE
+                || !(drive_history == "legacy"
+                    || lineage_name(&drive_history)
+                    || backup_code(&drive_history).is_some())))
+        || (!drive_code.is_empty() && backup_code(&drive_history) != Some(drive_code.as_str()))
+    {
+        return reply(&mut env, failure("InvalidBackup"));
+    }
     let Ok(backup) = env.convert_byte_array(backup) else {
         return reply(&mut env, failure("InvalidBackup"));
     };
@@ -716,7 +841,7 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
     };
     if backup.len() > 16 * 1024 * 1024
         || (backup.is_empty() != publication.is_empty())
-        || (!backup.is_empty() && create != JNI_TRUE)
+        || (!backup.is_empty() && (create != JNI_TRUE || !drive_access.is_empty()))
     {
         return reply(&mut env, failure("InvalidBackup"));
     }
@@ -793,6 +918,11 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
                 };
                 let root = PathBuf::from(root);
                 let result = match std::str::from_utf8(&password) {
+                    Ok(password) if !drive_access.is_empty() => runtime
+                        .block_on(restore_from_drive(
+                            &root, &backend, &drive_access, &drive_history, &drive_code, password,
+                        ))
+                        .map(|(vault, code)| (vault, Some(code))),
                     Ok(password) if !backup.is_empty() => runtime
                         .block_on(MobileLocalVault::restore_default_snapshot(
                             &root,
@@ -821,6 +951,7 @@ pub extern "system" fn Java_org_shellumi_android_VaultNative_openNative(
                     }
                 };
                 drop(password);
+                drop(drive_access);
                 drop(backup);
                 let (mut vault, recovery_code) = match result {
                     Ok(result) => result,
