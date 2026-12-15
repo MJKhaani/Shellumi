@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Run SSH port forwards as window-owned background workers, with listener state, redacted logs, and stop-before-vault-switch and delete behavior.
 - Add experimental JumpServer discovery and reviewed SSH/RDP import, including account usage, group identities, and JumpServer OTP confirmation.
 - Add an update dialog with release notes, cancellable verified downloads, deferred restart, and platform-specific installer handoff.
 - Move the sidebar toggle before the Shellumi logo and restore native title-bar double-click behavior.

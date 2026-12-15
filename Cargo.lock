@@ -7545,6 +7545,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "hex",
+ "libc",
  "reqwest",
  "ring",
  "roxmltree",

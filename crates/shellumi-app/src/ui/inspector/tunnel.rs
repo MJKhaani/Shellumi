@@ -62,23 +62,17 @@ impl Shellumi {
             ForwardingType::Dynamic => "Dynamic SOCKS (-D)",
         };
 
-        let bind_display = format!(
-            "{}:{}",
-            tunnel.rule.bind_address.as_deref().unwrap_or("127.0.0.1"),
-            tunnel.rule.bind_port
+        let bind_display = shellumi_core::tunnel::tcp_endpoint(
+            tunnel.rule.bind_address.as_deref().unwrap_or("localhost"),
+            tunnel.rule.bind_port,
         );
         let target_display = if ftype == ForwardingType::Dynamic {
             "SOCKS5 Proxy (dynamic destination)".into()
+        } else if let (Some(host), Some(port)) = (&tunnel.rule.target_host, tunnel.rule.target_port)
+        {
+            shellumi_core::tunnel::tcp_endpoint(host, port)
         } else {
-            format!(
-                "{}:{}",
-                tunnel.rule.target_host.as_deref().unwrap_or("—"),
-                tunnel
-                    .rule
-                    .target_port
-                    .map(|p| p.to_string())
-                    .unwrap_or_else(|| "—".into())
-            )
+            "—".into()
         };
 
         let host_name = if let Some(hid) = tunnel.host_id {
@@ -133,16 +127,20 @@ impl Shellumi {
 
         let mut body = div().flex().flex_col().gap_3();
 
-        let is_running = self
-            .tabs
-            .iter()
-            .any(|t| t.name == format!("Tunnel: {}", t_name));
+        let status = self.tunnel_status(id_val);
+        let is_running = status.active();
+        let log_open = self
+            .tunnel_log
+            .as_ref()
+            .is_some_and(|(vault, id)| vault == &self.active_vault_id && *id == id_val);
 
         // Action buttons
         let actions_row = div().flex().flex_wrap().gap_2().child(
             AppButton::with_icon(
                 "tunnel-view-toggle-btn",
-                if is_running {
+                if status == shellumi_core::tunnel_runtime::Status::Stopping {
+                    "Stopping…"
+                } else if is_running {
                     "Stop Tunnel"
                 } else {
                     "Start Tunnel"
@@ -176,14 +174,22 @@ impl Shellumi {
         let mut config_items = div().flex().flex_col().gap_1();
         config_items = config_items
             .child(self.render_detail_row("Type", type_display.into()))
-            .child(self.render_detail_row("Local Bind", bind_display))
+            .child(self.render_detail_row(
+                if ftype == ForwardingType::Remote {
+                    "Remote listener"
+                } else {
+                    "Local listener"
+                },
+                bind_display,
+            ))
+            .child(self.render_detail_row("Status", status.label().into()))
             .child(self.render_detail_row("Destination", target_display))
             .child(self.render_detail_row("SSH Gateway Host", host_name))
             .child(
                 self.render_detail_row(
                     "Auto Start",
                     if tunnel.auto_start {
-                        "Enabled"
+                        "Saved; not implemented"
                     } else {
                         "Disabled"
                     }
@@ -191,6 +197,44 @@ impl Shellumi {
                 ),
             );
         body = body.child(simple_section("Port Forward Configuration", config_items));
+        body = body.child(
+            AppButton::new(
+                "tunnel-inspector-log",
+                if log_open { "Hide log" } else { "View log" },
+                ButtonVariant::Secondary,
+            )
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.tunnel_log = if log_open {
+                    None
+                } else {
+                    Some((app.active_vault_id.clone(), id_val))
+                };
+                cx.notify();
+            })),
+        );
+        if log_open {
+            let mut logs = div().flex().flex_col().gap_2();
+            let mut entries = self
+                .tunnel_runtime
+                .log(&self.active_vault_id, id_val)
+                .peekable();
+            if entries.peek().is_none() {
+                logs = logs.child(caption("No events in this window yet."));
+            }
+            for event in entries {
+                let secs = event
+                    .time
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map(|time| time.as_secs());
+                logs = logs.child(caption(format!(
+                    "{} UTC · {}",
+                    crate::format_file_timestamp(secs),
+                    event.message
+                )));
+            }
+            body = body.child(simple_section("Tunnel log", logs));
+        }
 
         InspectorShell::new(
             header,
@@ -519,6 +563,31 @@ impl Shellumi {
         let host_id = form.host_id;
         let auto_start = form.auto_start;
         let id = form.id;
+        if id.is_some_and(|id| {
+            self.tunnel_runtime
+                .status(&active_vid, id)
+                .blocks_replacement()
+        }) {
+            let error = "Stop the tunnel before changing its settings.";
+            form.error = Some(error.into());
+            self.inspector_coordinator
+                .fail_save(&active_vid, gen, error.into());
+            cx.notify();
+            return;
+        }
+        let imported_bind = id
+            .and_then(|id| self.tunnels.iter().find(|t| t.id == id))
+            .map(|t| t.rule.bind_address.as_deref())
+            .unwrap_or(Some("127.0.0.1"));
+        if !matches!(&self.hosts, crate::HostState::Loaded(hosts) if hosts.iter().any(|h| Some(h.id) == host_id && h.is_ssh()))
+        {
+            let error = "Select an SSH gateway in this vault.";
+            form.error = Some(error.into());
+            self.inspector_coordinator
+                .fail_save(&active_vid, gen, error.into());
+            cx.notify();
+            return;
+        }
 
         if name.is_empty() {
             form.error = Some("Tunnel name is required.".into());
@@ -546,7 +615,7 @@ impl Shellumi {
         };
 
         let rule_res = match ftype {
-            ForwardingType::Dynamic => PortForwardRule::dynamic(Some("127.0.0.1"), bind_port),
+            ForwardingType::Dynamic => PortForwardRule::dynamic(imported_bind, bind_port),
             ForwardingType::Local => {
                 let target_port: u16 = match target_port_str.parse() {
                     Ok(p) if p > 0 => p,
@@ -561,7 +630,7 @@ impl Shellumi {
                         return;
                     }
                 };
-                PortForwardRule::local(Some("127.0.0.1"), bind_port, &target_host_str, target_port)
+                PortForwardRule::local(imported_bind, bind_port, &target_host_str, target_port)
             }
             ForwardingType::Remote => {
                 let target_port: u16 = match target_port_str.parse() {
@@ -577,7 +646,7 @@ impl Shellumi {
                         return;
                     }
                 };
-                PortForwardRule::remote(Some("127.0.0.1"), bind_port, &target_host_str, target_port)
+                PortForwardRule::remote(imported_bind, bind_port, &target_host_str, target_port)
             }
         };
 
@@ -688,10 +757,33 @@ impl Shellumi {
 
     /// Delete tunnel asynchronously.
     pub(crate) fn delete_tunnel_inspector(&mut self, id: i64, cx: &mut Context<Self>) {
+        let vault = self.active_vault_id.clone();
+        if self.tunnel_status(id) == shellumi_core::tunnel_runtime::Status::CleanupUnknown {
+            self.desktop.message =
+                Some("Tunnel retained because its shutdown could not be confirmed.".into());
+            cx.notify();
+            return;
+        }
+        if self.tunnel_status(id).active() {
+            self.pending_tunnel_delete.insert((vault.clone(), id));
+            self.connection_ops.cancel_tunnel(&vault, id);
+            self.tunnel_runtime.stop(&vault, id);
+            if self.tunnel_status(id).active() {
+                cx.notify();
+                return;
+            }
+            self.pending_tunnel_delete.remove(&(vault, id));
+        }
         let Some(db_path) = self.active_vault_db_path() else {
             return;
         };
         let active_vault_id = self.active_vault_id.clone();
+        if !self
+            .pending_tunnel_delete
+            .insert((active_vault_id.clone(), id))
+        {
+            return;
+        }
         let active_vault_id_task = active_vault_id.clone();
         let vault_key = self.active_vault_key();
         let task = cx.background_executor().spawn(async move {
@@ -716,11 +808,18 @@ impl Shellumi {
         cx.spawn(async move |app, cx| {
             let res = task.await;
             let _ = app.update(cx, |app, cx| {
+                app.pending_tunnel_delete
+                    .remove(&(active_vault_id.clone(), id));
                 match res {
                     Ok(()) => {
                         if app.active_vault_id == active_vault_id {
+                            app.tunnels.retain(|tunnel| tunnel.id != id);
                             app.load_hosts(cx);
-                            app.inspector_close(cx);
+                            if app.inspector_coordinator.active().is_some_and(|entry| {
+                                entry.target == InspectorTarget::Tunnel(Some(id))
+                            }) {
+                                app.inspector_close(cx);
+                            }
                             app.desktop.message = Some("Port forward deleted".into());
                         }
                     }

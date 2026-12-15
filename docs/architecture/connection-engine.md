@@ -38,6 +38,10 @@ Direct saved SSH terminal connections run a bounded authentication-free OpenSSH 
 
 The helper classifies supported prompt layouts and reports only structured public fingerprints or an unsupported-prompt marker, never the full prompt. The controller checks that the reported fingerprint also matches OpenSSH’s handshake output. If verification or negotiation fails before login, a shared in-window alert does not depend on Windows TaskDialog availability. A diagnosed legacy-only transport offer can request one retry with locally supported compatibility options; approval does not persist the preference and does not bypass host-key checks. Configured jump/proxy routes are not replaced with direct probes.
 
+## Background SSH forwarding
+
+Core tracks one runtime entry per saved rule and vault in the owning window, fences stale launch completions, and gates a vault change on worker shutdown. A separate worker owns SSH; it reads a single lifetime pipe, and closes the private Unix SSH process group when that pipe closes. Windows puts the worker in a kill-on-close Job Object before permitting SSH startup. A private Unix control socket acknowledges each forward. Windows retains an explicit unconfirmed state rather than deriving readiness from process presence or stderr. Worker events are fixed codes; only classified errors reach the GPUI Inspector and application lifecycle log. Rules remain vault data, but worker state, pipe handles and logs never sync.
+
 ## On-premises host discovery (development branch)
 
 Discovery has two distinct stages: collect a read-only inventory into a

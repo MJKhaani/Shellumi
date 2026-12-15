@@ -214,6 +214,57 @@ impl Shellumi {
             return;
         }
 
+        self.request_vault_activation(vault_id, vault_name, window, cx);
+    }
+
+    pub(crate) fn request_vault_activation(
+        &mut self,
+        vault_id: String,
+        vault_name: String,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let change =
+            self.tunnel_runtime
+                .request_scope_change(&self.active_vault_id, vault_id, vault_name);
+        self.apply_tunnel_vault_change(change, window, cx);
+    }
+
+    pub(crate) fn apply_tunnel_vault_change(
+        &mut self,
+        change: shellumi_core::tunnel_runtime::VaultChange,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        use shellumi_core::tunnel_runtime::VaultChange;
+        match change {
+            VaultChange::Ready { vault, name } => {
+                self.desktop.message = None;
+                self.activate_vault_after_tunnels(vault, name, window, cx);
+            }
+            VaultChange::Waiting => {
+                self.connection_ops.cancel_for_vault();
+                self.desktop.message =
+                    Some("Stopping background tunnels before switching vaults…".into());
+                cx.notify();
+            }
+            VaultChange::Blocked => {
+                self.desktop.message =
+                    Some("Vault switch blocked: tunnel shutdown could not be confirmed.".into());
+                cx.notify();
+            }
+            VaultChange::Idle => {}
+        }
+    }
+
+    fn activate_vault_after_tunnels(
+        &mut self,
+        vault_id: String,
+        vault_name: String,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tunnel_log = None;
         self.clear_shared_inventory_editor(cx);
         self.infra_modal = None;
         self.form = None;

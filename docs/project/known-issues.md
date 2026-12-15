@@ -47,7 +47,7 @@ Desktop FIDO2 enrollment requires a PATH-visible OpenSSH build with a working in
 
 ### `SSH-001` — Saved SSH trust prompts outside direct terminal sessions (open)
 
-The new in-app fingerprint check is limited to direct saved SSH terminals using saved credentials. Jump hosts, SFTP and tunnels still require separately established trust on saved-credential paths. An old fingerprint from custom/system known-host files may not appear in the warning. Only a single literal entry in the standard per-user file can be replaced in-app; consult OpenSSH or the administrator for other entries.
+The in-app fingerprint check covers direct saved SSH terminals and desktop tunnels. Configured jump routes and SFTP still require separately established trust on saved-credential paths. An old fingerprint from custom/system known-host files may not appear in the warning. Only a single literal entry in the standard per-user file can be replaced in-app; consult OpenSSH or the administrator for other entries.
 
 ### `AUTH-VAULT-01` — Live vault credential portability needs acceptance
 
@@ -256,3 +256,7 @@ SSH/RDP. Live compatibility, deployment-specific token policy and OTP
 confirmation with JumpServer 4.10 LTS and 5.x require native acceptance.
 Private keys, certificates, SMS/other MFA, and brokered sessions are not
 implemented. See the [JumpServer import guide](../user-guide/infrastructure.md#jumpserver-import-experimental).
+
+### Background SSH port forwarding
+
+Windows OpenSSH has no supported Shellumi readiness signal for forwarding. Windows shows **Listener unconfirmed** rather than claiming a socket is bound. CLI launch, vault-imported keys, interactive gateway auth and auto-start are not supported. A synced profile can still need its SSH gateway assigned manually. Native GUI, abrupt supervisor loss and real multi-window acceptance remain pending.

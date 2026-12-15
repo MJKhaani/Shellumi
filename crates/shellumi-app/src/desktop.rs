@@ -1328,34 +1328,27 @@ impl Shellumi {
                         let tid = tunnel.id;
                         let tname = tunnel.name.clone();
                         let tname_del = tunnel.name.clone();
-                        let is_running = self
-                            .tabs
-                            .iter()
-                            .any(|t| t.name == format!("Tunnel: {}", tunnel.name));
+                        let status = self.tunnel_status(tid);
+                        let is_running = status.active();
                         let type_label = match tunnel.rule.forwarding_type {
                             shellumi_core::ForwardingType::Local => "Local (-L)",
                             shellumi_core::ForwardingType::Remote => "Remote (-R)",
                             shellumi_core::ForwardingType::Dynamic => "Dynamic (-D)",
                         };
-                        let bind_str = format!(
-                            "{}:{}",
-                            tunnel.rule.bind_address.as_deref().unwrap_or("127.0.0.1"),
-                            tunnel.rule.bind_port
+                        let bind_str = shellumi_core::tunnel::tcp_endpoint(
+                            tunnel.rule.bind_address.as_deref().unwrap_or("localhost"),
+                            tunnel.rule.bind_port,
                         );
                         let dest_str = if tunnel.rule.forwarding_type
                             == shellumi_core::ForwardingType::Dynamic
                         {
                             "SOCKS5".to_string()
+                        } else if let (Some(host), Some(port)) =
+                            (&tunnel.rule.target_host, tunnel.rule.target_port)
+                        {
+                            shellumi_core::tunnel::tcp_endpoint(host, port)
                         } else {
-                            format!(
-                                "{}:{}",
-                                tunnel.rule.target_host.as_deref().unwrap_or("—"),
-                                tunnel
-                                    .rule
-                                    .target_port
-                                    .map(|p| p.to_string())
-                                    .unwrap_or_else(|| "—".into())
-                            )
+                            "—".into()
                         };
                         let gw_name = tunnel
                             .host_id
@@ -1375,7 +1368,13 @@ impl Shellumi {
                             .child(
                                 button(
                                     ("tunnel-toggle-btn", tid as usize),
-                                    if is_running { "Stop" } else { "Start" },
+                                    if status == shellumi_core::tunnel_runtime::Status::Stopping {
+                                        "Stopping…"
+                                    } else if is_running {
+                                        "Stop"
+                                    } else {
+                                        "Start"
+                                    },
                                 )
                                 .on_click(cx.listener(
                                     move |app, _, window, cx| {
@@ -1383,6 +1382,14 @@ impl Shellumi {
                                         app.toggle_saved_tunnel(tid, window, cx);
                                     },
                                 )),
+                            )
+                            .child(
+                                button(("tunnel-log-btn", tid as usize), "View log").on_click(
+                                    cx.listener(move |app, _, _, cx| {
+                                        cx.stop_propagation();
+                                        app.show_tunnel_log(tid, cx);
+                                    }),
+                                ),
                             )
                             .child(button(("tunnel-edit-btn", tid as usize), "Edit").on_click(
                                 cx.listener(move |app, _, _, cx| {
@@ -1421,7 +1428,7 @@ impl Shellumi {
                                     )))
                                     .child(inventory_text_cell(format!(
                                         "{type_label} · {}",
-                                        if is_running { "Running" } else { "Stopped" },
+                                        status.label(),
                                     )))
                                     .child(div().flex_1().min_w_0().child(actions)),
                             );
@@ -1487,22 +1494,14 @@ impl Shellumi {
                                                         .px_2()
                                                         .py_0p5()
                                                         .rounded_md()
-                                                        .bg(if is_running {
-                                                            rgba(0x22c55e22)
-                                                        } else {
-                                                            rgba(0x64748b22)
-                                                        })
+                                                        .bg(rgb(MacTheme::SURFACE_ACTIVE))
                                                         .text_xs()
-                                                        .text_color(if is_running {
+                                                        .text_color(if status == shellumi_core::tunnel_runtime::Status::Listening {
                                                             rgb(MacTheme::SUCCESS)
                                                         } else {
                                                             rgb(MacTheme::TEXT_TERTIARY)
                                                         })
-                                                        .child(if is_running {
-                                                            "Running"
-                                                        } else {
-                                                            "Stopped"
-                                                        }),
+                                                        .child(status.label()),
                                                 ),
                                         )
                                         .child(

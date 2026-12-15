@@ -34,6 +34,8 @@ pub mod ssh_password_handoff;
 pub mod startup;
 pub mod sync;
 pub mod tunnel;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub mod tunnel_runtime;
 pub mod update;
 pub mod vault;
 pub mod vault_cipher;

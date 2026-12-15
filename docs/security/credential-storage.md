@@ -121,3 +121,7 @@ logs. Passwords that are deliberately imported are sealed as existing
 vault host/identity password records in the same transaction as the profiles.
 An imported password is an independent copy; it does not inherit JumpServer
 rotation, ACLs or connection auditing.
+
+### Background port forwards
+
+Background SSH forwarding does not disable host-key checks. The worker uses a single credential handoff scoped to the resolved gateway and does not put passwords or keys in command arguments. The dedicated connection does not use ambient OpenSSH config forwarding or agent forwarding. Tunnel logs contain fixed lifecycle messages only; they never contain raw OpenSSH output, secrets, or data sent over a forwarded connection.

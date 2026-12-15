@@ -1041,6 +1041,9 @@ struct Shellumi {
     pub(crate) workspaces: Vec<SavedWorkspace>,
     pub(crate) identities: Vec<SavedIdentity>,
     pub(crate) tunnels: Vec<SavedTunnel>,
+    tunnel_runtime: shellumi_core::tunnel_runtime::TunnelRuntime,
+    tunnel_log: Option<(String, i64)>,
+    pending_tunnel_delete: std::collections::HashSet<(String, i64)>,
     pub(crate) cloud_providers: Vec<shellumi_storage::CloudProviderRecord>,
     pub(crate) team_members: Vec<shellumi_core::TeamMember>,
     pub(crate) enrolled_devices: Vec<shellumi_core::EnrolledDevice>,
@@ -1209,6 +1212,7 @@ pub(crate) struct ConnectionOperationContext {
     pub host_id: i64,
     pub host_revision: u64,
     pub operation_id: u64,
+    pub tunnel_id: Option<i64>,
     pub tab_id: Option<u64>,
     pub connection_generation: Option<u64>,
     pub credential_edit_generation: u64,
@@ -2718,6 +2722,9 @@ impl Shellumi {
             workspaces: Vec::new(),
             identities: Vec::new(),
             tunnels: Vec::new(),
+            tunnel_runtime: Default::default(),
+            tunnel_log: None,
+            pending_tunnel_delete: Default::default(),
             cloud_providers: Vec::new(),
             team_members: Vec::new(),
             enrolled_devices: Vec::new(),
@@ -4678,6 +4685,9 @@ impl Shellumi {
 pub mod remote_desktop_harness;
 
 pub fn run_app() {
+    if std::env::args().nth(1).as_deref() == Some(shellumi_core::tunnel_runtime::WORKER_FLAG) {
+        std::process::exit(shellumi_core::tunnel_runtime::worker_main());
+    }
     if let Some(exit_code) = migration_worker::maybe_run_migration_worker() {
         std::process::exit(exit_code);
     }

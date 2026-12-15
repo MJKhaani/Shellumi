@@ -417,12 +417,8 @@ impl Shellumi {
                                 server_vault_id: None,
                                 is_locked: false,
                             });
-                            let old_vault = app.active_vault_id.clone();
-                            app.close_winrm_tabs(&old_vault, cx);
-                            app.active_vault = created_name;
-                            app.invalidate_invitation_scope();
-                            app.active_vault_id = vault_id.clone();
-                            app.active_vault_keys.insert(vault_id, key);
+                            app.active_vault_keys.insert(vault_id.clone(), key);
+                            app.request_vault_activation(vault_id, created_name, None, cx);
                             if let Some(modal) = &mut app.create_vault_modal {
                                 modal.is_submitting = false;
                                 modal.generated_recovery_code = Some(recovery_code);
@@ -800,22 +796,10 @@ impl Shellumi {
                                 server_vault_id: None,
                                 is_locked: false,
                             });
-                            let old_vault = app.active_vault_id.clone();
-                            app.close_winrm_tabs(&old_vault, cx);
-                            app.active_vault = created_name;
-                            app.invalidate_invitation_scope();
-                            app.active_vault_id = vault_id.clone();
-                            app.active_vault_keys.insert(vault_id, key);
-                            app.shared_desktop_projection = None;
-                            app.sync_status = AppSyncStatus::LocalOnly;
+                            app.active_vault_keys.insert(vault_id.clone(), key);
                             app.create_vault_modal = None;
+                            app.request_vault_activation(vault_id, created_name, None, cx);
                             app.load_vault_list(cx);
-                            app.load_hosts(cx);
-                            app.load_identities(cx);
-                            app.load_workspaces(cx);
-                            if app.is_active_vault_remote() {
-                                app.sync_active_vault(cx);
-                            }
                             if let Some(joined) = joined {
                                 app.desktop.message = Some(joined);
                             }

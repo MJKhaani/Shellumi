@@ -234,22 +234,10 @@ impl Shellumi {
                         app.active_vault_keys
                             .insert(vault_id_str.clone(), recovered_key);
                         app.unlock_vault_modal = None;
-                        app.invalidate_invitation_scope();
                         app.inspector_coordinator.invalidate_scope();
-                        let old_vault = app.active_vault_id.clone();
-                        app.close_winrm_tabs(&old_vault, cx);
-                        if app.active_vault_id != vault_id_str {
-                            let previous = app.active_vault_id.clone();
-                            app.stop_fido_enrollment_in_vault(&previous);
-                        }
-                        app.active_vault_id = vault_id_str;
-                        app.drive_consent = None;
-                        app.selected_group = None;
-                        app.conflict_modal = None;
-                        app.sync_status = AppSyncStatus::LocalOnly;
-                        app.active_vault = vault_name;
-                        app.start_storage(false, cx);
-                        app.recover_pending_journals_for_active_vault(cx);
+                        // The persisted unlock has completed; activation still has
+                        // to drain workers owned by this window's previous vault.
+                        app.request_vault_activation(vault_id_str, vault_name, None, cx);
                     }
                     Err(err) => {
                         if let Some(m) = &mut app.unlock_vault_modal {
@@ -293,6 +281,7 @@ impl Shellumi {
         // 1. Evict from active in-memory keys and clear decrypted recovery/replay state for this vault
         let _ = self.active_vault_keys.remove(&vault_id);
         self.connection_ops.revoke_ssh_passwords_in_vault(&vault_id);
+        self.tunnel_runtime.drain_scope(&vault_id);
         self.cancel_shared_rdp_in_vault(&vault_id, cx);
         self.close_winrm_tabs(&vault_id, cx);
         self.revoke_terminal_monitor_vault(&vault_id);

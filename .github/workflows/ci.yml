@@ -157,6 +157,7 @@ jobs:
           cargo test --locked -p shellumi-app --lib monitor_acceptance_loopback -- --ignored --nocapture
           cargo test --locked -p shellumi-app --lib imported_ssh_key_restored_loopback -- --ignored --nocapture
           cargo test --locked -p shellumi-app --lib native_ping_loopback -- --ignored --nocapture
+          cargo test --locked -p shellumi-app --test tunnel_acceptance -- --ignored --nocapture
 
       - name: Verify GPUI monitoring wizard controls
         timeout-minutes: 10

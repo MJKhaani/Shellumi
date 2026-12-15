@@ -115,92 +115,83 @@ impl Shellumi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tunnel) = self
-            .tunnel_modal
-            .as_ref()
-            .and_then(|modal| modal.tunnels.iter().find(|tunnel| tunnel.id == tunnel_id))
-            .cloned()
-        else {
-            return;
-        };
-        let session_name = format!("Tunnel: {}", tunnel.name);
-        if let Some(tab_id) = self
-            .tabs
-            .iter()
-            .find(|tab| tab.name == session_name)
-            .map(|tab| tab.id)
-        {
-            self.close_tab(tab_id, window, cx);
-            return;
-        }
-        let host = match &self.hosts {
-            HostState::Loaded(hosts) => hosts
-                .iter()
-                .find(|host| Some(host.id) == tunnel.host_id)
-                .cloned(),
-            _ => None,
-        };
-        let Some(host) = host else {
-            if let Some(modal) = &mut self.tunnel_modal {
-                modal.error = Some("Choose a saved SSH host for this tunnel.".into());
-            }
-            cx.notify();
-            return;
-        };
-        let (flag, value) = tunnel.rule.openssh_argument();
-        let args = vec![
-            "-N".to_string(),
-            "-o".into(),
-            "ExitOnForwardFailure=yes".into(),
-            flag.into(),
-            value,
-        ];
         self.tunnel_modal = None;
-        self.launch_saved_tunnel(host, session_name, args, window, cx);
+        self.toggle_saved_tunnel(tunnel_id, window, cx);
     }
 
-    /// Start or stop a saved port-forward tunnel from the inventory or Tunnel Inspector.
+    pub(crate) fn tunnel_status(&self, id: i64) -> shellumi_core::tunnel_runtime::Status {
+        self.tunnel_runtime.status(&self.active_vault_id, id)
+    }
+
+    /// Dispatch a background start or stop from either GPUI control.
     pub(crate) fn toggle_saved_tunnel(
         &mut self,
         tunnel_id: i64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let vault = self.active_vault_id.clone();
+        if self.tunnel_status(tunnel_id).active() {
+            self.connection_ops.cancel_tunnel(&vault, tunnel_id);
+            self.tunnel_runtime.stop(&vault, tunnel_id);
+            cx.notify();
+            return;
+        }
+        if self.tunnel_status(tunnel_id).blocks_replacement()
+            || self
+                .pending_tunnel_delete
+                .contains(&(vault.clone(), tunnel_id))
+        {
+            return;
+        }
         let Some(tunnel) = self.tunnels.iter().find(|t| t.id == tunnel_id).cloned() else {
             return;
         };
-        let session_name = format!("Tunnel: {}", tunnel.name);
-        if let Some(tab_id) = self
-            .tabs
-            .iter()
-            .find(|tab| tab.name == session_name)
-            .map(|tab| tab.id)
-        {
-            self.close_tab(tab_id, window, cx);
-            return;
-        }
-        let host = match &self.hosts {
+        let gateway = match &self.hosts {
             HostState::Loaded(hosts) => hosts
                 .iter()
-                .find(|host| Some(host.id) == tunnel.host_id)
+                .find(|host| Some(host.id) == tunnel.host_id && host.is_ssh())
                 .cloned(),
             _ => None,
         };
-        let Some(host) = host else {
+        let Some(host) = gateway else {
+            tracing::warn!(tunnel_id, "Tunnel requires a saved SSH gateway");
             self.desktop.message =
-                Some("Choose a saved SSH host for this tunnel before starting.".into());
+                Some("Choose a saved SSH gateway before starting this tunnel.".into());
             cx.notify();
             return;
         };
-        let (flag, value) = tunnel.rule.openssh_argument();
-        let args = vec![
-            "-N".to_string(),
-            "-o".into(),
-            "ExitOnForwardFailure=yes".into(),
-            flag.into(),
-            value,
-        ];
-        self.launch_saved_tunnel(host, session_name, args, window, cx);
+        if let Some(token) = self.tunnel_runtime.begin(&vault, tunnel_id) {
+            self.launch_saved_tunnel(host, tunnel, token, window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn show_tunnel_log(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.open_tunnel_inspector_mode(Some(id), crate::ui::inspector::InspectorMode::View, cx);
+        self.tunnel_log = Some((self.active_vault_id.clone(), id));
+        cx.notify();
+    }
+
+    pub(crate) fn advance_tunnel_cleanup(&mut self, vault: &str, id: i64, cx: &mut Context<Self>) {
+        let status = self.tunnel_runtime.status(vault, id);
+        if status == shellumi_core::tunnel_runtime::Status::CleanupUnknown {
+            if self.pending_tunnel_delete.remove(&(vault.into(), id))
+                && self.active_vault_id == vault
+            {
+                self.desktop.message =
+                    Some("Tunnel retained because its shutdown could not be confirmed.".into());
+            }
+        } else if !status.active()
+            && self.pending_tunnel_delete.remove(&(vault.into(), id))
+            && self.active_vault_id == vault
+        {
+            self.delete_tunnel_inspector(id, cx);
+        }
+        if self.active_vault_id == vault {
+            let change = self.tunnel_runtime.poll_scope_change(vault);
+            self.apply_tunnel_vault_change(change, None, cx);
+        }
     }
 
     pub(crate) fn save_new_tunnel_modal(&mut self, cx: &mut Context<Self>) {

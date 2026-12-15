@@ -177,7 +177,7 @@ impl Shellumi {
                     .list_identities()
                     .await
                     .map_err(|error| error.to_string())?;
-                let tunnels = store.list_tunnels().await.unwrap_or_default();
+                let tunnels = store.list_tunnels().await;
                 let cloud_providers = store.list_cloud_providers().await.unwrap_or_default();
                 let groups = store.list_groups().await.map_err(|e| e.to_string());
                 let preferences = crate::app_appearance::load_device_preferences(&base_db)
@@ -269,7 +269,24 @@ impl Shellumi {
                         app.workspaces = workspaces;
                         app.identities = identities;
                         app.scan_local_keys(cx);
-                        app.tunnels = tunnels;
+                        match tunnels {
+                            Ok(tunnels) => {
+                                // Sync, host deletion or another window may remove
+                                // or replace a profile without using this inspector.
+                                for previous in &app.tunnels {
+                                    if !tunnels.iter().any(|next| next.id == previous.id
+                                        && next.host_id == previous.host_id && next.rule == previous.rule)
+                                    {
+                                        app.connection_ops.cancel_tunnel(&active_vault_id, previous.id);
+                                        app.tunnel_runtime.stop(&active_vault_id, previous.id);
+                                    }
+                                }
+                                app.tunnels = tunnels;
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "Could not refresh saved SSH tunnels");
+                            }
+                        }
                         app.cloud_providers = cloud_providers;
                         match groups {
                             Ok(groups) => app.desktop.groups = groups,

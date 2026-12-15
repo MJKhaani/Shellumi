@@ -109,7 +109,37 @@ fn validate_host_or_addr(name: &str, is_target: bool) -> Result<String, TunnelEr
             TunnelError::InvalidAddress("must not contain whitespace or control characters".into())
         });
     }
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    if trimmed.contains([':', '[', ']']) {
+        if unbracketed.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err(if is_target {
+                TunnelError::InvalidHost("expected an IPv6 address".into())
+            } else {
+                TunnelError::InvalidAddress("expected an IPv6 address".into())
+            });
+        }
+        return Ok(unbracketed.to_owned());
+    }
+    if trimmed.contains('/') {
+        return Err(if is_target {
+            TunnelError::InvalidHost("expected a TCP host, not a socket path".into())
+        } else {
+            TunnelError::InvalidAddress("expected a TCP address, not a socket path".into())
+        });
+    }
     Ok(trimmed.to_string())
+}
+
+/// Format a validated TCP endpoint without ambiguity for IPv6 addresses.
+pub fn tcp_endpoint(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
 }
 
 fn parse_port(s: &str) -> Result<u16, TunnelError> {
@@ -205,7 +235,24 @@ impl PortForwardRule {
     /// - For Local/Remote: `[bind_addr:]bind_port:target_host:target_port`
     /// - For Dynamic: `[bind_addr:]bind_port`
     pub fn parse(spec: &str, forwarding_type: ForwardingType) -> Result<Self, TunnelError> {
-        let parts: Vec<&str> = spec.split(':').collect();
+        let mut parts = Vec::new();
+        let mut bracketed = false;
+        let mut start = 0;
+        for (index, c) in spec.char_indices() {
+            match c {
+                '[' if !bracketed && index == start => bracketed = true,
+                ']' if bracketed => bracketed = false,
+                ':' if !bracketed => {
+                    parts.push(&spec[start..index]);
+                    start = index + 1;
+                }
+                _ => {}
+            }
+        }
+        if bracketed {
+            return Err(TunnelError::InvalidSpec("unclosed IPv6 address".into()));
+        }
+        parts.push(&spec[start..]);
         match forwarding_type {
             ForwardingType::Dynamic => match parts.len() {
                 1 => {
@@ -271,25 +318,16 @@ impl PortForwardRule {
     /// Format as an OpenSSH command-line argument pair: `("-L", "127.0.0.1:8080:target:80")`.
     pub fn openssh_argument(&self) -> (&'static str, String) {
         let flag = self.forwarding_type.flag();
+        let bind = self.bind_address.as_ref().map_or_else(
+            || self.bind_port.to_string(),
+            |addr| tcp_endpoint(addr, self.bind_port),
+        );
         let value = match self.forwarding_type {
-            ForwardingType::Dynamic => {
-                if let Some(addr) = &self.bind_address {
-                    format!("{}:{}", addr, self.bind_port)
-                } else {
-                    format!("{}", self.bind_port)
-                }
-            }
+            ForwardingType::Dynamic => bind,
             ForwardingType::Local | ForwardingType::Remote => {
                 let target_host = self.target_host.as_deref().unwrap_or("localhost");
                 let target_port = self.target_port.unwrap_or(80);
-                if let Some(addr) = &self.bind_address {
-                    format!(
-                        "{}:{}:{}:{}",
-                        addr, self.bind_port, target_host, target_port
-                    )
-                } else {
-                    format!("{}:{}:{}", self.bind_port, target_host, target_port)
-                }
+                format!("{bind}:{}", tcp_endpoint(target_host, target_port))
             }
         };
         (flag, value)
@@ -565,6 +603,18 @@ mod tests {
         assert!(validate_jump_host("host; rm -rf /").is_err());
         assert!(validate_jump_host("host`id`").is_err());
         assert!(validate_jump_host("host$USER").is_err());
+    }
+
+    #[test]
+    fn ipv6_forwarding_uses_bracketed_endpoints_and_rejects_socket_paths() {
+        let rule =
+            PortForwardRule::parse("[::1]:6000:[2001:db8::1]:22", ForwardingType::Local).unwrap();
+        assert_eq!(
+            rule.openssh_argument(),
+            ("-L", "[::1]:6000:[2001:db8::1]:22".into())
+        );
+        assert!(PortForwardRule::local(None, 6000, "/tmp/other.sock", 22).is_err());
+        assert!(PortForwardRule::dynamic(Some("anything:else"), 6000).is_err());
     }
 
     #[test]

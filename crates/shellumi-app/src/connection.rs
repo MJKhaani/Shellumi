@@ -16,9 +16,34 @@ impl crate::ConnectionOpRegistry {
         connection_generation: Option<u64>,
         credential_edit_generation: u64,
     ) -> crate::ConnectionOperationContext {
+        self.register_scoped(
+            window_id,
+            vault_id,
+            vault_load_generation,
+            host_id,
+            tab_id,
+            connection_generation,
+            credential_edit_generation,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn register_scoped(
+        &mut self,
+        window_id: gpui::WindowId,
+        vault_id: String,
+        vault_load_generation: u64,
+        host_id: i64,
+        tab_id: Option<u64>,
+        connection_generation: Option<u64>,
+        credential_edit_generation: u64,
+        tunnel_id: Option<i64>,
+    ) -> crate::ConnectionOperationContext {
         for rec in self.ops.values_mut() {
             if rec.state == crate::ConnectionOperationState::Pending
                 && rec.ctx.vault_id == vault_id
+                && rec.ctx.tunnel_id == tunnel_id
                 && ((tab_id.is_some() && rec.ctx.tab_id == tab_id)
                     || (tab_id.is_none() && rec.ctx.tab_id.is_none() && rec.ctx.host_id == host_id))
             {
@@ -27,6 +52,7 @@ impl crate::ConnectionOpRegistry {
         }
         self.revoke_ssh_password_handoffs(|ctx| {
             ctx.vault_id == vault_id
+                && ctx.tunnel_id == tunnel_id
                 && ((tab_id.is_some() && ctx.tab_id == tab_id)
                     || (tab_id.is_none() && ctx.tab_id.is_none() && ctx.host_id == host_id))
         });
@@ -40,6 +66,7 @@ impl crate::ConnectionOpRegistry {
             host_id,
             host_revision,
             operation_id: op_id,
+            tunnel_id,
             tab_id,
             connection_generation,
             credential_edit_generation,
@@ -96,6 +123,17 @@ impl crate::ConnectionOpRegistry {
         for rec in self.ops.values_mut() {
             if rec.state == crate::ConnectionOperationState::Pending {
                 rec.state = crate::ConnectionOperationState::Canceled;
+            }
+        }
+    }
+
+    pub(crate) fn cancel_tunnel(&mut self, vault: &str, id: i64) {
+        for record in self.ops.values_mut() {
+            if record.ctx.vault_id == vault
+                && record.ctx.tunnel_id == Some(id)
+                && record.state == crate::ConnectionOperationState::Pending
+            {
+                record.state = crate::ConnectionOperationState::Canceled;
             }
         }
     }
@@ -1017,16 +1055,30 @@ impl Shellumi {
     pub(super) fn launch_saved_tunnel(
         &mut self,
         host: SavedHost,
-        name: String,
-        mut arguments: Vec<String>,
+        tunnel: SavedTunnel,
+        token: uuid::Uuid,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use shellumi_core::tunnel_runtime::{Update, Worker};
+        let vault = self.active_vault_id.clone();
+        let id = tunnel.id;
         let Some(database) = self.active_vault_db_path() else {
+            self.tunnel_runtime
+                .start_failed(&vault, id, token, "The active vault is unavailable.");
             return;
         };
-        let op_ctx = self.register_connection_op(host.id, window, None, None, 0);
-        let active_vault_id = op_ctx.vault_id.clone();
+        let op_ctx = self.connection_ops.register_scoped(
+            window.window_handle().window_id(),
+            vault.clone(),
+            self.vault_load_generation,
+            host.id,
+            None,
+            None,
+            0,
+            Some(id),
+        );
+        let active_vault_id = vault.clone();
         let active_key = self.active_vault_key();
         let handle = window.window_handle();
         let legacy = self.desktop.preferences.allow_legacy_ssh_algorithms;
@@ -1034,57 +1086,73 @@ impl Shellumi {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .map_err(|e| e.to_string())?;
-            let mut plan =
-                runtime.block_on(shellumi_storage::desktop::resolve_connection_with_key(
-                    &database,
-                    host.id,
-                    Some(&active_vault_id),
-                    active_key.as_ref(),
-                ))?;
-            if legacy {
-                let options = shellumi_core::connection::supported_legacy_ssh_options();
-                shellumi_core::connection::append_legacy_ssh_options(
-                    &mut plan.ssh_arguments,
-                    &options,
-                );
-            }
-            arguments.extend(plan.ssh_arguments.clone());
-            Ok::<_, String>((plan, arguments))
+            let plan = runtime.block_on(shellumi_storage::desktop::resolve_connection_with_key(
+                &database,
+                host.id,
+                Some(&active_vault_id),
+                active_key.as_ref(),
+            ))?;
+            precheck_saved_ssh_plan(plan, legacy, true)
         });
         cx.spawn(async move |app, cx| {
-            let result = task.await;
-            let _ = handle.update(cx, |_, window, cx| {
-                let _ = app.update(cx, |app, cx| {
-                    if let Err(reason) = app.authorize_and_consume_connection_op(
-                        &op_ctx,
-                        Some(window.window_handle().window_id()),
-                    ) {
-                        tracing::warn!(
-                            host_id = op_ctx.host_id,
-                            operation_id = op_ctx.operation_id,
-                            reason = %reason,
-                            "Discarded stale tunnel credential resolution"
-                        );
+            let result = match task.await {
+                Ok(precheck) => {
+                    if !app.update(cx, |app, _| app.tunnel_runtime.is_starting(&vault, id, token)).unwrap_or(false) {
                         return;
                     }
-                    let result = result.and_then(|(plan, arguments)| {
-                        let (command, handoff) =
-                            askpass::authorized_foreground_ssh(arguments, &plan)?;
-                        if let Some(handoff) = handoff {
-                            app.connection_ops
-                                .track_ssh_password_handoff(&op_ctx, handoff)?;
+                    approve_saved_ssh_plan(precheck, &handle, &app, &op_ctx, cx).await
+                }
+                Err(error) => Err(error),
+            };
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = app.update(cx, |app, cx| {
+                    if !app.tunnel_runtime.is_starting(&vault, id, token) {
+                        return;
+                    }
+                    let result = app.authorize_and_consume_connection_op(
+                        &op_ctx, Some(window.window_handle().window_id()),
+                    ).map_err(|_| "Tunnel startup was canceled because the gateway or vault changed.".to_string())
+                     .and(result).and_then(|plan| {
+                        if !app.tunnels.iter().any(|current| current.id == id
+                            && current.host_id == tunnel.host_id && current.rule == tunnel.rule) {
+                            return Err("The tunnel profile changed before startup.".into());
                         }
-                        Ok(command)
-                    });
+                        let credentials = askpass::process_credentials(&plan)?;
+                        let (worker, pipe) = Worker::spawn(&plan.ssh_arguments, &tunnel.rule, credentials.environment())
+                            .map_err(|error| {
+                                tracing::warn!(kind = ?error.kind(), "Could not start tunnel worker");
+                                "Could not start the background SSH worker.".to_string()
+                            })?;
+                        let (sender, receiver) = async_channel::unbounded::<Update>();
+                        app.tunnel_runtime.attach(&vault, id, token, pipe);
+                        std::thread::spawn(move || {
+                            worker.run(|update| { let _ = sender.send_blocking(update); });
+                            drop(credentials);
+                        });
+                        Ok(receiver)
+                     });
                     match result {
-                        Ok(command) => {
-                            app.start_session(name, SessionKind::Ssh, command, window, cx)
+                        Ok(receiver) => {
+                            cx.spawn(async move |app, cx| {
+                                while let Ok(update) = receiver.recv().await {
+                                    let _ = app.update(cx, |app, cx| {
+                                        app.tunnel_runtime.update(&vault, id, token, update);
+                                        if matches!(update, Update::Exited { .. }) {
+                                            app.advance_tunnel_cleanup(&vault, id, cx);
+                                        }
+                                        cx.notify();
+                                    });
+                                }
+                            }).detach();
                         }
                         Err(error) => {
-                            app.desktop.message = Some(format!("Tunnel could not start: {error}"));
-                            cx.notify();
+                            app.tunnel_runtime.start_failed(&vault, id, token, "Tunnel could not start. Check the SSH gateway, credential type, and host key.");
+                            if error != CANCELED && error != KEY_CHANGED {
+                                app.desktop.message = Some(format!("Tunnel could not start: {error}"));
+                            }
                         }
                     }
+                    cx.notify();
                 });
             });
         })

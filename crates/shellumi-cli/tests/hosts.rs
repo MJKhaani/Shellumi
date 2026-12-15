@@ -534,6 +534,13 @@ fn manages_jump_hosts_and_tunnels_via_cli() {
     assert!(tun_out.contains("Corp SOCKS"));
     assert!(tun_out.contains("-D"));
 
+    let stub = run(&["tunnel", "start", &tun1_id]);
+    assert!(!stub.status.success());
+    assert!(!String::from_utf8_lossy(&stub.stdout).contains("Active (listening)"));
+    let preview = run(&["tunnel", "start", &tun1_id, "--dry-run"]);
+    assert!(preview.status.success());
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("Dry-run"));
+
     // Delete tunnel
     let del_tun = run(&["tunnel", "delete", &tun1_id]);
     assert!(del_tun.status.success());

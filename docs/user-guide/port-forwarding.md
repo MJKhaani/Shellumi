@@ -27,10 +27,10 @@ Shellumi manages **Local (`-L`)**, **Remote (`-R`)**, and **Dynamic SOCKS (`-D`)
 
 1. Click **New Tunnel** in **Port Forwarding**.
 2. Enter **Name** and choose **Type** (`local`, `remote`, or `dynamic`).
-3. Set **Bind Address** (defaults to `127.0.0.1`) and **Bind Port** (`1–65535`).
+3. Set **Listen port** (`1–65535`). New desktop rules use `127.0.0.1`; editing retains a stored address.
 4. For `local` or `remote`, enter **Target Host** and **Target Port**.
-5. Select the **SSH Host** (and its configured identity/credentials) and optionally toggle **Auto-Start**, then click **Save**.
-6. Click **Start** to launch the tunnel subprocess, or **Stop** / **Delete** to terminate and remove it.
+5. Select the **SSH Host** (and its configured identity/credentials) then click **Save**. Rules start manually.
+6. Click **Start** to launch in the background without a terminal tab. **Stop** closes the worker. **Delete** stops the worker before removing the profile. Choose **View log** for recent timestamped events.
 
 ### Fictional Examples (CLI)
 
@@ -50,10 +50,14 @@ shellumi-cli ~/vault.db tunnel start <tunnel-id> --dry-run
 
 ---
 
-## Status, Security Warnings & Troubleshooting
+## Status, lifecycle & troubleshooting
 
-- **Checking Running State:** The Port Forwarding view shows active/stopped process status for tunnels started in the current session. Note: Shellumi does **not** currently display live byte-throughput or packet telemetry for SSH tunnels.
-- **Loopback vs. Non-Localhost Binding:** Binding to `0.0.0.0` or a non-loopback address exposes the forwarded port to your network. Shellumi warns explicitly before exposing services beyond `127.0.0.1`.
+- **Status:** `Listening` requires an acknowledgment from the private OpenSSH control channel on macOS/Linux. That confirms the listener, not the forwarded destination. Windows starts the forward but displays **Listener unconfirmed**. Failures and shutdown appear on the row and in the Inspector log.
+- **Background lifetime:** Switching views or hiding the window to the tray leaves the tunnel active. Closing the owning window or switching its vault stops that window's tunnels. The supervisor also closes them when the app exits unexpectedly; a remote listener can take longer to clear if the server has not detected the connection loss. Profiles remain saved, but no listener automatically restarts.
+- **Logs:** The Inspector keeps recent events in that window. The application also sends sanitized lifecycle events to the configured local OS log. No SSH transcript, secrets or tunneled traffic is recorded, and runtime status and logs are not synced.
+- **Exposure:** Existing non-loopback bind addresses may expose a listener on the network; review the endpoint before starting the profile. A remote server's `GatewayPorts` policy controls the effective remote binding.
+- **Authentication:** Establish trust for a configured jump route first. Use a non-interactive key/agent or a saved password that OpenSSH can retrieve through Shellumi. Vault-imported private keys and interactive PIN/OTP prompts are not supported in background forwarding.
+- **CLI:** `tunnel start --dry-run` previews arguments only; CLI launch is not supported.
 - **Common Failures:**
   - *Port Already in Use:* Another local process (or another tunnel) is bound to the same `Bind Port`; choose an unused port.
   - *Remote Forwarding Refused:* Ensure `AllowTcpForwarding yes` (and `GatewayPorts` if non-loopback) is enabled in `/etc/ssh/sshd_config`.

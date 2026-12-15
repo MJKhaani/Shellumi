@@ -2053,47 +2053,39 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 "start" => {
                     let id: i64 = args[3].parse()?;
                     let extra = &args[4..];
-                    let dry_run = extra.iter().any(|a| a == "--dry-run");
-
-                    let tunnels = store.list_tunnels().await?;
-                    let tunnel = tunnels
-                        .into_iter()
-                        .find(|t| t.id == id)
-                        .ok_or_else(|| invalid("Tunnel ID not found."))?;
-
-                    let (dest_str, jump_host) = if let Some(hid) = tunnel.host_id {
-                        let host = store
-                            .get_host(hid)
-                            .await?
-                            .ok_or_else(|| invalid("Target host for tunnel not found."))?;
-                        (
-                            format!(
-                                "{}@{}:{}",
-                                host.destination.username(),
-                                host.destination.host(),
-                                host.destination.port()
-                            ),
-                            host.jump_host,
-                        )
-                    } else {
-                        ("localhost".to_string(), None)
-                    };
-
-                    let cmd_args =
-                        build_ssh_tunnel_command(&tunnel.rule, &dest_str, jump_host.as_deref());
-                    let cmd_str = format!("ssh {}", cmd_args.join(" "));
-
-                    if dry_run {
-                        println!(
-                            "Dry-run tunnel command for '{}' (ID {}):",
-                            tunnel.name, tunnel.id
-                        );
-                        println!("{cmd_str}");
-                    } else {
-                        println!("Starting tunnel '{}' (ID {})...", tunnel.name, tunnel.id);
-                        println!("Command: {cmd_str}");
-                        println!("Tunnel status: Active (listening)");
+                    if !extra.iter().any(|arg| arg == "--dry-run") {
+                        return Err(invalid("CLI tunnel launch is not implemented. Use Port Forwarding in the desktop app, or use --dry-run to preview.").into());
                     }
+                    let tunnel = store
+                        .get_tunnel(id)
+                        .await?
+                        .ok_or_else(|| invalid("Tunnel ID not found."))?;
+                    let gateway_id = tunnel.host_id.ok_or_else(|| {
+                        invalid("Assign a saved SSH gateway before previewing this tunnel.")
+                    })?;
+                    let host = store
+                        .get_host(gateway_id)
+                        .await?
+                        .filter(|host| host.is_ssh())
+                        .ok_or_else(|| {
+                            invalid("Saved SSH gateway for this tunnel was not found.")
+                        })?;
+                    let destination = format!(
+                        "{}@{}",
+                        host.destination.username(),
+                        host.destination.host()
+                    );
+                    let mut arguments = vec!["-p".to_string(), host.destination.port().to_string()];
+                    arguments.extend(build_ssh_tunnel_command(
+                        &tunnel.rule,
+                        &destination,
+                        host.jump_host.as_deref(),
+                    ));
+                    println!(
+                        "Dry-run tunnel arguments for '{}' (ID {}):",
+                        tunnel.name, tunnel.id
+                    );
+                    println!("ssh {arguments:?}");
                 }
                 "delete" => {
                     let id: i64 = args[3].parse()?;

@@ -57,7 +57,7 @@ shellumi-cli <database-path> group delete <name>
 ```text
 shellumi-cli <database-path> tunnel add <name> --type <local|remote|dynamic> --bind-port <port> [--bind-address <addr>] [--target-host <host>] [--target-port <port>] [--host-id <id>] [--auto-start]
 shellumi-cli <database-path> tunnel list [--host-id <id>]
-shellumi-cli <database-path> tunnel start <id> [--dry-run]
+shellumi-cli <database-path> tunnel start <id> --dry-run
 shellumi-cli <database-path> tunnel delete <id>
 ```
 
