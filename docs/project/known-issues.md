@@ -256,7 +256,7 @@ withheld and the preview warns that it may be incomplete.
 
 The experimental importer is limited to personal encrypted vaults and
 SSH/RDP. Live compatibility, deployment-specific sign-in policy and both sign-in and secret-view OTP
-confirmation with JumpServer 4.10 LTS and 5.x require native acceptance.
+confirmation with JumpServer 3.10 LTS, 4.10 LTS and 5.x require native acceptance.
 Private keys, certificates, browser-only sign-in, SMS/other MFA, and brokered sessions are not
 implemented. See the [JumpServer import guide](../user-guide/infrastructure.md#jumpserver-import-experimental).
 

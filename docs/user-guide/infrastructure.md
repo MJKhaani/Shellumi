@@ -142,13 +142,17 @@ still pending.
 
 Choose **Discovery → Self-Hosted → JumpServer**. Enter the HTTPS origin,
 your JumpServer username and password, and an organization UUID if needed.
-Select **Sign in**, then enter the current six-digit authenticator code if
-JumpServer requests one. Shellumi obtains the API token itself; you do not
+Select **Sign in**, then enter the current authenticator code if JumpServer
+requests one. The compact OTP control has two masked three-digit fields and
+also accepts pasting the whole six-digit code. Shellumi obtains the API token itself; you do not
 need to generate one. **Use an API token instead** supports Bearer and private
 tokens for deployments that permit them.
 
-Shellumi supports 4.10 LTS and 5.x through REST v1. Choose the installed
-release if the API cannot identify it. See the [JumpServer REST API guide](https://www.jumpserver.com/docs/developer-guide/rest-api)
+Shellumi supports 3.10 LTS, 4.10 LTS and 5.x through REST v1. After sign-in
+(including OTP when required), Shellumi checks the server's settings API for
+the installed product version and starts inventory automatically if it finds
+a supported release. Choose the installed release only if detection cannot
+identify it. See the [JumpServer REST API guide](https://www.jumpserver.com/docs/developer-guide/rest-api)
 for account and organization permissions. Password sign-in and authenticators
 require verified HTTPS (install your private CA if needed). **Skip TLS
 verification once** is available only for token-based inventory; it never

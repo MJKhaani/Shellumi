@@ -1,4 +1,4 @@
-//! JumpServer v4.10 LTS / v5 discovery. List calls never request account secrets.
+//! JumpServer v3.10 LTS / v4.10 LTS / v5 discovery. List calls never request account secrets.
 use crate::{ConnectionProtocol, SecretString, SshDestination};
 use reqwest::{
     header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, COOKIE, SET_COOKIE},
@@ -19,13 +19,17 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Release {
+    V3,
     V4,
     V5,
 }
 
 impl Release {
+    pub const SUPPORTED: [Self; 3] = [Self::V3, Self::V4, Self::V5];
+
     pub fn label(self) -> &'static str {
         match self {
+            Self::V3 => "3.10 LTS",
             Self::V4 => "4.10 LTS",
             Self::V5 => "5.x",
         }
@@ -202,7 +206,7 @@ impl LoginChallenge {
             return Err("JumpServer did not accept the sign-in code.".into());
         }
         let session = rotated.unwrap_or(self.cookie);
-        // Both supported lines accept an empty auth request after MFA, using
+        // The supported release lines accept an empty auth request after MFA, using
         // the verified password identity in this same server-held session.
         match self
             .endpoint
@@ -332,8 +336,20 @@ impl Source {
         path: &str,
         offset: Option<usize>,
     ) -> Result<T, ReadError> {
+        self.read_api(path, offset, true).await
+    }
+
+    async fn read_api<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        offset: Option<usize>,
+        authenticated: bool,
+    ) -> Result<T, ReadError> {
         let resource = match path {
-            "api/health/" => "release probe",
+            "api/health/" => "release health probe",
+            "api/v1/settings/public/open/" => "open release settings",
+            "api/v1/settings/public/" => "authenticated release settings",
+            "api/v1/settings/client/compatibility/" => "release compatibility settings",
             "api/v1/assets/assets/" => "assets",
             "api/v1/accounts/accounts/" => "accounts",
             "api/v1/authentication/confirm/?confirm_type=mfa" => "account OTP options",
@@ -347,16 +363,40 @@ impl Source {
                 .append_pair("order", "id");
         }
         tracing::trace!(resource, offset, "Requesting JumpServer API data");
-        let request = self.request(reqwest::Method::GET, url);
+        let request = if authenticated {
+            self.request(reqwest::Method::GET, url)
+        } else {
+            self.client.get(url).header(ACCEPT, "application/json")
+        };
+        let request = if path.starts_with("api/v1/settings/") || path == "api/health/" {
+            request.timeout(Duration::from_secs(4))
+        } else {
+            request
+        };
         let mut response = request
             .send()
             .await
             .map_err(|error| trace_read_transport(resource, offset, "request", &error))?;
         let status = response.status();
+        let content_kind = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| {
+                let mime = value.split(';').next().unwrap_or("").trim();
+                if mime == "application/json" || mime.ends_with("+json") {
+                    "json"
+                } else if mime == "text/html" {
+                    "html"
+                } else {
+                    "other"
+                }
+            });
         tracing::trace!(
             resource,
             offset,
             status = status.as_u16(),
+            content_kind,
             "JumpServer API response received"
         );
         if !status.is_success() {
@@ -521,25 +561,76 @@ impl Source {
         }
     }
 
+    /// Called only after the discovery sign-in completes (including MFA).
     pub async fn release(&self) -> Result<Option<Release>, String> {
-        // Health and Swagger normally describe the API, not the installed release.
-        // Honor only an explicit product-version value when a deployment exposes one.
-        let probe = self.read::<VersionProbe>("api/health/", None).await;
-        match probe {
-            Ok(VersionProbe {
-                version: Some(version),
-            }) if version.trim_start_matches('v').contains('.') => {
-                release_from(&version).map(Some).ok_or_else(|| {
-                    "This JumpServer release is unsupported. Use 4.10 LTS or 5.x.".into()
-                })
+        // Settings expose product metadata, not the REST namespace. Public
+        // probes send no bearer token, organization header or login cookie.
+        let probes = [
+            ("api/v1/settings/public/open/", false),
+            ("api/v1/settings/client/compatibility/", false),
+            ("api/v1/settings/public/", true),
+            ("api/health/", false),
+        ];
+        for (path, authenticated) in probes {
+            if authenticated && self.skip_tls {
+                continue;
             }
-            Err(ReadError::Transport) => Err(ReadError::Transport.message()),
-            _ => Ok(None),
+            let started = std::time::Instant::now();
+            let probe = self
+                .read_api::<VersionProbe>(path, None, authenticated)
+                .await;
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            match probe {
+                Ok(metadata) => {
+                    let version = if path == "api/v1/settings/client/compatibility/" {
+                        metadata
+                            .core_version
+                            .as_deref()
+                            .and_then(parse_product_version)
+                    } else {
+                        metadata.product_version()
+                    };
+                    let Some(version) = version else {
+                        tracing::trace!(path, elapsed_ms, "JumpServer version metadata absent");
+                        continue;
+                    };
+                    let release = release_from(&version);
+                    tracing::debug!(
+                        path,
+                        elapsed_ms,
+                        major = version.major,
+                        minor = version.minor,
+                        patch = version.patch,
+                        supported = release.is_some(),
+                        "Detected JumpServer product version"
+                    );
+                    return release.map(Some).ok_or_else(|| {
+                        "This JumpServer release is unsupported. Use 3.10 LTS, 4.10 LTS or 5.x."
+                            .into()
+                    });
+                }
+                Err(ReadError::Http(StatusCode::TOO_MANY_REQUESTS)) => {
+                    tracing::warn!(
+                        path,
+                        elapsed_ms,
+                        "JumpServer rate-limited version detection"
+                    );
+                    return Err(
+                        "JumpServer rate-limited version detection. Wait before trying again."
+                            .into(),
+                    );
+                }
+                Err(error) => {
+                    tracing::debug!(path, elapsed_ms, reason = ?error, "JumpServer version probe did not identify this release");
+                }
+            }
         }
+        tracing::debug!("JumpServer product version is unavailable; manual choice required");
+        Ok(None)
     }
 
     pub async fn discover(&self, release: Release) -> Result<Inventory, String> {
-        // Both maintained release lines publish these resources under /api/v1/.
+        // All supported release lines publish these resources under /api/v1/.
         let mut phase = "assets";
         let result = tokio::time::timeout(Duration::from_secs(60), async {
             let assets = self
@@ -731,14 +822,44 @@ impl ReadError {
 }
 #[derive(Deserialize)]
 struct VersionProbe {
-    #[serde(alias = "jumpserver_version")]
+    #[serde(rename = "INTERFACE")]
+    interface: Option<InterfaceVersion>,
+    jumpserver_version: Option<String>,
+    core_version: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct InterfaceVersion {
     version: Option<String>,
 }
-fn release_from(version: &str) -> Option<Release> {
-    let mut parts = version.trim_start_matches('v').split('.');
-    match (parts.next()?, parts.next()?) {
-        ("4", "10") => Some(Release::V4),
-        ("5", minor) if minor.parse::<u32>().is_ok() => Some(Release::V5),
+
+impl VersionProbe {
+    fn product_version(&self) -> Option<semver::Version> {
+        self.interface
+            .as_ref()
+            .and_then(|interface| interface.version.as_deref())
+            .and_then(parse_product_version)
+            .or_else(|| {
+                self.jumpserver_version
+                    .as_deref()
+                    .and_then(parse_product_version)
+            })
+    }
+}
+
+fn parse_product_version(raw: &str) -> Option<semver::Version> {
+    let raw = raw.trim();
+    if raw.len() > 80 {
+        return None;
+    }
+    semver::Version::parse(raw.trim_start_matches(['v', 'V'])).ok()
+}
+
+fn release_from(version: &semver::Version) -> Option<Release> {
+    match (version.major, version.minor) {
+        (3, 10) => Some(Release::V3),
+        (4, 10) => Some(Release::V4),
+        (5, _) => Some(Release::V5),
         _ => None,
     }
 }
@@ -1162,7 +1283,7 @@ mod tests {
             client: https_client(false).unwrap(),
         };
         let fake = std::thread::spawn(move || {
-            for step in 0..3 {
+            for step in 0..8 {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(5)))
@@ -1180,11 +1301,29 @@ mod tests {
                     let (key, value) = line.split_once(':').unwrap();
                     headers.insert(key.to_ascii_lowercase(), value.trim().to_owned());
                 }
-                let mut body = vec![0; headers["content-length"].parse().unwrap()];
+                let mut body = vec![
+                    0;
+                    headers
+                        .get("content-length")
+                        .map_or(0, |length| length.parse().unwrap())
+                ];
                 reader.read_exact(&mut body).unwrap();
-                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let body = if body.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::from_slice(&body).unwrap()
+                };
                 let cookie = headers.get("cookie").map(String::as_str);
-                assert!(!headers.contains_key("authorization"));
+                let authorization = headers.get("authorization").map(String::as_str);
+                if step <= 4 {
+                    assert_eq!(authorization, None);
+                } else {
+                    assert_eq!(authorization, Some("Bearer issued-token"));
+                }
+                if step >= 3 {
+                    assert_eq!(cookie, None);
+                    assert!(body.is_null());
+                }
                 let (status, cookie_header, response) = match step {
                     0 => {
                         assert!(first.starts_with("POST /api/v1/authentication/auth/ "));
@@ -1209,7 +1348,7 @@ mod tests {
                             r#"{"msg":"ok"}"#,
                         )
                     }
-                    _ => {
+                    2 => {
                         assert!(first.starts_with("POST /api/v1/authentication/auth/ "));
                         assert_eq!(cookie, Some("jms_sessionid=login-rotated"));
                         assert_eq!(body, serde_json::json!({}));
@@ -1217,6 +1356,38 @@ mod tests {
                             "201 Created",
                             "",
                             r#"{"token":"issued-token","keyword":"Bearer"}"#,
+                        )
+                    }
+                    3 => {
+                        assert!(first.starts_with("GET /api/v1/settings/public/open/ "));
+                        (
+                            "200 OK",
+                            "",
+                            r#"{"INTERFACE":{"login_title":"test"},"version":"1.0.0"}"#,
+                        )
+                    }
+                    4 => {
+                        assert!(first.starts_with("GET /api/v1/settings/client/compatibility/ "));
+                        ("404 Not Found", "", "{}")
+                    }
+                    5 => {
+                        assert!(first.starts_with("GET /api/v1/settings/public/ "));
+                        ("200 OK", "", r#"{"INTERFACE":{"version":"v3.10.24-lts"}}"#)
+                    }
+                    6 => {
+                        assert!(first.starts_with("GET /api/v1/assets/assets/?limit="));
+                        (
+                            "200 OK",
+                            "",
+                            r#"{"count":1,"next":null,"results":[{"id":"00000000-0000-0000-0000-000000000011","name":"Lab","address":"lab.example","protocols":[{"name":"ssh","port":2222}]}]}"#,
+                        )
+                    }
+                    _ => {
+                        assert!(first.starts_with("GET /api/v1/accounts/accounts/?limit="));
+                        (
+                            "200 OK",
+                            "",
+                            r#"{"count":1,"next":null,"results":[{"id":"00000000-0000-0000-0000-000000000021","asset":{"id":"00000000-0000-0000-0000-000000000011","name":"Lab","address":"lab.example"},"name":"operator","username":"operator","secret_type":{"value":"password","label":"Password"}}]}"#,
                         )
                     }
                 };
@@ -1241,7 +1412,124 @@ mod tests {
         assert!(source.authority.is_sensitive());
         assert!(source.session.is_none());
         assert!(source.can_request_passwords());
+        let release = source
+            .release()
+            .await
+            .unwrap()
+            .expect("authenticated settings identify the v3 server");
+        assert_eq!(release, Release::V3);
+        let inventory = source.discover(release).await.unwrap();
+        assert_eq!(inventory.assets.len(), 1);
+        assert_eq!(
+            inventory.assets[0].profiles,
+            [(ConnectionProtocol::Ssh, 2222)]
+        );
+        assert_eq!(inventory.assets[0].accounts.len(), 1);
+        assert_eq!(inventory.credentials.len(), 1);
         fake.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn version_detection_uses_public_settings_or_leaves_version_unknown() {
+        use std::io::{BufRead, BufReader, Write};
+        type ProbeStep = (&'static str, &'static str, &'static str, &'static str);
+        let cases: [(&'static [ProbeStep], Option<Release>); 3] = [
+            (
+                &[(
+                    "/api/v1/settings/public/open/",
+                    "200 OK",
+                    "application/json",
+                    r#"{"INTERFACE":{"version":"v4.10.22-ce"}}"#,
+                )],
+                Some(Release::V4),
+            ),
+            (
+                &[
+                    (
+                        "/api/v1/settings/public/open/",
+                        "200 OK",
+                        "application/json",
+                        "{}",
+                    ),
+                    (
+                        "/api/v1/settings/client/compatibility/",
+                        "200 OK",
+                        "application/json",
+                        r#"{"schema_version":1,"core_version":"v5.2.1","min_client_version":"v4.0.0"}"#,
+                    ),
+                ],
+                Some(Release::V5),
+            ),
+            (
+                &[
+                    (
+                        "/api/v1/settings/public/open/",
+                        "200 OK",
+                        "text/html",
+                        "<html>Sign in</html>",
+                    ),
+                    (
+                        "/api/v1/settings/client/compatibility/",
+                        "404 Not Found",
+                        "application/json",
+                        "{}",
+                    ),
+                    (
+                        "/api/v1/settings/public/",
+                        "403 Forbidden",
+                        "application/json",
+                        "{}",
+                    ),
+                    (
+                        "/api/health/",
+                        "200 OK",
+                        "application/json",
+                        r#"{"version":"5.2.1"}"#,
+                    ),
+                ],
+                None,
+            ),
+        ];
+        for (steps, expected) in cases {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            let server = std::thread::spawn(move || {
+                for (path, status, content_type, response) in steps {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut request = String::new();
+                    loop {
+                        let mut line = String::new();
+                        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                        if line == "\r\n" {
+                            break;
+                        }
+                        request.push_str(&line);
+                    }
+                    assert!(request.starts_with(&format!("GET {path} ")));
+                    assert_eq!(
+                        request
+                            .to_ascii_lowercase()
+                            .contains("authorization: bearer scoped-token"),
+                        *path == "/api/v1/settings/public/"
+                    );
+                    write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+                }
+            });
+            let source = Source {
+                origin,
+                org: None,
+                authority: bearer_header("scoped-token", false).unwrap(),
+                client: https_client(false).unwrap(),
+                skip_tls: false,
+                session: None,
+            };
+            assert_eq!(source.release().await.unwrap(), expected);
+            server.join().unwrap();
+        }
     }
 
     #[tokio::test]
@@ -1397,10 +1685,22 @@ mod tests {
 
     #[test]
     fn maintained_release_lines_do_not_guess_from_swagger_version() {
-        assert_eq!(release_from("v4.10.22-lts"), Some(Release::V4));
-        assert_eq!(release_from("5.2.1"), Some(Release::V5));
-        assert_eq!(release_from("v1"), None);
-        assert_eq!(release_from("3.10.2"), None);
+        let release = |raw| parse_product_version(raw).as_ref().and_then(release_from);
+        assert_eq!(release("v3.10.24-lts"), Some(Release::V3));
+        assert_eq!(release("v4.10.22-ee"), Some(Release::V4));
+        assert_eq!(release("5.2.1"), Some(Release::V5));
+        assert_eq!(release("v1"), None);
+        assert_eq!(release("3.9.9"), None);
+        let metadata: VersionProbe = serde_json::from_str(r#"{"version":"5.2.1"}"#).unwrap();
+        assert!(metadata.product_version().is_none());
+        let metadata: VersionProbe = serde_json::from_str(
+            r#"{"INTERFACE":{"version":"v3.10.24-lts"},"jumpserver_version":"5.2.1"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            metadata.product_version().as_ref().and_then(release_from),
+            Some(Release::V3)
+        );
     }
 
     #[test]

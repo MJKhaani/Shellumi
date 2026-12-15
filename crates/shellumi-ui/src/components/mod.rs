@@ -4,6 +4,7 @@ pub mod form;
 pub mod inspector_shell;
 pub mod inventory_toolbar;
 pub mod notice;
+pub mod otp;
 pub mod page_tabs;
 pub mod palette_card;
 pub mod popover;

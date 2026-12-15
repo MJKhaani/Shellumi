@@ -92,7 +92,13 @@ subsequent discoveries. The development branch exposes the providers through a G
   endpoint over verified HTTPS. A server-reported authenticator challenge
   uses its same-origin temporary session, then exchanges that session for
   the bearer token without resending the password. The temporary sign-in
-  cookie is not reused for account-secret confirmation. Use the v1 asset and
+  cookie is not reused for account-secret confirmation. After authorized
+  sign-in, read the product version from public interface settings, the
+  client compatibility endpoint's core version, authenticated settings,
+  or an explicit JumpServer health version field. Anonymous probes send no credentials, and the authenticated probe
+  requires trusted TLS. If unavailable, let the user choose a supported
+  release line; never infer it from the REST namespace. The 3.10 LTS, 4.10
+  LTS, and 5.x adapters use the v1 asset and
   account metadata lists on the operator's
   explicit HTTPS origin, capped at 10,000 records per collection. Never follow
   response pagination URLs. Trace uses fixed resource labels, HTTP status,
