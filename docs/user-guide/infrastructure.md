@@ -175,11 +175,14 @@ scroll separately and keep the main action for each row in the same column.
    use the ports advertised by JumpServer. Shellumi does not probe or connect
    to assets during discovery. Hosts without an account can be imported with
    Ask when connecting.
-3. Optionally enter a password in the selected asset's account settings and
-   apply it, or enable **Request passwords for selected accounts**. If
-   JumpServer requires an authenticator code to reveal passwords, enter a
-   current code in the import screen. This check is separate from sign-in. No rows are written if any requested password
-   is unavailable; use manual entry or **Ask when connecting** for that account.
+3. Review the counts beside the destination group. **Import hosts with
+   passwords** requests the selected password accounts over verified HTTPS
+   and saves the results in the active vault. If prompted, enter the current
+   account password confirmation code and choose **Verify code and import**.
+   No rows are written if any requested password is unavailable. Use the
+   account settings to supply a manual password or choose **Ask when
+   connecting** for an exception. With TLS verification skipped, switch to
+   verified HTTPS or make one of those choices for each affected account.
    **Group matching usernames and passwords** re-checks passwords supplied or
    authorized for the selected import and creates an inherited identity only
    for exact matches on the same connection protocol. A shared username or

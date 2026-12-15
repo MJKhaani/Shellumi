@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Replace the JumpServer password toggle with an explicit import action and a count of hosts with and without saved passwords.
 - Keep JumpServer sign-in switches on one line so they do not overlap the form.
 - Compare authorized JumpServer account passwords on demand before choosing assets, without saving or displaying any passwords.
 - Condense JumpServer credential review and group selected assets only when their actual username and password match.

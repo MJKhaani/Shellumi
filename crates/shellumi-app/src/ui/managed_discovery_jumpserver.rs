@@ -132,6 +132,41 @@ struct Pick {
     account: Option<usize>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ImportPassword {
+    Saved,
+    Request,
+    Ask,
+    NeedsVerifiedTls,
+}
+
+fn import_password(
+    has_password_account: bool,
+    supplied: bool,
+    ask: bool,
+    verified: bool,
+) -> ImportPassword {
+    if ask {
+        ImportPassword::Ask
+    } else if supplied {
+        ImportPassword::Saved
+    } else if !has_password_account {
+        ImportPassword::Ask
+    } else if verified {
+        ImportPassword::Request
+    } else {
+        ImportPassword::NeedsVerifiedTls
+    }
+}
+
+#[derive(Default)]
+struct ImportPasswordCounts {
+    saved: usize,
+    requested: usize,
+    ask: usize,
+    blocked: usize,
+}
+
 pub(super) struct State {
     organization: Entity<TextInput>,
     username: Entity<TextInput>,
@@ -158,7 +193,6 @@ pub(super) struct State {
     group_exact: bool,
     source: Option<Source>,
     reviewing_assets: bool,
-    fetch_passwords: bool,
     shared: HashSet<String>,
     selected: HashMap<Uuid, Pick>,
     choices: HashMap<Uuid, Pick>,
@@ -178,6 +212,39 @@ struct LayoutProbe {
 }
 
 impl State {
+    fn import_password(&self, account: Option<&Account>, verified: bool) -> ImportPassword {
+        import_password(
+            account.is_some_and(|account| account.password),
+            account.is_some_and(|account| self.passwords.contains_key(&account.id)),
+            account.is_some_and(|account| self.ask.contains(&account.id)),
+            verified,
+        )
+    }
+
+    fn import_password_counts(
+        &self,
+        inventory: &Inventory,
+        verified: bool,
+    ) -> ImportPasswordCounts {
+        let mut counts = ImportPasswordCounts::default();
+        for asset in &inventory.assets {
+            let Some(pick) = self.selected.get(&asset.id) else {
+                continue;
+            };
+            let account = pick.account.and_then(|index| asset.accounts.get(index));
+            if pick.profile.is_none() || (!asset.accounts.is_empty() && account.is_none()) {
+                continue;
+            }
+            match self.import_password(account, verified) {
+                ImportPassword::Saved => counts.saved += 1,
+                ImportPassword::Request => counts.requested += 1,
+                ImportPassword::Ask => counts.ask += 1,
+                ImportPassword::NeedsVerifiedTls => counts.blocked += 1,
+            }
+        }
+        counts
+    }
+
     fn grouping_switch(&self, cx: &mut Context<Shellumi>) -> Div {
         div().flex().flex_col().items_start().flex_shrink_0()
             .child(inline_toggle_switch("jumpserver-group-matching", self.group_exact, "Group matching usernames and passwords")
@@ -283,7 +350,6 @@ impl State {
             group_exact: true,
             source: None,
             reviewing_assets: false,
-            fetch_passwords: false,
             shared: HashSet::new(),
             selected: HashMap::new(),
             choices: HashMap::new(),
@@ -697,6 +763,13 @@ impl Shellumi {
                 cx,
             );
         }
+        let verified = source.can_request_passwords();
+        if state.import_password_counts(inventory, verified).blocked > 0 {
+            return self.discovery_error(
+                "Reading JumpServer passwords requires verified HTTPS. Reconnect with a trusted certificate or configure the affected accounts to enter a password or Ask when connecting.",
+                cx,
+            );
+        }
         let group_exact = state.group_exact;
         let rows = inventory
             .assets
@@ -722,7 +795,7 @@ impl Shellumi {
                     .map(|account| account.credential_key.clone());
                 let fetch = account
                     .filter(|account| {
-                        !ask && account.password && manual.is_none() && state.fetch_passwords
+                        state.import_password(Some(account), verified) == ImportPassword::Request
                     })
                     .cloned();
                 Some((
@@ -1594,79 +1667,97 @@ impl Shellumi {
         if let Some(limitation) = self.managed_discovery_import_limitation() {
             view = view.child(notice_card(NoticeKind::Warning, None, limitation));
         }
-        view.child(jumpserver_field().child(TextField::new("Destination group", panel.group.clone()).required(true)))
-            .when(
-                state
-                    .source
-                    .as_ref()
-                    .is_some_and(Source::can_request_passwords),
-                |view| {
-                    view.child(
-                        inline_toggle_switch(
-                            "jumpserver-fetch-passwords",
-                            state.fetch_passwords,
-                            "Request passwords for selected accounts",
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            if let Some(state) = app.jump_state_mut() {
-                                state.fetch_passwords = !state.fetch_passwords;
-                                if !state.fetch_passwords {
-                                    state.otp_required = false;
-                                    state.otp.clear(cx);
-                                }
-                                cx.notify();
-                            }
-                        })),
-                    )
-                },
+        let verified = state
+            .source
+            .as_ref()
+            .is_some_and(Source::can_request_passwords);
+        let counts = state.import_password_counts(inventory, verified);
+        let with_passwords = counts.saved + counts.requested;
+        let import_label = if state.otp_required && counts.requested > 0 {
+            "Verify code and import"
+        } else if with_passwords > 0 {
+            "Import hosts with passwords"
+        } else if counts.ask > 0 {
+            "Import hosts without passwords"
+        } else {
+            "Import selected hosts"
+        };
+        let import_button = if state.selected.is_empty() || needs_review > 0 || counts.blocked > 0 {
+            AppButton::disabled(import_label, ButtonSize::Sm).into_any_element()
+        } else {
+            AppButton::sized(
+                "jumpserver-import",
+                import_label,
+                ButtonVariant::Primary,
+                ButtonSize::Sm,
             )
-            .when(state.group_exact, |view| view.child(div().text_xs()
-                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                .child("Exact password matches will share a group identity. Different passwords stay on their hosts.")))
-            .when(state.fetch_passwords, |view| view.child(div().text_xs()
-                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                .child("Passwords are copied into this vault. Direct connections do not use JumpServer’s rotation or session auditing.")))
-            .when(state.otp_required && state.fetch_passwords, |view| {
-                view.child(state.otp.field("Account password confirmation code"))
-            })
+            .on_click(cx.listener(|app, _, _, cx| app.import_jumpserver_preview(cx)))
+            .into_any_element()
+        };
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        AppButton::sized(
-                            "jumpserver-back-review",
-                            "Back to credentials",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Sm,
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            if let Some(state) = app
-                                .jump_state_mut()
-                                .filter(|state| state.manual.read(cx).value().is_empty())
-                            {
-                                state.reviewing_assets = false;
-                                cx.notify();
-                            } else {
-                                app.discovery_error(
-                                    "Apply or clear the password you typed first.",
-                                    cx,
-                                );
-                            }
-                        })),
-                    )
-                    .child(
-                        AppButton::new(
-                            "jumpserver-import",
-                            "Import selected hosts",
-                            ButtonVariant::Primary,
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| app.import_jumpserver_preview(cx))),
-                    ),
+                AppButton::sized(
+                    "jumpserver-back-review",
+                    "Back to credentials",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if let Some(state) = app
+                        .jump_state_mut()
+                        .filter(|state| state.manual.read(cx).value().is_empty())
+                    {
+                        state.reviewing_assets = false;
+                        cx.notify();
+                    } else {
+                        app.discovery_error("Apply or clear the password you typed first.", cx);
+                    }
+                })),
             )
+            .child(import_button);
+        view.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .gap_2()
+                .border_t_1()
+                .border_color(rgb(MacTheme::SEPARATOR))
+                .pt_3()
+                .child(jumpserver_field().child(
+                    TextField::new("Destination group", panel.group.clone()).required(true),
+                ))
+                .when(with_passwords > 0 || counts.ask > 0, |footer| {
+                    footer.child(div().text_sm().child(format!(
+                        "{with_passwords} with passwords · {} will ask when connecting",
+                        counts.ask
+                    )))
+                })
+                .when(with_passwords > 0, |footer| {
+                    footer.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child("Passwords are saved in this vault. Direct connections do not use JumpServer rotation or session auditing."),
+                    )
+                })
+                .when(counts.blocked > 0, |footer| {
+                    footer.child(notice_card(
+                        NoticeKind::Warning,
+                        None,
+                        format!("{} selected hosts need verified HTTPS for password import. Reconnect with a trusted certificate or configure those accounts to enter a password or Ask when connecting.", counts.blocked),
+                    ))
+                })
+                .when(state.otp_required && counts.requested > 0, |footer| {
+                    footer.child(state.otp.field("Account password confirmation code"))
+                })
+                .child(actions),
+        )
     }
 
     fn jump_password_editor(
@@ -1877,6 +1968,17 @@ pub(super) fn verify_jumpserver_geometry(cx: &mut App) {
 mod tests {
     use super::*;
     use shellumi_core::infrastructure::jumpserver::{Asset, Credential};
+
+    #[test]
+    fn jumpserver_import_passwords_are_requested_by_default_on_verified_https() {
+        use ImportPassword::{Ask, NeedsVerifiedTls, Request, Saved};
+
+        assert_eq!(import_password(true, false, false, true), Request);
+        assert_eq!(import_password(true, false, false, false), NeedsVerifiedTls);
+        assert_eq!(import_password(true, true, false, false), Saved);
+        assert_eq!(import_password(true, false, true, true), Ask);
+        assert_eq!(import_password(false, false, false, true), Ask);
+    }
 
     #[test]
     fn username_review_counts_distinct_assets_without_claiming_equal_passwords() {
