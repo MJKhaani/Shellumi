@@ -317,20 +317,6 @@ impl Shellumi {
                 })),
             );
         }
-        if imported || identity.can_link_ssh_key_file() {
-            actions_row = actions_row.child(
-                AppButton::with_icon_sized(
-                    "identity-change-key-storage",
-                    "Change key storage",
-                    ButtonVariant::Secondary,
-                    ButtonSize::Sm,
-                    ActionIcon::Refresh,
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.open_key_storage_conversion(id_val, imported, cx);
-                })),
-            );
-        }
         let delete =
             InspectorShell::trash("identity-view-delete-btn", "Delete identity").on_click({
                 let id_name_del = id_name.clone();
@@ -353,6 +339,40 @@ impl Shellumi {
             })
             .child(self.render_detail_row("Tags", tags_str));
         body = body.child(simple_section("Sign-in details", details_items));
+        if let Some(storage) = identity.ssh_key_storage_label() {
+            let label = if imported {
+                "Link to key file"
+            } else {
+                "Convert to Vault key"
+            };
+            let mut storage_action = div().flex().flex_col().items_start().gap_2();
+            if imported || identity.can_link_ssh_key_file() {
+                storage_action = storage_action.child(
+                    AppButton::with_icon_sized(
+                        "identity-change-key-storage",
+                        label,
+                        ButtonVariant::Secondary,
+                        ButtonSize::Sm,
+                        ActionIcon::Refresh,
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.open_key_storage_conversion(id_val, cx);
+                    })),
+                );
+            } else {
+                storage_action = storage_action
+                    .child(AppButton::disabled(label, ButtonSize::Sm))
+                    .child(caption(if identity.key_path.as_deref().is_none_or(|path| path.trim().is_empty()) {
+                        "Link the private key file on this device before converting it."
+                    } else {
+                        "This identity also uses a password or certificate. Vault key conversion requires a standalone SSH key."
+                    }));
+            }
+            if storage == "File" && identity.can_link_ssh_key_file() {
+                storage_action = storage_action.child(caption("Copies the key into your encrypted personal vault. The original file stays in place."));
+            }
+            body = body.child(simple_section("Change key storage", storage_action));
+        }
 
         InspectorShell::new(
             header,
@@ -624,8 +644,16 @@ impl Shellumi {
         )
     }
 
-    fn open_key_storage_conversion(&mut self, id: i64, imported: bool, cx: &mut Context<Self>) {
+    fn open_key_storage_conversion(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.inspector_coordinator.is_saving() || self.inspector_coordinator.is_guard_active() {
+            return;
+        }
+        let Some(identity) = self.identities.iter().find(|identity| identity.id == id) else {
+            return;
+        };
+        let imported = identity.is_imported_ssh_key();
+        if !imported && !identity.can_link_ssh_key_file() {
+            tracing::debug!("SSH key storage conversion unavailable for selected identity");
             return;
         }
         if !self.inspector_coordinator.open(

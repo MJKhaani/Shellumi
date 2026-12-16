@@ -92,9 +92,10 @@ It syncs with that vault when Google Drive is enabled, including automatic sync.
 File keys remain device-local. Shellumi Server sharing does not carry vault SSH keys.
 
 Identity cards and the list show the key's storage type. Open the identity and
-choose **Change key storage** to convert it without replacing the identity or
-its host and group links. File → Vault leaves the source file untouched. Vault →
-File requires an existing copy of the same key and removes the copy in the
+use **Change key storage** in its details. Choose **Convert to Vault key** for a
+linked File key, or **Link to key file** for a Vault key. This preserves the
+identity and its host and group links. File → Vault leaves the source file
+untouched. Vault → File requires an existing copy of the same key and removes the copy in the
 current vault only after the fingerprint is verified. It does not change older
 backups or create a plaintext private key file. An original key passphrase is
 not transferred between the local OS credential store and the vault.

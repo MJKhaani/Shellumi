@@ -731,9 +731,32 @@ mod tests {
             .move_file_ssh_identity_to_vault(&key, &identity, armor.as_bytes())
             .await
             .is_err());
+        // A meaningful certificate path must still block conversion.
+        target
+            .connection
+            .execute(
+                "UPDATE identities SET certificate_path = ?1 WHERE id = ?2",
+                ("synthetic-user-cert.pub", identity.id),
+            )
+            .await
+            .unwrap();
+        let certificate_identity = target.get_identity(identity.id).await.unwrap().unwrap();
+        assert!(!certificate_identity.can_link_ssh_key_file());
+        assert!(target
+            .move_file_ssh_identity_to_vault(&key, &certificate_identity, armor.as_bytes())
+            .await
+            .is_err());
+
+        // Older vaults may encode absent optional credentials as blank strings.
+        target.connection.execute(
+            "UPDATE identities SET certificate_path = ?1, password_secret_ref = ?2 WHERE id = ?3",
+            ("", " ", identity.id),
+        ).await.unwrap();
+        let legacy_file_identity = target.get_identity(identity.id).await.unwrap().unwrap();
+        assert!(legacy_file_identity.can_link_ssh_key_file());
         assert_eq!(
             target
-                .move_file_ssh_identity_to_vault(&key, &file_identity, armor.as_bytes(),)
+                .move_file_ssh_identity_to_vault(&key, &legacy_file_identity, armor.as_bytes(),)
                 .await
                 .unwrap(),
             identity.id
@@ -741,6 +764,12 @@ mod tests {
         let vault_identity = target.get_identity(identity.id).await.unwrap().unwrap();
         assert_eq!(vault_identity.ssh_key_storage_label(), Some("Vault"));
         assert!(vault_identity.key_path.is_none());
+        assert!(vault_identity.certificate_path.is_none());
+        assert!(vault_identity.password_secret_ref.is_none());
+        assert!(target
+            .read_encrypted_ssh_identity(&key, identity.id)
+            .await
+            .is_ok());
         assert_eq!(
             target.list().await.unwrap()[0].identity_id,
             Some(identity.id)

@@ -72,6 +72,7 @@
 - Move Quick Connect into Hosts and show validation errors beside the field.
 - Give floating session tools a translucent surface and a font-independent close button; preview terminal themes with their actual colors.
 - Show terminal, RDP, and VNC tools in a shared floating side panel without resizing the session. Move remote desktop controls, transfer status, and live telemetry out of the canvas layout.
+- Show a dedicated File-to-Vault SSH key action in the identity inspector, including for older identities with blank optional credential fields.
 - Keep Discovery errors dismissible and identity actions visible. Allow local password identities in personal vaults with ordinary Drive sync enabled.
 - Show transparent CPU, RAM, and network graphs independently in each monitored SSH pane, with adjustable idle opacity and full visibility on hover.
 - Move PTY actions, snippets, command history, and appearance into a collapsible terminal sidebar.

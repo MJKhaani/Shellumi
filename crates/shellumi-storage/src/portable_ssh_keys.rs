@@ -383,7 +383,8 @@ impl HostStore {
             .connection
             .execute(
                 "UPDATE identities SET auth_method = ?1, key_path = ?2,
-             passphrase_secret_ref = NULL, comment = COALESCE(comment, ?3), updated_at = CURRENT_TIMESTAMP
+             passphrase_secret_ref = NULL, password_secret_ref = NULL, certificate_path = NULL,
+             comment = COALESCE(comment, ?3), updated_at = CURRENT_TIMESTAMP
              WHERE id = ?4 AND vault_id = ?5",
                 (
                     auth_json.as_str(),
