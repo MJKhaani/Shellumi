@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Give JumpServer review rows and the asset scrollbar the remaining table height below the header.
 - Reserve space for the JumpServer password-access OTP, keep Create identity visible in Discovery, and distinguish VMware HTTPS failures after a one-time TLS exception.
 - Fix About Shellumi text wrapping one letter at a time beside the logo.
 - Wire Cloud Providers in GPUI to live AWS, Azure, and DigitalOcean inventory, with an explicit review and local-vault import.

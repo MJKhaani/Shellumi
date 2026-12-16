@@ -12,7 +12,9 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 The JumpServer password-access field could collapse and long Cisco identity
 lists hid the creation action. The layout now reserves input space and keeps
-creation outside the results. The editor uses the results area while open
+creation outside the results. JumpServer Credentials and Assets use a flex
+viewport below the table header so the virtual list and its scrollbar have
+space to render the row actions. The editor uses the results area while open
 so long errors can scroll above the import footer. VMware previously suggested checking certificate
 trust for every HTTPS failure. The reported vCenter connection failure remains
 unconfirmed against a live server. Native and live acceptance are NOT TESTED.

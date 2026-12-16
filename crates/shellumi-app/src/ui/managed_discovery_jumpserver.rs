@@ -22,6 +22,12 @@ fn jumpserver_field() -> Div {
         .flex_shrink_0()
 }
 
+fn jumpserver_review_viewport() -> Div {
+    // The asset scrollbar fills a flex parent. A block wrapper can give its
+    // virtual list zero height even when the surrounding card has room.
+    div().flex().flex_col().flex_1().min_h_0().min_w_0()
+}
+
 fn jumpserver_review_row() -> Div {
     div()
         .w_full()
@@ -2014,7 +2020,7 @@ impl Shellumi {
                     )))
                     .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY)).child("Most used first · Passwords never shown")))
                 .child(state.review_list().flex().flex_col().child(jump_table_header(false))
-                    .child(div().flex_1().min_h_0().child(review_rows)))
+                    .child(jumpserver_review_viewport().child(review_rows)))
                 .child(
                     div().flex().flex_shrink_0().flex_wrap().items_center().gap_2().border_t_1().border_color(rgb(MacTheme::SEPARATOR)).pt_2()
                         .child(jumpserver_row_label(format!("{approved} reusable identities selected"),
@@ -2321,7 +2327,7 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .child(jump_table_header(true))
-                    .child(div().flex_1().min_h_0().child(if visible_count == 0 {
+                    .child(jumpserver_review_viewport().child(if visible_count == 0 {
                         div()
                             .p_3()
                             .text_sm()
@@ -2707,7 +2713,8 @@ pub(super) fn verify_jumpserver_geometry(cx: &mut App) {
                 );
                 assert!(
                     first.size.width == px(JUMPSERVER_ACTION_WIDTH)
-                        && second.size.width == first.size.width
+                        && second.size.width == first.size.width,
+                    "assets={assets}, list={list:?}, first={first:?}, second={second:?}"
                 );
                 assert_eq!(
                     first.origin.x, second.origin.x,
