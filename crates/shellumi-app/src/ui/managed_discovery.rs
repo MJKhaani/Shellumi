@@ -1845,7 +1845,10 @@ impl Shellumi {
                     div()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                        .child("Choose which reported neighbors to read in the preview."),
+                        .child(concat!(
+                            "Read neighbors one switch at a time. ",
+                            "Verify and approve unknown SSH host keys before Shellumi signs in."
+                        )),
                 );
         } else if panel.provider == Provider::Proxmox {
             source = source.child(self.proxmox_sign_in_fields(panel, cx));
