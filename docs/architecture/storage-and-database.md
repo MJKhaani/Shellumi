@@ -6,6 +6,11 @@
 
 Shellumi uses local async **Turso** (`turso`) SQLite databases with experimental AES-256-GCM page encryption enabled for every vault (`vaults/default.db` and `vaults/<vault-id>.db`).
 
+Vault registration and device operations take a nonblocking, exclusive journal
+file lock. The guard explicitly unlocks before closing the file so a descriptor
+inherited during process creation cannot prolong a completed operation's lock.
+Concurrent operations still fail while the guard is held.
+
 ## Current Schema Version: `38`
 
 | Table(s) | Purpose |

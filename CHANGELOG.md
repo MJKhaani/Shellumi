@@ -4,6 +4,7 @@
 
 ## 0.0.6-alpha — current release series
 
+- Release the vault registry lock explicitly between registrations during multi-vault setup on Linux.
 - Give JumpServer review rows and the asset scrollbar the remaining table height below the header.
 - Reserve space for the JumpServer password-access OTP, keep Create identity visible in Discovery, and distinguish VMware HTTPS failures after a one-time TLS exception.
 - Fix About Shellumi text wrapping one letter at a time beside the logo.

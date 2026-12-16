@@ -343,6 +343,19 @@ impl Drop for DeviceChangeGuard {
     }
 }
 
+/// A forked process can retain a duplicate of the locked file description
+/// until exec. Release the lock at the operation boundary, even in that case.
+#[derive(Debug)]
+pub(super) struct DeviceJournalGuard(std::fs::File);
+
+impl Drop for DeviceJournalGuard {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            tracing::warn!(kind = ?error.kind(), "Failed to unlock device journal before close");
+        }
+    }
+}
+
 fn current_timestamp() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2608,11 +2621,11 @@ impl HostStore {
         first_error.map_or(Ok(recovered), Err)
     }
 
-    /// Held across the keychain and journal boundaries. The OS releases this lock on exit.
+    /// Held across the keychain and journal boundaries until the guard drops.
     pub(super) fn lock_device_journal(
         &self,
         suffix: &str,
-    ) -> Result<Option<std::fs::File>, StorageError> {
+    ) -> Result<Option<DeviceJournalGuard>, StorageError> {
         let Some(path) = self.db_path.as_deref().filter(|path| *path != ":memory:") else {
             return Ok(None);
         };
@@ -2626,9 +2639,11 @@ impl HostStore {
             .truncate(false)
             .open(path)
             .map_err(|_| enrollment_denied("Unable to open the enrollment journal lock"))?;
-        file.try_lock()
-            .map_err(|_| enrollment_denied("Another enrollment is using this database"))?;
-        Ok(Some(file))
+        file.try_lock().map_err(|error| {
+            tracing::debug!(?error, "Device journal lock unavailable");
+            enrollment_denied("Another enrollment is using this database")
+        })?;
+        Ok(Some(DeviceJournalGuard(file)))
     }
 
     async fn change_enrollment_stage(
@@ -5319,6 +5334,25 @@ mod tests {
         } else {
             assert!(guard.unwrap().is_some());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn device_journal_releases_before_inherited_descriptor_closes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("registry.db");
+        let store = HostStore::open(path.to_str().unwrap()).await.unwrap();
+        let suffix = ".device-change.lock";
+        let guard = store.lock_device_journal(suffix).unwrap().unwrap();
+        // Like fork before exec, dup keeps the same open file description alive.
+        let inherited = guard.0.try_clone().unwrap();
+        assert!(store.lock_device_journal(suffix).is_err());
+        drop(guard);
+        let next = store.lock_device_journal(suffix).unwrap().unwrap();
+        drop(inherited);
+        assert!(store.lock_device_journal(suffix).is_err());
+        drop(next);
+        assert!(store.lock_device_journal(suffix).unwrap().is_some());
     }
 
     #[tokio::test]

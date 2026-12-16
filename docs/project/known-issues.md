@@ -8,6 +8,13 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ---
 
+## Linux multi-vault registration
+
+The fresh-device Drive restore test encountered a busy journal on consecutive
+vault registrations. The storage guard now explicitly unlocks on drop. A Linux
+regression test covers a duplicate descriptor remaining open across registrations.
+Live Drive restore is NOT TESTED.
+
 ## Discovery controls and VMware connection errors
 
 The JumpServer password-access field could collapse and long Cisco identity
