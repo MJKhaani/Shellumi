@@ -177,3 +177,6 @@ index,name,label,priority,description,group,source_sheet,cell,column,row,grid,re
 176,sidebar_toggle,Sidebar toggle,P2,A silver window frame with a sapphire left sidebar.,window_chrome,,,,,,icons/256/regular/sidebar_toggle.png,icons/256/hover/sidebar_toggle.png
 177,provider_jumpserver,JumpServer,P2,A silver gateway console with a rising sapphire connection arrow.,discovery,,,,,,icons/256/regular/provider_jumpserver.png,icons/256/hover/provider_jumpserver.png
 178,provider_vmware_vcenter,VMware vCenter,P2,A silver cluster appliance connecting a sapphire controller to two managed hosts.,discovery,,,,,,icons/256/regular/provider_vmware_vcenter.png,icons/256/hover/provider_vmware_vcenter.png
+179,discovery_otp,Discovery authenticator,P2,A silver shield with a six-dot sapphire authenticator code.,discovery,,,,,,icons/256/regular/discovery_otp.png,icons/256/hover/discovery_otp.png
+180,discovery_ssh_trust,Discovery SSH verification,P2,A silver and sapphire shield with a trust check.,discovery,,,,,,icons/256/regular/discovery_ssh_trust.png,icons/256/hover/discovery_ssh_trust.png
+181,discovery_credentials,Discovery credential separation,P2,Two distinct steel credential cards with sapphire details.,discovery,,,,,,icons/256/regular/discovery_credentials.png,icons/256/hover/discovery_credentials.png

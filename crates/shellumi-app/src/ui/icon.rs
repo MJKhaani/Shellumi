@@ -1,5 +1,5 @@
 //! Shellumi Unified Icon System
-//! Provides type-safe GPUI elements and asset resolution for all 178 icons across 5 resolutions and 2 visual states.
+//! Provides type-safe GPUI elements and asset resolution for all 181 icons across 5 resolutions and 2 visual states.
 
 use gpui::prelude::*;
 use gpui::{div, img, px, AnyElement, AssetSource, SharedString};
@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// All 178 official Shellumi icons.
+/// All 181 official Shellumi icons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IconName {
     /// Hosts / Servers (`hosts`)
@@ -361,6 +361,9 @@ pub enum IconName {
     OsVmwareEsxi,
     /// JumpServer gateway
     ProviderJumpserver,
+    DiscoveryCredentials,
+    DiscoverySshTrust,
+    DiscoveryOtp,
     /// VMware vCenter cluster
     ProviderVmwareVcenter,
     /// Proxmox VE (`os_proxmox`)
@@ -545,6 +548,9 @@ impl IconName {
         IconName::OsCiscoNxos,
         IconName::OsVmwareEsxi,
         IconName::ProviderJumpserver,
+        IconName::DiscoveryCredentials,
+        IconName::DiscoverySshTrust,
+        IconName::DiscoveryOtp,
         IconName::ProviderVmwareVcenter,
         IconName::OsProxmox,
     ];
@@ -727,6 +733,9 @@ impl IconName {
             IconName::OsCiscoNxos => "os_cisco_nxos",
             IconName::OsVmwareEsxi => "os_vmware_esxi",
             IconName::ProviderJumpserver => "provider_jumpserver",
+            IconName::DiscoveryCredentials => "discovery_credentials",
+            IconName::DiscoverySshTrust => "discovery_ssh_trust",
+            IconName::DiscoveryOtp => "discovery_otp",
             IconName::ProviderVmwareVcenter => "provider_vmware_vcenter",
             IconName::OsProxmox => "os_proxmox",
         }
@@ -910,6 +919,9 @@ impl IconName {
             IconName::OsCiscoNxos => "Cisco NX-OS",
             IconName::OsVmwareEsxi => "VMware ESXi",
             IconName::ProviderJumpserver => "JumpServer",
+            IconName::DiscoveryCredentials => "Discovery credential separation",
+            IconName::DiscoverySshTrust => "Discovery SSH verification",
+            IconName::DiscoveryOtp => "Discovery authenticator",
             IconName::ProviderVmwareVcenter => "VMware vCenter",
             IconName::OsProxmox => "Proxmox VE",
         }
@@ -1093,6 +1105,9 @@ impl IconName {
             "os_cisco_nxos" => Some(IconName::OsCiscoNxos),
             "os_vmware_esxi" => Some(IconName::OsVmwareEsxi),
             "provider_jumpserver" => Some(IconName::ProviderJumpserver),
+            "discovery_credentials" => Some(IconName::DiscoveryCredentials),
+            "discovery_ssh_trust" => Some(IconName::DiscoverySshTrust),
+            "discovery_otp" => Some(IconName::DiscoveryOtp),
             "provider_vmware_vcenter" => Some(IconName::ProviderVmwareVcenter),
             "os_proxmox" => Some(IconName::OsProxmox),
             _ => None,

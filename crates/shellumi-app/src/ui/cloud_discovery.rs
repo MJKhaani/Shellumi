@@ -14,7 +14,11 @@ use shellumi_core::infrastructure::{
 use shellumi_core::{ConnectionProtocol, ProtocolCapabilities, SecretString, VaultScope};
 use shellumi_ui::components::{
     form::{combo_box, combo_box_option, combo_box_trigger},
-    inventory_toolbar::{inventory_progress_steps, inventory_source_card},
+    inventory_toolbar::{
+        discovery_card_heading, discovery_connect_card, discovery_connect_columns,
+        discovery_description, discovery_heading, discovery_source_grid, discovery_source_path,
+        inventory_progress_steps, inventory_source_card,
+    },
     segmented_control::{segment, segment_navigation, segmented_group, SegmentSize},
 };
 use std::net::IpAddr;
@@ -613,12 +617,6 @@ impl Shellumi {
     }
 }
 
-fn heading(s: &'static str) -> Div {
-    div()
-        .text_size(px(23.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(s)
-}
 fn subtle(s: impl Into<SharedString>) -> Div {
     div()
         .text_sm()
@@ -802,7 +800,7 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) -> Div {
         let Some(p) = panel.filter(|p| p.scope == self.current_vault_scope()) else {
-            let mut cards = div().flex().flex_wrap().gap_3();
+            let mut cards = discovery_source_grid();
             for provider in [Provider::Aws, Provider::Azure, Provider::DigitalOcean] {
                 let scope = match provider {
                     Provider::Aws => "One AWS region",
@@ -818,7 +816,6 @@ impl Shellumi {
                         provider.description(),
                         scope,
                     )
-                    .w(px(272.0))
                     .on_click(
                         cx.listener(move |app, _, _, cx| app.choose_cloud(Some(provider), cx)),
                     )
@@ -843,16 +840,16 @@ impl Shellumi {
                     .min_h_0()
                     .gap_3()
                     .overflow_y_scroll()
-                    .child(heading("Connect to a cloud provider"))
-                    .child(subtle(
+                    .child(discovery_heading(
+                        "Connect to a cloud provider",
                         "Read an inventory, review addresses, and choose which hosts to import.",
                     ))
                     .child(cards)
-                    .child(notice_card(
+                    .child(div().w_full().max_w(px(954.0)).child(notice_card(
                         NoticeKind::Info,
                         None,
                         "Read-only discovery. Nothing is saved until you review and import.",
-                    )),
+                    ))),
             );
         };
         let reviewing = p.result.is_some();
@@ -861,26 +858,21 @@ impl Shellumi {
             .flex_col()
             .gap_2()
             .flex_shrink_0()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(subtle(format!("Cloud Providers  ›  {}", p.provider.name())))
-                    .child(if p.busy {
-                        AppButton::disabled("Change provider", ButtonSize::Sm).into_any_element()
-                    } else {
-                        button(
-                            "cloud-change-provider",
-                            "Change provider",
-                            ButtonVariant::Secondary,
-                        )
-                        .on_click(cx.listener(|app, _, _, cx| app.choose_cloud(None, cx)))
-                        .into_any_element()
-                    }),
-            )
+            .child(discovery_source_path(
+                "Cloud Providers",
+                p.provider.name(),
+                Some(if p.busy {
+                    AppButton::disabled("Change provider", ButtonSize::Sm).into_any_element()
+                } else {
+                    button(
+                        "cloud-change-provider",
+                        "Change provider",
+                        ButtonVariant::Secondary,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| app.choose_cloud(None, cx)))
+                    .into_any_element()
+                }),
+            ))
             .child(inventory_progress_steps(
                 &["Connect", "Review & import"],
                 usize::from(reviewing),
@@ -904,20 +896,19 @@ impl Shellumi {
     }
 
     fn render_cloud_connect(&self, p: &CloudPanel, cx: &mut Context<Self>) -> Div {
-        let mut form = card().flex_1().min_w(px(230.0)).max_w(px(880.0)).child(
+        let mut form = discovery_connect_card().child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(crate::ui::icon::render_icon(p.provider.icon(), false, 36.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(heading(p.provider.name()))
-                        .child(subtle(p.provider.description())),
-                ),
+                .child(div().flex_shrink_0().child(crate::ui::icon::render_icon(
+                    p.provider.icon(),
+                    false,
+                    40.0,
+                )))
+                .child(discovery_heading(p.provider.name(), p.provider.description()).flex_1()),
         );
         if p.busy {
             form = form.child(notice_card(NoticeKind::Info, None, "Reading inventory…"));
@@ -1073,10 +1064,13 @@ impl Shellumi {
                     .child(subtle("A token with Droplet read access is enough.")),
             };
         }
-        let aside = card().w(px(265.0)).max_w_full().flex_shrink_0()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Credentials stay separate"))
-            .child(subtle("The cloud credential only reads inventory. It is not saved or used to connect to guests."))
-            .child(subtle("Choose vault SSH or RDP identities in Import settings."));
+        let aside = discovery_connect_card()
+            .child(discovery_card_heading(
+                crate::ui::icon::render_icon("discovery_credentials", false, 25.0),
+                "Credentials stay separate",
+            ))
+            .child(discovery_description("The cloud credential only reads inventory. It is not saved or used to connect to guests."))
+            .child(discovery_description("Choose vault SSH or RDP identities in Import settings."));
         div()
             .flex()
             .flex_col()
@@ -1089,15 +1083,7 @@ impl Shellumi {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_start()
-                            .gap_3()
-                            .child(form)
-                            .child(aside),
-                    ),
+                    .child(discovery_connect_columns(form, aside, false)),
             )
             .child(
                 div()
@@ -1114,9 +1100,9 @@ impl Shellumi {
                         "Credentials are used only for this read. HTTPS verification is required.",
                     ))
                     .child(if p.busy {
-                        AppButton::disabled("Reading inventory…", ButtonSize::Sm).into_any_element()
+                        AppButton::disabled("Reading inventory…", ButtonSize::Md).into_any_element()
                     } else {
-                        button("cloud-read", "Read inventory", ButtonVariant::Primary)
+                        AppButton::new("cloud-read", "Read inventory", ButtonVariant::Primary)
                             .on_click(cx.listener(|app, _, _, cx| app.read_cloud_inventory(cx)))
                             .into_any_element()
                     }),
@@ -1243,14 +1229,14 @@ impl Shellumi {
             .gap_2()
             .flex_shrink_0()
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(heading("Review discovered hosts"))
-                    .child(subtle(
-                        "Choose an address and connection type, then select the hosts to import.",
-                    )),
+                discovery_heading(
+                    "Review discovered hosts",
+                    "Choose an address and connection type, then select the hosts to import.",
+                )
+                .w(px(485.0))
+                .max_w_full()
+                .flex_1()
+                .min_w(px(260.0)),
             )
             .child(
                 button(

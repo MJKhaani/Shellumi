@@ -335,6 +335,8 @@ pub(super) struct State {
 struct LayoutProbe {
     token_switch: gpui::ScrollHandle,
     login_otp: gpui::ScrollHandle,
+    login_details: gpui::ScrollHandle,
+    login_card: gpui::ScrollHandle,
     review_list: gpui::ScrollHandle,
     action: [gpui::ScrollHandle; 2],
 }
@@ -343,6 +345,14 @@ impl State {
     #[cfg(feature = "monitoring-acceptance")]
     pub(super) fn login_code_bounds(&self) -> gpui::Bounds<gpui::Pixels> {
         self.layout.login_otp.bounds()
+    }
+
+    #[cfg(feature = "monitoring-acceptance")]
+    pub(super) fn login_card_bounds(&self) -> [gpui::Bounds<gpui::Pixels>; 2] {
+        [
+            self.layout.login_details.bounds(),
+            self.layout.login_card.bounds(),
+        ]
     }
 
     fn import_password(&self, account: Option<&Account>, verified: bool) -> ImportPassword {
@@ -1267,108 +1277,287 @@ impl Shellumi {
             .release
             .map(Release::label)
             .unwrap_or("Choose version");
-        let form = div().id("jumpserver-sign-in").flex_1().min_h_0().w_full().min_w_0().overflow_y_scroll().flex().flex_col().gap_3()
-            .child(discovery_section_title(
-                "Connect to JumpServer",
-                "Sign in to read assets and accounts your JumpServer user is allowed to access.",
+        let details = discovery_connect_card()
+            .min_h(px(266.0))
+            .child(discovery_card_heading(
+                crate::ui::icon::render_icon("provider_jumpserver", false, 32.0),
+                "Sign-in details",
             ))
-            .child(div().w_full().min_w_0().flex().flex_wrap().items_start().gap_3()
+            .when(awaiting_otp, |form| {
+                form.child(
+                    div()
+                        .text_sm()
+                        .text_color(crate::theme::success())
+                        .child("✓ Password accepted"),
+                )
+            })
+            .when(sign_in_locked, |form| {
+                form.child(jump_read_only("Server address", endpoint.to_owned()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .when(!state.use_token, |row| {
+                                row.child(jump_read_only(
+                                    "Username",
+                                    state.username.read(cx).value().to_owned(),
+                                ))
+                            })
+                            .child(jump_read_only(
+                                if state.use_token {
+                                    "API token"
+                                } else {
+                                    "Password"
+                                },
+                                "••••••••",
+                            )),
+                    )
+                    .child(jump_read_only("JumpServer version", release_label))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                            .child(if awaiting_otp {
+                                "Sign-in details are locked while you verify."
+                            } else {
+                                "Sign-in details are locked while the request runs."
+                            }),
+                    )
+            })
+            .when(!sign_in_locked, |form| {
+                form.child(
+                    TextField::new("JumpServer HTTPS origin", panel.endpoint.clone())
+                        .required(true),
+                )
                 .child(
-                    div().flex_1().min_w(px(280.0)).max_w_full().flex().flex_col().gap_3().p_3()
-                        .rounded_md().border_1().border_color(rgb(MacTheme::SEPARATOR)).bg(rgb(MacTheme::SURFACE))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Sign-in details"))
-                        .when(sign_in_locked, |form| form
-                            .child(jump_read_only("Server address", endpoint.to_owned()))
-                            .child(div().flex().flex_wrap().gap_2()
-                                .when(!state.use_token, |row| row.child(
-                                    jump_read_only("Username", state.username.read(cx).value().to_owned())
-                                ))
-                                .child(jump_read_only(if state.use_token { "API token" } else { "Password" }, "••••••••")))
-                            .child(jump_read_only("JumpServer version", release_label))
-                            .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .child(if awaiting_otp { "Password accepted. Sign-in details are locked while you verify." } else { "Sign-in details are locked while the request runs." })))
-                        .when(!sign_in_locked, |form| form
-                            .child(TextField::new("JumpServer HTTPS origin", panel.endpoint.clone()).required(true))
-                            .child(div().flex().flex_wrap().gap_2()
-                                .when(!state.use_token, |row| row.child(div().flex_1().min_w(px(160.0)).child(
-                                    TextField::new("Username", state.username.clone()).required(true),
-                                )))
-                                .child(div().flex_1().min_w(px(160.0)).child(PasswordField::new(
-                                    if state.use_token { "JumpServer REST API token" } else { "Password" }, panel.secret.clone(),
-                                ).required(true))))
-                            .child(div().flex().flex_wrap().gap_2().items_end()
-                                .child(div().flex_1().min_w(px(160.0)).child(
-                                    TextField::new("Organization UUID (optional)", state.organization.clone()),
-                                ))
-                                .child(div().w(px(200.0)).max_w_full().flex().flex_col().gap_1()
-                                    .child(div().text_sm().child("JumpServer version"))
-                                    .child(combo_box(
-                                        combo_box_trigger("jumpserver-version", release_label, state.release_open)
-                                            .track_focus(&state.release_focus)
-                                            .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
-                                                if event.keystroke.modifiers.modified() { return; }
-                                                let Some(state) = app.jump_state_mut().filter(|state| state.login_challenge.is_none()) else { return; };
-                                                let choices = Release::SUPPORTED;
-                                                match event.keystroke.key.as_str() {
-                                                    "down" | "up" => {
-                                                        let next = state.release.and_then(|release| choices.iter().position(|choice| *choice == release))
-                                                            .map_or(0, |index| if event.keystroke.key == "down" {
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .when(!state.use_token, |row| {
+                            row.child(div().flex_1().min_w(px(160.0)).child(
+                                TextField::new("Username", state.username.clone()).required(true),
+                            ))
+                        })
+                        .child(
+                            div().flex_1().min_w(px(160.0)).child(
+                                PasswordField::new(
+                                    if state.use_token {
+                                        "JumpServer REST API token"
+                                    } else {
+                                        "Password"
+                                    },
+                                    panel.secret.clone(),
+                                )
+                                .required(true),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .items_end()
+                        .child(div().flex_1().min_w(px(160.0)).child(TextField::new(
+                            "Organization UUID (optional)",
+                            state.organization.clone(),
+                        )))
+                        .child(
+                            div()
+                                .w(px(200.0))
+                                .max_w_full()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().text_sm().child("JumpServer version"))
+                                .child(combo_box(
+                                    combo_box_trigger(
+                                        "jumpserver-version",
+                                        release_label,
+                                        state.release_open,
+                                    )
+                                    .track_focus(&state.release_focus)
+                                    .on_key_down(cx.listener(
+                                        |app, event: &gpui::KeyDownEvent, _, cx| {
+                                            if event.keystroke.modifiers.modified() {
+                                                return;
+                                            }
+                                            let Some(state) = app
+                                                .jump_state_mut()
+                                                .filter(|state| state.login_challenge.is_none())
+                                            else {
+                                                return;
+                                            };
+                                            let choices = Release::SUPPORTED;
+                                            match event.keystroke.key.as_str() {
+                                                "down" | "up" => {
+                                                    let next = state
+                                                        .release
+                                                        .and_then(|release| {
+                                                            choices.iter().position(|choice| {
+                                                                *choice == release
+                                                            })
+                                                        })
+                                                        .map_or(0, |index| {
+                                                            if event.keystroke.key == "down" {
                                                                 (index + 1) % choices.len()
-                                                            } else { (index + choices.len() - 1) % choices.len() });
-                                                        state.release = Some(choices[next]);
-                                                    }
-                                                    "escape" if state.release_open => state.release_open = false,
-                                                    "enter" | "space" => state.release_open = !state.release_open,
-                                                    _ => return,
+                                                            } else {
+                                                                (index + choices.len() - 1)
+                                                                    % choices.len()
+                                                            }
+                                                        });
+                                                    state.release = Some(choices[next]);
                                                 }
-                                                cx.stop_propagation();
+                                                "escape" if state.release_open => {
+                                                    state.release_open = false
+                                                }
+                                                "enter" | "space" => {
+                                                    state.release_open = !state.release_open
+                                                }
+                                                _ => return,
+                                            }
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        },
+                                    ))
+                                    .on_click(cx.listener(
+                                        |app, _, _, cx| {
+                                            if let Some(state) = app
+                                                .jump_state_mut()
+                                                .filter(|state| state.login_challenge.is_none())
+                                            {
+                                                state.release_open = !state.release_open;
                                                 cx.notify();
-                                            }))
-                                            .on_click(cx.listener(|app, _, _, cx| {
-                                                if let Some(state) = app.jump_state_mut().filter(|state| state.login_challenge.is_none()) {
-                                                    state.release_open = !state.release_open;
-                                                    cx.notify();
-                                                }
-                                            })),
-                                        state.release_open.then(|| div().id("jumpserver-versions").flex().flex_col()
-                                            .children(Release::SUPPORTED.into_iter().enumerate().map(|(i, release)| {
-                                                combo_box_option(("jumpserver-version-option", i), release.label(), state.release == Some(release))
+                                            }
+                                        },
+                                    )),
+                                    state.release_open.then(|| {
+                                        div().id("jumpserver-versions").flex().flex_col().children(
+                                            Release::SUPPORTED.into_iter().enumerate().map(
+                                                |(i, release)| {
+                                                    combo_box_option(
+                                                        ("jumpserver-version-option", i),
+                                                        release.label(),
+                                                        state.release == Some(release),
+                                                    )
                                                     .on_click(cx.listener(move |app, _, _, cx| {
-                                                        if let Some(state) = app.jump_state_mut().filter(|state| state.login_challenge.is_none()) {
+                                                        if let Some(state) =
+                                                            app.jump_state_mut().filter(|state| {
+                                                                state.login_challenge.is_none()
+                                                            })
+                                                        {
                                                             state.release = Some(release);
                                                             state.release_open = false;
                                                             cx.notify();
                                                         }
                                                     }))
-                                            }))), 200.0,
-                                    )))
-                            .child(div().flex().flex_col().items_start().gap_2()
-                                .child(state.auth_mode_switch().on_click(cx.listener(|app, _, _, cx| {
-                                    let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy) else { return; };
-                                    let Some(state) = panel.jumpserver.as_mut().filter(|state| state.login_challenge.is_none()) else { return; };
-                                    state.use_token = !state.use_token;
-                                    state.tls_exception = None;
-                                    panel.secret.update(cx, |input, cx| input.clear_secret(cx));
-                                    cx.notify();
-                                })))
-                                .when(state.use_token, |row| row
-                                    .child(inline_toggle_switch("jumpserver-private-token", state.private_token, "Use private token instead of Bearer")
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            if let Some(state) = app.jump_state_mut() { state.private_token = !state.private_token; cx.notify(); }
-                                        })))
-                                    .child(inline_toggle_switch("jumpserver-skip-tls", not_verified, "Skip TLS verification once")
-                                        .on_click(cx.listener(|app, _, _, cx| {
-                                            let Some(panel) = app.discovery_mut() else { return; };
-                                            let value = panel.endpoint.read(cx).value().to_owned();
-                                            if https_origin_key(value.trim(), 443).is_none() {
-                                                return app.discovery_error("Enter the JumpServer HTTPS origin first.", cx);
-                                            }
-                                            let Some(state) = &mut panel.jumpserver else { return; };
-                                            state.tls_exception = (state.tls_exception.as_deref() != Some(value.as_str())).then_some(value);
-                                            cx.notify();
-                                        })))))))
+                                                },
+                                            ),
+                                        )
+                                    }),
+                                    200.0,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .gap_2()
+                                .child(state.auth_mode_switch().on_click(cx.listener(
+                                    |app, _, _, cx| {
+                                        let Some(panel) =
+                                            app.discovery_mut().filter(|panel| !panel.busy)
+                                        else {
+                                            return;
+                                        };
+                                        let Some(state) = panel
+                                            .jumpserver
+                                            .as_mut()
+                                            .filter(|state| state.login_challenge.is_none())
+                                        else {
+                                            return;
+                                        };
+                                        state.use_token = !state.use_token;
+                                        state.tls_exception = None;
+                                        panel.secret.update(cx, |input, cx| input.clear_secret(cx));
+                                        cx.notify();
+                                    },
+                                )))
+                                .when(state.use_token, |row| {
+                                    row.child(
+                                        inline_toggle_switch(
+                                            "jumpserver-private-token",
+                                            state.private_token,
+                                            "Use private token instead of Bearer",
+                                        )
+                                        .on_click(
+                                            cx.listener(|app, _, _, cx| {
+                                                if let Some(state) = app.jump_state_mut() {
+                                                    state.private_token = !state.private_token;
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        inline_toggle_switch(
+                                            "jumpserver-skip-tls",
+                                            not_verified,
+                                            "Skip TLS verification once",
+                                        )
+                                        .on_click(
+                                            cx.listener(|app, _, _, cx| {
+                                                let Some(panel) = app.discovery_mut() else {
+                                                    return;
+                                                };
+                                                let value =
+                                                    panel.endpoint.read(cx).value().to_owned();
+                                                if https_origin_key(value.trim(), 443).is_none() {
+                                                    return app.discovery_error(
+                                                        "Enter the JumpServer HTTPS origin first.",
+                                                        cx,
+                                                    );
+                                                }
+                                                let Some(state) = &mut panel.jumpserver else {
+                                                    return;
+                                                };
+                                                state.tls_exception =
+                                                    (state.tls_exception.as_deref()
+                                                        != Some(value.as_str()))
+                                                    .then_some(value);
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                }),
+                        ),
                 )
-                .child(self.jumpserver_login_otp_card(state, awaiting_otp, panel.busy)))
+            });
+        let details = details.id("jumpserver-connect-details");
+        #[cfg(feature = "monitoring-acceptance")]
+        let details = details.track_scroll(&state.layout.login_details);
+        let form = div()
+            .id("jumpserver-sign-in")
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .min_w_0()
+            .overflow_y_scroll()
+            .flex_col()
+            .gap_3()
+            .child(discovery_heading(
+                "Connect to JumpServer",
+                "Sign in to read assets and accounts your JumpServer user is allowed to access.",
+            ))
+            .child(discovery_connect_columns(
+                details,
+                self.jumpserver_login_otp_card(state, awaiting_otp, panel.busy),
+                true,
+            ))
             .when(not_verified, |form| form.child(notice_card(NoticeKind::Warning, None,
                 "An unverified server could intercept the API token. Automatic password retrieval is disabled for this preview.")));
         div()
@@ -1438,7 +1627,12 @@ impl Shellumi {
             )
     }
 
-    fn jumpserver_login_otp_card(&self, state: &State, awaiting_otp: bool, busy: bool) -> Div {
+    fn jumpserver_login_otp_card(
+        &self,
+        state: &State,
+        awaiting_otp: bool,
+        busy: bool,
+    ) -> gpui::Stateful<Div> {
         use shellumi_ui::components::otp::disabled_otp_field;
         let enabled = awaiting_otp && !busy && !state.use_token;
         let description = if enabled {
@@ -1450,20 +1644,12 @@ impl Shellumi {
         } else {
             "This field unlocks if JumpServer requests a code after sign-in."
         };
-        let card = div()
-            .w(px(300.0))
-            .max_w_full()
-            .min_w_0()
-            .flex_shrink_0()
-            .p_3()
-            .border_1()
-            .rounded_md()
-            .border_color(rgb(MacTheme::SEPARATOR))
-            .bg(rgb(MacTheme::SURFACE))
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(discovery_section_title("Verify your sign-in", description));
+        let card = discovery_connect_card()
+            .child(discovery_card_heading(
+                crate::ui::icon::render_icon("discovery_otp", false, 27.0),
+                "Verify your sign-in",
+            ))
+            .child(discovery_description(description));
         let code = div().id("jumpserver-login-code").child(if enabled {
             state.login_otp.field("Authenticator code")
         } else {
@@ -1471,7 +1657,15 @@ impl Shellumi {
         });
         #[cfg(feature = "monitoring-acceptance")]
         let code = code.track_scroll(&state.layout.login_otp);
-        card.child(code)
+        let card = card.child(code).when(enabled, |card| {
+            card.child(discovery_description(
+                "Sign-in fields stay locked until you verify.",
+            ))
+        });
+        let card = card.id("jumpserver-otp-card");
+        #[cfg(feature = "monitoring-acceptance")]
+        let card = card.track_scroll(&state.layout.login_card);
+        card
     }
 
     fn jump_asset_filters(&self, state: &State, cx: &mut Context<Self>) -> Div {

@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 pub const ICON_NAMES: &[&str] = &[
     "sidebar_toggle", "provider_jumpserver", "provider_vmware_vcenter",
+    "discovery_otp",
+    "discovery_ssh_trust",
+    "discovery_credentials",
     "hosts", "connect", "sftp", "snippets", "history",
     "keychain", "vaults", "workspaces", "cloud_sync", "settings",
     "add_host", "search", "terminal", "serial", "split_view",

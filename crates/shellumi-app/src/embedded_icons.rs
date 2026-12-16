@@ -1,4 +1,4 @@
-//! Generated embedded icon asset fallback for all 178 Shellumi icons across all resolutions.
+//! Generated embedded icon asset fallback for all 181 Shellumi icons across all resolutions.
 //! Automatically generated from resources/icon_pack/manifest.json.
 
 pub fn get_embedded_icon(name: &str, is_hover: bool, size_px: u32) -> Option<&'static [u8]> {
@@ -5351,6 +5351,96 @@ pub fn get_embedded_icon(name: &str, is_hover: bool, size_px: u32) -> Option<&'s
         ("provider_vmware_vcenter", "hover", 256) => Some(include_bytes!(
             "../../../resources/icon_pack/icons/256/hover/provider_vmware_vcenter.png"
         )),
+        ("discovery_otp", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/discovery_otp.png"
+        )),
+        ("discovery_otp", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/discovery_otp.png"
+        )),
+        ("discovery_otp", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/discovery_otp.png"
+        )),
+        ("discovery_otp", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/discovery_otp.png"
+        )),
+        ("discovery_otp", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/discovery_otp.png"
+        )),
+        ("discovery_otp", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/discovery_otp.png"
+        )),
+        ("discovery_otp", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/discovery_otp.png"
+        )),
+        ("discovery_otp", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/discovery_otp.png"
+        )),
+        ("discovery_otp", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/discovery_otp.png"
+        )),
+        ("discovery_otp", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/discovery_otp.png"
+        )),
+        ("discovery_ssh_trust", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/discovery_ssh_trust.png"
+        )),
+        ("discovery_ssh_trust", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/discovery_ssh_trust.png"
+        )),
+        ("discovery_ssh_trust", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/discovery_ssh_trust.png"
+        )),
+        ("discovery_ssh_trust", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/discovery_ssh_trust.png"
+        )),
+        ("discovery_ssh_trust", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/discovery_ssh_trust.png"
+        )),
+        ("discovery_ssh_trust", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/discovery_ssh_trust.png"
+        )),
+        ("discovery_ssh_trust", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/discovery_ssh_trust.png"
+        )),
+        ("discovery_ssh_trust", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/discovery_ssh_trust.png"
+        )),
+        ("discovery_ssh_trust", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/discovery_ssh_trust.png"
+        )),
+        ("discovery_ssh_trust", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/discovery_ssh_trust.png"
+        )),
+        ("discovery_credentials", "regular", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/regular/discovery_credentials.png"
+        )),
+        ("discovery_credentials", "regular", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/regular/discovery_credentials.png"
+        )),
+        ("discovery_credentials", "regular", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/regular/discovery_credentials.png"
+        )),
+        ("discovery_credentials", "regular", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/regular/discovery_credentials.png"
+        )),
+        ("discovery_credentials", "regular", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/regular/discovery_credentials.png"
+        )),
+        ("discovery_credentials", "hover", 32) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/32/hover/discovery_credentials.png"
+        )),
+        ("discovery_credentials", "hover", 48) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/48/hover/discovery_credentials.png"
+        )),
+        ("discovery_credentials", "hover", 64) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/64/hover/discovery_credentials.png"
+        )),
+        ("discovery_credentials", "hover", 128) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/128/hover/discovery_credentials.png"
+        )),
+        ("discovery_credentials", "hover", 256) => Some(include_bytes!(
+            "../../../resources/icon_pack/icons/256/hover/discovery_credentials.png"
+        )),
         _ => None,
     }
 }
@@ -5368,6 +5458,9 @@ mod tests {
             "os_proxmox",
             "provider_jumpserver",
             "provider_vmware_vcenter",
+            "discovery_otp",
+            "discovery_ssh_trust",
+            "discovery_credentials",
         ] {
             assert!(crate::ui::icon::IconName::from_name(name).is_some());
             for size in [32u32, 48, 64, 128, 256] {

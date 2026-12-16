@@ -18,6 +18,10 @@ use shellumi_core::infrastructure::proxmox_discovery::{
 };
 use shellumi_core::infrastructure::vmware_discovery::DiscoveryTarget;
 use shellumi_core::{ConnectionProtocol, ProtocolCapabilities, SecretString, VaultScope};
+use shellumi_ui::components::inventory_toolbar::{
+    discovery_card_heading, discovery_connect_card, discovery_connect_columns,
+    discovery_description, discovery_heading, discovery_source_grid, discovery_source_path,
+};
 use shellumi_ui::components::segmented_control::{segment, segmented_group, SegmentSize};
 use shellumi_ui::components::{
     button::AppTooltip,
@@ -1617,12 +1621,12 @@ impl Shellumi {
                 .min_h_0()
                 .overflow_y_scroll()
                 .gap_4()
-                .child(discovery_section_title(
+                .child(discovery_heading(
                     "Choose a discovery source",
                     "Find assets from your own infrastructure and review them before importing.",
                 ))
                 .child(
-                    div().flex().flex_wrap().gap_3().children(
+                    discovery_source_grid().children(
                         [
                             Provider::JumpServer,
                             Provider::Cdp,
@@ -1663,46 +1667,31 @@ impl Shellumi {
                     ),
                 ));
         }
-        let source_picker = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap_3()
-            .flex_shrink_0()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                    .child("Self-Hosted  ›"),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(panel.provider.card().1),
-            )
-            .when(enabled, |row| {
-                row.child(
-                    AppButton::sized(
-                        "discovery-change-source",
-                        "Change source",
-                        ButtonVariant::Secondary,
-                        ButtonSize::Sm,
-                    )
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        if let Some(panel) = app.discovery_mut().filter(|panel| {
-                            !panel.busy
-                                && panel.pending_switch_key.is_none()
-                                && panel.identity_draft.is_none()
-                        }) {
-                            panel.reset_preview(cx);
-                            panel.source_selected = false;
-                            panel.source_focus[4].focus(window);
-                            cx.notify();
-                        }
-                    })),
+        let source_picker = discovery_source_path(
+            "Self-Hosted",
+            panel.provider.card().1,
+            enabled.then(|| {
+                AppButton::sized(
+                    "discovery-change-source",
+                    "Change source",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Sm,
                 )
-            });
+                .on_click(cx.listener(|app, _, window, cx| {
+                    if let Some(panel) = app.discovery_mut().filter(|panel| {
+                        !panel.busy
+                            && panel.pending_switch_key.is_none()
+                            && panel.identity_draft.is_none()
+                    }) {
+                        panel.reset_preview(cx);
+                        panel.source_selected = false;
+                        panel.source_focus[4].focus(window);
+                        cx.notify();
+                    }
+                }))
+                .into_any_element()
+            }),
+        );
         if let Some(state) = panel.jumpserver.as_ref() {
             return div()
                 .w_full()
@@ -1820,36 +1809,14 @@ impl Shellumi {
                 )
             });
 
-        let mut source = div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .w(px(540.0))
-            .max_w_full()
-            .gap_3()
-            .p_4()
-            .min_w(px(260.0))
-            .flex_1()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(MacTheme::SEPARATOR))
-            .bg(rgb(MacTheme::SURFACE))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(crate::ui::icon::render_icon(
-                        panel.provider.card().0,
-                        false,
-                        27.0,
-                    ))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(if cdp {
-                        "Seed switch & SSH settings"
-                    } else {
-                        "Management connection"
-                    })),
-            );
+        let mut source = discovery_connect_card().child(discovery_card_heading(
+            crate::ui::icon::render_icon(panel.provider.card().0, false, 32.0),
+            if cdp {
+                "Seed switch & SSH settings"
+            } else {
+                "Management connection"
+            },
+        ));
         if cdp {
             source = source
                 .child(
@@ -2100,39 +2067,59 @@ impl Shellumi {
             .flex_col()
             .gap_2();
         if panel.source_expanded {
-            settings = settings.child(div().flex().flex_wrap().items_start().gap_3().child(source)
-                .when(!has_preview, |row| row.child(
-                    div().w(px(330.0)).max_w_full().p_3().rounded_lg().border_1()
-                        .border_color(rgb(MacTheme::SEPARATOR)).bg(rgb(MacTheme::SURFACE))
-                        .child(if proxmox_otp_pending {
-                            div().flex().flex_col().gap_3()
-                                .child(discovery_section_title(
-                                    "Verify your sign-in",
-                                    "Proxmox requires an authenticator code.",
-                                ))
-                                .child(panel.proxmox_otp.field("Authenticator code"))
-                                .when(
-                                    panel.proxmox_challenge.as_ref().is_some_and(|(_, verification)| *verification == CertificateVerification::SkipForAttempt),
-                                    |card| card.child(notice_card(
-                                        NoticeKind::Warning, None, "Server identity is not verified for this attempt.",
-                                    )),
-                                )
-                        } else if cdp {
-                            discovery_section_title(
-                                "SSH host-key verification",
-                                if panel.recursive {
-                                    "Approve verified SSH keys one layer at a time, then review the complete inventory."
-                                } else {
-                                    "Review unfamiliar fingerprints before saving a key. Use Read neighbor on each additional switch. Changed keys remain blocked."
-                                },
-                            )
+            if has_preview {
+                settings = settings.child(source.w_full());
+            } else {
+                let (icon, label, text) = if proxmox_otp_pending {
+                    (
+                        "discovery_otp",
+                        "Verify your sign-in",
+                        "Proxmox requires an authenticator code.",
+                    )
+                } else if cdp {
+                    (
+                        "discovery_ssh_trust",
+                        "SSH host-key verification",
+                        if panel.recursive {
+                            "Approve verified SSH keys one layer at a time, then review the complete inventory."
                         } else {
-                            discovery_section_title(
-                                "Credentials stay separate",
-                                "Management credentials only read inventory. VM SSH and RDP identities are chosen in Import settings.",
-                            )
-                        }),
-                )));
+                            "Review unfamiliar fingerprints before saving a key. Use Read neighbor on each additional switch. Changed keys remain blocked."
+                        },
+                    )
+                } else {
+                    ("discovery_credentials", "Credentials stay separate",
+                     "Management credentials only read inventory. Choose separate SSH and RDP identities in Import settings.")
+                };
+                let aside = discovery_connect_card()
+                    .child(discovery_card_heading(
+                        crate::ui::icon::render_icon(icon, false, 25.0),
+                        label,
+                    ))
+                    .child(discovery_description(text))
+                    .when(proxmox_otp_pending, |card| {
+                        card.child(panel.proxmox_otp.field("Authenticator code"))
+                    })
+                    .when(
+                        panel
+                            .proxmox_challenge
+                            .as_ref()
+                            .is_some_and(|(_, verification)| {
+                                *verification == CertificateVerification::SkipForAttempt
+                            }),
+                        |card| {
+                            card.child(notice_card(
+                                NoticeKind::Warning,
+                                None,
+                                "Server identity is not verified for this attempt.",
+                            ))
+                        },
+                    );
+                settings = settings.child(discovery_connect_columns(
+                    source,
+                    aside,
+                    proxmox_otp_pending,
+                ));
+            }
         } else if has_preview && panel.import_settings_expanded && !cdp {
             let mut review = div()
                 .flex()
@@ -3223,26 +3210,7 @@ fn managed_discovery_title(panel: &DiscoveryPanel, has_preview: bool) -> gpui::S
             "Read the inventory with management credentials. Nothing is imported yet.",
         ),
     };
-    let heading = div()
-        .id("managed-discovery-heading")
-        .w_full()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .min_w_0()
-        .child(
-            div()
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .child(
-            div()
-                .text_sm()
-                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                .child(description),
-        );
+    let heading = discovery_heading(title, description).id("managed-discovery-heading");
     #[cfg(feature = "monitoring-acceptance")]
     let heading = heading.track_scroll(&panel.connect_heading_bounds);
     heading
@@ -3328,7 +3296,8 @@ pub fn verify_discovery_connect_layout(cx: &mut gpui::App) {
                 .update(cx, |app, window, _| {
                     let panel = app.discovery_mut().unwrap();
                     if provider == Provider::JumpServer {
-                        let bounds = panel.jumpserver.as_ref().unwrap().login_code_bounds();
+                        let state = panel.jumpserver.as_ref().unwrap();
+                        let bounds = state.login_code_bounds();
                         let viewport = window.viewport_size();
                         assert!(
                             bounds.size.width >= px(135.0)
@@ -3338,6 +3307,14 @@ pub fn verify_discovery_connect_layout(cx: &mut gpui::App) {
                         );
                         if width >= 1000.0 {
                             assert!(bounds.bottom() <= viewport.height);
+                            let [details, otp] = state.login_card_bounds();
+                            assert!(details.size.width > px(340.0) && otp.size.width > px(260.0));
+                            assert!(otp.left() >= details.right(), "cards should be side by side");
+                            assert!(
+                                details.top() == otp.top()
+                                    && details.bottom() == otp.bottom(),
+                                "JumpServer cards must match in height: {details:?}, {otp:?}"
+                            );
                         }
                     } else {
                         let bounds = panel.connect_heading_bounds.bounds();

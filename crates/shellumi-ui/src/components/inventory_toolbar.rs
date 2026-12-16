@@ -48,6 +48,146 @@ pub fn filter_and_view(filter: impl IntoElement, view: impl IntoElement) -> Div 
         .child(view)
 }
 
+const DISCOVERY_SOURCE_WIDTH: f32 = 310.0;
+
+/// One visual hierarchy for Self-Hosted and Cloud discovery.
+pub fn discovery_heading(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+) -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .gap_1()
+        .child(
+            div()
+                .text_size(px(27.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+        .child(discovery_description(description))
+}
+
+pub fn discovery_description(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(14.0))
+        .text_color(rgb(ShellumiTheme::TEXT_SECONDARY))
+        .child(text.into())
+}
+
+/// Keep the change action beside its source name in both flows.
+pub fn discovery_source_path(
+    section: &'static str,
+    provider: &'static str,
+    action: Option<gpui::AnyElement>,
+) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .flex_shrink_0()
+        .gap_3()
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(ShellumiTheme::TEXT_SECONDARY))
+                .child(section),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(ShellumiTheme::TEXT_SECONDARY))
+                .child("›"),
+        )
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(provider),
+        )
+        .children(action)
+}
+
+pub fn discovery_source_grid() -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .w_full()
+        .max_w(px(3.0 * DISCOVERY_SOURCE_WIDTH + 24.0))
+        .gap_3()
+}
+
+pub fn discovery_connect_card() -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .p_5()
+        .rounded_lg()
+        .border_1()
+        .border_color(rgb(ShellumiTheme::SEPARATOR))
+        .bg(rgb(ShellumiTheme::SURFACE))
+}
+
+pub fn discovery_card_heading(icon: impl IntoElement, title: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .child(div().flex_shrink_0().child(icon))
+        .child(
+            div()
+                .min_w_0()
+                .text_size(px(17.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+}
+
+/// At narrow widths the aside moves below the form. Verification cards
+/// stretch together on the same row; guidance cards retain their own height.
+pub fn discovery_connect_columns(
+    form: impl gpui::Styled + IntoElement,
+    aside: impl gpui::Styled + IntoElement,
+    match_heights: bool,
+) -> Div {
+    let (main_width, aside_width) = if match_heights {
+        (0.57, 0.39)
+    } else {
+        (0.65, 0.31)
+    };
+    let mut row = div()
+        .w_full()
+        .min_w_0()
+        .max_w(px(1160.0))
+        .flex()
+        .flex_wrap()
+        .gap_4();
+    row.style().align_items = Some(if match_heights {
+        gpui::AlignItems::Stretch
+    } else {
+        gpui::AlignItems::Start
+    });
+    row.child(
+        form.w(gpui::relative(main_width))
+            .min_w(px(345.0))
+            .max_w_full()
+            .flex_grow(),
+    )
+    .child(
+        aside
+            .w(gpui::relative(aside_width))
+            .min_w(px(265.0))
+            .max_w_full()
+            .flex_grow(),
+    )
+}
+
 /// A focusable source choice, not a tab: selecting it opens a setup flow.
 pub fn inventory_source_card(
     id: impl Into<ElementId>,
@@ -60,9 +200,9 @@ pub fn inventory_source_card(
     div()
         .id(id)
         .track_focus(focus)
-        .w(px(310.0))
+        .w(px(DISCOVERY_SOURCE_WIDTH))
         .max_w_full()
-        .min_h(px(130.0))
+        .h(px(192.0))
         .p_4()
         .rounded_lg()
         .border_1()
@@ -77,14 +217,7 @@ pub fn inventory_source_card(
         .flex()
         .flex_col()
         .gap_2()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(icon)
-                .child(div().text_color(crate::theme::accent_blue()).child("→")),
-        )
+        .child(div().flex().items_center().child(icon))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title.into()))
         .child(
             div()
@@ -97,6 +230,21 @@ pub fn inventory_source_card(
                 .text_xs()
                 .text_color(rgb(ShellumiTheme::TEXT_SECONDARY))
                 .child(kind.into()),
+        )
+        .child(
+            div()
+                .mt_auto()
+                .pt_2()
+                .flex()
+                .justify_between()
+                .items_center()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .border_t_1()
+                .border_color(rgb(ShellumiTheme::SEPARATOR))
+                .text_color(crate::theme::accent_blue())
+                .child("Connect")
+                .child("›"),
         )
 }
 

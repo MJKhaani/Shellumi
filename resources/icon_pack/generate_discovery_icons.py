@@ -215,7 +215,42 @@ VCENTER = f"""
 {node(64, 47, 3.4)}{node(48, 79.5, 2.3)}{node(88, 79.5, 2.3)}
 """
 
+# Hand-drawn Discovery guide artwork, readable at a 24-point heading size.
+_TRUST_SHIELD = """
+<path d="M64 15l40 15v31c0 25-16 42-40 54-24-12-40-29-40-54V30Z"
+      fill="url(#steel)" stroke="#203852" stroke-width="3"/>
+<path d="M64 22l32 13v26c0 21-12 36-32 47-20-11-32-26-32-47V35Z"
+      fill="url(#panel)" stroke="#b3d2ee" stroke-width="1.7"/>
+"""
+DISCOVERY_SSH_TRUST = _TRUST_SHIELD + """
+<path d="m45 63 13 13 25-28" fill="none" stroke="#09263e"
+      stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="m45 62 13 13 25-28" fill="none" stroke="url(#blue)"
+      stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="m45 60 13 13 25-28" fill="none" stroke="#a5f3ff"
+      stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+"""
+DISCOVERY_OTP = _TRUST_SHIELD + f"""
+<rect x="17" y="53" width="94" height="32" rx="8" fill="url(#steel)" stroke="#254364" stroke-width="3"/>
+<rect x="23" y="58" width="82" height="22" rx="5" fill="url(#panel)" stroke="#b3d2ee" stroke-width="1.4"/>
+{''.join(node(x, 69, 3.4) for x in (34, 45, 56, 72, 83, 94))}
+"""
+DISCOVERY_CREDENTIALS = f"""
+<rect x="14" y="28" width="61" height="42" rx="8" fill="url(#steel)" stroke="#243d58" stroke-width="3"/>
+<rect x="19" y="33" width="51" height="32" rx="5" fill="url(#panel)"/>
+<circle cx="31" cy="49" r="6.5" fill="url(#blue)" stroke="#a5f3ff" stroke-width="2"/>
+<path d="M43 45h17m-17 8h13" stroke="#a7bed6" stroke-width="3.5" stroke-linecap="round"/>
+<path d="M51 79v10h15" stroke="#83accd" stroke-width="3" stroke-dasharray="4 5" fill="none"/>
+<rect x="58" y="63" width="56" height="41" rx="8" fill="url(#steel)" stroke="#243d58" stroke-width="3"/>
+<rect x="63" y="68" width="46" height="31" rx="5" fill="url(#panel)"/>
+<path d="M82 83h18m-5 0v5" fill="none" stroke="url(#blue)" stroke-width="4" stroke-linecap="round"/>
+<circle cx="78" cy="83" r="5" fill="none" stroke="#8bdcff" stroke-width="3.5"/>
+"""
+
 ARTWORK = {
+    "discovery_otp": DISCOVERY_OTP,
+    "discovery_ssh_trust": DISCOVERY_SSH_TRUST,
+    "discovery_credentials": DISCOVERY_CREDENTIALS,
     "provider_jumpserver": JUMPSERVER,
     "provider_vmware_vcenter": VCENTER,
     "discovery": DISCOVERY,
