@@ -14,6 +14,8 @@ impl Shellumi {
             tab_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             cloud: None,
             cloud_source_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            #[cfg(feature = "monitoring-acceptance")]
+            cloud_source_layout: std::array::from_fn(|_| gpui::ScrollHandle::new()),
             error: None,
             status_message: None,
         });

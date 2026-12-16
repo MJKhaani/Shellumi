@@ -621,6 +621,8 @@ struct InfraModalState {
     tab_focus: [FocusHandle; 3],
     cloud: Option<ui::cloud_discovery::CloudPanel>,
     cloud_source_focus: [FocusHandle; 3],
+    #[cfg(feature = "monitoring-acceptance")]
+    cloud_source_layout: [gpui::ScrollHandle; 3],
     error: Option<String>,
     status_message: Option<String>,
 }

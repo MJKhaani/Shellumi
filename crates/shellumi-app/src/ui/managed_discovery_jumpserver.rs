@@ -337,6 +337,7 @@ struct LayoutProbe {
     login_otp: gpui::ScrollHandle,
     login_details: gpui::ScrollHandle,
     login_card: gpui::ScrollHandle,
+    login_headings: [gpui::ScrollHandle; 2],
     review_list: gpui::ScrollHandle,
     action: [gpui::ScrollHandle; 2],
 }
@@ -353,6 +354,14 @@ impl State {
             self.layout.login_details.bounds(),
             self.layout.login_card.bounds(),
         ]
+    }
+
+    #[cfg(feature = "monitoring-acceptance")]
+    pub(super) fn login_heading_bounds(&self) -> [gpui::Bounds<gpui::Pixels>; 2] {
+        self.layout
+            .login_headings
+            .each_ref()
+            .map(gpui::ScrollHandle::bounds)
     }
 
     fn import_password(&self, account: Option<&Account>, verified: bool) -> ImportPassword {
@@ -1277,12 +1286,15 @@ impl Shellumi {
             .release
             .map(Release::label)
             .unwrap_or("Choose version");
+        let sign_in_heading = discovery_card_heading(
+            crate::ui::icon::render_icon("provider_jumpserver", false, 32.0),
+            "Sign-in details",
+        );
+        #[cfg(feature = "monitoring-acceptance")]
+        let sign_in_heading = sign_in_heading.track_scroll(&state.layout.login_headings[0]);
         let details = discovery_connect_card()
             .min_h(px(266.0))
-            .child(discovery_card_heading(
-                crate::ui::icon::render_icon("provider_jumpserver", false, 32.0),
-                "Sign-in details",
-            ))
+            .child(sign_in_heading)
             .when(awaiting_otp, |form| {
                 form.child(
                     div()
@@ -1644,11 +1656,14 @@ impl Shellumi {
         } else {
             "This field unlocks if JumpServer requests a code after sign-in."
         };
+        let heading = discovery_card_heading(
+            crate::ui::icon::render_icon("discovery_otp", false, DISCOVERY_GUIDANCE_ICON_SIZE),
+            "Verify your sign-in",
+        );
+        #[cfg(feature = "monitoring-acceptance")]
+        let heading = heading.track_scroll(&state.layout.login_headings[1]);
         let card = discovery_connect_card()
-            .child(discovery_card_heading(
-                crate::ui::icon::render_icon("discovery_otp", false, 27.0),
-                "Verify your sign-in",
-            ))
+            .child(heading)
             .child(discovery_description(description));
         let code = div().id("jumpserver-login-code").child(if enabled {
             state.login_otp.field("Authenticator code")

@@ -17,7 +17,7 @@ use shellumi_ui::components::{
     inventory_toolbar::{
         discovery_card_heading, discovery_connect_card, discovery_connect_columns,
         discovery_description, discovery_heading, discovery_source_grid, discovery_source_path,
-        inventory_progress_steps, inventory_source_card,
+        inventory_progress_steps, inventory_source_card, DISCOVERY_GUIDANCE_ICON_SIZE,
     },
     segmented_control::{segment, segment_navigation, segmented_group, SegmentSize},
 };
@@ -228,6 +228,8 @@ pub(crate) struct CloudPanel {
     busy: bool,
     issue: Option<String>,
     imported: Option<(usize, String)>,
+    #[cfg(feature = "monitoring-acceptance")]
+    guide_heading_bounds: gpui::ScrollHandle,
 }
 
 fn input(
@@ -286,6 +288,8 @@ impl CloudPanel {
             busy: false,
             issue: None,
             imported: None,
+            #[cfg(feature = "monitoring-acceptance")]
+            guide_heading_bounds: gpui::ScrollHandle::new(),
         }
     }
 
@@ -797,6 +801,7 @@ impl Shellumi {
         &self,
         panel: Option<&CloudPanel>,
         source_focus: &[gpui::FocusHandle; 3],
+        source_layout: Option<&[gpui::ScrollHandle; 3]>,
         cx: &mut Context<Self>,
     ) -> Div {
         let Some(p) = panel.filter(|p| p.scope == self.current_vault_scope()) else {
@@ -807,6 +812,7 @@ impl Shellumi {
                     Provider::Azure => "One Azure subscription",
                     Provider::DigitalOcean => "Droplets visible to your token",
                 };
+                let metrics = source_layout.filter(|_| provider == Provider::Aws);
                 cards = cards.child(
                     inventory_source_card(
                         ("cloud-source", provider.index()),
@@ -815,7 +821,9 @@ impl Shellumi {
                         provider.name(),
                         provider.description(),
                         scope,
+                        metrics.map(|layout| &layout[1]),
                     )
+                    .when_some(metrics, |card, layout| card.track_scroll(&layout[0]))
                     .on_click(
                         cx.listener(move |app, _, _, cx| app.choose_cloud(Some(provider), cx)),
                     )
@@ -831,6 +839,19 @@ impl Shellumi {
                     )),
                 );
             }
+            let notice = div()
+                .id("cloud-discovery-read-only")
+                .w(px(954.0))
+                .max_w_full()
+                .flex_shrink_0()
+                .child(notice_card(
+                    NoticeKind::Info,
+                    None,
+                    "Read-only discovery. Nothing is saved until you review and import.",
+                ))
+                .when_some(source_layout, |element, layout| {
+                    element.track_scroll(&layout[2])
+                });
             return div().flex().flex_1().min_h_0().child(
                 div()
                     .id("cloud-provider-cards")
@@ -845,11 +866,7 @@ impl Shellumi {
                         "Read an inventory, review addresses, and choose which hosts to import.",
                     ))
                     .child(cards)
-                    .child(div().w_full().max_w(px(954.0)).child(notice_card(
-                        NoticeKind::Info,
-                        None,
-                        "Read-only discovery. Nothing is saved until you review and import.",
-                    ))),
+                    .child(notice),
             );
         };
         let reviewing = p.result.is_some();
@@ -1064,11 +1081,17 @@ impl Shellumi {
                     .child(subtle("A token with Droplet read access is enough.")),
             };
         }
-        let aside = discovery_connect_card()
-            .child(discovery_card_heading(
-                crate::ui::icon::render_icon("discovery_credentials", false, 25.0),
-                "Credentials stay separate",
-            ))
+        let guide_heading = discovery_card_heading(
+            crate::ui::icon::render_icon(
+                "discovery_credentials",
+                false,
+                DISCOVERY_GUIDANCE_ICON_SIZE,
+            ),
+            "Credentials stay separate",
+        );
+        #[cfg(feature = "monitoring-acceptance")]
+        let guide_heading = guide_heading.track_scroll(&p.guide_heading_bounds);
+        let aside = discovery_connect_card().child(guide_heading)
             .child(discovery_description("The cloud credential only reads inventory. It is not saved or used to connect to guests."))
             .child(discovery_description("Choose vault SSH or RDP identities in Import settings."));
         div()
@@ -1596,6 +1619,56 @@ impl Shellumi {
                 row.item.location.clone().unwrap_or_else(|| "—".into()),
             )))
             .child(profile_col().child(profile))
+    }
+}
+
+#[cfg(feature = "monitoring-acceptance")]
+pub(super) fn verify_cloud_card_geometry(
+    handle: gpui::WindowHandle<Shellumi>,
+    cx: &mut App,
+    width: f32,
+) {
+    handle
+        .update(cx, |app, window, cx| {
+            app.open_infrastructure_tab(InfraModalTab::Providers, window, cx);
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |app, _, _| {
+            let modal = app.infra_modal.as_ref().unwrap();
+            let [card, action, note] = modal
+                .cloud_source_layout
+                .each_ref()
+                .map(gpui::ScrollHandle::bounds);
+            assert!(
+                action.size.height > px(12.0) && action.bottom() + px(10.0) <= card.bottom(),
+                "Connect action must fit inside the card: {action:?} in {card:?}"
+            );
+            if width >= 1100.0 {
+                assert!(
+                    note.size.width <= px(955.0),
+                    "Read-only note exceeded card grid: {note:?}"
+                );
+            }
+        })
+        .unwrap();
+    for provider in [Provider::Aws, Provider::Azure, Provider::DigitalOcean] {
+        handle
+            .update(cx, |app, _, cx| app.choose_cloud(Some(provider), cx))
+            .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+            .unwrap();
+        handle
+            .update(cx, |app, _, _| {
+                let bounds = app.cloud_mut().unwrap().guide_heading_bounds.bounds();
+                assert!(
+                    bounds.size.width >= px(180.0) && bounds.size.height <= px(64.0),
+                    "cloud guidance title collapsed: {bounds:?}"
+                );
+            })
+            .unwrap();
     }
 }
 

@@ -130,6 +130,10 @@ impl Shellumi {
                 content = content.child(self.render_cloud_discovery(
                     modal.cloud.as_ref(),
                     &modal.cloud_source_focus,
+                    #[cfg(feature = "monitoring-acceptance")]
+                    Some(&modal.cloud_source_layout),
+                    #[cfg(not(feature = "monitoring-acceptance"))]
+                    None,
                     cx,
                 ));
             }

@@ -19,7 +19,9 @@ Shellumi provides file- and CLI-based infrastructure inventory parsers (`AwsEc2P
 
 The Self-Hosted and Cloud source pickers use the same provider cards. In both
 flows, **Change source** or **Change provider** sits beside the active provider.
-Connect forms move the illustrated help card below the form on narrow windows.
+Provider cards keep the Connect action inside their border, even when the
+description wraps. Connect forms move the illustrated help card below the form
+on narrow windows.
 On wide JumpServer screens, the sign-in and authenticator cards align at the
 top and bottom.
 

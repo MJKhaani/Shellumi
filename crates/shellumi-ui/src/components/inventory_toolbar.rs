@@ -133,21 +133,37 @@ pub fn discovery_connect_card() -> Div {
         .bg(rgb(ShellumiTheme::SURFACE))
 }
 
-pub fn discovery_card_heading(icon: impl IntoElement, title: impl Into<SharedString>) -> Div {
+pub fn discovery_card_heading(
+    icon: impl IntoElement,
+    title: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let title = title.into();
     div()
-        .flex()
-        .items_center()
-        .gap_2()
+        .id(title.clone())
+        .w_full()
         .min_w_0()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap_3()
         .child(div().flex_shrink_0().child(icon))
         .child(
+            // In scrolling GPUI columns a bare flex child can measure at
+            // min-content width. Fill the space beside the icon explicitly.
             div()
-                .min_w_0()
+                .flex_1()
+                .min_w(px(125.0))
+                .line_clamp(2)
+                .text_ellipsis()
+                .overflow_hidden()
                 .text_size(px(17.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(title.into()),
+                .child(title),
         )
 }
+
+/// Use the full-size artwork, not a toolbar-sized glyph, on help cards.
+pub const DISCOVERY_GUIDANCE_ICON_SIZE: f32 = 48.0;
 
 /// At narrow widths the aside moves below the form. Verification cards
 /// stretch together on the same row; guidance cards retain their own height.
@@ -196,13 +212,33 @@ pub fn inventory_source_card(
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     kind: impl Into<SharedString>,
+    connect_bounds: Option<&gpui::ScrollHandle>,
 ) -> Stateful<Div> {
+    let connect = div()
+        .id("inventory-source-connect")
+        .mt_auto()
+        .pt_2()
+        .flex()
+        .flex_shrink_0()
+        .justify_between()
+        .items_center()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .border_t_1()
+        .border_color(rgb(ShellumiTheme::SEPARATOR))
+        .text_color(crate::theme::accent_blue())
+        .child("Connect")
+        .child("›")
+        .when_some(connect_bounds, |element, bounds| {
+            element.track_scroll(bounds)
+        });
     div()
         .id(id)
         .track_focus(focus)
         .w(px(DISCOVERY_SOURCE_WIDTH))
         .max_w_full()
-        .h(px(192.0))
+        .min_h(px(192.0))
+        .flex_shrink_0()
         .p_4()
         .rounded_lg()
         .border_1()
@@ -218,7 +254,12 @@ pub fn inventory_source_card(
         .flex_col()
         .gap_2()
         .child(div().flex().items_center().child(icon))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title.into()))
+        .child(
+            div()
+                .text_size(px(17.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
         .child(
             div()
                 .text_sm()
@@ -231,21 +272,7 @@ pub fn inventory_source_card(
                 .text_color(rgb(ShellumiTheme::TEXT_SECONDARY))
                 .child(kind.into()),
         )
-        .child(
-            div()
-                .mt_auto()
-                .pt_2()
-                .flex()
-                .justify_between()
-                .items_center()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .border_t_1()
-                .border_color(rgb(ShellumiTheme::SEPARATOR))
-                .text_color(crate::theme::accent_blue())
-                .child("Connect")
-                .child("›"),
-        )
+        .child(connect)
 }
 
 /// Show the current stage of an inventory workflow without adding tabs.

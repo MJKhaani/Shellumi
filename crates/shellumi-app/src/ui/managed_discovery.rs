@@ -21,6 +21,7 @@ use shellumi_core::{ConnectionProtocol, ProtocolCapabilities, SecretString, Vaul
 use shellumi_ui::components::inventory_toolbar::{
     discovery_card_heading, discovery_connect_card, discovery_connect_columns,
     discovery_description, discovery_heading, discovery_source_grid, discovery_source_path,
+    DISCOVERY_GUIDANCE_ICON_SIZE,
 };
 use shellumi_ui::components::segmented_control::{segment, segmented_group, SegmentSize};
 use shellumi_ui::components::{
@@ -255,6 +256,8 @@ pub(crate) struct DiscoveryPanel {
     #[cfg(feature = "monitoring-acceptance")]
     connect_heading_bounds: gpui::ScrollHandle,
     #[cfg(feature = "monitoring-acceptance")]
+    connect_card_headings: [gpui::ScrollHandle; 2],
+    #[cfg(feature = "monitoring-acceptance")]
     result_header_bounds: gpui::ScrollHandle,
     #[cfg(feature = "monitoring-acceptance")]
     identity_actions_bounds: gpui::ScrollHandle,
@@ -387,6 +390,8 @@ impl DiscoveryPanel {
             import_footer_bounds: gpui::ScrollHandle::new(),
             #[cfg(feature = "monitoring-acceptance")]
             connect_heading_bounds: gpui::ScrollHandle::new(),
+            #[cfg(feature = "monitoring-acceptance")]
+            connect_card_headings: std::array::from_fn(|_| gpui::ScrollHandle::new()),
             #[cfg(feature = "monitoring-acceptance")]
             result_header_bounds: gpui::ScrollHandle::new(),
             #[cfg(feature = "monitoring-acceptance")]
@@ -1649,6 +1654,7 @@ impl Shellumi {
                                 label,
                                 detail,
                                 kind,
+                                None,
                             )
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.select_discovery_provider(provider, cx)
@@ -1809,14 +1815,17 @@ impl Shellumi {
                 )
             });
 
-        let mut source = discovery_connect_card().child(discovery_card_heading(
+        let source_heading = discovery_card_heading(
             crate::ui::icon::render_icon(panel.provider.card().0, false, 32.0),
             if cdp {
                 "Seed switch & SSH settings"
             } else {
                 "Management connection"
             },
-        ));
+        );
+        #[cfg(feature = "monitoring-acceptance")]
+        let source_heading = source_heading.track_scroll(&panel.connect_card_headings[0]);
+        let mut source = discovery_connect_card().child(source_heading);
         if cdp {
             source = source
                 .child(
@@ -2090,11 +2099,14 @@ impl Shellumi {
                     ("discovery_credentials", "Credentials stay separate",
                      "Management credentials only read inventory. Choose separate SSH and RDP identities in Import settings.")
                 };
+                let aside_heading = discovery_card_heading(
+                    crate::ui::icon::render_icon(icon, false, DISCOVERY_GUIDANCE_ICON_SIZE),
+                    label,
+                );
+                #[cfg(feature = "monitoring-acceptance")]
+                let aside_heading = aside_heading.track_scroll(&panel.connect_card_headings[1]);
                 let aside = discovery_connect_card()
-                    .child(discovery_card_heading(
-                        crate::ui::icon::render_icon(icon, false, 25.0),
-                        label,
-                    ))
+                    .child(aside_heading)
                     .child(discovery_description(text))
                     .when(proxmox_otp_pending, |card| {
                         card.child(panel.proxmox_otp.field("Authenticator code"))
@@ -3260,7 +3272,7 @@ async fn create_discovery_identity(
 #[doc(hidden)]
 pub fn verify_discovery_connect_layout(cx: &mut gpui::App) {
     use gpui::{size, WindowBounds, WindowOptions};
-    for width in [680.0, 1100.0] {
+    for width in [680.0, 1100.0, 1440.0] {
         let handle = cx
             .open_window(
                 WindowOptions {
@@ -3297,6 +3309,12 @@ pub fn verify_discovery_connect_layout(cx: &mut gpui::App) {
                     let panel = app.discovery_mut().unwrap();
                     if provider == Provider::JumpServer {
                         let state = panel.jumpserver.as_ref().unwrap();
+                        for bounds in state.login_heading_bounds() {
+                            assert!(
+                                bounds.size.width >= px(180.0) && bounds.size.height <= px(64.0),
+                                "JumpServer card heading wrapped or collapsed: {bounds:?}"
+                            );
+                        }
                         let bounds = state.login_code_bounds();
                         let viewport = window.viewport_size();
                         assert!(
@@ -3317,6 +3335,14 @@ pub fn verify_discovery_connect_layout(cx: &mut gpui::App) {
                             );
                         }
                     } else {
+                        for heading in &panel.connect_card_headings {
+                            let bounds = heading.bounds();
+                            assert!(
+                                bounds.size.width >= px(180.0) && bounds.size.height <= px(64.0),
+                                "Card heading wrapped or collapsed for {}: {bounds:?}",
+                                provider.key()
+                            );
+                        }
                         let bounds = panel.connect_heading_bounds.bounds();
                         assert!(
                             bounds.size.width >= px(240.0)
@@ -3329,6 +3355,7 @@ pub fn verify_discovery_connect_layout(cx: &mut gpui::App) {
                 })
                 .unwrap();
         }
+        super::cloud_discovery::verify_cloud_card_geometry(handle, cx, width);
         handle
             .update(cx, |_, window, _| window.remove_window())
             .unwrap();
