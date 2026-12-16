@@ -63,6 +63,8 @@ pub(super) struct DesktopUi {
     pub about_license_index: usize,
     pub about_license_menu: bool,
     #[cfg(feature = "monitoring-acceptance")]
+    pub(crate) about_summary_layout: gpui::ScrollHandle,
+    #[cfg(feature = "monitoring-acceptance")]
     pub(crate) about_license_layout: gpui::ScrollHandle,
     #[cfg(feature = "monitoring-acceptance")]
     pub(crate) shell_completion_layout: gpui::ScrollHandle,
@@ -175,6 +177,8 @@ impl DesktopUi {
             settings_shell_menu: false,
             about_license_index: 0,
             about_license_menu: false,
+            #[cfg(feature = "monitoring-acceptance")]
+            about_summary_layout: gpui::ScrollHandle::new(),
             #[cfg(feature = "monitoring-acceptance")]
             about_license_layout: gpui::ScrollHandle::new(),
             #[cfg(feature = "monitoring-acceptance")]

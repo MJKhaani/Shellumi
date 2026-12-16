@@ -655,7 +655,14 @@ fn verify_compact_settings_pages(cx: &mut App) {
         .unwrap();
         handle
             .update(cx, |app, _, _| {
-                assert_eq!(app.workspace_sidebar_width(), expected_width)
+                assert_eq!(app.workspace_sidebar_width(), expected_width);
+                let summary = app.desktop.about_summary_layout.bounds();
+                assert!(
+                    summary.size.width >= px(150.0)
+                        && summary.size.height >= px(40.0)
+                        && summary.size.height <= px(132.0),
+                    "About title, description and build must wrap normally beside the logo: {summary:?}"
+                );
             })
             .unwrap();
     }
@@ -674,6 +681,7 @@ fn verify_compact_settings_pages(cx: &mut App) {
         .unwrap();
     cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
         .unwrap();
+    println!("ABOUT_SUMMARY_REMAINS_READABLE_IN_BOTH_SIDEBAR_MODES");
     let closed_layout = handle
         .update(cx, |app, _, cx| {
             let bounds = app.desktop.about_license_layout.bounds();

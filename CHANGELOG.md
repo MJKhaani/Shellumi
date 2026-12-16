@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Fix About Shellumi text wrapping one letter at a time beside the logo.
 - Wire Cloud Providers in GPUI to live AWS, Azure, and DigitalOcean inventory, with an explicit review and local-vault import.
 - Add read-only live cloud inventory clients for AWS EC2, Azure VMs, and DigitalOcean Droplets in core. Desktop and CLI live discovery are not wired yet.
 - Add username/password, optional authenticator verification, and one-attempt TLS verification skip to Proxmox Discovery. Keep scoped API tokens and show missing guest IPs in review.

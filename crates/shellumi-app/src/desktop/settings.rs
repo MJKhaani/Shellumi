@@ -958,6 +958,24 @@ impl Shellumi {
             .child(license);
         #[cfg(feature = "monitoring-acceptance")]
         let license_text = license_text.track_scroll(&self.desktop.about_license_layout);
+        // Give the text the remaining width beside the logo before GPUI
+        // measures it; an auto-width text column can collapse to one glyph.
+        let about_summary = div()
+            .id("about-summary")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(heading("Shellumi").text_lg())
+            .child(muted("Open-source remote infrastructure manager"))
+            .child(muted(format!(
+                "Version {} · Build {} · MIT",
+                env!("CARGO_PKG_VERSION"),
+                option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown"),
+            )));
+        #[cfg(feature = "monitoring-acceptance")]
+        let about_summary = about_summary.track_scroll(&self.desktop.about_summary_layout);
         div()
             .w_full()
             .min_w_0()
@@ -966,33 +984,23 @@ impl Shellumi {
             .gap_3()
             .child(
                 panel()
+                    .w_full()
                     .flex()
                     .flex_col()
                     .gap_3()
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .flex()
-                            .items_center()
+                            .items_start()
                             .gap_3()
                             .child(div().flex_shrink_0().child(crate::ui::icon::render_icon(
                                 "shellumi_logo",
                                 false,
                                 52.0,
                             )))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(heading("Shellumi").text_lg())
-                                    .child(muted("Open-source remote infrastructure manager"))
-                                    .child(muted(format!(
-                                        "Version {} · Build {} · MIT",
-                                        env!("CARGO_PKG_VERSION"),
-                                        option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown"),
-                                    ))),
-                            ),
+                            .child(about_summary),
                     )
                     .child(
                         div()

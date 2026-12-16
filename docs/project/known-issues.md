@@ -86,6 +86,10 @@ Nested groups and Windows identities are supported in local inventory. The deskt
 
 The Hosts view and group inspector previously matched only the selected group name. Grid, List, and the inspector now use the same descendant-aware host filter and includes nested hosts in group totals. Native click-through acceptance is pending.
 
+### `SETTINGS-ABOUT-001` — About summary wraps one letter at a time (native acceptance pending)
+
+The **About Shellumi** card now allocates the remaining row width to the name, description and build details beside the logo. The compact GPUI harness checks both sidebar widths for a readable summary and preserves the license menu layout. Verify the page on the affected Mac after updating.
+
 ### `UPDATE-002` — What's New heading collapses (native acceptance pending)
 
 The release notes heading and version could wrap one character at a time and push the notes offscreen. The title now takes the available header width beside **Done**, and the release notes scroll separately below it. Check **About Shellumi → What's New** at the minimum window size and after resizing on a native desktop.
