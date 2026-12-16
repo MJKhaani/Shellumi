@@ -97,7 +97,7 @@ The Hosts view and group inspector previously matched only the selected group na
 
 ### `SETTINGS-ABOUT-001` — About summary wraps one letter at a time (native acceptance pending)
 
-The **About Shellumi** card now allocates the remaining row width to the name, description and build details beside the logo. The compact GPUI harness checks both sidebar widths for a readable summary and preserves the license menu layout. Verify the page on the affected Mac after updating.
+The **About Shellumi** card keeps the name beside the logo and gives the description and build details the full card width below. The compact GPUI harness checks both sidebar widths for a readable summary and preserves the license menu layout. Verify the page on the affected Mac after updating.
 
 ### `UPDATE-002` — What's New heading collapses (native acceptance pending)
 

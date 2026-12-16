@@ -658,10 +658,10 @@ fn verify_compact_settings_pages(cx: &mut App) {
                 assert_eq!(app.workspace_sidebar_width(), expected_width);
                 let summary = app.desktop.about_summary_layout.bounds();
                 assert!(
-                    summary.size.width >= px(150.0)
-                        && summary.size.height >= px(40.0)
-                        && summary.size.height <= px(132.0),
-                    "About title, description and build must wrap normally beside the logo: {summary:?}"
+                    summary.size.width >= px(200.0)
+                        && summary.size.height >= px(70.0)
+                        && summary.size.height <= px(156.0),
+                    "About title, description and build must fit the compact card: {summary:?}"
                 );
             })
             .unwrap();

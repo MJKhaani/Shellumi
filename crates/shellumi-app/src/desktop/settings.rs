@@ -958,22 +958,41 @@ impl Shellumi {
             .child(license);
         #[cfg(feature = "monitoring-acceptance")]
         let license_text = license_text.track_scroll(&self.desktop.about_license_layout);
-        // Give the text the remaining width beside the logo before GPUI
-        // measures it; an auto-width text column can collapse to one glyph.
+        // Only the short title shares a row with the logo. Description and
+        // build metadata get the full card width, even with both sidebars open.
         let about_summary = div()
             .id("about-summary")
-            .flex_1()
+            .w_full()
             .min_w_0()
             .flex()
             .flex_col()
             .gap_1()
-            .child(heading("Shellumi").text_lg())
-            .child(muted("Open-source remote infrastructure manager"))
-            .child(muted(format!(
-                "Version {} · Build {} · MIT",
-                env!("CARGO_PKG_VERSION"),
-                option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown"),
-            )));
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_h(px(52.0))
+                    .pl(px(64.0))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .child(crate::ui::icon::render_icon("shellumi_logo", false, 52.0)),
+                    )
+                    .child(heading("Shellumi").w_full().min_w_0().text_lg()),
+            )
+            .child(muted("Open-source remote infrastructure manager").w_full())
+            .child(
+                muted(format!(
+                    "Version {} · Build {} · MIT",
+                    env!("CARGO_PKG_VERSION"),
+                    option_env!("SHELLUMI_GIT_SHA").unwrap_or("unknown"),
+                ))
+                .w_full(),
+            );
         #[cfg(feature = "monitoring-acceptance")]
         let about_summary = about_summary.track_scroll(&self.desktop.about_summary_layout);
         div()
@@ -988,20 +1007,7 @@ impl Shellumi {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .items_start()
-                            .gap_3()
-                            .child(div().flex_shrink_0().child(crate::ui::icon::render_icon(
-                                "shellumi_logo",
-                                false,
-                                52.0,
-                            )))
-                            .child(about_summary),
-                    )
+                    .child(about_summary)
                     .child(
                         div()
                             .flex()
