@@ -249,6 +249,8 @@ pub(crate) struct DiscoveryPanel {
     #[cfg(feature = "monitoring-acceptance")]
     import_footer_bounds: gpui::ScrollHandle,
     #[cfg(feature = "monitoring-acceptance")]
+    connect_heading_bounds: gpui::ScrollHandle,
+    #[cfg(feature = "monitoring-acceptance")]
     result_header_bounds: gpui::ScrollHandle,
     #[cfg(feature = "monitoring-acceptance")]
     identity_actions_bounds: gpui::ScrollHandle,
@@ -379,6 +381,8 @@ impl DiscoveryPanel {
             imported_group: None,
             #[cfg(feature = "monitoring-acceptance")]
             import_footer_bounds: gpui::ScrollHandle::new(),
+            #[cfg(feature = "monitoring-acceptance")]
+            connect_heading_bounds: gpui::ScrollHandle::new(),
             #[cfg(feature = "monitoring-acceptance")]
             result_header_bounds: gpui::ScrollHandle::new(),
             #[cfg(feature = "monitoring-acceptance")]
@@ -1716,6 +1720,8 @@ impl Shellumi {
         let mut body = div()
             .id("managed-discovery-content")
             .flex()
+            .w_full()
+            .min_w_0()
             .min_h_0()
             .flex_col()
             .gap_3()
@@ -1728,75 +1734,91 @@ impl Shellumi {
             )
             .when(!has_preview, |body| body.flex_1().overflow_y_scroll())
             .when(has_preview, |body| body.flex_shrink_0())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(managed_discovery_title(panel.provider, has_preview))
-                    .when(has_preview && !panel.busy, |header| {
-                        header.child(
-                            AppButton::sized(
-                                "discovery-toggle-source",
-                                if panel.source_expanded {
-                                    "Hide settings"
-                                } else if cdp {
-                                    "Seed switch & SSH settings"
-                                } else {
-                                    "Connection settings"
-                                },
-                                ButtonVariant::Secondary,
-                                ButtonSize::Sm,
-                            )
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Some(panel) = app.discovery_mut().filter(|panel| !panel.busy)
-                                {
-                                    panel.identity_picker = None;
-                                    panel.source_expanded = !panel.source_expanded;
-                                    if panel.source_expanded {
-                                        panel.import_settings_expanded = false;
-                                    }
-                                    cx.notify();
-                                }
-                            })),
+            .when(!has_preview, |body| {
+                body.child(managed_discovery_title(panel, false))
+            })
+            .when(has_preview, |body| {
+                body.child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            managed_discovery_title(panel, true)
+                                .w(px(360.0))
+                                .min_w(px(220.0))
+                                .max_w_full()
+                                .flex_1(),
                         )
-                    })
-                    .when(
-                        has_preview && !cdp && panel.identity_draft.is_none() && !panel.busy,
-                        |header| {
+                        .when(!panel.busy, |header| {
                             header.child(
-                                AppButton::control(
-                                    "discovery-toggle-import-settings",
+                                AppButton::sized(
+                                    "discovery-toggle-source",
+                                    if panel.source_expanded {
+                                        "Hide settings"
+                                    } else if cdp {
+                                        "Seed switch & SSH settings"
+                                    } else {
+                                        "Connection settings"
+                                    },
                                     ButtonVariant::Secondary,
                                     ButtonSize::Sm,
-                                    panel.import_settings_expanded,
                                 )
-                                .child(if panel.import_settings_expanded {
-                                    "Hide import settings"
-                                } else {
-                                    "Import settings"
-                                })
                                 .on_click(cx.listener(
                                     |app, _, _, cx| {
                                         if let Some(panel) =
                                             app.discovery_mut().filter(|panel| !panel.busy)
                                         {
                                             panel.identity_picker = None;
-                                            panel.import_settings_expanded =
-                                                !panel.import_settings_expanded;
-                                            if panel.import_settings_expanded {
-                                                panel.source_expanded = false;
+                                            panel.source_expanded = !panel.source_expanded;
+                                            if panel.source_expanded {
+                                                panel.import_settings_expanded = false;
                                             }
                                             cx.notify();
                                         }
                                     },
                                 )),
                             )
-                        },
-                    ),
-            );
+                        })
+                        .when(
+                            !cdp && panel.identity_draft.is_none() && !panel.busy,
+                            |header| {
+                                header.child(
+                                    AppButton::control(
+                                        "discovery-toggle-import-settings",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Sm,
+                                        panel.import_settings_expanded,
+                                    )
+                                    .child(if panel.import_settings_expanded {
+                                        "Hide import settings"
+                                    } else {
+                                        "Import settings"
+                                    })
+                                    .on_click(cx.listener(
+                                        |app, _, _, cx| {
+                                            if let Some(panel) =
+                                                app.discovery_mut().filter(|panel| !panel.busy)
+                                            {
+                                                panel.identity_picker = None;
+                                                panel.import_settings_expanded =
+                                                    !panel.import_settings_expanded;
+                                                if panel.import_settings_expanded {
+                                                    panel.source_expanded = false;
+                                                }
+                                                cx.notify();
+                                            }
+                                        },
+                                    )),
+                                )
+                            },
+                        ),
+                )
+            });
 
         let mut source = div()
             .flex()
@@ -3181,7 +3203,8 @@ fn discovery_table_header(provider: Provider, multi_hop: bool) -> gpui::Stateful
         })
 }
 
-fn managed_discovery_title(provider: Provider, has_preview: bool) -> Div {
+fn managed_discovery_title(panel: &DiscoveryPanel, has_preview: bool) -> gpui::Stateful<Div> {
+    let provider = panel.provider;
     let (title, description) = match (provider, has_preview) {
         (Provider::Cdp, true) => (
             "Review discovered neighbors".into(),
@@ -3200,7 +3223,10 @@ fn managed_discovery_title(provider: Provider, has_preview: bool) -> Div {
             "Read the inventory with management credentials. Nothing is imported yet.",
         ),
     };
-    div()
+    let heading = div()
+        .id("managed-discovery-heading")
+        .w_full()
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap_1()
@@ -3216,7 +3242,10 @@ fn managed_discovery_title(provider: Provider, has_preview: bool) -> Div {
                 .text_sm()
                 .text_color(rgb(MacTheme::TEXT_SECONDARY))
                 .child(description),
-        )
+        );
+    #[cfg(feature = "monitoring-acceptance")]
+    let heading = heading.track_scroll(&panel.connect_heading_bounds);
+    heading
 }
 
 fn discovery_section_title(title: impl Into<gpui::SharedString>, description: &'static str) -> Div {
@@ -3257,6 +3286,76 @@ async fn create_discovery_identity(
         .save_password_identity_in_vault(None, &identity, key, Some(&password))
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "monitoring-acceptance")]
+#[doc(hidden)]
+pub fn verify_discovery_connect_layout(cx: &mut gpui::App) {
+    use gpui::{size, WindowBounds, WindowOptions};
+    for width in [680.0, 1100.0] {
+        let handle = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(gpui::Bounds::centered(
+                        None,
+                        size(px(width), px(650.0)),
+                        cx,
+                    ))),
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| Shellumi::new(None, window, cx)),
+            )
+            .unwrap();
+        handle
+            .update(cx, |app, window, cx| {
+                app.hosts = HostState::Loaded(Vec::new());
+                app.open_infrastructure_tab(InfraModalTab::Managed, window, cx);
+            })
+            .unwrap();
+        for provider in [
+            Provider::Cdp,
+            Provider::Vcenter,
+            Provider::Esxi,
+            Provider::Proxmox,
+            Provider::JumpServer,
+        ] {
+            handle
+                .update(cx, |app, _, cx| app.select_discovery_provider(provider, cx))
+                .unwrap();
+            cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+                .unwrap();
+            handle
+                .update(cx, |app, window, _| {
+                    let panel = app.discovery_mut().unwrap();
+                    if provider == Provider::JumpServer {
+                        let bounds = panel.jumpserver.as_ref().unwrap().login_code_bounds();
+                        let viewport = window.viewport_size();
+                        assert!(
+                            bounds.size.width >= px(135.0)
+                                && bounds.size.height >= px(34.0)
+                                && bounds.right() <= viewport.width,
+                            "the disabled login code must be laid out before any request: {bounds:?}"
+                        );
+                        if width >= 1000.0 {
+                            assert!(bounds.bottom() <= viewport.height);
+                        }
+                    } else {
+                        let bounds = panel.connect_heading_bounds.bounds();
+                        assert!(
+                            bounds.size.width >= px(240.0)
+                                && bounds.size.height >= px(25.0)
+                                && bounds.size.height <= px(96.0),
+                            "Connect heading collapsed for {}: {bounds:?}",
+                            provider.key()
+                        );
+                    }
+                })
+                .unwrap();
+        }
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+    }
 }
 
 #[cfg(feature = "monitoring-acceptance")]

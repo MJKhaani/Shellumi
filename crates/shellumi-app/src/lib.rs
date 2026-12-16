@@ -23,7 +23,7 @@ pub use shellumi_storage::LegacyDiscardEngine;
 pub use terminal_resources::graph_acceptance::verify_terminal_resource_line_graphs;
 pub use ui::icon::ShellumiAssetSource;
 #[cfg(feature = "monitoring-acceptance")]
-pub use ui::managed_discovery::verify_managed_discovery_panel;
+pub use ui::managed_discovery::{verify_discovery_connect_layout, verify_managed_discovery_panel};
 #[cfg(feature = "monitoring-acceptance")]
 #[doc(hidden)]
 pub use ui::setup_wizard_window::appearance::acceptance::verify_monitoring_wizard;

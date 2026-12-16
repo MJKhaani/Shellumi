@@ -28,6 +28,9 @@ fn main() {
             ledger.start_case("new_identity_ssh_key_review_preserves_draft");
             shellumi_app::verify_new_identity_ssh_key_review(cx);
             ledger.pass_case("new_identity_ssh_key_review_preserves_draft");
+            ledger.start_case("discovery_connect_headings_and_disabled_otp");
+            shellumi_app::verify_discovery_connect_layout(cx);
+            ledger.pass_case("discovery_connect_headings_and_disabled_otp");
             ledger.start_case("managed_discovery_preview_uses_vault_scope");
             shellumi_app::verify_managed_discovery_panel(cx);
             ledger.pass_case("managed_discovery_preview_uses_vault_scope");
@@ -51,7 +54,7 @@ fn main() {
         cx.update(shellumi_app::verify_alert_blocks_underlying_clicks)
             .expect("foreground modal pointer checks");
         ledger.pass_case("modal_backdrop_blocks_full_viewport");
-        ledger.mark_assertions_completed(14);
+        ledger.mark_assertions_completed(15);
         ledger.mark_cleanup_completed();
         ledger.mark_quit_requested();
     });

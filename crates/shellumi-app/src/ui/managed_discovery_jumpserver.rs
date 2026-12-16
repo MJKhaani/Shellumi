@@ -334,11 +334,17 @@ pub(super) struct State {
 #[derive(Default)]
 struct LayoutProbe {
     token_switch: gpui::ScrollHandle,
+    login_otp: gpui::ScrollHandle,
     review_list: gpui::ScrollHandle,
     action: [gpui::ScrollHandle; 2],
 }
 
 impl State {
+    #[cfg(feature = "monitoring-acceptance")]
+    pub(super) fn login_code_bounds(&self) -> gpui::Bounds<gpui::Pixels> {
+        self.layout.login_otp.bounds()
+    }
+
     fn import_password(&self, account: Option<&Account>, verified: bool) -> ImportPassword {
         import_password(
             account.is_some_and(|account| account.password),
@@ -1254,31 +1260,34 @@ impl Shellumi {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let awaiting_otp = state.login_challenge.is_some();
+        let sign_in_locked = awaiting_otp || panel.busy;
         let endpoint = panel.endpoint.read(cx).value();
         let not_verified = state.tls_exception.as_deref() == Some(endpoint);
         let release_label = state
             .release
             .map(Release::label)
             .unwrap_or("Choose version");
-        let form = div().id("jumpserver-sign-in").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_3()
+        let form = div().id("jumpserver-sign-in").flex_1().min_h_0().w_full().min_w_0().overflow_y_scroll().flex().flex_col().gap_3()
             .child(discovery_section_title(
                 "Connect to JumpServer",
                 "Sign in to read assets and accounts your JumpServer user is allowed to access.",
             ))
-            .child(div().flex().flex_wrap().items_start().gap_3()
+            .child(div().w_full().min_w_0().flex().flex_wrap().items_start().gap_3()
                 .child(
                     div().flex_1().min_w(px(280.0)).max_w_full().flex().flex_col().gap_3().p_3()
                         .rounded_md().border_1().border_color(rgb(MacTheme::SEPARATOR)).bg(rgb(MacTheme::SURFACE))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child("Sign-in details"))
-                        .when(awaiting_otp, |form| form
+                        .when(sign_in_locked, |form| form
                             .child(jump_read_only("Server address", endpoint.to_owned()))
                             .child(div().flex().flex_wrap().gap_2()
-                                .child(jump_read_only("Username", state.username.read(cx).value().to_owned()))
-                                .child(jump_read_only("Password", "••••••••")))
+                                .when(!state.use_token, |row| row.child(
+                                    jump_read_only("Username", state.username.read(cx).value().to_owned())
+                                ))
+                                .child(jump_read_only(if state.use_token { "API token" } else { "Password" }, "••••••••")))
                             .child(jump_read_only("JumpServer version", release_label))
                             .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
-                                .child("These fields are locked while verification is pending.")))
-                        .when(!awaiting_otp, |form| form
+                                .child(if awaiting_otp { "Password accepted. Sign-in details are locked while you verify." } else { "Sign-in details are locked while the request runs." })))
+                        .when(!sign_in_locked, |form| form
                             .child(TextField::new("JumpServer HTTPS origin", panel.endpoint.clone()).required(true))
                             .child(div().flex().flex_wrap().gap_2()
                                 .when(!state.use_token, |row| row.child(div().flex_1().min_w(px(160.0)).child(
@@ -1359,55 +1368,110 @@ impl Shellumi {
                                             cx.notify();
                                         })))))))
                 )
-                .when(awaiting_otp, |layout| layout.child(div().flex_1().min_w(px(250.0)).p_3()
-                    .border_1().rounded_md().border_color(rgb(MacTheme::SEPARATOR)).bg(rgb(MacTheme::SURFACE))
-                    .flex().flex_col().gap_3()
-                    .child(discovery_section_title("Verify your sign-in", "Enter the six-digit code JumpServer requires to sign in."))
-                    .child(state.login_otp.field("Authenticator code")))))
+                .child(self.jumpserver_login_otp_card(state, awaiting_otp, panel.busy)))
             .when(not_verified, |form| form.child(notice_card(NoticeKind::Warning, None,
                 "An unverified server could intercept the API token. Automatic password retrieval is disabled for this preview.")));
-        form.child(
-            div()
-                .flex()
-                .justify_end()
-                .items_center()
-                .flex_wrap()
-                .gap_2()
-                .pt_2()
-                .when(awaiting_otp, |row| {
-                    row.child(
-                        AppButton::new(
-                            "jumpserver-login-reset",
-                            "Cancel & edit",
-                            ButtonVariant::Secondary,
+        div()
+            .id("jumpserver-connect-stage")
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_1()
+            .flex_col()
+            .gap_3()
+            .child(form)
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(rgb(MacTheme::SEPARATOR))
+                    .pt_2()
+                    .when(panel.busy, |row| {
+                        row.child(AppButton::disabled(
+                            "Working with JumpServer…",
+                            ButtonSize::Md,
+                        ))
+                    })
+                    .when(!panel.busy, |row| {
+                        row.when(awaiting_otp, |row| {
+                            row.child(
+                                AppButton::new(
+                                    "jumpserver-login-reset",
+                                    "Cancel & edit",
+                                    ButtonVariant::Secondary,
+                                )
+                                .on_click(cx.listener(
+                                    |app, _, _, cx| {
+                                        if let Some(state) = app.jump_state_mut() {
+                                            state.source = None;
+                                            state.login_challenge = None;
+                                            state.login_otp.clear(cx);
+                                            cx.notify();
+                                        }
+                                    },
+                                )),
+                            )
+                        })
+                        .child(
+                            AppButton::new(
+                                "jumpserver-read",
+                                if awaiting_otp {
+                                    "Verify & continue"
+                                } else if not_verified {
+                                    "Read without TLS verification"
+                                } else if state.use_token {
+                                    "Read JumpServer inventory"
+                                } else {
+                                    "Sign in"
+                                },
+                                ButtonVariant::Primary,
+                            )
+                            .on_click(cx.listener(|app, _, _, cx| app.read_jumpserver(cx))),
                         )
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            if let Some(state) = app.jump_state_mut() {
-                                state.source = None;
-                                state.login_challenge = None;
-                                state.login_otp.clear(cx);
-                                cx.notify();
-                            }
-                        })),
-                    )
-                })
-                .child(
-                    AppButton::new(
-                        "jumpserver-read",
-                        if awaiting_otp {
-                            "Verify & continue"
-                        } else if not_verified {
-                            "Read without TLS verification"
-                        } else if state.use_token {
-                            "Read JumpServer inventory"
-                        } else {
-                            "Sign in"
-                        },
-                        ButtonVariant::Primary,
-                    )
-                    .on_click(cx.listener(|app, _, _, cx| app.read_jumpserver(cx))),
-                ),
-        )
+                    }),
+            )
+    }
+
+    fn jumpserver_login_otp_card(&self, state: &State, awaiting_otp: bool, busy: bool) -> Div {
+        use shellumi_ui::components::otp::disabled_otp_field;
+        let enabled = awaiting_otp && !busy && !state.use_token;
+        let description = if enabled {
+            "JumpServer requires an authenticator code."
+        } else if busy {
+            "Waiting for JumpServer to respond."
+        } else if state.use_token {
+            "API token sign-in does not use this code."
+        } else {
+            "This field unlocks if JumpServer requests a code after sign-in."
+        };
+        let card = div()
+            .w(px(300.0))
+            .max_w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .p_3()
+            .border_1()
+            .rounded_md()
+            .border_color(rgb(MacTheme::SEPARATOR))
+            .bg(rgb(MacTheme::SURFACE))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(discovery_section_title("Verify your sign-in", description));
+        let code = div().id("jumpserver-login-code").child(if enabled {
+            state.login_otp.field("Authenticator code")
+        } else {
+            disabled_otp_field("Authenticator code", "Unavailable until requested.")
+        });
+        #[cfg(feature = "monitoring-acceptance")]
+        let code = code.track_scroll(&state.layout.login_otp);
+        card.child(code)
     }
 
     fn jump_asset_filters(&self, state: &State, cx: &mut Context<Self>) -> Div {
@@ -1543,7 +1607,7 @@ impl Shellumi {
         if let Some(error) = &panel.issue {
             view = view.child(self.discovery_error_label(error.clone(), cx));
         }
-        if panel.busy {
+        if panel.busy && state.inventory.is_some() {
             return view.child(notice_card(
                 NoticeKind::Info,
                 None,

@@ -188,8 +188,9 @@ progress indicators, not a second set of provider tabs.
 1. **Connect.** Enter the HTTPS origin and your JumpServer username and
    password. Optionally specify an organization UUID. Choose the installed
    release (3.10 LTS, 4.10 LTS, or 5.x) before signing in. Shellumi does not
-   auto-detect it in this flow. If JumpServer requests a sign-in OTP, the
-   connection details lock and the six-digit code field activates. Paste or
+   auto-detect it in this flow. The six-digit code field is visible but
+   disabled before sign-in. If JumpServer requests an OTP, the connection
+   details stay locked and the field activates. Paste or
    type into one field; Shellumi displays the digits in groups of three.
    **Cancel & edit** lets you change the details and start a new sign-in.
 2. **Credentials.** Review account usage, then choose **Read and compare
