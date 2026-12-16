@@ -8,14 +8,14 @@ Shellumi provides file- and CLI-based infrastructure inventory parsers (`AwsEc2P
 
 > [!NOTE]
 > **File-Based Parsing vs. Live Cloud Polling:**
-> Current support parses **exported JSON/inventory files** (`infra discover ... --file`) and **Ansible INI/YAML** files (`infra ansible`). Live background AWS/Azure/DigitalOcean API polling and external audit connectors (such as Vanta) remain **Planned** (`REQ-INFRA-001`..`004`).
+> Current support parses **exported JSON/inventory files** (`infra discover ... --file`) and **Ansible INI/YAML** files (`infra ansible`). The Rust core now supports read-only live snapshots for AWS EC2, Azure VMs and DigitalOcean Droplets, but the desktop and CLI do not call these clients yet. Live background polling and external audit connectors (such as Vanta) remain **Planned** (`REQ-INFRA-001`..`004`).
 
 ---
 
 ## Supported Providers & Workflows
 
 - **GUI:** Open **Discovery** from the sidebar. **Self-Hosted** reads switches and hypervisors, **Cloud Providers** manages saved inventory sources and shows their results on the same page, and **Ansible** exports the current vault inventory. The tabs sit to the right of the **Discovery** label in the shared page header. The active tab is underlined; use Left/Right to switch tabs when the tab strip has keyboard focus.
-- In **Cloud Providers**, add an inventory source, then choose **Sync** to review results below the saved providers without switching tabs. Use **View results** to filter to one source, or **All providers** to clear the filter. Importing a result still takes an explicit click. **Open Infrastructure & Cloud Manager** opens this tab directly.
+- **Cloud Providers** lists saved sources and their results. Its legacy **Sync** action reads Ansible inventory files only and can report success without reading an inventory. It does not read AWS, Azure or DigitalOcean API results or their JSON exports. Use **View results** to filter existing results or **All providers** to clear the filter. **Open Infrastructure & Cloud Manager** opens this tab directly.
 - **CLI:** Use `shellumi-cli <database-path> infra ...` to add/sync provider records, discover from exported files, and import/export Ansible inventories.
 
 ### Practical Examples (Sanitized)

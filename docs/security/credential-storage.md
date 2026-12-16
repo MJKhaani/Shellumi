@@ -139,3 +139,14 @@ rotation, ACLs or connection auditing.
 ### Background port forwards
 
 Background SSH forwarding does not disable host-key checks. The worker uses a single credential handoff scoped to the resolved gateway and does not put passwords or keys in command arguments. The dedicated connection does not use ambient OpenSSH config forwarding or agent forwarding. Tunnel logs contain fixed lifecycle messages only; they never contain raw OpenSSH output, secrets, or data sent over a forwarded connection.
+
+## Live cloud discovery credentials
+
+The live cloud inventory core accepts borrowed, non-serializable credentials
+for one read. AWS signs the requests and Azure and DigitalOcean use bearer
+credentials only at their intended provider. TLS verification is mandatory;
+redirects and ambient proxies are disabled. Page links must stay on the same
+HTTPS origin and inventory route. Cloud credentials are never copied into guest
+records or written to the vault by discovery. Errors and logs omit headers,
+URLs, raw provider replies, tokens and secrets. An Azure service principal
+should have only the inventory read actions required at the requested scope.

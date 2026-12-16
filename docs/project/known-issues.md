@@ -270,3 +270,12 @@ implemented. See the [JumpServer import guide](../user-guide/infrastructure.md#j
 ### Background SSH port forwarding
 
 Windows OpenSSH has no supported Shellumi readiness signal for forwarding. Windows shows **Listener unconfirmed** rather than claiming a socket is bound. CLI launch, vault-imported keys, interactive gateway auth and auto-start are not supported. A synced profile can still need its SSH gateway assigned manually. Native GUI, abrupt supervisor loss and real multi-window acceptance remain pending.
+
+## Cloud Providers discovery
+
+Live AWS, Azure and DigitalOcean clients exist in core only. The GPUI **Sync**
+action is still the legacy Ansible file path and can mark a source as synced when
+no file was read. The provider inspector action displays a notification without
+starting discovery. Until the actions are replaced, use the CLI's explicit
+`infra discover --file` workflow for exported cloud inventory. No live-provider
+or native GPUI discovery acceptance has been performed.

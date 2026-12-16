@@ -7,6 +7,7 @@ mod ansible;
 mod aws;
 mod azure;
 pub mod cdp;
+pub mod cloud_discovery;
 mod digitalocean;
 pub mod jumpserver;
 pub mod managed_discovery;

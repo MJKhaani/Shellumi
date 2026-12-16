@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Add read-only live cloud inventory clients for AWS EC2, Azure VMs, and DigitalOcean Droplets in core. Desktop and CLI live discovery are not wired yet.
 - Add username/password, optional authenticator verification, and one-attempt TLS verification skip to Proxmox Discovery. Keep scoped API tokens and show missing guest IPs in review.
 - Match the JumpServer visual layout for vCenter, standalone ESXi, and Cisco CDP: clear Connect and Review stages, a scrollable result table, and a pinned import footer.
 - Use Self-Hosted source cards and a guided JumpServer import with manual version selection, separate OTP prompts, reusable identity choices, and a scrollable Assets list with a pinned import footer.

@@ -59,3 +59,29 @@ form. Saved-record actions live in the footer, with destructive actions
 isolated at the left. Standard action buttons inherit themed foreground
 colors and use embedded Shellumi vector artwork, independent of installed fonts;
 entity and operating-system icons still use the Shellumi icon pack.
+
+## Live cloud inventory
+
+The asynchronous `shellumi-core::infrastructure::cloud_discovery::discover_cloud`
+entry point returns in-memory inventory only. AWS uses signed EC2 DescribeInstances
+in one region (`ec2:DescribeInstances`), including temporary AWS STS session
+credentials. Azure uses an ARM bearer token or exchanges Microsoft Entra
+service-principal credentials for one. It reads a single subscription's virtual
+machines and joins reported network interface and public IP resource IDs
+(`Microsoft.Compute/virtualMachines/read`,
+`Microsoft.Network/networkInterfaces/read`,
+`Microsoft.Network/publicIPAddresses/read`). DigitalOcean reads the Droplet
+list with a scoped `droplet:read` token.
+
+The service rejects incomplete pagination and limits each snapshot to 1,024
+instances, 64 pages and 32 MiB per list, with a 90-second overall deadline.
+It preserves unknown OS, missing IPs and provider-reported state without
+inventing endpoints or probing guests. Azure only returns power state when
+the VM list provides it; network inventory is limited to Azure public cloud
+resources visible in the requested subscription. Discovery does not import,
+persist credentials, or start scheduled jobs. GPUI and CLI integration are
+separate work.
+
+References: [AWS DescribeInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeInstances.html),
+[Azure Virtual Machines List All](https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/list-all),
+[DigitalOcean Droplets](https://docs.digitalocean.com/reference/api/reference/droplets/).
