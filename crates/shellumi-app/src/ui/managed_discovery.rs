@@ -25,6 +25,42 @@ use shellumi_ui::components::{
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
+/// Declaration-only surface for the unavailable automatic CDP workflow.
+/// The view below intentionally has no controller or event bindings.
+#[allow(dead_code)]
+trait AutomaticCdpDiscoveryActions {
+    fn start(&mut self);
+    fn review_host_keys(&mut self);
+    fn review_inventory(&mut self);
+}
+
+fn render_automatic_cdp_scaffold() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Automatic multi-hop (unsafe) · Not implemented"),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                .child("Crawl → Review SSH host keys → Review discovered switches"),
+        )
+        .child(notice_card(
+            NoticeKind::Warning,
+            None,
+            concat!(
+                "Without SSH host-key verification, an impersonating switch ",
+                "could capture login credentials."
+            ),
+        ))
+}
+
 const SERVER_DISCOVERY_IDENTITY_LIMIT: &str =
     "Discovery can create password identities only in a personal vault. Use the shared vault’s identity editor for team credentials.";
 
@@ -1849,7 +1885,10 @@ impl Shellumi {
                             "Read neighbors one switch at a time. ",
                             "Verify and approve unknown SSH host keys before Shellumi signs in."
                         )),
-                );
+                )
+                .when(!has_preview, |source| {
+                    source.child(render_automatic_cdp_scaffold())
+                });
         } else if panel.provider == Provider::Proxmox {
             source = source.child(self.proxmox_sign_in_fields(panel, cx));
         } else {
