@@ -8,6 +8,12 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ---
 
+## Windows DigitalOcean pagination fixture
+
+The loopback test could fail with Winsock 10035 before the client sent its
+headers. Each accepted socket now uses blocking reads and writes with timeouts.
+Only the listener polls. Production HTTPS requests are unchanged.
+
 ## Linux multi-vault registration
 
 The fresh-device Drive restore test encountered a busy journal on consecutive

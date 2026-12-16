@@ -114,14 +114,21 @@ mod tests {
                         Err(e) => panic!("fixture did not receive page {page}: {e}"),
                     }
                 };
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
+                // Windows accepted sockets can inherit the listener's nonblocking
+                // mode. Keep polling accept, but wait for request bytes on each stream.
+                stream.set_nonblocking(false).unwrap();
+                let timeout = Some(Duration::from_secs(3));
+                stream.set_read_timeout(timeout).unwrap();
+                stream.set_write_timeout(timeout).unwrap();
                 let mut reader = BufReader::new(&stream);
                 let mut request = String::new();
                 loop {
                     let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    let bytes = reader
+                        .read_line(&mut line)
+                        .unwrap_or_else(|error| panic!("reading page {page} headers: {error}"));
+                    assert_ne!(bytes, 0, "page {page} closed before headers ended");
+                    if line == "\r\n" {
                         break;
                     }
                     request.push_str(&line);
