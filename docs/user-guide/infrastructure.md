@@ -14,7 +14,7 @@ Shellumi provides file- and CLI-based infrastructure inventory parsers (`AwsEc2P
 
 ## Supported Providers & Workflows
 
-- **GUI:** Open **Discovery** from the sidebar. **Self-Hosted** reads switches and hypervisors, **Cloud Providers** reads a live cloud inventory and previews it before import, and **Ansible** exports the current vault inventory. The tabs sit to the right of the **Discovery** label in the shared page header. The active tab is underlined; use Left/Right to switch tabs when the tab strip has keyboard focus.
+- **GUI:** Open **Discovery** from the sidebar. **Self-Hosted** reads switches and hypervisors, **Cloud Providers** reads a live cloud inventory and previews it before import, and **Ansible** exports the current vault inventory. The three icon-and-text tabs sit to the right of the **Discovery** label in the shared page header. The active tab is underlined; use Left/Right to switch tabs when the tab strip has keyboard focus.
 - **Open Infrastructure & Cloud Manager** opens **Cloud Providers** directly. The old saved-source Sync view is no longer used for desktop discovery. Existing hosts and provider records are left unchanged.
 
 ### Live Cloud Providers (experimental)

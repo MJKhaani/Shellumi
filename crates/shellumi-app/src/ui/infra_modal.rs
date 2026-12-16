@@ -39,42 +39,53 @@ impl Shellumi {
         let title = title.track_scroll(&modal.header_layout[0]);
 
         let mut tabs = page_tab_strip("infrastructure-tabs");
-        for (tab, id, label) in [
+        for (tab, id, label, icon) in [
             (
                 InfraModalTab::Managed,
                 "infra-tab-managed-discovery",
                 "Self-Hosted",
+                "server",
             ),
             (
                 InfraModalTab::Providers,
                 "infra-tab-providers",
                 "Cloud Providers",
+                "provider_connect",
             ),
-            (InfraModalTab::Ansible, "infra-tab-ansible", "Ansible"),
+            (
+                InfraModalTab::Ansible,
+                "infra-tab-ansible",
+                "Ansible",
+                "provider_ansible",
+            ),
         ] {
+            let selected = modal.active_tab == tab;
+            let label = div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(crate::ui::icon::render_icon(icon, selected, 16.0))
+                .child(label);
             tabs = tabs.child(
-                page_tab(
-                    id,
-                    label,
-                    modal.active_tab == tab,
-                    &modal.tab_focus[tab.index()],
-                )
-                .on_click(cx.listener(move |app, _, _, cx| app.show_infrastructure_tab(tab, cx)))
-                .on_key_down(cx.listener(
-                    move |app, event: &gpui::KeyDownEvent, window, cx| {
-                        if event.keystroke.modifiers.modified() {
-                            return;
-                        }
-                        let Some(next) = tab.navigation_target(&event.keystroke.key) else {
-                            return;
-                        };
-                        if let Some(modal) = &app.infra_modal {
-                            window.focus(&modal.tab_focus[next.index()]);
-                        }
-                        app.show_infrastructure_tab(next, cx);
-                        cx.stop_propagation();
-                    },
-                )),
+                page_tab(id, label, selected, &modal.tab_focus[tab.index()])
+                    .on_click(
+                        cx.listener(move |app, _, _, cx| app.show_infrastructure_tab(tab, cx)),
+                    )
+                    .on_key_down(cx.listener(
+                        move |app, event: &gpui::KeyDownEvent, window, cx| {
+                            if event.keystroke.modifiers.modified() {
+                                return;
+                            }
+                            let Some(next) = tab.navigation_target(&event.keystroke.key) else {
+                                return;
+                            };
+                            if let Some(modal) = &app.infra_modal {
+                                window.focus(&modal.tab_focus[next.index()]);
+                            }
+                            app.show_infrastructure_tab(next, cx);
+                            cx.stop_propagation();
+                        },
+                    )),
             );
         }
 

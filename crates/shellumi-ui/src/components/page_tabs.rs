@@ -17,7 +17,7 @@ pub fn page_tab_strip(id: impl Into<ElementId>) -> Stateful<Div> {
 
 pub fn page_tab(
     id: impl Into<ElementId>,
-    label: &'static str,
+    label: impl IntoElement,
     selected: bool,
     focus: &FocusHandle,
 ) -> Stateful<Div> {
