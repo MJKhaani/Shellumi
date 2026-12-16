@@ -9,6 +9,7 @@ pub(crate) mod layout;
 pub(crate) mod window_chrome;
 
 mod batch_modal;
+pub(crate) mod cloud_discovery;
 mod command_palette;
 pub(crate) mod conflict_diff;
 mod conflict_modal;

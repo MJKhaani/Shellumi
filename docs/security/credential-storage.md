@@ -143,7 +143,8 @@ Background SSH forwarding does not disable host-key checks. The worker uses a si
 ## Live cloud discovery credentials
 
 The live cloud inventory core accepts borrowed, non-serializable credentials
-for one read. AWS signs the requests and Azure and DigitalOcean use bearer
+for one read. Desktop Cloud Providers clears secret fields when it starts
+the request and does not create saved provider credentials. AWS signs the requests and Azure and DigitalOcean use bearer
 credentials only at their intended provider. TLS verification is mandatory;
 redirects and ambient proxies are disabled. Page links must stay on the same
 HTTPS origin and inventory route. Cloud credentials are never copied into guest

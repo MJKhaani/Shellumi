@@ -548,7 +548,7 @@ fn vmware_target(
     }
 }
 
-fn reviewed_ip(value: &str) -> Option<IpAddr> {
+pub(super) fn reviewed_ip(value: &str) -> Option<IpAddr> {
     let addr = value.trim().parse::<IpAddr>().ok()?.to_canonical();
     let usable = match addr {
         IpAddr::V4(a) => {
@@ -3308,7 +3308,7 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
                 .expect("Infrastructure page opened");
             assert_eq!(modal.active_tab, InfraModalTab::Managed);
             assert!(
-                !modal.providers_requested,
+                modal.cloud.is_none(),
                 "Discovery must not load the Providers tab"
             );
             window.focus(&modal.tab_focus[InfraModalTab::Managed.index()]);
@@ -3327,13 +3327,21 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
         })
         .unwrap();
         handle
-            .update(cx, |app, _, _| {
+            .update(cx, |app, window, cx| {
                 let modal = app.infra_modal.as_ref().unwrap();
                 assert_eq!(app.page, Some("Integrations"));
                 assert_eq!(modal.active_tab, expected);
                 assert_eq!(modal.layout.bounds().size, initial_layout.size);
                 assert_eq!(modal.managed.as_ref().unwrap().id, preview_id);
-                assert!(modal.providers_requested);
+                assert!(
+                    modal.cloud.is_none(),
+                    "Cloud cards must not open a source automatically"
+                );
+                if expected == InfraModalTab::Providers {
+                    super::cloud_discovery::exercise_cloud_preview(app, cx);
+                    let modal = app.infra_modal.as_ref().unwrap();
+                    window.focus(&modal.tab_focus[InfraModalTab::Providers.index()]);
+                }
             })
             .unwrap();
     }

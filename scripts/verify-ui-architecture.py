@@ -94,7 +94,6 @@ require("side_panel::overlay(" in terminal_tools, "Terminal must use the shared 
 
 infra = (APP / "ui/infra_modal.rs").read_text(encoding="utf-8")
 for name in (
-    "create-provider-btn", "sync-prov-btn", "del-prov-btn", "import-host-btn",
     "export-ansible-ini-btn", "export-ansible-yaml-btn",
 ):
     require(
@@ -102,9 +101,13 @@ for name in (
         f"{name}: infrastructure inventory must use the shared theme-aware button",
     )
 require(not re.search(r"\brgb\(0x", infra), "Infrastructure inventory uses literal RGB colors")
+cloud = (APP / "ui/cloud_discovery.rs").read_text(encoding="utf-8")
 managed = (APP / "ui/managed_discovery.rs").read_text(encoding="utf-8")
 require(
-    'segmented_group("cloud-provider-kinds"' in infra
+    "inventory_source_card(" in cloud
+    and "AppButton::control(" in cloud
+    and "combo_box_trigger(" in cloud
+    and 'segmented_group("cloud-azure-auth"' in cloud
     and "inventory_source_card(" in managed
     and "combo_box_trigger(" in managed,
     "Discovery provider tabs, source cards, and identity combos must use shared controls",

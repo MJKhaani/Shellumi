@@ -105,17 +105,17 @@ use shellumi_core::{
     AnsibleInventoryEngine, AuditAction, AutocompleteContext, AutocompleteEngine,
     BatchExecutionPlan, BatchExecutionSummary, BatchHostStatus, BatchHostTarget, BatchPolicy,
     BatchRunner, BenchmarkReport, BenchmarkRunner, BenchmarkStatus, BroadcastManager,
-    BroadcastSafetyCheck, CastPlaybackEngine, CloudProviderConfig, CloudProviderKind,
-    CompletionItem, ConflictItemView, ConflictResolutionChoice, ConnectionProtocol,
-    DiagnosticStatus, DiagnosticsReport, DiagnosticsRunner, FileEntry, FileKind, ForwardingType,
-    GoogleDriveSyncClient, HostExportItem, MobileLifecycleEvent, MobileLifecycleManager,
-    MobilePlatform, MobileSessionState, MoshConfig, MultiplayerSession, PaletteAction,
-    PaletteCategory, PaletteCommand, PaletteRegistry, PasswordPromptDetector, PasswordPromptKind,
-    PathUtils, PlaybackStatus, PortForwardRule, RdpConfig, SerialConfig, SessionRecordingSummary,
-    SessionRedactor, SftpClient, SftpConnectOptions, SftpError, SharedVault, SharingAuditRecord,
-    SshDestination, SyncCycleResult, SystemHttpTransport, TeamMember, TeamRole, TelnetConfig,
-    TransferDirection, TransferQueue, TransferStatus, VirtualAccessoryBar, VirtualKey,
-    VirtualKeyModifier, VncConfig, WorkspaceLayout, WorkspaceSession, WorkspaceSessionKind,
+    BroadcastSafetyCheck, CastPlaybackEngine, CompletionItem, ConflictItemView,
+    ConflictResolutionChoice, ConnectionProtocol, DiagnosticStatus, DiagnosticsReport,
+    DiagnosticsRunner, FileEntry, FileKind, ForwardingType, GoogleDriveSyncClient, HostExportItem,
+    MobileLifecycleEvent, MobileLifecycleManager, MobilePlatform, MobileSessionState, MoshConfig,
+    MultiplayerSession, PaletteAction, PaletteCategory, PaletteCommand, PaletteRegistry,
+    PasswordPromptDetector, PasswordPromptKind, PathUtils, PlaybackStatus, PortForwardRule,
+    RdpConfig, SerialConfig, SessionRecordingSummary, SessionRedactor, SftpClient,
+    SftpConnectOptions, SftpError, SharedVault, SharingAuditRecord, SshDestination,
+    SyncCycleResult, SystemHttpTransport, TeamMember, TeamRole, TelnetConfig, TransferDirection,
+    TransferQueue, TransferStatus, VirtualAccessoryBar, VirtualKey, VirtualKeyModifier, VncConfig,
+    WorkspaceLayout, WorkspaceSession, WorkspaceSessionKind,
 };
 #[cfg(test)]
 use shellumi_core::{
@@ -123,8 +123,8 @@ use shellumi_core::{
     StartupSessionTracker, StartupSnippetContext, StartupStatus, SyncEntityType, SyncRecord,
 };
 use shellumi_storage::{
-    CloudProviderRecord, DiscoveredHostRecord, HostStore, SavedHost, SavedIdentity, SavedSnippet,
-    SavedTunnel, SavedWorkspace, SessionRecordingRecord,
+    HostStore, SavedHost, SavedIdentity, SavedSnippet, SavedTunnel, SavedWorkspace,
+    SessionRecordingRecord,
 };
 use shellumi_terminal::{Color, SearchBuffer, SearchMatch, StyledSpan, Terminal, TerminalCommand};
 use text_input::TextInput;
@@ -619,23 +619,10 @@ struct InfraModalState {
     managed: Option<ui::managed_discovery::DiscoveryPanel>,
     active_tab: InfraModalTab,
     tab_focus: [FocusHandle; 3],
-    cloud_kind_focus: [FocusHandle; 4],
-    providers_requested: bool,
-    show_provider_form: bool,
-    providers: Vec<CloudProviderRecord>,
-    selected_provider_id: Option<String>,
-    discovered: Vec<DiscoveredHostRecord>,
-    new_provider_name: Entity<TextInput>,
-    new_provider_kind: CloudProviderKind,
-    new_provider_region: Entity<TextInput>,
-    new_provider_path: Entity<TextInput>,
-    #[allow(dead_code)]
-    ansible_file_path: Entity<TextInput>,
-    #[allow(dead_code)]
-    ansible_is_yaml: bool,
+    cloud: Option<ui::cloud_discovery::CloudPanel>,
+    cloud_source_focus: [FocusHandle; 3],
     error: Option<String>,
     status_message: Option<String>,
-    is_loading: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

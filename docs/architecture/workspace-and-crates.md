@@ -79,8 +79,10 @@ It preserves unknown OS, missing IPs and provider-reported state without
 inventing endpoints or probing guests. Azure only returns power state when
 the VM list provides it; network inventory is limited to Azure public cloud
 resources visible in the requested subscription. Discovery does not import,
-persist credentials, or start scheduled jobs. GPUI and CLI integration are
-separate work.
+persist credentials, or start scheduled jobs. GPUI clears the credential
+inputs when it starts a read, scopes the preview to the active vault, and
+passes only reviewed profile data to the existing atomic import transaction.
+The CLI remains file-based.
 
 References: [AWS DescribeInstances](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_DescribeInstances.html),
 [Azure Virtual Machines List All](https://learn.microsoft.com/en-us/rest/api/compute/virtual-machines/list-all),

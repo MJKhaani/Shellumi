@@ -273,9 +273,7 @@ Windows OpenSSH has no supported Shellumi readiness signal for forwarding. Windo
 
 ## Cloud Providers discovery
 
-Live AWS, Azure and DigitalOcean clients exist in core only. The GPUI **Sync**
-action is still the legacy Ansible file path and can mark a source as synced when
-no file was read. The provider inspector action displays a notification without
-starting discovery. Until the actions are replaced, use the CLI's explicit
-`infra discover --file` workflow for exported cloud inventory. No live-provider
-or native GPUI discovery acceptance has been performed.
+Desktop Discovery supports live cloud inventory and reviewed import. Import
+needs an unlocked local personal vault and compatible guest identities. The
+cloud credential is not a guest identity. Live-provider acceptance remains
+untested; the CLI still uses exported cloud inventory files.

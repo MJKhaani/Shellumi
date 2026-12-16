@@ -8,14 +8,35 @@ Shellumi provides file- and CLI-based infrastructure inventory parsers (`AwsEc2P
 
 > [!NOTE]
 > **File-Based Parsing vs. Live Cloud Polling:**
-> Current support parses **exported JSON/inventory files** (`infra discover ... --file`) and **Ansible INI/YAML** files (`infra ansible`). The Rust core now supports read-only live snapshots for AWS EC2, Azure VMs and DigitalOcean Droplets, but the desktop and CLI do not call these clients yet. Live background polling and external audit connectors (such as Vanta) remain **Planned** (`REQ-INFRA-001`..`004`).
+> Current support parses **exported JSON/inventory files** (`infra discover ... --file`) and **Ansible INI/YAML** files (`infra ansible`). Desktop Cloud Providers reads live AWS EC2, Azure VM and DigitalOcean Droplet inventories. The CLI still uses exported files. Live background polling and external audit connectors (such as Vanta) remain **Planned** (`REQ-INFRA-001`..`004`).
 
 ---
 
 ## Supported Providers & Workflows
 
-- **GUI:** Open **Discovery** from the sidebar. **Self-Hosted** reads switches and hypervisors, **Cloud Providers** manages saved inventory sources and shows their results on the same page, and **Ansible** exports the current vault inventory. The tabs sit to the right of the **Discovery** label in the shared page header. The active tab is underlined; use Left/Right to switch tabs when the tab strip has keyboard focus.
-- **Cloud Providers** lists saved sources and their results. Its legacy **Sync** action reads Ansible inventory files only and can report success without reading an inventory. It does not read AWS, Azure or DigitalOcean API results or their JSON exports. Use **View results** to filter existing results or **All providers** to clear the filter. **Open Infrastructure & Cloud Manager** opens this tab directly.
+- **GUI:** Open **Discovery** from the sidebar. **Self-Hosted** reads switches and hypervisors, **Cloud Providers** reads a live cloud inventory and previews it before import, and **Ansible** exports the current vault inventory. The tabs sit to the right of the **Discovery** label in the shared page header. The active tab is underlined; use Left/Right to switch tabs when the tab strip has keyboard focus.
+- **Open Infrastructure & Cloud Manager** opens **Cloud Providers** directly. The old saved-source Sync view is no longer used for desktop discovery. Existing hosts and provider records are left unchanged.
+
+### Live Cloud Providers (experimental)
+
+1. Select the **AWS EC2**, **Microsoft Azure**, or **DigitalOcean** card.
+2. Enter the provider's read credential and choose **Read inventory**. AWS needs
+   a region, access key ID, and secret access key; temporary credentials also
+   need the session token. Azure needs a subscription and either a service
+   principal (tenant ID, client ID, and client secret) or an ARM access token.
+   DigitalOcean needs a token scoped to Droplet reads. Credentials are only
+   used for this request, not saved in the vault or used to connect to guests.
+3. In **Review & import**, filter by name, address, location, or OS. Choose one
+   IP for hosts with multiple addresses. Use **Hide hosts without IP** to
+   remove addressless rows from view. Linux offers SSH, Windows offers RDP,
+   and unknown guests need an explicit choice. Bulk selection only selects
+   visible rows that already have a usable address and connection type.
+4. In **Import settings**, select a compatible vault identity for each
+   selected connection type. The selected hosts inherit those identities from
+   the named destination group. Choose the group name and explicitly import.
+   The import requires an unlocked local personal vault and does not
+   overwrite existing hosts. No services are probed on the discovered hosts.
+
 - **CLI:** Use `shellumi-cli <database-path> infra ...` to add/sync provider records, discover from exported files, and import/export Ansible inventories.
 
 ### Practical Examples (Sanitized)
