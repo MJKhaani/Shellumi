@@ -318,6 +318,15 @@ pub(super) struct CdpHostKeyReview {
 }
 
 impl CdpHostKeyReview {
+    #[cfg(test)]
+    pub(super) fn fixture(address: IpAddr) -> Self {
+        Self {
+            address,
+            endpoint: address.to_string(),
+            fingerprint: "SHA256:fixture".into(),
+        }
+    }
+
     pub(super) fn address(&self) -> IpAddr {
         self.address
     }
@@ -399,6 +408,87 @@ pub(super) fn trust_host_key(review: CdpHostKeyReview, legacy: bool) -> Result<(
             Ok(())
         }
         other => Err(unsuitable_host_key(other)),
+    }
+}
+
+/// Retain fingerprints, not copies of the user's known-hosts file.
+pub(super) enum LayerTrust {
+    Known,
+    New(CdpHostKeyReview),
+    Changed {
+        presented: Option<String>,
+        saved: Vec<String>,
+        replaceable: bool,
+    },
+}
+
+/// This probe cannot use login credentials.
+pub(super) fn inspect_layer_key(address: IpAddr, legacy: bool) -> Result<LayerTrust, String> {
+    use crate::ssh_trust::HostTrust;
+    match crate::ssh_trust::check(&trust_plan(address, legacy)?, None)? {
+        HostTrust::Ready => Ok(LayerTrust::Known),
+        HostTrust::Unknown {
+            endpoint,
+            fingerprint,
+        } if challenge_matches_address(&endpoint, address) => {
+            Ok(LayerTrust::New(CdpHostKeyReview {
+                address,
+                endpoint,
+                fingerprint,
+            }))
+        }
+        HostTrust::Changed {
+            presented,
+            saved,
+            replacement,
+        } => Ok(LayerTrust::Changed {
+            presented,
+            saved,
+            replaceable: replacement.is_some(),
+        }),
+        other => Err(unsuitable_host_key(other)),
+    }
+}
+
+/// Apply only the decision shown to the user. Refresh a replacement candidate
+/// after other rows have written the file, but require the same old and new
+/// fingerprints. The trust backend revalidates the exact record before writing.
+pub(super) fn approve_layer_key(
+    address: IpAddr,
+    legacy: bool,
+    decision: LayerTrust,
+) -> Result<(), String> {
+    use crate::ssh_trust::HostTrust;
+    match decision {
+        LayerTrust::Known => match inspect_layer_key(address, legacy)? {
+            LayerTrust::Known => Ok(()),
+            _ => {
+                Err("The trusted SSH key changed during review. No CDP login was attempted.".into())
+            }
+        },
+        LayerTrust::New(review) if review.address() == address => trust_host_key(review, legacy),
+        LayerTrust::Changed {
+            presented: Some(presented),
+            saved,
+            replaceable: true,
+        } => {
+            let plan = trust_plan(address, legacy)?;
+            let HostTrust::Changed {
+                presented: Some(current),
+                saved: current_saved,
+                replacement: Some(candidate),
+            } = crate::ssh_trust::check(&plan, None)?
+            else {
+                return Err("The changed SSH key is no longer eligible for replacement.".into());
+            };
+            if current != presented || current_saved != saved {
+                return Err(
+                    "The SSH fingerprints changed during review. Verify them again.".into(),
+                );
+            }
+            crate::ssh_trust::replace_verified_key(&plan, &candidate)
+        }
+        _ => Err("This SSH host key cannot be approved here.".into()),
     }
 }
 

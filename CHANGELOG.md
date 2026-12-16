@@ -4,6 +4,7 @@
 - Wire Cloud Providers in GPUI to live AWS, Azure, and DigitalOcean inventory, with an explicit review and local-vault import.
 - Add read-only live cloud inventory clients for AWS EC2, Azure VMs, and DigitalOcean Droplets in core. Desktop and CLI live discovery are not wired yet.
 - Add username/password, optional authenticator verification, and one-attempt TLS verification skip to Proxmox Discovery. Keep scoped API tokens and show missing guest IPs in review.
+- Cisco CDP Multi-hop reviews SSH keys layer by layer before reading approved switches, then opens the consolidated inventory for explicit import.
 - Match the JumpServer visual layout for vCenter, standalone ESXi, and Cisco CDP: clear Connect and Review stages, a scrollable result table, and a pinned import footer.
 - Use Self-Hosted source cards and a guided JumpServer import with manual version selection, separate OTP prompts, reusable identity choices, and a scrollable Assets list with a pinned import footer.
 - Sync encrypted Vault SSH keys through normal Google Drive sync in the Default Personal vault; leave File keys on their original device. Update all devices before syncing a Vault SSH key.

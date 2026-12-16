@@ -58,9 +58,10 @@ subsequent discoveries. The development branch exposes the providers through a G
   address sets visible; leave the address blank when none is usable and require
   a selection when ambiguous. For multi-hop discovery, present each next set
   of neighbors for explicit selection before any login; reuse only the
-  selected same-vault SSH identity and never send it to an unknown or changed
-  SSH host key. Track visited endpoints, cap depth and devices, allow cancel,
-  and do not scan arbitrary IP ranges. Group members inherit the selected SSH
+  selected same-vault SSH identity and never send it to an unverified SSH
+  host key. Review one layer at a time; scope and run identity fence results.
+  Deduplicate reviewed addresses, bound total addresses (512 including the seed)
+  and retained inventory, allow stopping between reads, and never scan IP ranges. Group members inherit the selected SSH
   identity. [Cisco command reference](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/cdp/command/cdp-cr-book/cdp-cr-a1.html).
 - **Standalone ESXi / vCenter:** Use the read-only vSphere Web Services inventory
   API at the user-entered HTTPS endpoint. Verify HostAgent versus VirtualCenter.
@@ -151,8 +152,10 @@ that exec is unavailable, it tries one fixed session-only Cisco CLI script
 on that same switch. An unknown key can trigger one credential-free review for
 that same IP, not a CDP retry. Saving an independently verified fingerprint
 requires explicit approval, and a separate read still verifies the saved key.
-Changed keys remain blocked, and raw diagnostics are never logged. Each
-next-hop request is separately initiated through **Read neighbor**. Discovery runs no guest
+Manual reads block changed keys; with Multi-hop enabled, eligible replacements
+use the same individually confirmed, revalidated known-hosts transaction as
+normal SSH. Bulk selection never selects changed keys. Raw diagnostics are
+never logged. Discovery runs no guest
 SSH/RDP service checks. Live import is currently limited to an unlocked
 vault without active cloud synchronization. Unchanged re-imports do not
 duplicate profiles; changed imports stop with a conflict instead of

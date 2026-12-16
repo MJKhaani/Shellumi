@@ -1,5 +1,7 @@
 //! User-directed inventory and explicit vault import; management secrets never become guest credentials.
 
+#[path = "managed_discovery_cdp_layers.rs"]
+mod cdp_layers;
 #[path = "managed_discovery_jumpserver.rs"]
 mod jumpserver;
 
@@ -24,42 +26,6 @@ use shellumi_ui::components::{
 };
 use std::collections::BTreeSet;
 use std::net::IpAddr;
-
-/// Declaration-only surface for the unavailable automatic CDP workflow.
-/// The view below intentionally has no controller or event bindings.
-#[allow(dead_code)]
-trait AutomaticCdpDiscoveryActions {
-    fn start(&mut self);
-    fn review_host_keys(&mut self);
-    fn review_inventory(&mut self);
-}
-
-fn render_automatic_cdp_scaffold() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Automatic multi-hop (unsafe) · Not implemented"),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                .child("Crawl → Review SSH host keys → Review discovered switches"),
-        )
-        .child(notice_card(
-            NoticeKind::Warning,
-            None,
-            concat!(
-                "Without SSH host-key verification, an impersonating switch ",
-                "could capture login credentials."
-            ),
-        ))
-}
 
 const SERVER_DISCOVERY_IDENTITY_LIMIT: &str =
     "Discovery can create password identities only in a personal vault. Use the shared vault’s identity editor for team credentials.";
@@ -289,11 +255,13 @@ pub(crate) struct DiscoveryPanel {
     #[cfg(feature = "monitoring-acceptance")]
     rendered_result_rows: std::cell::Cell<usize>,
     recursive: bool,
+    cdp_layers: Option<cdp_layers::Run>,
+    cdp_layer_summary: Option<String>,
     visited: BTreeSet<IpAddr>,
     rows: Vec<Row>,
 }
 
-const MAX_MANAGED_HOPS: usize = 16;
+const MAX_MANUAL_CDP_READS: usize = 16;
 const MAX_PREVIEW_ROWS: usize = 1024;
 
 fn input(cx: &mut Context<Shellumi>, placeholder: &'static str) -> Entity<TextInput> {
@@ -418,6 +386,8 @@ impl DiscoveryPanel {
             #[cfg(feature = "monitoring-acceptance")]
             rendered_result_rows: std::cell::Cell::new(0),
             recursive: false,
+            cdp_layers: None,
+            cdp_layer_summary: None,
             visited: BTreeSet::new(),
             rows: Vec::new(),
         }
@@ -498,6 +468,8 @@ impl DiscoveryPanel {
         self.filter.update(cx, |input, cx| input.set_value("", cx));
         self.source_expanded = true;
         self.recursive = false;
+        self.cdp_layers = None;
+        self.cdp_layer_summary = None;
         self.identity_draft = None;
         self.identity_picker = None;
         self.identity_blur = None;
@@ -607,8 +579,19 @@ impl Shellumi {
         let Some(panel) = self.discovery_mut() else {
             return;
         };
-        if panel.busy || panel.identity_draft.is_some() || panel.pending_switch_key.is_some() {
+        if panel.busy
+            || panel.identity_draft.is_some()
+            || panel.pending_switch_key.is_some()
+            || panel.cdp_layers.is_some()
+        {
             return;
+        }
+        if panel.provider == Provider::Cdp && panel.recursive && follow.is_none() {
+            self.start_cdp_layers(cx);
+            return;
+        }
+        if follow.is_none() {
+            panel.cdp_layer_summary = None;
         }
         let provider = panel.provider;
         let typed_endpoint = panel.endpoint.read(cx).value();
@@ -644,7 +627,7 @@ impl Shellumi {
         let selected = panel.ssh_identity;
         let hop = if provider == Provider::Cdp {
             let value = match follow {
-                Some(index) if panel.recursive && panel.visited.len() < MAX_MANAGED_HOPS => {
+                Some(index) if !panel.recursive && panel.visited.len() < MAX_MANUAL_CDP_READS => {
                     let Some(row) = panel.rows.get(index) else {
                         return;
                     };
@@ -979,7 +962,7 @@ impl Shellumi {
             return;
         };
         let current_address = match pending.neighbor {
-            Some(index) if panel.recursive => panel
+            Some(index) if !panel.recursive => panel
                 .rows
                 .get(index)
                 .and_then(|row| reviewed_ip(row.address.read(cx).value())),
@@ -1068,7 +1051,11 @@ impl Shellumi {
         let Some(panel) = self.discovery_mut() else {
             return;
         };
-        if panel.busy || panel.identity_draft.is_some() || panel.pending_switch_key.is_some() {
+        if panel.busy
+            || panel.identity_draft.is_some()
+            || panel.pending_switch_key.is_some()
+            || panel.cdp_layers.is_some()
+        {
             return;
         }
         let group = panel.group.read(cx).value().trim().to_owned();
@@ -1612,6 +1599,9 @@ impl Shellumi {
                 "The active vault changed. Reopen Discovery to start again.",
             ));
         }
+        if let Some(run) = &panel.cdp_layers {
+            return self.render_cdp_layer(panel, run, cx);
+        }
         let enabled =
             !panel.busy && panel.pending_switch_key.is_none() && panel.identity_draft.is_none();
         if !panel.source_selected {
@@ -1881,14 +1871,12 @@ impl Shellumi {
                     div()
                         .text_xs()
                         .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                        .child(concat!(
-                            "Read neighbors one switch at a time. ",
-                            "Verify and approve unknown SSH host keys before Shellumi signs in."
-                        )),
-                )
-                .when(!has_preview, |source| {
-                    source.child(render_automatic_cdp_scaffold())
-                });
+                        .child(if panel.recursive {
+                            "Review a layer of SSH host keys, then read the approved switches together."
+                        } else {
+                            "Read neighbors one switch at a time. Unknown keys require verification."
+                        }),
+                );
         } else if panel.provider == Provider::Proxmox {
             source = source.child(self.proxmox_sign_in_fields(panel, cx));
         } else {
@@ -2110,7 +2098,11 @@ impl Shellumi {
                         } else if cdp {
                             discovery_section_title(
                                 "SSH host-key verification",
-                                "Review unfamiliar fingerprints before saving a key. Use Read neighbor on each additional switch. Changed keys remain blocked.",
+                                if panel.recursive {
+                                    "Approve verified SSH keys one layer at a time, then review the complete inventory."
+                                } else {
+                                    "Review unfamiliar fingerprints before saving a key. Use Read neighbor on each additional switch. Changed keys remain blocked."
+                                },
                             )
                         } else {
                             discovery_section_title(
@@ -2236,6 +2228,9 @@ impl Shellumi {
             return container;
         }
         if has_preview {
+            if let Some(summary) = &panel.cdp_layer_summary {
+                container = container.child(notice_card(NoticeKind::Info, None, summary.clone()));
+            }
             if panel.provider == Provider::Proxmox {
                 let missing = panel
                     .rows
@@ -2251,7 +2246,7 @@ impl Shellumi {
                     ));
                 }
             }
-            if cdp && panel.recursive {
+            if cdp && !panel.recursive {
                 let seed = panel.reviewed_source.as_deref().unwrap_or("Seed switch");
                 let identity = panel
                     .ssh_identity
@@ -2285,7 +2280,7 @@ impl Shellumi {
                         .len();
                     let waiting = if panel.pending_switch_key.is_some() {
                         " · SSH key review required"
-                    } else if panel.visited.len() >= MAX_MANAGED_HOPS {
+                    } else if panel.visited.len() >= MAX_MANUAL_CDP_READS {
                         " · Preview limit reached"
                     } else {
                         ""
@@ -2344,7 +2339,7 @@ impl Shellumi {
                 )
                 .track_scroll(panel.results_scroll.clone())
                 .size_full();
-                let table_header = discovery_table_header(panel.provider, panel.recursive);
+                let table_header = discovery_table_header(panel.provider, !panel.recursive);
                 #[cfg(feature = "monitoring-acceptance")]
                 let table_header = table_header.track_scroll(&panel.result_header_bounds);
                 container = container.child(
@@ -2810,7 +2805,7 @@ impl Shellumi {
                 );
             }
         }
-        let cdp_status = if cdp && panel.recursive {
+        let cdp_status = if cdp && !panel.recursive {
             let ip = reviewed_ip(row.address.read(cx).value());
             let waiting_for_key = panel
                 .pending_switch_key
@@ -2831,7 +2826,7 @@ impl Shellumi {
                 status.child("Choose a management IP")
             } else if !panel.busy
                 && panel.pending_switch_key.is_none()
-                && panel.visited.len() < MAX_MANAGED_HOPS
+                && panel.visited.len() < MAX_MANUAL_CDP_READS
             {
                 status.child(
                     AppButton::sized(
@@ -3224,7 +3219,7 @@ fn managed_discovery_title(provider: Provider, has_preview: bool) -> Div {
         )
 }
 
-fn discovery_section_title(title: &'static str, description: &'static str) -> Div {
+fn discovery_section_title(title: impl Into<gpui::SharedString>, description: &'static str) -> Div {
     div()
         .flex()
         .flex_col()
@@ -3233,7 +3228,7 @@ fn discovery_section_title(title: &'static str, description: &'static str) -> Di
             div()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
+                .child(title.into()),
         )
         .child(
             div()

@@ -86,12 +86,21 @@ same switch. It disables paging for that session only and runs the same CDP
 read. Discovery reports host-key, authentication, algorithm, and channel
 failures separately; it does not answer keyboard-interactive or MFA prompts.
 Choose **Discover neighbors** to read the first switch’s CDP neighbors.
-Enable **Multi-hop** in **Seed switch & SSH settings** to see a count of reported
-neighbors waiting for review. Choose **Read neighbor** on the row you want to
-read. A reported neighbor is not a trusted SSH endpoint. Each switch has its own SSH host key. For a first-use key,
-compare the shown fingerprint with a trusted source, choose **Save verified
-key**, and then choose **Read neighbor** again. Changed keys stay blocked.
-No neighbors are contacted or trusted automatically.
+With **Multi-hop** off, use **Read neighbor** on individual rows. Verify
+unfamiliar fingerprints against a trusted source, save them, and retry that
+row. A changed key blocks the manual read.
+
+With **Multi-hop** on, Shellumi checks the seed's SSH key, reads its CDP
+report, and checks the next layer's keys without sending login credentials.
+Select trusted switches together, or select missing keys in bulk only after
+independently verifying each fingerprint. Eligible changed keys show both
+fingerprints and must be approved individually. A switch that is skipped,
+unreachable, or fails verification is not used to explore further. Each
+completed layer can lead to another key review; there is no depth cutoff,
+but a run stops at its bounded address or preview budget. Select **Finish
+with results so far** to stop at a layer. In **Review & import**, name the
+group and choose which discovered switches to create. Discovering or saving
+a key does not import a host.
 
 For ESXi or vCenter use the HTTPS management origin and a scoped read-only
 account. For Proxmox VE, enter its HTTPS management origin (default port

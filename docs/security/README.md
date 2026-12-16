@@ -63,6 +63,16 @@ use the targeted credential helper for an eligible saved credential, but
 never sends those secrets to the terminal or logs. Cisco monitoring runs
 fixed read-only CLI commands when the separate route is enabled.
 
+## Cisco Discovery SSH trust
+
+CDP reports supply candidate addresses, not trust. Multi-hop probes SSH keys
+without the selected login and pauses at each layer for explicit selection.
+Missing keys are saved only after confirmation, and changed keys are replaced
+only when the previously saved and independently verified new fingerprints
+still match the review. Changed keys cannot be bulk-approved, and revoked or
+unsupported trust records remain blocked. Every CDP connection still uses
+strict OpenSSH verification; it cannot forward the credential agent.
+
 ## Reading live shell history
 
 The current Bash and Zsh hooks can send a bounded snapshot of their in-memory
