@@ -19,6 +19,11 @@ impl Otp {
         otp_field(label, self.input.clone())
     }
 
+    #[cfg(feature = "monitoring-acceptance")]
+    pub(crate) fn input_bounds(&self, cx: &App) -> gpui::Bounds<gpui::Pixels> {
+        self.input.read(cx).painted_bounds()
+    }
+
     pub(crate) fn code(&self, cx: &App) -> Option<SecretString> {
         let digits = self.input.read(cx).value();
         if digits.len() == CODE_DIGITS && digits.bytes().all(|byte| byte.is_ascii_digit()) {

@@ -129,7 +129,10 @@ Hypervisor HTTPS verifies the management certificate and hostname by default,
 supports OS-trusted private CAs, and does not follow redirects. Only the
 Proxmox and VMware Discovery forms (vCenter and standalone ESXi) can request a one-attempt certificate exception for
 the exact reviewed origin; the client still uses direct HTTPS, but the
-server identity is not verified. Keep management passwords or tokens separate from guest
+server identity is not verified. VMware pins SOAP requests to HTTP/1.1 on
+the attempt's client. Transport diagnostics distinguish connection failures
+from timeouts and report consumed exceptions without exposing request data.
+Keep management passwords or tokens separate from guest
 identities. The source credentials are operation-scoped and never written to
 the generated group. The group uses only the chosen SSH and/or Windows (RDP)
 identity, selected from the same vault or created in place; vCenter subgroups

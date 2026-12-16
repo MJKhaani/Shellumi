@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased — next-release
+- Reserve space for the JumpServer password-access OTP, keep Create identity visible in Discovery, and distinguish VMware HTTPS failures after a one-time TLS exception.
 - Fix About Shellumi text wrapping one letter at a time beside the logo.
 - Wire Cloud Providers in GPUI to live AWS, Azure, and DigitalOcean inventory, with an explicit review and local-vault import.
 - Add read-only live cloud inventory clients for AWS EC2, Azure VMs, and DigitalOcean Droplets in core. Desktop and CLI live discovery are not wired yet.

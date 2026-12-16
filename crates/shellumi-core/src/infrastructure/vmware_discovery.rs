@@ -9,6 +9,7 @@ use url::Url;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+const CONNECT_FAILED: &str = "Could not connect to vSphere over HTTPS.";
 const SOAP: &str = "http://schemas.xmlsoap.org/soap/envelope/";
 const VIM: &str = "urn:vim25";
 const MALFORMED: &str = "vSphere returned an unexpected inventory response.";
@@ -187,7 +188,16 @@ async fn call(
     let mut response = request
         .send()
         .await
-        .map_err(|_| "vSphere HTTPS request failed. Check connectivity and certificate trust.")?;
+        .map_err(|error| {
+            tracing::warn!(operation, timeout = error.is_timeout(), connect = error.is_connect(), "vSphere HTTPS transport failed");
+            if error.is_timeout() {
+                "The vSphere HTTPS request timed out. Check server availability and network access."
+            } else if error.is_connect() {
+                CONNECT_FAILED
+            } else {
+                "The vSphere HTTPS connection failed during the SOAP request. Check the management endpoint and server logs."
+            }
+        })?;
     if !response.status().is_success() {
         tracing::debug!(
             operation,
@@ -703,6 +713,8 @@ async fn discover_inner(
     }
     let client = reqwest::Client::builder()
         .https_only(true)
+        // Keep /sdk on HTTP/1.1 even when desktop dependencies enable HTTP/2.
+        .http1_only()
         .danger_accept_invalid_certs(skip_verification)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -780,8 +792,16 @@ pub async fn discover(
             Ok(rows)
         }
         Err(error) => {
-            tracing::warn!(vcenter, error, "vSphere discovery failed.");
-            Err(error.to_owned())
+            let skipped = target.skips_certificate_verification();
+            tracing::warn!(vcenter, skipped, error, "vSphere discovery failed.");
+            let message = if skipped {
+                format!("{error} Certificate verification was skipped for this attempt only.")
+            } else if error == CONNECT_FAILED {
+                format!("{error} Check the address, network access and server certificate.")
+            } else {
+                error.to_owned()
+            };
+            Err(message)
         }
     }
 }
@@ -789,6 +809,55 @@ pub async fn discover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn vcenter_accepts_an_untrusted_sdk_only_for_the_reviewed_attempt() {
+        use std::io::{BufRead, Read, Write};
+        let (endpoint, server) =
+            crate::infrastructure::discovery_tls_fixture::serve(|first, mut reader| {
+                assert_eq!(first, "POST /sdk HTTP/1.1\r\n");
+                let mut length = None;
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = Some(value.trim().parse::<usize>().unwrap());
+                    }
+                }
+                let mut body = vec![0; length.unwrap()];
+                reader.read_exact(&mut body).unwrap();
+                assert!(String::from_utf8(body)
+                    .unwrap()
+                    .contains("RetrieveServiceContent"));
+                let tls = reader.into_inner();
+                tls.write_all(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+                tls.flush().unwrap();
+            });
+        for target in [
+            DiscoveryTarget::Vcenter,
+            DiscoveryTarget::VcenterWithoutCertificateVerification,
+            DiscoveryTarget::Vcenter,
+        ] {
+            let error = discover(&endpoint, "fixture", "fixture", target)
+                .await
+                .unwrap_err();
+            if target.skips_certificate_verification() {
+                assert!(
+                    error.contains("RetrieveServiceContent") && error.contains("was skipped"),
+                    "{error}"
+                );
+            } else {
+                assert!(error.starts_with(CONNECT_FAILED), "{error}");
+            }
+        }
+        server.join().unwrap();
+    }
 
     #[test]
     fn certificate_verification_requires_an_explicit_mode_for_each_vmware_target() {

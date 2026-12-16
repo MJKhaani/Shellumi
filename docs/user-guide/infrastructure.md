@@ -88,7 +88,8 @@ Open **Discovery → Self-Hosted** and choose a source card. **Open Discovery**
 in the command palette opens the same view. The two stages are **Connect** and
 **Review & import**. **Change source** returns to the cards. For CDP, enter one switch IP
 and use the searchable **SSH identity** combo box to select a compatible vault
-identity or choose **Create identity…**. VM import identities use the same picker. If the switch refuses an SSH
+identity or choose **Create identity…** below the scrollable results. You can
+create one without searching first. VM import identities use the same picker. If the switch refuses an SSH
 exec request, Shellumi retries once using a normal Cisco CLI session on the
 same switch. It disables paging for that session only and runs the same CDP
 read. Discovery reports host-key, authentication, algorithm, and channel
@@ -122,7 +123,11 @@ Use the certificate hostname and trust the server's certificate chain in the
 OS. Proxmox, vCenter, and standalone ESXi can opt into **Skip TLS verification
 once** for one discovery attempt. Only enable this for a server you already
 trust: an impostor could capture your sign-in details. The exception clears
-when the attempt starts or the endpoint/source changes. If VMware discovery fails, the error
+when the attempt starts or the endpoint/source changes. For VMware, check that
+the button says **Read VM inventory without verification** before clicking.
+The switch returns to Off even if the request fails. A failed attempt reports
+whether verification was skipped. For a timeout, check network access and
+server availability. The error
 identifies the API operation where the server rejected the request or returned
 an unexpected response. You can report the operation without sharing credentials
 or the raw response. Separately select or create the identities for VM SSH or RDP.
@@ -203,8 +208,9 @@ progress indicators, not a second set of provider tabs.
    **Cancel & edit** lets you change the details and start a new sign-in.
 2. **Credentials.** Review account usage, then choose **Read and compare
    passwords** if you want to verify exact matches. If JumpServer requires a
-   separate confirmation before releasing saved passwords, **Verify access**
-   appears here. This is not a second sign-in. Passwords are never displayed or
+   separate confirmation before releasing saved passwords, type or paste a fresh
+   six-digit code into **Password-access OTP** above **Filter credentials**,
+   then choose **Verify access**. This is not a second sign-in. Passwords are never displayed or
    retained by comparison. Set an exact match to **Reusable identity** when
    you want the imported hosts to share it; otherwise passwords stay
    host-specific. A shared username or account template is not proof of a

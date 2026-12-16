@@ -8,6 +8,14 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ---
 
+## Discovery controls and VMware connection errors
+
+The JumpServer password-access field could collapse and long Cisco identity
+lists hid the creation action. The layout now reserves input space and keeps
+creation outside the results. VMware previously suggested checking certificate
+trust for every HTTPS failure. The reported vCenter connection failure remains
+unconfirmed against a live server. Native and live acceptance are NOT TESTED.
+
 ## SSH: Windows and older OpenSSH host prompts
 
 Some direct saved hosts reported an unsupported host-key prompt without a visible explanation. The desktop controller supports modern and older known first-contact formats and uses the centered shared safety alert for trust prompts. Background legacy capability queries no longer request a Windows console. Native Windows acceptance against the reported legacy RSA host and confirmation that no windows flash remain unverified. Proxy and jump host flows are unchanged.

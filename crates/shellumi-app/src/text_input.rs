@@ -1017,6 +1017,11 @@ impl TextInput {
         self
     }
 
+    #[cfg(feature = "monitoring-acceptance")]
+    pub(crate) fn painted_bounds(&self) -> Bounds<Pixels> {
+        self.last_bounds.expect("input must be painted")
+    }
+
     pub(crate) fn otp(mut self) -> Self {
         self.variant = TextInputVariant::Otp;
         self.masked()

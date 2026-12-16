@@ -245,6 +245,8 @@ pub(crate) struct DiscoveryPanel {
     identity_query: String,
     identity_trigger_focus: [FocusHandle; 2],
     identity_trigger_bounds: gpui::ScrollHandle,
+    #[cfg(feature = "monitoring-acceptance")]
+    create_identity_bounds: gpui::ScrollHandle,
     identity_menu_scroll: gpui::ScrollHandle,
     busy: bool,
     source_expanded: bool,
@@ -380,6 +382,8 @@ impl DiscoveryPanel {
             identity_query: String::new(),
             identity_trigger_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             identity_trigger_bounds: gpui::ScrollHandle::new(),
+            #[cfg(feature = "monitoring-acceptance")]
+            create_identity_bounds: gpui::ScrollHandle::new(),
             identity_menu_scroll: gpui::ScrollHandle::new(),
             busy: false,
             source_expanded: true,
@@ -1420,6 +1424,7 @@ impl Shellumi {
                 panel.identity_trigger_focus[usize::from(windows)].focus(window);
             }
             IdentityChoice::Create => {
+                tracing::debug!(windows, "Opened inline discovery identity editor");
                 panel.issue = None;
                 let name = input(cx, "Identity name");
                 name.focus_handle(cx).focus(window);
@@ -1511,8 +1516,8 @@ impl Shellumi {
                 .collect::<Vec<_>>();
             options.sort_by_cached_key(|(_, name)| name.to_lowercase());
             let no_matches = options.is_empty();
-            options.push((IdentityChoice::Create, "Create identity…".into()));
-            let keyboard_options = options.iter().map(|(choice, _)| *choice).collect::<Vec<_>>();
+            let create_index = options.len();
+            let keyboard_options = options.iter().map(|(choice, _)| *choice).chain([IdentityChoice::Create]).collect::<Vec<_>>();
             let anchor = panel.identity_trigger_bounds.clone();
             let menu = div()
                 .id(("discovery-identity-menu", usize::from(windows)))
@@ -1548,7 +1553,9 @@ impl Shellumi {
                                 current.map_or(count - 1, |index| index.saturating_sub(1))
                             };
                             panel.identity_picker = Some((windows, Some(step)));
-                            panel.identity_menu_scroll.scroll_to_item(step + usize::from(no_matches));
+                            if step < create_index {
+                                panel.identity_menu_scroll.scroll_to_item(step);
+                            }
                         }
                         "enter" => {
                             let index = current.unwrap_or(0);
@@ -1574,7 +1581,7 @@ impl Shellumi {
             let mut list = div()
                 .id(("discovery-identity-options", usize::from(windows)))
                 .track_scroll(&panel.identity_menu_scroll)
-                .flex().flex_col().gap_0p5().min_h_0().max_h(px(190.0)).overflow_y_scroll();
+                .flex().flex_col().gap_0p5().min_h_0().max_h(px(160.0)).overflow_y_scroll();
             if no_matches {
                 list = list.child(div().px_2().py_1().text_xs()
                     .text_color(rgb(MacTheme::TEXT_SECONDARY)).child("No matching identities"));
@@ -1589,7 +1596,15 @@ impl Shellumi {
                         app.apply_discovery_identity_choice(id, windows, choice, window, cx);
                     })));
             }
-            menu.child(list)
+            // Keep the action reachable even when the vault fills the results viewport.
+            let create = combo_box_option(("discovery-identity-create", usize::from(windows)),
+                "Create identity…", highlight.flatten() == Some(create_index))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.apply_discovery_identity_choice(id, windows, IdentityChoice::Create, window, cx);
+                }));
+            #[cfg(feature = "monitoring-acceptance")]
+            let create = create.track_scroll(&panel.create_identity_bounds);
+            menu.child(list).child(create)
         });
         div()
             .flex()
@@ -1878,15 +1893,38 @@ impl Shellumi {
         } else if panel.provider == Provider::Proxmox {
             source = source.child(self.proxmox_sign_in_fields(panel, cx));
         } else {
-            source = source.child(div().max_w(px(1000.0)).child(
-                TextField::new("HTTPS management origin", panel.endpoint.clone()).required(true),
-            )).child(
-                div().flex().flex_wrap().max_w(px(1000.0)).gap_3()
-                    .child(div().flex_1().min_w(px(190.0)).child(TextField::new("Discovery username", panel.username.clone()).required(true)))
-                    .child(div().flex_1().min_w(px(190.0)).child(PasswordField::new("Discovery password", panel.secret.clone()).required(true))),
-            )
-                .child(div().text_xs().text_color(rgb(MacTheme::TEXT_SECONDARY))
-                    .child("Use an OS-trusted HTTPS certificate. Management credentials are not stored or assigned to VMs."));
+            source = source
+                .child(
+                    div().max_w(px(1000.0)).child(
+                        TextField::new("HTTPS management origin", panel.endpoint.clone())
+                            .required(true),
+                    ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .max_w(px(1000.0))
+                        .gap_3()
+                        .child(
+                            div().flex_1().min_w(px(190.0)).child(
+                                TextField::new("Discovery username", panel.username.clone())
+                                    .required(true),
+                            ),
+                        )
+                        .child(
+                            div().flex_1().min_w(px(190.0)).child(
+                                PasswordField::new("Discovery password", panel.secret.clone())
+                                    .required(true),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MacTheme::TEXT_SECONDARY))
+                        .child("Management credentials are not stored or assigned to VMs."),
+                );
         }
         if matches!(panel.provider, Provider::Esxi | Provider::Vcenter) && !panel.busy {
             let endpoint = panel.endpoint.read(cx).value();
@@ -1921,6 +1959,7 @@ impl Shellumi {
                                     endpoint,
                                     panel.unverified_management_endpoint.as_ref(),
                                 );
+                                panel.issue = None;
                                 panel.unverified_management_endpoint = (!target
                                     .skips_certificate_verification())
                                 .then(|| (panel.provider, endpoint.to_owned()));
@@ -3490,6 +3529,7 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
         .update(cx, |app, window, _| {
             app.identities = [(101, "Core network"), (102, "Branch network")]
                 .into_iter()
+                .chain((103..143).map(|id| (id, "Other network")))
                 .map(|(id, name)| SavedIdentity {
                     id,
                     name: name.into(),
@@ -3515,9 +3555,13 @@ pub fn verify_managed_discovery_panel(cx: &mut gpui::App) {
     })
     .unwrap();
     handle
-        .update(cx, |app, _, cx| {
+        .update(cx, |app, window, cx| {
             let panel = app.discovery_mut().unwrap();
             assert_eq!(panel.identity_picker, Some((false, None)));
+            let create = panel.create_identity_bounds.bounds();
+            let results = panel.identity_menu_scroll.bounds();
+            assert!(create.size.height > px(16.0) && create.top() >= results.bottom());
+            assert!(create.bottom() <= window.viewport_size().height);
             panel
                 .identity_search
                 .update(cx, |input, cx| input.set_value("core", cx));

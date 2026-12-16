@@ -1987,7 +1987,7 @@ impl Shellumi {
                     "Choose which verified logins become reusable identities.",
                 ))
                 .when(authorize_compare, |view| {
-                    view.child(div().flex().flex_wrap().items_center().gap_3().p_3().rounded_md()
+                    view.child(div().flex().flex_shrink_0().flex_wrap().items_center().gap_3().p_3().rounded_md()
                         .border_1().border_color(rgb(MacTheme::SEPARATOR)).bg(rgb(MacTheme::SURFACE))
                         .child(div().flex_1().min_w(px(240.0)).child(jumpserver_row_label(
                             if state.compare_otp_required { "Verify access to asset passwords" } else { "Compare passwords" }.into(),
@@ -1997,7 +1997,10 @@ impl Shellumi {
                                 "Compare authorized username and password pairs. Passwords are never displayed or retained by the review."
                             }.into(),
                         )))
-                        .when(state.compare_otp_required, |banner| banner.child(state.compare_otp.field("Password-access code")))
+                        .when(state.compare_otp_required, |banner| banner.child(
+                            div().w(px(208.0)).max_w_full().flex_shrink_0()
+                                .child(state.compare_otp.field("Password-access OTP"))
+                        ))
                         .child(AppButton::sized("jumpserver-compare-passwords",
                             if state.compare_otp_required { "Verify access" }
                             else if comparison.is_some() { "Compare again" }
@@ -2623,6 +2626,17 @@ pub(super) fn verify_jumpserver_geometry(cx: &mut App) {
                 "token switch must stay on one line: {bounds:?}"
             );
             state.release = Some(Release::V4);
+            state.source = Some(
+                Source::new(
+                    "https://jump.example",
+                    "",
+                    &SecretString::new("fixture".into()),
+                    false,
+                    false,
+                )
+                .unwrap(),
+            );
+            state.compare_otp_required = true;
             state.inventory = Some(Inventory {
                 assets: (0..20)
                     .map(|i| Asset {
@@ -2670,8 +2684,17 @@ pub(super) fn verify_jumpserver_geometry(cx: &mut App) {
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
             .unwrap();
         handle
-            .update(cx, |app, window, _| {
-                let probe = &app.jump_state_mut().unwrap().layout;
+            .update(cx, |app, window, cx| {
+                let state = app.jump_state_mut().unwrap();
+                if !assets {
+                    let bounds = state.compare_otp.input_bounds(cx);
+                    assert!(bounds.size.width > px(90.0) && bounds.size.height > px(10.0));
+                    assert!(
+                        bounds.right() <= window.viewport_size().width
+                            && bounds.bottom() <= state.layout.review_list.bounds().top()
+                    );
+                }
+                let probe = &state.layout;
                 let list = probe.review_list.bounds();
                 let [first, second] = probe.action.each_ref().map(gpui::ScrollHandle::bounds);
                 assert!(

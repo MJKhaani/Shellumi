@@ -9,6 +9,8 @@ mod azure;
 pub mod cdp;
 pub mod cloud_discovery;
 mod digitalocean;
+#[cfg(test)]
+mod discovery_tls_fixture;
 pub mod jumpserver;
 pub mod managed_discovery;
 pub mod proxmox_discovery;

@@ -749,68 +749,9 @@ mod tests {
 
     #[tokio::test]
     async fn untrusted_proxmox_tls_requires_a_single_explicit_attempt() {
-        use rustls::pki_types::{pem::PemObject as _, CertificateDer, PrivateKeyDer};
-        use std::io::{BufRead, BufReader, ErrorKind, Write};
-        let certificate = CertificateDer::from_pem_slice(include_bytes!(
-            "../../../shellumi-rdp/tests/fixtures/shared_tls/server.pem"
-        ))
-        .unwrap();
-        let key = PrivateKeyDer::from_pem_slice(include_bytes!(
-            "../../../shellumi-rdp/tests/fixtures/shared_tls/server-key.pem"
-        ))
-        .unwrap();
-        let config = std::sync::Arc::new(
-            rustls::ServerConfig::builder_with_provider(
-                rustls::crypto::ring::default_provider().into(),
-            )
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(vec![certificate], key)
-            .unwrap(),
-        );
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let endpoint = format!("https://{}", listener.local_addr().unwrap());
-        listener.set_nonblocking(true).unwrap();
-        let server = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(12);
-            for expects_http in [false, true, false] {
-                let stream = loop {
-                    match listener.accept() {
-                        Ok((stream, _)) => break stream,
-                        Err(error)
-                            if error.kind() == ErrorKind::WouldBlock
-                                && Instant::now() < deadline =>
-                        {
-                            std::thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(error) => panic!("TLS fixture accept: {error}"),
-                    }
-                };
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                stream
-                    .set_write_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let session = rustls::ServerConnection::new(config.clone()).unwrap();
-                let mut tls = rustls::StreamOwned::new(session, stream);
-                let mut reader = BufReader::new(&mut tls);
-                let mut first = String::new();
-                let result = reader.read_line(&mut first);
-                if !expects_http {
-                    match result {
-                        Ok(0) => (),
-                        Err(error) => assert!(!matches!(
-                            error.kind(),
-                            ErrorKind::TimedOut | ErrorKind::WouldBlock
-                        )),
-                        Ok(_) => panic!("unverified peer received HTTP bytes"),
-                    }
-                    continue;
-                }
-                assert!(result.unwrap() > 0);
+        use std::io::{BufRead, Write};
+        let (endpoint, server) =
+            crate::infrastructure::discovery_tls_fixture::serve(|first, mut reader| {
                 assert!(first.starts_with("GET /api2/json/cluster/resources?type=vm "));
                 let mut authorized = false;
                 loop {
@@ -825,6 +766,7 @@ mod tests {
                 }
                 assert!(authorized);
                 let body = r#"{"data":[]}"#;
+                let tls = reader.into_inner();
                 write!(
                     tls,
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -832,8 +774,7 @@ mod tests {
                 )
                 .unwrap();
                 tls.flush().unwrap();
-            }
-        });
+            });
         for verification in [
             CertificateVerification::Required,
             CertificateVerification::SkipForAttempt,
