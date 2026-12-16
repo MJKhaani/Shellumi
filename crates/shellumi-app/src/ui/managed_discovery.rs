@@ -1742,8 +1742,12 @@ impl Shellumi {
                     usize::from(has_preview),
                 ),
             )
-            .when(!has_preview, |body| body.flex_1().overflow_y_scroll())
-            .when(has_preview, |body| body.flex_shrink_0())
+            .when(!has_preview || panel.identity_draft.is_some(), |body| {
+                body.flex_1().overflow_y_scroll()
+            })
+            .when(has_preview && panel.identity_draft.is_none(), |body| {
+                body.flex_shrink_0()
+            })
             .when(!has_preview, |body| {
                 body.child(managed_discovery_title(panel, false))
             })
@@ -2287,7 +2291,9 @@ impl Shellumi {
             }
             return container;
         }
-        if has_preview {
+        // While editing, reserve the results viewport for the draft and any
+        // validation errors. The rows and their selections stay in the panel.
+        if has_preview && panel.identity_draft.is_none() {
             if let Some(summary) = &panel.cdp_layer_summary {
                 container = container.child(notice_card(NoticeKind::Info, None, summary.clone()));
             }

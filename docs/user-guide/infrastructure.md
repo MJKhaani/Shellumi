@@ -89,7 +89,9 @@ in the command palette opens the same view. The two stages are **Connect** and
 **Review & import**. **Change source** returns to the cards. For CDP, enter one switch IP
 and use the searchable **SSH identity** combo box to select a compatible vault
 identity or choose **Create identity…** below the scrollable results. You can
-create one without searching first. VM import identities use the same picker. If the switch refuses an SSH
+create one without searching first. VM import identities use the same picker.
+During review, the identity form temporarily replaces the results. Create or
+cancel to return to the same selection. If the switch refuses an SSH
 exec request, Shellumi retries once using a normal Cisco CLI session on the
 same switch. It disables paging for that session only and runs the same CDP
 read. Discovery reports host-key, authentication, algorithm, and channel
