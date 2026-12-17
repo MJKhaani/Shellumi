@@ -1932,11 +1932,39 @@ impl SetupWizardView {
 
     fn render_review_and_finish(&self, _cx: &mut Context<Self>) -> Div {
         let default_ok = self.inventory.has_valid_default_vault();
-        let sync_label = if self.sync_default_opt_in && self.checkpoint_google_connected() {
-            "Enabled (Default Vault)"
-        } else {
-            "Disabled (Local-only)"
-        };
+        let sync_enabled = self.sync_default_opt_in && self.checkpoint_google_connected();
+        let vaults = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(Self::review_row(
+                "Default vault",
+                if default_ok {
+                    "Encrypted and verified"
+                } else {
+                    "Pending verification"
+                },
+            ))
+            .child(Self::review_row(
+                "Recovery code",
+                if self.controller.recovery_confirmed {
+                    "Confirmed"
+                } else {
+                    "Not confirmed"
+                },
+            ))
+            .child(Self::review_row(
+                "Google Drive sync",
+                if sync_enabled {
+                    "On for default vault"
+                } else {
+                    "Off · Local only"
+                },
+            ))
+            .child(Self::review_row(
+                "Total vaults",
+                self.inventory.vaults.len().to_string(),
+            ));
 
         div()
             .w_full()
@@ -1949,44 +1977,38 @@ impl SetupWizardView {
                     .text_2xl()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(MacTheme::TEXT_PRIMARY))
-                    .child("Ready to launch Shellumi"),
+                    .child(if default_ok {
+                        "Ready to launch Shellumi"
+                    } else {
+                        "Review your setup"
+                    }),
             )
-            .child(
-                div()
-                    .w_full()
-                    .p_4()
-                    .rounded_md()
-                    .bg(rgb(MacTheme::WINDOW_BG))
-                    .border_1()
-                    .border_color(rgb(MacTheme::SEPARATOR))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(rgb(MacTheme::TEXT_SECONDARY))
-                    .child(format!(
-                        "Default Vault: {}",
-                        if default_ok {
-                            "Encrypted & Verified"
-                        } else {
-                            "Pending verification"
-                        }
-                    ))
-                    .child(format!(
-                        "Recovery Code: {}",
-                        if self.controller.recovery_confirmed {
-                            "Confirmed"
-                        } else {
-                            "Not confirmed"
-                        }
-                    ))
-                    .child(format!("Google Drive Sync: {sync_label}"))
-                    .child(format!("Total Vaults: {}", self.inventory.vaults.len()))
-                    .child(self.appearance_summary()),
-            )
+            .child(shellumi_ui::theme::card(vaults))
+            .child(self.appearance_summary())
             .when_some(self.ssh_review_error(), |page, error| {
                 page.child(notice_card(NoticeKind::Warning, None, error))
             })
+    }
+
+    fn review_row(label: &'static str, value: impl Into<SharedString>) -> Div {
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(shellumi_ui::theme::caption(label))
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w_full()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(MacTheme::TEXT_PRIMARY))
+                    .child(value.into()),
+            )
     }
 
     fn choice_card(

@@ -23,6 +23,18 @@ pub(super) struct Choices {
 }
 
 impl Choices {
+    fn review_rows(self) -> [(&'static str, &'static str); 6] {
+        let state = |enabled: bool| if enabled { "On" } else { "Off" };
+        [
+            ("Application theme", self.scheme.label()),
+            ("Terminal style", self.terminal.label()),
+            ("Legacy SSH compatibility", state(self.legacy_ssh)),
+            ("Terminal resources", state(self.terminal_resources)),
+            ("Host reachability (ICMP)", state(self.host_reachability)),
+            ("Automatic host logos", state(self.host_logo_detection)),
+        ]
+    }
+
     fn changes_from(self, initial: Self) -> SetupAppearanceChanges {
         SetupAppearanceChanges {
             scheme: (self.scheme != initial.scheme).then_some(self.scheme),
@@ -166,27 +178,19 @@ impl SetupWizardView {
         matches!(self.appearance, AppearanceState::Loading)
     }
 
-    pub(super) fn appearance_summary(&self) -> String {
-        match self.appearance {
-            AppearanceState::Ready { draft, .. } => format!(
-                "{} · {} · Legacy SSH {} · Resource graphs {} · ICMP {} · Auto logos {}",
-                draft.scheme.label(),
-                draft.terminal.label(),
-                if draft.legacy_ssh { "on" } else { "off" },
-                if draft.terminal_resources {
-                    "on"
-                } else {
-                    "off"
-                },
-                if draft.host_reachability { "on" } else { "off" },
-                if draft.host_logo_detection {
-                    "on"
-                } else {
-                    "off"
-                }
-            ),
-            _ => "Keep current appearance and connection defaults".into(),
-        }
+    pub(super) fn appearance_summary(&self) -> Div {
+        let AppearanceState::Ready { draft, .. } = self.appearance else {
+            return shellumi_ui::theme::caption(
+                "Current appearance and connection settings will be kept.",
+            );
+        };
+        let rows = div().flex().flex_col().gap_2().children(
+            draft
+                .review_rows()
+                .into_iter()
+                .map(|(label, value)| Self::review_row(label, value)),
+        );
+        shellumi_ui::theme::card(rows)
     }
 
     fn monitoring_toggle(
@@ -484,6 +488,29 @@ fn theme_preview(scheme: AppScheme) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finish_shows_independent_theme_choices_and_connection_settings() {
+        let choices = Choices {
+            scheme: AppScheme::Midnight,
+            terminal: TerminalTheme::SolarizedLight,
+            legacy_ssh: false,
+            terminal_resources: true,
+            host_reachability: false,
+            host_logo_detection: true,
+        };
+        assert_eq!(
+            choices.review_rows().map(|(_, value)| value),
+            [
+                AppScheme::Midnight.label(),
+                TerminalTheme::SolarizedLight.label(),
+                "Off",
+                "On",
+                "Off",
+                "On"
+            ]
+        );
+    }
 
     #[test]
     fn only_modified_wizard_fields_become_device_changes() {

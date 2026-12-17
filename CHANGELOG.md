@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Show setup choices in themed rows on the Finish page, with separate application and terminal theme names.
+
 ## 0.0.6-alpha — current release series
 
 - Release the vault registry lock explicitly between registrations during multi-vault setup on Linux.

@@ -8,6 +8,13 @@ This document is the **canonical defect register** for Shellumi (baseline `72442
 
 ---
 
+## Setup Finish page typography
+
+The final summary used small secondary text for both labels and values.
+The wizard now groups the settings into themed cards and uses primary text
+for the values. Native visual acceptance across themes and DPI settings is
+NOT TESTED.
+
 ## Windows DigitalOcean pagination fixture
 
 The loopback test could fail with Winsock 10035 before the client sent its

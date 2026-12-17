@@ -175,7 +175,7 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
     assert!(!saved.host_logo_detection_enabled);
     assert_eq!(saved.terminal_theme, TerminalTheme::SolarizedLight);
     handle
-        .update(cx, |view, window, cx| {
+        .update(cx, |view, _, cx| {
             view.reset_connection_options();
             assert_eq!(
                 view.setup_appearance_changes(),
@@ -188,6 +188,18 @@ pub fn verify_monitoring_wizard(cx: &mut App) {
             );
             view.scan_wizard_ssh_keys(cx);
             assert_eq!(view.controller.current_page, WizardPage::ReviewAndFinish);
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .update(cx, |view, window, cx| {
+            assert_eq!(view.wizard_preview_scheme(), AppScheme::Midnight);
+            assert_eq!(
+                view.setup_appearance_changes().terminal,
+                Some(TerminalTheme::SolarizedLight)
+            );
             assert!(view.controller.go_back());
             assert_eq!(view.controller.current_page, WizardPage::ConnectionOptions);
             assert!(view.controller.go_back());

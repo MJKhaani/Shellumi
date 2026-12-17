@@ -53,6 +53,13 @@ The wizard skips **SSH Keys** if none need a decision. Once the default personal
 
 Shellumi never automatically stores discovered files, reads agent-only keys into the vault, or copies private keys into team vaults through this review.
 
+## 6. Review and launch
+
+The **Finish** page uses your application theme. Review vault and recovery status,
+Google Drive sync, and the vault count. The second card lists the application
+theme, terminal style, and connection options separately. Use **Back** to
+change a choice, then choose **Launch Shellumi** once the default vault is verified.
+
 ## Next Steps
 
 - Follow the [Quick Start Guide](quick-start.md) to add your first SSH host and open a terminal.
