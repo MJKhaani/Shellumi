@@ -15,6 +15,13 @@ The wizard now groups the settings into themed cards and uses primary text
 for the values. Native visual acceptance across themes and DPI settings is
 NOT TESTED.
 
+## Interface motion visibility
+
+Short opacity changes could be hard to see. Navigation now has a growing
+selection marker, and inspectors and selected dialogs enter with a short
+slide. Native visual checks at different refresh rates and display scales
+are NOT TESTED.
+
 ## Windows DigitalOcean pagination fixture
 
 The loopback test could fail with Winsock 10035 before the client sent its

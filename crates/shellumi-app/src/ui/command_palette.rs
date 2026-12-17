@@ -371,7 +371,7 @@ impl Shellumi {
             modal_box,
             "palette-entrance",
             self.desktop.preferences.animations_enabled,
-            shellumi_ui::motion::Entrance::Popover,
+            shellumi_ui::motion::Entrance::Dialog,
         ))
     }
 }

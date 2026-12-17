@@ -540,6 +540,11 @@ impl Shellumi {
             }
         }
 
-        overlay.child(modal_box)
+        overlay.child(shellumi_ui::motion::enter(
+            modal_box,
+            "diagnostics-dialog-entrance",
+            self.desktop.preferences.animations_enabled,
+            shellumi_ui::motion::Entrance::Dialog,
+        ))
     }
 }

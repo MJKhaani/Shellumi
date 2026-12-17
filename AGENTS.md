@@ -100,6 +100,7 @@ When finishing any task or increment, always report:
 
 ## 7. UI architecture enforcement (incremental migration)
 
+- Before adding or changing interface motion, read the [GPUI animation guide](docs/development/gpui-animation.md). Reuse `shellumi_ui::motion` and respect the Interface animations preference.
 - Keep the shared presentation layer in `shellumi-ui`; it may depend on GPUI, never the application, storage, vaults or protocol crates. Domain crates must not depend on GPUI or the UI crate.
 - Reuse shared controls for ordinary actions, form fields, status indicators, popovers, alerts and inspectors. Do not add alternate implementations in app compatibility modules. Use raw GPUI layout elements only for composition or justified specialized rendering.
 - Semantic theme tokens and shared geometry are authoritative. New literal feature styling and direct native platform checks in ordinary views require a documented exception; migrate legacy occurrences when touching those features.

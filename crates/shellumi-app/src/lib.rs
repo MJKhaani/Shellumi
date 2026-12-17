@@ -3189,6 +3189,7 @@ impl Shellumi {
                         gpui::SharedString::from(format!("rail-active-{page}")),
                         self.desktop.preferences.animations_enabled,
                         rgb(MacTheme::SURFACE_ACTIVE).into(),
+                        shellumi_ui::motion::SelectionEdge::Leading,
                     )
                 } else {
                     item.into_any_element()
@@ -3330,6 +3331,7 @@ impl Shellumi {
                     gpui::SharedString::from(format!("nav-active-{page}")),
                     self.desktop.preferences.animations_enabled,
                     rgb(MacTheme::SURFACE_ACTIVE).into(),
+                    shellumi_ui::motion::SelectionEdge::Leading,
                 )
             } else {
                 item.into_any_element()
@@ -3957,6 +3959,7 @@ impl Shellumi {
                     ("topbar-tab-active", tab_id),
                     self.desktop.preferences.animations_enabled,
                     rgb(MacTheme::SURFACE_ACTIVE).into(),
+                    shellumi_ui::motion::SelectionEdge::Bottom,
                 )
             } else {
                 tab_item.into_any_element()

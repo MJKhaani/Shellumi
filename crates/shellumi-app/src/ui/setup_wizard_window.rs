@@ -1182,6 +1182,7 @@ impl SetupWizardView {
                     toggle_switch(
                         "vault-remember-keychain",
                         self.remember_in_keychain,
+                        self.interface_animations,
                         "Remember unlock key in OS Keychain",
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1259,7 +1260,7 @@ impl SetupWizardView {
                     toggle_switch(
                         "recovery-confirm-toggle",
                         self.controller.recovery_confirmed,
-                        "I have saved my recovery code in a safe place.",
+                        false, "I have saved my recovery code in a safe place.",
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.controller.recovery_confirmed = !this.controller.recovery_confirmed;
@@ -1273,7 +1274,7 @@ impl SetupWizardView {
             )
             .when(self.cached_google_connected && matches!(self.controller.route, OnboardingRoute::Fresh | OnboardingRoute::InterruptedRestore | OnboardingRoute::InterruptedCreation), |d| {
                 d.child(toggle_switch("google-sync-after-recovery", self.sync_default_opt_in,
-                    "Keep this vault synchronized with Google Drive")
+                    self.interface_animations, "Keep this vault synchronized with Google Drive")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.sync_default_opt_in = !this.sync_default_opt_in;
                         cx.notify();
@@ -1613,7 +1614,7 @@ impl SetupWizardView {
                         toggle_switch(
                             "google-sync-opt-in",
                             self.sync_default_opt_in,
-                            "Enable encrypted Google Drive sync for Default Vault",
+                            self.interface_animations, "Enable encrypted Google Drive sync for Default Vault",
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.sync_default_opt_in = !this.sync_default_opt_in;
@@ -2530,7 +2531,17 @@ impl SetupWizardView {
             self.render_page_body(cx),
             page.title(),
             self.interface_animations
-                && matches!(page, WizardPage::FreshWelcome | WizardPage::Appearance),
+                && matches!(
+                    page,
+                    WizardPage::FreshWelcome
+                        | WizardPage::GoogleDrive
+                        | WizardPage::CloudRestore
+                        | WizardPage::AdditionalVaults
+                        | WizardPage::Appearance
+                        | WizardPage::ConnectionOptions
+                        | WizardPage::SshKeyReview
+                        | WizardPage::ReviewAndFinish
+                ),
             shellumi_ui::motion::Entrance::Wizard,
         );
         let mut content_col = div()

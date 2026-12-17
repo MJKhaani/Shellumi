@@ -276,6 +276,7 @@ pub fn validation_message(message: impl Into<SharedString>) -> Div {
 pub fn toggle_switch(
     id: impl Into<ElementId>,
     enabled: bool,
+    animate: bool,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
     let contrast_label = switch_label(label).flex_1();
@@ -289,13 +290,14 @@ pub fn toggle_switch(
         .justify_between()
         .py_1()
         .child(contrast_label)
-        .child(switch_indicator(enabled))
+        .child(switch_indicator(enabled, animate))
 }
 
 /// An inline switch with its label beside it, for bounded forms.
 pub fn inline_toggle_switch(
     id: impl Into<ElementId>,
     enabled: bool,
+    animate: bool,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
     let mut row = div()
@@ -308,7 +310,7 @@ pub fn inline_toggle_switch(
         .gap_2()
         .py_1()
         .cursor_pointer()
-        .child(switch_indicator(enabled))
+        .child(switch_indicator(enabled, animate))
         // Measure the label as one line even during an intrinsic-size layout pass.
         .child(switch_label(label).whitespace_nowrap().overflow_hidden());
     row.style().align_self = Some(gpui::AlignSelf::FlexStart);
@@ -323,13 +325,48 @@ fn switch_label(label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
-fn switch_indicator(enabled: bool) -> Div {
+#[derive(IntoElement)]
+struct SwitchThumb(bool);
+
+impl RenderOnce for SwitchThumb {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        use crate::motion::ThumbMotion;
+        use std::{cell::Cell, time::Instant};
+
+        let now = Instant::now();
+        // The parent control's ElementId scopes this state to a single switch.
+        let state = window.use_keyed_state("switch-thumb", cx, |_, _| {
+            Cell::new(ThumbMotion::new(self.0, now))
+        });
+        let mut travel = state.read(cx).get();
+        let (position, running) = travel.advance(self.0, now);
+        state.read(cx).set(travel);
+        if running {
+            window.request_animation_frame();
+        }
+        switch_thumb(position)
+    }
+}
+
+fn switch_thumb(position: f32) -> Div {
+    div()
+        .size(px(18.0))
+        .rounded_full()
+        .bg(rgb(0xffffff))
+        .ml(px(2.0 + 16.0 * position))
+}
+
+fn switch_indicator(enabled: bool, animate: bool) -> Div {
     let bg_color = if enabled {
         crate::theme::accent_blue()
     } else {
         rgb(ShellumiTheme::SEPARATOR)
     };
-    let circle_margin = if enabled { px(18.0) } else { px(2.0) };
+    let thumb = if animate {
+        SwitchThumb(enabled).into_any_element()
+    } else {
+        switch_thumb(if enabled { 1.0 } else { 0.0 }).into_any_element()
+    };
     div()
         .w(px(38.0))
         .h(px(22.0))
@@ -338,14 +375,7 @@ fn switch_indicator(enabled: bool) -> Div {
         .bg(bg_color)
         .flex()
         .items_center()
-        .child(
-            div()
-                .w(px(18.0))
-                .h(px(18.0))
-                .rounded_full()
-                .bg(rgb(0xffffff))
-                .ml(circle_margin),
-        )
+        .child(thumb)
 }
 
 /// A wrapping checkbox for explicit confirmation (including destructive actions).

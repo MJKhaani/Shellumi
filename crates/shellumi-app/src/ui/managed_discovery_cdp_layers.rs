@@ -653,7 +653,7 @@ impl Shellumi {
                         )
                         .when(row.selectable(), |element| {
                             element.child(
-                                toggle_switch(("cdp-layer-key", index), row.approved, label)
+                                toggle_switch(("cdp-layer-key", index), row.approved, false, label)
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         let Some(run) = app
                                             .discovery_mut()

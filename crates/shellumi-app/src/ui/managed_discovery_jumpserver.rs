@@ -349,6 +349,14 @@ struct LayoutProbe {
 }
 
 impl State {
+    pub(super) fn step(&self) -> usize {
+        if self.reviewing_assets {
+            2
+        } else {
+            usize::from(self.inventory.is_some())
+        }
+    }
+
     #[cfg(feature = "monitoring-acceptance")]
     pub(super) fn login_code_bounds(&self) -> gpui::Bounds<gpui::Pixels> {
         self.layout.login_otp.bounds()
@@ -408,10 +416,11 @@ impl State {
         counts
     }
 
-    fn auth_mode_switch(&self) -> gpui::Stateful<Div> {
+    fn auth_mode_switch(&self, animate: bool) -> gpui::Stateful<Div> {
         let control = inline_toggle_switch(
             "jumpserver-use-token",
             self.use_token,
+            animate,
             "Use an API token instead",
         );
         #[cfg(feature = "monitoring-acceptance")]
@@ -1484,31 +1493,38 @@ impl Shellumi {
                                 .flex_col()
                                 .items_start()
                                 .gap_2()
-                                .child(state.auth_mode_switch().on_click(cx.listener(
-                                    |app, _, _, cx| {
-                                        let Some(panel) =
-                                            app.discovery_mut().filter(|panel| !panel.busy)
-                                        else {
-                                            return;
-                                        };
-                                        let Some(state) = panel
-                                            .jumpserver
-                                            .as_mut()
-                                            .filter(|state| state.login_challenge.is_none())
-                                        else {
-                                            return;
-                                        };
-                                        state.use_token = !state.use_token;
-                                        state.tls_exception = None;
-                                        panel.secret.update(cx, |input, cx| input.clear_secret(cx));
-                                        cx.notify();
-                                    },
-                                )))
+                                .child(
+                                    state
+                                        .auth_mode_switch(
+                                            self.desktop.preferences.animations_enabled,
+                                        )
+                                        .on_click(cx.listener(|app, _, _, cx| {
+                                            let Some(panel) =
+                                                app.discovery_mut().filter(|panel| !panel.busy)
+                                            else {
+                                                return;
+                                            };
+                                            let Some(state) = panel
+                                                .jumpserver
+                                                .as_mut()
+                                                .filter(|state| state.login_challenge.is_none())
+                                            else {
+                                                return;
+                                            };
+                                            state.use_token = !state.use_token;
+                                            state.tls_exception = None;
+                                            panel
+                                                .secret
+                                                .update(cx, |input, cx| input.clear_secret(cx));
+                                            cx.notify();
+                                        })),
+                                )
                                 .when(state.use_token, |row| {
                                     row.child(
                                         inline_toggle_switch(
                                             "jumpserver-private-token",
                                             state.private_token,
+                                            self.desktop.preferences.animations_enabled,
                                             "Use private token instead of Bearer",
                                         )
                                         .on_click(
@@ -1524,6 +1540,7 @@ impl Shellumi {
                                         inline_toggle_switch(
                                             "jumpserver-skip-tls",
                                             not_verified,
+                                            false,
                                             "Skip TLS verification once",
                                         )
                                         .on_click(
@@ -1810,13 +1827,7 @@ impl Shellumi {
             .child(
                 shellumi_ui::components::inventory_toolbar::inventory_progress_steps(
                     &["Connect", "Credentials", "Assets"],
-                    if state.reviewing_assets {
-                        2
-                    } else if state.inventory.is_some() {
-                        1
-                    } else {
-                        0
-                    },
+                    state.step(),
                 ),
             );
         if let Some(error) = &panel.issue {
@@ -2560,6 +2571,7 @@ impl Shellumi {
                 inline_toggle_switch(
                     "jumpserver-ask-password",
                     state.ask.contains(&id),
+                    self.desktop.preferences.animations_enabled,
                     "Ask when connecting for this account",
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {

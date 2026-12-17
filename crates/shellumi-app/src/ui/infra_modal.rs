@@ -180,7 +180,25 @@ impl Shellumi {
             }
         }
 
-        page.child(header).child(content)
+        // Only tab, provider and step changes start a new transition. Keep
+        // the header, focus handles and in-progress form edits steady.
+        let id = match modal.active_tab {
+            InfraModalTab::Managed => modal.managed.as_ref().map_or_else(
+                || gpui::ElementId::from("discovery-sources"),
+                |panel| panel.motion_id(),
+            ),
+            InfraModalTab::Providers => modal.cloud.as_ref().map_or_else(
+                || gpui::ElementId::from("cloud-sources"),
+                |panel| panel.motion_id(),
+            ),
+            InfraModalTab::Ansible => gpui::ElementId::from("discovery-ansible"),
+        };
+        page.child(header).child(shellumi_ui::motion::enter(
+            content,
+            id,
+            self.desktop.preferences.animations_enabled,
+            shellumi_ui::motion::Entrance::Section,
+        ))
     }
 }
 

@@ -614,6 +614,11 @@ impl Shellumi {
             );
         modal_box = modal_box.child(actions);
 
-        overlay.child(modal_box)
+        overlay.child(shellumi_ui::motion::enter(
+            modal_box,
+            "batch-dialog-entrance",
+            self.desktop.preferences.animations_enabled,
+            shellumi_ui::motion::Entrance::Dialog,
+        ))
     }
 }

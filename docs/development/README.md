@@ -10,6 +10,7 @@ Build, coding, migration, logging, testing, packaging, and release procedures fo
 | :--- | :--- |
 | [**Environment Setup**](environment-setup.md) | Rust toolchain and OS system dependencies (macOS, Linux, Windows) |
 | [**Coding Standards**](coding-standards.md) | Rust 2021 rules, formatting, Clippy `-D warnings`, and decoupling |
+| [**GPUI Animation**](gpui-animation.md) | Shared motion helpers, element identity, accessibility, interruption and verification |
 | [**Build and Run**](build-and-run.md) | Building debug/release binaries and running desktop & CLI locally |
 | [**Database Migrations**](database-migrations.md) | Turso Schema 32 rules, idempotent `ALTER TABLE`, and rollback tests |
 | [**Logging**](logging.md) | Structured `tracing` logging, `SHELLUMI_LOG`, and secret redaction |

@@ -280,6 +280,17 @@ fn input(cx: &mut Context<Shellumi>, placeholder: &'static str) -> Entity<TextIn
 }
 
 impl DiscoveryPanel {
+    pub(super) fn motion_id(&self) -> gpui::ElementId {
+        if !self.source_selected {
+            return "discovery-sources".into();
+        }
+        let step = self.jumpserver.as_ref().map_or_else(
+            || usize::from(!self.rows.is_empty()),
+            jumpserver::State::step,
+        );
+        (self.provider.key(), step).into()
+    }
+
     pub(super) fn new(scope: VaultScope, cx: &mut Context<Shellumi>) -> Self {
         let endpoint = input(cx, "192.0.2.10 or https://management.example");
         let filter = input(cx, "Filter name, address, or OS");
@@ -1871,7 +1882,7 @@ impl Shellumi {
                         ),
                 )
                 .child(
-                    toggle_switch("discovery-preview-hops", panel.recursive, "Multi-hop")
+                    toggle_switch("discovery-preview-hops", panel.recursive, self.desktop.preferences.animations_enabled, "Multi-hop")
                         .w(px(130.0))
                         .when(enabled, |control| {
                             control.on_click(cx.listener(|app, _, _, cx| {

@@ -2,6 +2,8 @@
 
 ## Unreleased — next-release
 
+- Add short transitions to navigation, inspectors, dialogs, setup steps and switches. Interface animations can be turned off in Settings → Appearance.
+
 - Show setup choices in themed rows on the Finish page, with separate application and terminal theme names.
 
 ## 0.0.6-alpha — current release series

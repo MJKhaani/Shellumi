@@ -59,7 +59,7 @@ In Settings → Synchronization → Google Drive, select Connect / Reauthenticat
 
 Appearance → Color scheme offers Follow system (default for new setups), Graphite Dark, Light, and Midnight Blue. The preference is device-wide and saved separately from vault settings. The terminal palette remains independent. Legacy literal styling and platform chrome still require native visual/contrast acceptance; NOT TESTED.
 
-Interface animations are on by default. Inventory sections briefly fade in when you navigate to them; changes to a search or filter do not restart the transition. Turning off **Interface animations** in Appearance removes the transition. Live terminal, replay, SFTP and remote-desktop canvases do not animate.
+**Settings → Appearance → Interface animations** is on by default. Open the Command Palette to see it rise into place, switch sidebar sections to see the active marker grow, or open an inspector to see it slide in. Settings categories and Discovery steps fade in without replaying on each search or filter change. Ordinary switches glide when toggled. Turn this setting off for instant changes. Trust confirmations and live terminal, replay, SFTP and remote-desktop canvases stay steady.
 
 Button styling uses explicit foreground/background pairs for primary, secondary, danger, ghost, selected and disabled controls. Hover and pressed states keep their matching foreground colors. The shared buttons, Overview, Hosts toolbar and terminal toolbars use this palette. Native keyboard and visual acceptance remains pending.
 

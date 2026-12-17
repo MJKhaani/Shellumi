@@ -47,6 +47,13 @@ focus wiring, and side effects; `shellumi-ui` provides styling and a shared
 keyboard navigation helper. Use a combo box instead for long or searchable
 lists.
 
+The [shared motion module](../development/gpui-animation.md) owns timings,
+easing, selection accents and switch travel. App renderers choose the transition
+identity and pass the device preference. Settings and Discovery animate their
+content separately from the surrounding navigation. The shell reserves final
+layout space for incoming inspectors and dialogs. Live session canvases are
+excluded from route entrances.
+
 The unified Inspector scopes compact density to its own rendering subtree.
 Shared button, field, and combo metrics retain their standard size outside
 that scope. Disclosures and compact segmented controls do not change draft

@@ -274,7 +274,7 @@ impl Shellumi {
                     ))
                     .child(row(
                         "Interface animations",
-                        "Use subtle transitions in menus, panels, and status indicators. Turn off to reduce motion.".into(),
+                        "Animate navigation, panels, and switches. Turn off for instant changes.".into(),
                         button("interface-animations-toggle", if prefs.animations_enabled {
                             "On"
                         } else {
@@ -731,14 +731,18 @@ impl Shellumi {
                             segmented_control::{segment, segmented_group, SegmentSize},
                         };
                         let automatic = automatic_interval.is_some();
-                        let toggle =
-                            toggle_switch("drive-auto-toggle", automatic, "Automatic sync")
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.set_drive_auto_sync(
-                                        (!automatic).then_some(DRIVE_AUTO_SYNC_DEFAULT_MINUTES),
-                                        cx,
-                                    );
-                                }));
+                        let toggle = toggle_switch(
+                            "drive-auto-toggle",
+                            automatic,
+                            self.desktop.preferences.animations_enabled,
+                            "Automatic sync",
+                        )
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.set_drive_auto_sync(
+                                (!automatic).then_some(DRIVE_AUTO_SYNC_DEFAULT_MINUTES),
+                                cx,
+                            );
+                        }));
                         let mut card = panel().flex().flex_col().gap_3().child(toggle)
                             .child(muted("Syncs in the background at startup once this vault is unlocked, then at the selected interval while Shellumi is open. This setting is for this vault on this device."));
                         if let Some(selected) = automatic_interval {
@@ -856,7 +860,15 @@ impl Shellumi {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(content);
+            .child(shellumi_ui::motion::enter(
+                content,
+                (
+                    gpui::ElementId::from("settings-section"),
+                    gpui::SharedString::from(self.desktop.settings_section),
+                ),
+                prefs.animations_enabled,
+                shellumi_ui::motion::Entrance::Section,
+            ));
 
         div()
             .flex_1()

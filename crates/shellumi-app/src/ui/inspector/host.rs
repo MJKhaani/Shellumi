@@ -631,7 +631,7 @@ impl Shellumi {
                     crate::ui::components::toggle_switch(
                         "winrm-allow-tls-exception",
                         exception,
-                        "Allow skipping TLS verification",
+                        false, "Allow skipping TLS verification",
                     ).on_click(cx.listener(move |app, _, _, cx| {
                         app.apply_host_edit(draft_gen, crate::HostEditEvent::ToggleWinRmTlsException, cx);
                     })),
@@ -720,7 +720,7 @@ impl Shellumi {
                         crate::ui::components::toggle_switch(
                             "ssh-separate-terminal-monitor",
                             separate,
-                            "Use separate SSH connection for terminal monitoring",
+                            self.desktop.preferences.animations_enabled, "Use separate SSH connection for terminal monitoring",
                         )
                         .cursor_pointer()
                         .on_click(cx.listener(move |app, _, _, cx| {
@@ -744,7 +744,7 @@ impl Shellumi {
                         crate::ui::components::toggle_switch(
                             "ssh-legacy-rsa-host-key",
                             enabled,
-                            "Allow legacy RSA host signatures",
+                            false, "Allow legacy RSA host signatures",
                         )
                         .cursor_pointer()
                         .on_click(cx.listener(move |app, _, _, cx| {
@@ -1724,11 +1724,16 @@ impl Shellumi {
                     .child(depth_row),
             )
             .child(
-                crate::ui::components::toggle_switch("rd-view-only-toggle", view_only, "View Only")
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.apply_host_edit(draft_gen, crate::HostEditEvent::ToggleRdViewOnly, cx);
-                    })),
+                crate::ui::components::toggle_switch(
+                    "rd-view-only-toggle",
+                    view_only,
+                    self.desktop.preferences.animations_enabled,
+                    "View Only",
+                )
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.apply_host_edit(draft_gen, crate::HostEditEvent::ToggleRdViewOnly, cx);
+                })),
             );
 
         if proto == ConnectionProtocol::Rdp {
@@ -1737,6 +1742,7 @@ impl Shellumi {
                     crate::ui::components::toggle_switch(
                         "rd-tls-strict-toggle",
                         tls_strict,
+                        false,
                         "Strict TLS / NLA Verification",
                     )
                     .cursor_pointer()
@@ -1748,6 +1754,7 @@ impl Shellumi {
                     crate::ui::components::toggle_switch(
                         "rd-audio-toggle",
                         enable_audio,
+                        self.desktop.preferences.animations_enabled,
                         "Audio Redirection",
                     )
                     .cursor_pointer()
@@ -1759,6 +1766,7 @@ impl Shellumi {
                     crate::ui::components::toggle_switch(
                         "rd-mic-toggle",
                         enable_microphone,
+                        self.desktop.preferences.animations_enabled,
                         "Microphone Redirection",
                     )
                     .cursor_pointer()

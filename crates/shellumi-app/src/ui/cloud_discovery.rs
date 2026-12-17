@@ -244,6 +244,10 @@ fn masked(cx: &mut Context<Shellumi>, name: &'static str) -> Entity<TextInput> {
 }
 
 impl CloudPanel {
+    pub(super) fn motion_id(&self) -> gpui::ElementId {
+        (self.provider.name(), usize::from(self.result.is_some())).into()
+    }
+
     fn new(provider: Provider, scope: VaultScope, cx: &mut Context<Shellumi>) -> Self {
         let filter = input(cx, "Search name, IP, or location", "");
         let group = input(cx, "Name the destination group", "");

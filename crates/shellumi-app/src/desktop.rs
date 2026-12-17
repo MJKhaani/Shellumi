@@ -1050,6 +1050,16 @@ impl Shellumi {
                             &mut updated,
                             &app.desktop.preferences,
                         );
+                        if updated.animations_enabled != app.desktop.preferences.animations_enabled
+                        {
+                            tracing::debug!(
+                                enabled = updated.animations_enabled,
+                                "Saved interface animation preference"
+                            );
+                            if !updated.animations_enabled {
+                                app.desktop.notice_exiting = None;
+                            }
+                        }
                         app.desktop.preferences = updated;
                         if apply_terminal_prefs {
                             app.apply_loaded_preferences(true);

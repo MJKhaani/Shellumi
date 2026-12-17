@@ -247,7 +247,13 @@ impl Render for Shellumi {
                     .session_replay_modal
                     .as_ref()
                     .is_some_and(|state| state.active_tab == SessionReplayTab::ReplayPlayer);
-            let body = self.inventory_route_entrance(body, page, replay_canvas);
+            // Sectioned views own their transition below the persistent navigation.
+            let body =
+                if page == "Settings" || (page == "Integrations" && self.infra_modal.is_some()) {
+                    body.into_any_element()
+                } else {
+                    self.inventory_route_entrance(body, page, replay_canvas)
+                };
             let mut container = div().flex().flex_1().min_h_0().overflow_hidden();
             if self.workspace_sidebar_is_available() {
                 container = container.child(self.workspace_sidebar(page, cx));
@@ -1773,6 +1779,7 @@ fn inventory_route_has_motion(page: &str, playback: bool) -> bool {
                 | "Session Logs"
                 | "Integrations"
                 | "Settings"
+                | "What's New"
         )
 }
 
